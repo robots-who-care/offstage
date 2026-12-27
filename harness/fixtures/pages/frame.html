@@ -1,0 +1,6 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture frame</title></head><body>
+
+<style>body{margin:0}#big{position:fixed;inset:0;width:100%;height:100%;margin:0}</style>
+<button id="big" aria-label="FrameButton">frame button</button>
+<script>big.addEventListener('click', () => parent.postMessage({ __fixtureFrame: window.name, rec: { type: 'frame-click-handler', isTrusted: true, target: 'big' } }, '*'));</script>
+</body></html>

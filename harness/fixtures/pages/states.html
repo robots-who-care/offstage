@@ -1,0 +1,11 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture control states</title></head><body>
+
+<button id="hiddenBtn" aria-label="FxHidden" style="display:none">hidden</button>
+<button id="disabledBtn" aria-label="FxDisabled" disabled>disabled</button>
+<input id="readonlyIn" aria-label="FxReadonly" readonly value="fixed">
+<button id="okBtn" aria-label="FxOk">ok</button>
+<script>
+for (const id of ['hiddenBtn', 'disabledBtn', 'okBtn']) document.getElementById(id).onclick = () => __fixture.count(id + '_clicks');
+__fixture.liveState = () => ({ readonly_value: readonlyIn.value });
+</script>
+</body></html>

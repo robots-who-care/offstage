@@ -1,0 +1,198 @@
+import Foundation
+
+/// The boundary between Offstage and the browser engine that renders its pages.
+///
+/// Every session and tab operation goes through this protocol: creating sessions and tabs,
+/// navigating, reading, acting, evaluating script, exporting and importing state, and
+/// unloading. The MCP tools and history depend on this module only, never on WebKit, which
+/// keeps the hybrid fallback (another engine behind the same protocol) open
+/// (docs/decisions.md, "Direction"). `WebKitEngine` is the only conformer.
+///
+/// Every call that touches a page takes a timeout: a hidden or suspended page can leave an
+/// engine callback pending forever. Errors are always `EngineError`.
+public protocol BrowserEngine: AnyObject, Sendable {
+    // MARK: Sessions and tabs
+
+    /// Creates a browser session: its own cookie and storage profile, with no tabs yet.
+    func createSession(_ options: SessionOptions) async throws(EngineError) -> SessionID
+
+    /// Opens a blank tab in the session.
+    func openTab(in session: SessionID) async throws(EngineError) -> TabID
+
+    /// Closes one tab. The session and its other tabs are unaffected.
+    func closeTab(_ tab: TabID) async throws(EngineError)
+
+    /// The session's open tabs, oldest first.
+    func tabs(in session: SessionID) async throws(EngineError) -> [TabSummary]
+
+    // MARK: Pages
+
+    /// Loads a URL, or goes back, forward or reloads, and waits for the load to finish.
+    func navigate(_ tab: TabID, to target: NavigationTarget, timeout: Duration) async throws(EngineError) -> NavigationOutcome
+
+    /// Reads the page's content in the requested form.
+    func read(_ tab: TabID, as mode: ReadMode, timeout: Duration) async throws(EngineError) -> PageContent
+
+    /// Performs one input action on the page as trusted user input.
+    func perform(_ action: PageAction, in tab: TabID, timeout: Duration) async throws(EngineError) -> ActionOutcome
+
+    /// As `perform`, saying whether the action carries a resolved secret. For `carriesSecret` the
+    /// outcome is `ActionOutcome.filledSummary` (`unverifiedFillSummary` for a fill whose field could not be read back,
+    /// ofs-vhe.11) and a failure is `fill failed: <category>`: the
+    /// engine's own summary and error text can quote the typed value, so they never leave the
+    /// engine. An engine that cannot promise that must not be given secrets.
+    func perform(_ action: PageAction, sensitivity: ActionSensitivity, in tab: TabID,
+                 timeout: Duration) async throws(EngineError) -> ActionOutcome
+
+    /// Runs an agent's script, the body of an async function with `arguments` bound as its parameters, in `world`,
+    /// and returns what it returns (awaited, when a promise). It runs with a user gesture for its synchronous part
+    /// (docs/architecture.md, "The evaluate tool").
+    ///
+    /// - `.isolated` is never the world of the engine's own scripts: the script cannot read or replace them.
+    /// - A fill lock on the tab, or on a tab its page can reach, refuses the call with `fillLocked`; a lock that engaged
+    ///   while the script ran drops its result the same way (`fillLock(blocking:)`).
+    /// - A held dialog refuses it with `blockedByDialog`, like every call that needs the page; a confirm or prompt the
+    ///   script opens ends the call at once the same way (the script stays paused there, and its result is lost).
+    /// - An exception, or a script that does not parse, is `scriptException`; `timeout` is `timedOut`.
+    func evaluate(_ script: String, arguments: [String: ScriptValue], world: ScriptWorld, in tab: TabID,
+                  timeout: Duration) async throws(EngineError) -> ScriptValue
+
+    /// The fill lock that blocks `tab`: its own, or one held by a tab its page can reach by script (a popup and its
+    /// opener). Nil when the tab may be read and scripted. Throws `unknownTab` for a tab that does not exist.
+    func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock?
+
+    /// Captures the tab's viewport, or one element's box cut to the viewport, as a PNG of the page's own pixels
+    /// (`ScreenshotTarget`; docs/architecture.md, "The screenshot tool"). No window is shown for it.
+    ///
+    /// - A fill lock on the tab, or on a tab its page can reach, refuses the call with `fillLocked`; a lock that engaged
+    ///   while the capture ran drops the image the same way, so a filled secret is never captured while the lock holds.
+    /// - An element target resolves its ref as actions do: a stale or unknown ref is `staleRef`; an element with no area is
+    ///   `targetRefused(.noBox)`, one that cannot be brought into the viewport `targetRefused(.outOfView)`.
+    /// - A held dialog refuses it with `blockedByDialog`, like every call that needs the page.
+    func screenshot(_ target: ScreenshotTarget, in tab: TabID, timeout: Duration) async throws(EngineError) -> Screenshot
+
+    // MARK: State and lifetime
+
+    /// Captures what is needed to rebuild the session later: cookies and tab URLs.
+    func exportState(of session: SessionID) async throws(EngineError) -> SessionState
+
+    /// Restores exported state into a session: sets the cookies and reopens the tabs.
+    func importState(_ state: SessionState, into session: SessionID, timeout: Duration) async throws(EngineError)
+
+    /// Frees the session's memory at the given depth and ends its event streams. The session
+    /// stays known: tabs can be opened in it again. Export first if the state matters.
+    ///
+    /// At either depth, an engine that can write a persistent session's cookies at once does so
+    /// before returning, so a quit, a crash or a later store release cannot lose them
+    /// (ofs-1t4.22). One that cannot leaves the job to `flushPersistentState`.
+    func unload(_ session: SessionID, depth: UnloadDepth) async throws(EngineError)
+
+    /// Writes to disk whatever the persistent stores hold only in memory, so the app can quit
+    /// without losing it. The app calls it once, before it terminates. Never throws: a store that
+    /// does not confirm within `timeout` is listed in the result, and the quit goes on.
+    func flushPersistentState(timeout: Duration) async -> PersistentStateFlush
+
+    // MARK: Events
+
+    /// The session's page events (commits, finishes, titles, redirects), for history and the
+    /// menubar. Each call returns a new stream; streams end when the session is unloaded.
+    func events(for session: SessionID) async throws(EngineError) -> AsyncStream<EngineEvent>
+
+    // MARK: Dialogs and page policies (ofs-vhe.17)
+
+    /// The confirms and prompts held on the tab, oldest first. Alerts are never held.
+    func openDialogs(in tab: TabID) async throws(EngineError) -> [PageDialog]
+
+    /// Answers the oldest confirm or prompt held on the tab and returns it. The page resumes at
+    /// once. Throws `invalidRequest` when nothing is held there. The dialog tool (ofs-vhe.27).
+    func answerDialog(_ answer: DialogAnswer, in tab: TabID) async throws(EngineError) -> PageDialog
+
+    /// Answers the tab's oldest held confirm or prompt, as `answerDialog(_:in:)`, then waits for a
+    /// main-frame load the answer starts (`DialogLoadWait`): up to `startWindow` for one to begin,
+    /// then up to `timeout` for it to finish. Returns at once, with `.heldDialog`, when the page or
+    /// one sharing its process holds another dialog. Throws `invalidRequest` when nothing is held
+    /// on the tab; a load that fails is `.loadFailed`, not a throw, because the answer was given.
+    /// The dialog tool (ofs-vhe.27).
+    func answerDialog(_ answer: DialogAnswer, in tab: TabID,
+                      thenWaiting wait: DialogLoadWait) async throws(EngineError) -> DialogAnswerOutcome
+
+    /// Runs `body` with `preAnswer` in force on the tab: every dialog the tab's page (any of its
+    /// frames) opens while `body` runs is answered at once instead of held, when the pre-answer
+    /// covers its kind. The scope ends when `body` returns or throws. Click's `acceptDialogs`
+    /// (ofs-vhe.18) wraps its action and settle in this. Scopes nest; the innermost wins.
+    func answeringDialogs<Value: Sendable>(
+        _ preAnswer: DialogPreAnswer, in tab: TabID,
+        during body: @Sendable () async throws(EngineError) -> Value
+    ) async throws(EngineError) -> Value
+
+    /// The session's open dialogs and everything its pages did since the last call that the next
+    /// tool reply must report (alerts accepted, dialogs answered in advance or dismissed, refused
+    /// permissions). Takes the notices: a second call returns only newer ones.
+    func takePageNotices(in session: SessionID) async throws(EngineError) -> PageNotices
+
+    // MARK: Settle (ofs-vhe.14)
+
+    /// Waits until the requested signals (`SettleSignal`) are all quiet, or the cap passes, and says what
+    /// it found. Never throws for a busy page: a page that never settles returns `.cap`. A held dialog
+    /// returns `.heldDialog` at once, and a tab that closes during the wait `.tabClosed`. Throws
+    /// `unknownTab` for a tab that does not exist. Signals the engine cannot observe are skipped and named.
+    /// The composition, window and cap are the caller's: nothing here is decided (ofs-1t4.5).
+    func waitForSettle(in tab: TabID, _ request: SettleRequest) async throws(EngineError) -> SettleOutcome
+}
+
+extension BrowserEngine {
+    // An engine whose pages raise no dialogs and ask for no permissions has nothing to hold or report.
+
+    public func openDialogs(in tab: TabID) async throws(EngineError) -> [PageDialog] { [] }
+
+    public func answerDialog(_ answer: DialogAnswer, in tab: TabID) async throws(EngineError) -> PageDialog {
+        throw .invalidRequest("no confirm or prompt is open on tab \(tab)")
+    }
+
+    /// An engine that cannot see the loads its pages start answers and reports `.noLoad`.
+    public func answerDialog(_ answer: DialogAnswer, in tab: TabID,
+                             thenWaiting wait: DialogLoadWait) async throws(EngineError) -> DialogAnswerOutcome {
+        DialogAnswerOutcome(answered: try await answerDialog(answer, in: tab), next: .noLoad)
+    }
+
+    public func answeringDialogs<Value: Sendable>(
+        _ preAnswer: DialogPreAnswer, in tab: TabID,
+        during body: @Sendable () async throws(EngineError) -> Value
+    ) async throws(EngineError) -> Value {
+        try await body()
+    }
+
+    public func takePageNotices(in session: SessionID) async throws(EngineError) -> PageNotices { PageNotices() }
+
+    /// An engine that is never given secrets never holds a fill lock.
+    public func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock? { nil }
+
+    /// An engine that renders no pixels has nothing to capture.
+    public func screenshot(_ target: ScreenshotTarget, in tab: TabID, timeout: Duration) async throws(EngineError) -> Screenshot {
+        throw .capabilityUnavailable("this engine cannot take screenshots")
+    }
+
+    /// `perform`, with `preAnswer` in force while the action runs (`answeringDialogs`).
+    public func perform(_ action: PageAction, sensitivity: ActionSensitivity = .ordinary, answering preAnswer: DialogPreAnswer,
+                        in tab: TabID, timeout: Duration) async throws(EngineError) -> ActionOutcome {
+        try await answeringDialogs(preAnswer, in: tab) { () async throws(EngineError) -> ActionOutcome in
+            try await perform(action, sensitivity: sensitivity, in: tab, timeout: timeout)
+        }
+    }
+}
+
+extension BrowserEngine {
+    /// The safe default for engines that do not distinguish secrets: run the action and drop
+    /// whatever text came back. A failure is reduced to the fixed category-less form.
+    public func perform(_ action: PageAction, sensitivity: ActionSensitivity, in tab: TabID,
+                        timeout: Duration) async throws(EngineError) -> ActionOutcome {
+        guard sensitivity == .carriesSecret else { return try await perform(action, in: tab, timeout: timeout) }
+        let outcome: ActionOutcome
+        do {
+            outcome = try await perform(action, in: tab, timeout: timeout)
+        } catch {
+            throw .actionFailed(SecretActionFailure.message(for: error))
+        }
+        return ActionOutcome(summary: ActionOutcome.filledSummary, route: outcome.route)
+    }
+}

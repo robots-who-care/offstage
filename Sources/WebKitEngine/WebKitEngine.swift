@@ -1,0 +1,622 @@
+import Foundation
+import OffstageEngine
+import SPIGuard
+import WebKit
+
+/// The WKWebView engine: the only `BrowserEngine` conformer.
+@MainActor
+public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHostingControl, SessionClipboardControl, SessionInputRouteControl {
+    private(set) var sessions: [SessionID: WebKitSession] = [:]
+
+    /// Applied to the summary and error text of every ordinary action, and to the agent's script
+    /// results and errors (`evaluate`): pass the app's redaction set, so a registered secret that
+    /// WebKit quotes back is replaced.
+    private let redactor: @Sendable (String) -> String
+
+    /// Whether the guarded cookie flush may be called. Tests turn it off for one engine, to run
+    /// the public fallback without changing the process-wide SPI snapshot under other suites.
+    var isCookieFlushUsable: @MainActor () -> Bool = { SPIRegistry.isUsable(.cookieFlush) }
+
+    /// The pids of the network processes WebKit runs for this app, or nil when they cannot be listed (`process.info`
+    /// unavailable). The quit's flush reads it to tell a store with no network process left (ofs-e1k); tests replace it.
+    var listNetworkProcesses: @MainActor () -> [pid_t]? = { try? SPIProcesses.networkingProcesses().map(\.pid) }
+
+    /// When a persistent session's cookie changes are flushed while it has a page open (ofs-9q7, `CookieChangeFlush`), for
+    /// sessions created after it is set; nil turns the change flush off. The product keeps `.standard`; tests turn it off
+    /// for one engine to see the unload's and the quit's flushes alone, or to measure the loss without it.
+    var cookieChangeFlush: CookieFlushPlan.Schedule? = .standard
+
+    /// How the quit's public fallback waits for the network process's own write. Tests record the
+    /// wait it asks for: the time it takes also counts whatever else holds the main actor.
+    var fallbackSleep: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+
+    /// How long a confirm or prompt is held before it is dismissed, for sessions created after it is
+    /// set. Tests shorten it; the product keeps the 10 minutes (ofs-vhe.17).
+    var dialogHoldLimit: Duration = TabDialogs.defaultHoldLimit
+
+    /// How tabs route input (ofs-vhe.10), for sessions created after it is set. The product keeps `.standard` (SPI, then
+    /// script, each when the capability record lets it, with fallthrough); tests force one route, report the interaction
+    /// SPI missing or inject a failing driver for one engine, without touching the process-wide registry.
+    var inputRouter = InputRouter.standard
+
+    /// How long an action at a ref waits for its element to become actionable (ofs-vhe.13, `ActionabilityLoop`), for
+    /// sessions created after it is set: 5 s in the product, never more than the action's own timeout. Tests shorten it for
+    /// one engine; `.zero` runs every check once and fails at the first finding, with no wait.
+    var actionabilityCap = ActionabilityLoop.defaultCap
+
+    /// Whether the clipboard gate is in place (ofs-vhe.32), for sessions created after it is set. The product installs
+    /// `PasteboardGate` and reads its status; tests report it failed for one engine, to see every page call refused.
+    var clipboardGate: @MainActor () -> PasteboardGate.Status = { ClipboardCapture.shared.ensureInstalled() }
+
+    /// The DOM paste gate's status (ofs-vhe.34), for sessions created after it is set: the factory applies the layers it
+    /// names before each web view and makes none when it is not protecting. The product installs `DOMPasteGate` with the
+    /// engine's predicate; tests leave the request switch on (to see the backstop alone) or report the gate failed.
+    var domPasteGate: WebViewFactory.DOMPasteGateStatus = { DOMPasteRefusal.ensureInstalled() }
+
+    /// How long after its timeout an agent script call the page did not end may keep a hidden page's process awake before
+    /// its view is replaced (ofs-zrb), for sessions created after it is set: 10 s in the product; tests shorten it.
+    var abandonedCallGrace: Duration = WebKitSession.defaultAbandonedCallGrace
+
+    /// Every engine alive in this process, held weakly. They all share one network process, so a hard unload ends it
+    /// only when none of them has a page loaded: the app runs a second engine during a dev gate run (ofs-vhe.21), and a
+    /// test process runs many.
+    private static let liveEngines = NSHashTable<WebKitEngine>.weakObjects()
+
+    public init(redactingWith redactor: @escaping @Sendable (String) -> String = { $0 }) {
+        self.redactor = redactor
+        Self.liveEngines.add(self)
+    }
+
+    // MARK: Sessions and tabs
+
+    public func createSession(_ options: SessionOptions) async throws(EngineError) -> SessionID {
+        let id = SessionID(UUID().uuidString.lowercased())
+        sessions[id] = WebKitSession(id: id, options: options, dialogHoldLimit: dialogHoldLimit, inputRouter: inputRouter,
+                                     actionabilityCap: actionabilityCap, clipboardGate: clipboardGate, domPasteGate: domPasteGate,
+                                     abandonedCallGrace: abandonedCallGrace, cookieChangeFlush: cookieChangeFlush,
+                                     isCookieFlushUsable: { [weak self] in self?.isCookieFlushUsable() ?? false }, redactor: redactor)
+        return id
+    }
+
+    /// Hidden, unless a session-level switch to live made new tabs the session's live one (`setHostingMode(.live, for:)`).
+    public func openTab(in session: SessionID) async throws(EngineError) -> TabID {
+        try await self.session(session).openTabFollowingHosting().id
+    }
+
+    public func closeTab(_ tab: TabID) async throws(EngineError) {
+        try owner(of: tab).closeTab(tab)
+    }
+
+    public func tabs(in session: SessionID) async throws(EngineError) -> [TabSummary] {
+        try self.session(session).tabs.map(\.summary)
+    }
+
+    // MARK: Pages
+
+    // Every call that needs the page runs through `WebKitSession.whileUnblocked`: while a held dialog
+    // pauses the page it fails at once, naming the dialog, instead of waiting (ofs-vhe.17).
+
+    public func navigate(_ tab: TabID, to target: NavigationTarget, timeout: Duration) async throws(EngineError) -> NavigationOutcome {
+        let (session, page) = try lookup(tab)
+        return try await session.whileUnblocked(page) { () async throws(EngineError) in
+            try await page.navigate(to: target, timeout: timeout)
+        }
+    }
+
+    /// A pure read: the clipboard capture counts it only while it runs and briefly after (ofs-vhe.35,
+    /// `ClipboardCapture.CallKind.read`), since its scripts run in the agent world and no page code runs inside them.
+    public func read(_ tab: TabID, as mode: ReadMode, timeout: Duration) async throws(EngineError) -> PageContent {
+        let (session, target) = try lookup(tab)
+        return try await session.whileUnblocked(target, kind: .read) { () async throws(EngineError) in
+            try await target.read(as: mode, timeout: timeout)
+        }
+    }
+
+    public func perform(_ action: PageAction, in tab: TabID, timeout: Duration) async throws(EngineError) -> ActionOutcome {
+        try await perform(action, sensitivity: .ordinary, in: tab, timeout: timeout)
+    }
+
+    /// The input router (ofs-vhe.10) picks the route and moves the action to the next one when a route cannot do it
+    /// (`InputRouter`); the outcome names the route that ran and any that failed first.
+    ///
+    /// A role or text target is resolved to one ref first, against a new read that becomes the tab's held read
+    /// (`WebKitTab.perform`, ofs-vhe.12); the router then sees the ref, and the outcome names it (`resolvedTarget`).
+    ///
+    /// A confirm or prompt the action raises that no pre-answer covers ends the action at once, with
+    /// the dialog in `ActionOutcome.openedDialog`: the page is paused, so WebKit would not report the
+    /// action done until the dialog is answered. That outcome names the route that was running when the dialog opened,
+    /// and any that failed before it (`InputAttempt`); the cut-short call tries no other route.
+    ///
+    /// What the page wrote to the clipboard during the action, and the session alone could have written, comes back in
+    /// `ActionOutcome.clipboardWrites`, its text through the redactor (ofs-vhe.32): the capture redacts the whole text
+    /// before cutting it, and this passes the kept text through again, for a secret registered since. A failed action's
+    /// writes, and any the engine cannot tie to this session alone, wait for the next `takePageNotices`.
+    public func perform(_ action: PageAction, sensitivity: ActionSensitivity, in tab: TabID,
+                        timeout: Duration) async throws(EngineError) -> ActionOutcome {
+        let (session, target) = try lookup(tab)
+        let redactor = redactor
+        let attempt = InputAttempt(firstRoute: target.firstInputRoute(for: action))
+        let started = ContinuousClock.now
+        let outcome = try await session.whileUnblocked(target, ifDialogOpens: { dialog in
+            .success(ActionOutcome(summary: nil, openedDialog: dialog, route: attempt.route, failedRoutes: attempt.failures,
+                                   resolvedTarget: attempt.resolved))
+        }) { () async throws(EngineError) in
+            try await target.perform(action, sensitivity: sensitivity, redact: redactor, timeout: timeout, attempt: attempt)
+        }
+        let delivery = await ClipboardCapture.shared.deliver(to: session.clipboard, since: started)
+        guard !delivery.writes.isEmpty else { return outcome }
+        return outcome.withClipboardWrites(delivery.writes.map { $0.redacted(by: redactor) })
+    }
+
+    /// Resolves a role or text target on `tab` as an action would (ofs-vhe.12, `ReaderBridge.locate`): a new read, which
+    /// becomes the tab's held read, then the one element the locator matches there. Runs like every call that needs the
+    /// page. Internal: the tests, the targeting measurement and the actionability retries (ofs-vhe.13) call it.
+    func resolveTarget(_ locator: ElementLocator, in tab: TabID, timeout: Duration) async throws(EngineError) -> ResolvedTarget {
+        let (session, target) = try lookup(tab)
+        return try await session.whileUnblocked(target) { () async throws(EngineError) in
+            try await target.reader.locate(locator, timeout: timeout)
+        }
+    }
+
+    /// The route `perform` would try first for `action` on `tab` now; nil when no route can take it (ofs-vhe.10).
+    func inputRoute(for action: PageAction, in tab: TabID) throws(EngineError) -> ActionRoute? {
+        try self.tab(tab).firstInputRoute(for: action)
+    }
+
+    /// Pins the sessions created after this to one input route, with no fallthrough (`InputRouter.Mode.only`), so a
+    /// measurement of that route measures it alone: `harness/refs.zsh --route spi`. Not part of the engine protocol.
+    @_spi(Check)
+    public func pinInputRoute(_ route: ActionRoute) {
+        inputRouter.mode = .only(route)
+    }
+
+    /// Sets the actionability cap (ofs-vhe.13) for the sessions created after this: `.zero` checks once and waits for
+    /// nothing, so a measurement of where clicks land sees each refusal at once instead of after 5 s
+    /// (`harness/refs.zsh`). Not part of the engine protocol; the product keeps 5 s.
+    @_spi(Check)
+    public func setActionabilityCap(_ cap: Duration) {
+        actionabilityCap = cap
+    }
+
+    /// Treats the private symbols `disableList` names as missing in this engine's capability record, for the sessions
+    /// created after this, as a launch with `OFFSTAGE_SPI_DISABLE` naming them makes the input router see them: a route
+    /// whose interaction feature needs one is ruled out before anything is sent. The process-wide `SPIRegistry` is left
+    /// alone (ofs-faf.34), so nothing else in the process changes. `harness/gate.zsh --target app` uses it to prove the
+    /// app target goes red without the interaction SPI (ofs-vhe.21). Not part of the engine protocol.
+    @_spi(Check)
+    public func treatAsMissing(_ disableList: SPIDisableList) {
+        guard !disableList.entries.isEmpty else { return }
+        let record = SPIAvailability.evaluate(disableList: disableList)
+        inputRouter.isUsable = { feature in record.status(of: feature).isUsable && SPIRegistry.isUsable(feature) }
+    }
+
+    /// The agent's script (ofs-5uz.7), in the page world or in `WebViewFactory.evaluateWorld`, never the agent world.
+    /// The fill lock is checked before the script runs and again after it ends, whatever the outcome: a lock that
+    /// engaged meanwhile (a secret fill on this tab or one its page can reach) drops the result or the exception,
+    /// either of which could hold the secret. The result's strings and keys and the error's text go through the
+    /// redactor here, before the tool encodes the result as JSON (whose escapes would hide a secret holding a quote or
+    /// a backslash from the response contract's redaction).
+    public func evaluate(_ script: String, arguments: [String: ScriptValue], world: ScriptWorld, in tab: TabID,
+                         timeout: Duration) async throws(EngineError) -> ScriptValue {
+        let (session, target) = try lookup(tab)
+        if let lock = session.fillLock(blocking: target) { throw .fillLocked(lock) }
+        let mark = session.fillLockMark(for: target)
+        let outcome: Result<ScriptValue, EngineError>
+        do {
+            outcome = .success(try await session.whileUnblocked(target) { () async throws(EngineError) in
+                try await target.evaluateAgentScript(script, arguments: arguments, world: world, timeout: timeout)
+            })
+        } catch {
+            outcome = .failure(error)
+        }
+        if let lock = session.fillLock(blocking: target, engagedSince: mark) { throw .fillLocked(lock) }
+        switch outcome {
+        case .success(let value): return value.redacted(by: redactor)
+        case .failure(let error): throw error.redacted(by: redactor)
+        }
+    }
+
+    /// A script of Offstage's own in the agent world (`WebViewFactory.agentWorld`), where the reader script, the
+    /// DOM-quiet observer and the point route's guards live: for the checks, the tests and the dev tools (the probe, the
+    /// silence and web-view checks), which read those. Agent-supplied code goes through
+    /// `evaluate(_:arguments:world:in:timeout:)` and never runs here; this is outside `BrowserEngine`, so the tools cannot
+    /// reach it. No fill-lock check: nothing here runs in a product path. Fails at once while a held dialog pauses the page.
+    @_spi(Check)
+    public func evaluate(_ script: String, arguments: [String: ScriptValue], in tab: TabID,
+                         timeout: Duration) async throws(EngineError) -> ScriptValue {
+        let (session, target) = try lookup(tab)
+        return try await session.whileUnblocked(target) { () async throws(EngineError) in
+            try await target.evaluate(script, arguments: arguments, timeout: timeout)
+        }
+    }
+
+    // MARK: Screenshot (ofs-5uz.11)
+
+    /// Whether a screenshot whose area holds a video only a rendering page shows takes a hidden page live for the capture
+    /// and back (`WebKitSession.screenshot`). The product keeps it on (decision on ofs-1t4.7); tests turn it off for one
+    /// engine to see the hidden capture alone.
+    var rendersForScreenshots = true
+
+    /// The tab's viewport or one element's box, as a PNG of the page's own pixels (`WebKitSession.screenshot`,
+    /// docs/architecture.md "The screenshot tool"), captured as the tab is hosted: `takeSnapshot` needs no window, so
+    /// nothing is shown; a hidden page goes live in its parked window only for a video in the area. The fill lock is
+    /// applied as `evaluate` applies it (the screenshot part of ofs-5uz.12): checked before the capture, and again after it
+    /// against an engagement mark taken at the start, so an image taken while a lock engaged (and maybe released) is
+    /// dropped before anything leaves the engine, and no file is ever written for it. Runs like every call that needs the
+    /// page: a held dialog fails it at once.
+    public func screenshot(_ target: ScreenshotTarget, in tab: TabID, timeout: Duration) async throws(EngineError) -> Screenshot {
+        if case .element(let ref) = target, ref.allSatisfy(\.isWhitespace) {
+            throw .invalidRequest("an element screenshot needs a ref from a read of the page")
+        }
+        let (session, page) = try lookup(tab)
+        if let lock = session.fillLock(blocking: page) { throw .fillLocked(lock) }
+        let mark = session.fillLockMark(for: page)
+        let outcome: Result<Screenshot, EngineError>
+        do {
+            outcome = .success(try await session.screenshot(target, of: page, rendersOnDemand: rendersForScreenshots, timeout: timeout))
+        } catch {
+            outcome = .failure(error)
+        }
+        if let lock = session.fillLock(blocking: page, engagedSince: mark) { throw .fillLocked(lock) }
+        return try outcome.get()
+    }
+
+    // MARK: Fill lock (the seam, ofs-5uz.7)
+
+    public func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock? {
+        let (session, target) = try lookup(tab)
+        return session.fillLock(blocking: target)
+    }
+
+    /// Engages the fill lock on `tab`. ofs-57v.7 calls it from a secret fill (`perform` with `.carriesSecret`); until
+    /// then only tests do.
+    func engageFillLock(on tab: TabID) throws(EngineError) {
+        try self.tab(tab).engageFillLock()
+    }
+
+    /// Releases it: ofs-57v.7, when the submit completes or the filled field clears.
+    func releaseFillLock(on tab: TabID) throws(EngineError) {
+        try self.tab(tab).releaseFillLock()
+    }
+
+    // MARK: Dialogs and page policies (ofs-vhe.17)
+
+    public func openDialogs(in tab: TabID) async throws(EngineError) -> [PageDialog] {
+        try self.tab(tab).dialogs.openDialogs
+    }
+
+    public func answerDialog(_ answer: DialogAnswer, in tab: TabID) async throws(EngineError) -> PageDialog {
+        guard let dialog = try self.tab(tab).dialogs.answer(answer) else {
+            throw .invalidRequest("no confirm or prompt is open on tab \(tab)")
+        }
+        return dialog
+    }
+
+    /// The watch for a load starts before the answer, so a load the resumed page begins at once is
+    /// not missed. A dialog that pauses the page after the answer ends the wait at once, through
+    /// `whileUnblocked`, like every call that needs the page.
+    public func answerDialog(_ answer: DialogAnswer, in tab: TabID,
+                             thenWaiting wait: DialogLoadWait) async throws(EngineError) -> DialogAnswerOutcome {
+        let (session, page) = try lookup(tab)
+        let load = page.watchNextLoad()
+        guard let dialog = page.dialogs.answer(answer) else {
+            page.stopWatching(load)
+            throw .invalidRequest("no confirm or prompt is open on tab \(tab)")
+        }
+        if let next = session.blockingDialog(for: page) {
+            page.stopWatching(load)
+            return DialogAnswerOutcome(answered: dialog, next: .heldDialog(next))
+        }
+        let next = try await session.whileUnblocked(page, ifDialogOpens: { .success(.heldDialog($0)) }) { () async throws(EngineError) in
+            await page.followLoad(load, wait: wait)
+        }
+        return DialogAnswerOutcome(answered: dialog, next: next)
+    }
+
+    public func answeringDialogs<Value: Sendable>(
+        _ preAnswer: DialogPreAnswer, in tab: TabID,
+        during body: @Sendable () async throws(EngineError) -> Value
+    ) async throws(EngineError) -> Value {
+        let dialogs = try self.tab(tab).dialogs
+        let token = dialogs.beginPreAnswer(preAnswer)
+        defer { dialogs.endPreAnswer(token) }
+        return try await body()
+    }
+
+    /// The session's notices, and the clipboard writes of its pages that no action outcome carried (ofs-vhe.32): text
+    /// through the redactor, a write another session could have made counted as withheld.
+    public func takePageNotices(in session: SessionID) async throws(EngineError) -> PageNotices {
+        let target = try self.session(session)
+        var notices = target.takeNotices()
+        let delivery = await ClipboardCapture.shared.deliver(to: target.clipboard)
+        notices.clipboardWrites = delivery.writes.map { $0.redacted(by: redactor) }
+        notices.withheldClipboardWrites = delivery.withheld
+        notices.droppedClipboardWrites = delivery.dropped
+        return notices
+    }
+
+    // MARK: Clipboard (ofs-vhe.32)
+
+    /// The seam for M7: only `captureForAgent` exists, so this records the choice and changes nothing.
+    public func setClipboardPolicy(_ policy: ClipboardPolicy, for session: SessionID) async throws(EngineError) {
+        try self.session(session).clipboard.policy = policy
+    }
+
+    public func clipboardPolicy(of session: SessionID) async throws(EngineError) -> ClipboardPolicy {
+        try self.session(session).clipboard.policy
+    }
+
+    // MARK: Settle (ofs-vhe.14)
+
+    /// Runs inside `whileUnblocked`, like every call that needs the page: a dialog held when the wait starts, or
+    /// opened during it, ends it at once with `.heldDialog`, describing the signals as they were. A tab that closes
+    /// during the wait ends it with `.tabClosed` (`WebKitTab.close` closes its signals).
+    public func waitForSettle(in tab: TabID, _ request: SettleRequest) async throws(EngineError) -> SettleOutcome {
+        let (session, page) = try lookup(tab)
+        let wait = page.settle.makeWait(request)
+        if let dialog = session.blockingDialog(for: page) { return wait.outcome(endingWith: .heldDialog(dialog)) }
+        return try await session.whileUnblocked(page, ifDialogOpens: { dialog in
+            wait.endTimerLease()
+            return .success(wait.outcome(endingWith: .heldDialog(dialog)))
+        }) {
+            () async throws(EngineError) in
+            await wait.run()
+        }
+    }
+
+    /// The tab's settle signals, for tests (the requests it saw, its count history).
+    func settleSignals(of tab: TabID) throws(EngineError) -> SettleSignals {
+        try self.tab(tab).settle
+    }
+
+    // MARK: Audio
+
+    public func setAudioMuted(_ isMuted: Bool, for session: SessionID) async throws(EngineError) {
+        try self.session(session).setAudioMuted(isMuted)
+    }
+
+    public func isAudioMuted(of session: SessionID) async throws(EngineError) -> Bool {
+        try self.session(session).isAudioMuted
+    }
+
+    public func silenceDiagnostics(of session: SessionID) async throws(EngineError) -> SilenceDiagnostics {
+        try self.session(session).silenceDiagnostics
+    }
+
+    // MARK: Hosting
+
+    // The hosting switch (ofs-3jg.3): `HostingSwitch.swift`.
+
+    public func setHostingMode(_ mode: HostingMode, for session: SessionID) async throws(EngineError) {
+        _ = try await switchHosting(mode, ofSession: session, liveTab: nil)
+    }
+
+    public func hostingMode(of session: SessionID) async throws(EngineError) -> HostingMode {
+        try self.session(session).hostingMode
+    }
+
+    public func switchHosting(_ mode: HostingMode, ofSession session: SessionID, liveTab: TabID?) async throws(EngineError) -> [HostingSwitchReport] {
+        let target = try self.session(session)
+        if let liveTab, target.tab(liveTab) == nil { throw .unknownTab(liveTab) }
+        return try await target.switchSessionHosting(mode, liveTab: liveTab)
+    }
+
+    public func switchHosting(_ mode: HostingMode, ofTab tab: TabID) async throws(EngineError) -> [HostingSwitchReport] {
+        let (session, page) = try lookup(tab)
+        return try await session.switchHosting(mode, of: page)
+    }
+
+    public func hostingMode(ofTab tab: TabID) async throws(EngineError) -> HostingMode {
+        try self.tab(tab).hostingMode
+    }
+
+    // MARK: The session window (ofs-ml8.2)
+
+    /// Brings a live tab to the front of its session's window, so the window shows it (`SessionWindow`). No navigation.
+    /// Refused for a tab hosted hidden.
+    public func showTab(_ tab: TabID) async throws(EngineError) {
+        let (session, page) = try lookup(tab)
+        try await session.showTab(page)
+    }
+
+    /// The tab the session's window shows; nil when the session has no live page.
+    public func shownTab(in session: SessionID) throws(EngineError) -> TabID? {
+        try self.session(session).shownTab?.id
+    }
+
+    /// Takes every session's live tabs out of their windows in place, closing every session window: the app calls it at
+    /// quit. No navigation.
+    public func closeSessionWindows() {
+        for session in sessions.values { session.closeSessionWindow() }
+    }
+
+    // MARK: Input route pin (dev, ofs-5uz.3)
+
+    /// Pins one session's input route, from the engine's own router: the mode, and the named symbols treated as missing in
+    /// a capability record of the session's own, on top of the engine's (`treatAsMissing`). The process-wide registry is
+    /// left alone. A default pin gives the session the engine's router back.
+    public func pinInputRoute(_ route: ActionRoute?, treatingAsMissing missing: [String],
+                              for session: SessionID) async throws(EngineError) -> InputRoutePin {
+        let target = try self.session(session)
+        let pin = InputRoutePin(route: route, missing: missing)
+        target.setInputRouter(Self.router(pinnedBy: pin, from: inputRouter), pin: pin.isDefault ? nil : pin)
+        return pin
+    }
+
+    public func inputRoutePin(of session: SessionID) async throws(EngineError) -> InputRoutePin {
+        try self.session(session).inputPin ?? InputRoutePin(route: nil, missing: [])
+    }
+
+    /// `base` with `pin`'s mode and its symbols treated as missing.
+    static func router(pinnedBy pin: InputRoutePin, from base: InputRouter) -> InputRouter {
+        var router = base
+        router.mode = pin.route.map { .only($0) } ?? .automatic
+        if !pin.missing.isEmpty {
+            let record = SPIAvailability.evaluate(disableList: SPIDisableList(entries: pin.missing))
+            let usable = base.isUsable
+            router.isUsable = { feature in record.status(of: feature).isUsable && usable(feature) }
+        }
+        return router
+    }
+
+    // MARK: State and lifetime
+
+    public func exportState(of session: SessionID) async throws(EngineError) -> SessionState {
+        let session = try self.session(session)
+        let cookieStore = session.dataStore.httpCookieStore
+        let cookies: [CookieRecord]
+        do {
+            cookies = try await awaitCallback("cookie export", timeout: .seconds(5)) { done in
+                cookieStore.getAllCookies { cookies in done(cookies.map(CookieRecord.init)) }
+            }
+        } catch {
+            throw EngineError(error)
+        }
+        return SessionState(cookies: cookies, tabURLs: session.tabs.compactMap { $0.webView.url })
+    }
+
+    public func importState(_ state: SessionState, into session: SessionID, timeout: Duration) async throws(EngineError) {
+        let target = try self.session(session)
+        for record in state.cookies {
+            guard let cookie = record.httpCookie else { throw .invalidRequest("cookie \(record.name) for \(record.domain) is malformed") }
+            do {
+                try await awaitCallback("cookie import", timeout: .seconds(5)) { done in
+                    target.dataStore.httpCookieStore.setCookie(cookie) { done(()) }
+                }
+            } catch {
+                throw EngineError(error)
+            }
+            target.noteCookieActivity()
+            // No page may be open to make the store report it, so the import counts as a change itself (ofs-9q7).
+            target.cookieChanges?.changed()
+        }
+        for url in state.tabURLs {
+            let tab = try target.openTab()
+            // A page call like any other for the clipboard capture (ofs-vhe.32): the load's title fallback runs a script.
+            let call = target.clipboard.beginCall()
+            defer { target.clipboard.endCall(call) }
+            _ = try await tab.navigate(to: .url(url), timeout: timeout)
+        }
+    }
+
+    public func unload(_ session: SessionID, depth: UnloadDepth) async throws(EngineError) {
+        let target = try self.session(session)
+        let isHard = depth == .terminateProcesses
+        closePages(of: target, endingProcesses: isHard)
+        // The streams end with the pages, before the wait below: the session stays usable, and a
+        // tab opened in it during the flush keeps its events.
+        target.finishEventStreams()
+        // Write the session's cookies now, at both depths (ofs-1t4.22). The pages are gone, so
+        // nothing changes them after this; without it, a change made in the last 2 s lives only in
+        // the network process, and a quit, a crash or releasing the store would discard it. When
+        // the network process is ended below it writes the jar itself, but it is often kept
+        // running for other sessions. A flush that fails or is unavailable is no reason to keep
+        // the pages: the quit flushes or waits again (`flushPersistentState`). A confirmed flush
+        // also spares the quit this store until something changes it again. The change flush's
+        // pending flush is dropped: this one covers it, and it would otherwise come after a hard
+        // unload's termination, with nothing left to write; WebKit would answer it at once and
+        // start no network process (ofs-9q7, `CookieChangeFlushTests.flushWithNoNetworkProcess`).
+        target.cookieChanges?.cancelPending()
+        _ = await flushCookies(of: target, timeout: CookieWriteWindow.unloadFlushTimeout)
+        // The network process serves every store of every engine in this process, so end it only
+        // when no engine has a page loaded, checked after the wait.
+        if isHard {
+            let keep = Self.anyEngineHasLoadedPages
+            lastHardUnloadKeptNetworkProcess = keep
+            if !keep { try? SPIConfiguration.terminateNetworkProcess(of: target.dataStore) }
+        }
+    }
+
+    /// Whether a session of any engine in this process has a page loaded.
+    private static var anyEngineHasLoadedPages: Bool {
+        liveEngines.allObjects.contains { $0.sessions.values.contains(where: \.hasLoadedPages) }
+    }
+
+    /// The hard-unload result of the last `unload(.terminateProcesses)`, for tests.
+    private(set) var lastWebContentEnding: WebContentEndingReport?
+
+    /// Whether the last `unload(.terminateProcesses)` left the shared network process running because a page was
+    /// loaded in some engine of this process (`false`: it asked for the process to end), for tests.
+    private(set) var lastHardUnloadKeptNetworkProcess: Bool?
+
+    /// Closes every tab of `target` (held dialogs dismissed as `sessionUnloaded`, delegates detached,
+    /// pending waits ended), then, for a hard unload, ends their WebContent processes
+    /// (`endWebContentProcesses`). Its own hold on the web views ends when it returns, before the
+    /// unload's cookie flush, so WebKit can end a process the termination left (ofs-vhe.28).
+    private func closePages(of target: WebKitSession, endingProcesses: Bool) {
+        let views = target.tabs.map(\.webView)
+        for tab in target.tabs { target.closeTab(tab.id, because: .sessionUnloaded) }
+        guard endingProcesses else { return }
+        let report = endWebContentProcesses(of: views)
+        lastWebContentEnding = report
+        Self.unloadLog.notice("hard unload of session \(target.id.rawValue, privacy: .public): \(report.summary, privacy: .public)")
+    }
+
+    // MARK: Events
+
+    public func events(for session: SessionID) async throws(EngineError) -> AsyncStream<EngineEvent> {
+        try self.session(session).makeEventStream()
+    }
+
+    // MARK: Checks
+
+    /// The tab's web view, for harnesses that must host it themselves (scripts/test-silence.zsh
+    /// puts it in a window that is never shown). Not part of the engine protocol: the web view
+    /// factory owns hosting in the product.
+    @_spi(Check)
+    public func webView(of tab: TabID) throws(EngineError) -> WKWebView {
+        try self.tab(tab).webView
+    }
+
+    /// File choosers the tab's pages asked for, each cancelled at once (docs/architecture.md, "Page policies"): the count
+    /// `harness/gate.zsh --target app` reads to see that a trusted click on a file input reached the chooser and was
+    /// refused (ofs-vhe.21). Not part of the engine protocol; reporting a refusal to the agent is ofs-5uz.15's.
+    @_spi(Check)
+    public func refusedFileChoosers(in tab: TabID) throws(EngineError) -> Int {
+        try self.tab(tab).refusedFileChoosers
+    }
+
+    // MARK: Reader
+
+    /// The tab's reader bridge (ofs-vhe.3). Internal until the read and action tools use it (ofs-vhe.6, ofs-vhe.12).
+    /// Refused while a held dialog pauses the page, like every other call that needs it.
+    func readerBridge(for tab: TabID) throws(EngineError) -> ReaderBridge {
+        let (session, target) = try lookup(tab)
+        if let dialog = session.blockingDialog(for: target) { throw .blockedByDialog(dialog) }
+        return target.reader
+    }
+
+    /// The stable check on a ref of the tab's held read (ofs-vhe.4, `ReaderBridge.stability(of:bound:timeout:)`), run like
+    /// every call that needs the page: it fails at once while a held dialog pauses the page, and a dialog that opens during
+    /// the check ends it with `blockedByDialog`. `timeout` limits the whole check. Internal and wired to nothing yet: the
+    /// actionability loop (ofs-vhe.13) will call the bridge from inside an action.
+    func stability(of ref: String, in tab: TabID, bound: Duration = StableCheck.defaultBound, timeout: Duration = StableCheck.defaultTimeout,
+                   unthrottlesTimers: Bool = true) async throws(EngineError) -> ReaderStability {
+        let (session, target) = try lookup(tab)
+        return try await session.whileUnblocked(target) { () async throws(EngineError) in
+            try await target.reader.stability(of: ref, bound: bound, timeout: timeout, unthrottlesTimers: unthrottlesTimers)
+        }
+    }
+
+    // MARK: Lookup
+
+    func session(_ id: SessionID) throws(EngineError) -> WebKitSession {
+        guard let session = sessions[id] else { throw .unknownSession(id) }
+        return session
+    }
+
+    private func owner(of tab: TabID) throws(EngineError) -> WebKitSession {
+        guard let session = sessions.values.first(where: { $0.tab(tab) != nil }) else { throw .unknownTab(tab) }
+        return session
+    }
+
+    func tab(_ id: TabID) throws(EngineError) -> WebKitTab {
+        try lookup(id).tab
+    }
+
+    func lookup(_ id: TabID) throws(EngineError) -> (session: WebKitSession, tab: WebKitTab) {
+        let session = try owner(of: id)
+        guard let tab = session.tab(id) else { throw .unknownTab(id) }
+        return (session, tab)
+    }
+}

@@ -1,0 +1,88 @@
+{
+  "note": "M1 exit run (ofs-faf.24). Order: bundle with scripts/bundle.zsh dev, hold the sitting (docs/m2-sitting.md section G, manual check mission-control-m1), then run harness/exit.zsh M1 with NO rebuild or re-bundle in between: build_paths is the bundle, so a rebuild makes the manual result STALE. Criterion 1 therefore does not run bundle.zsh itself: it runs the SwiftPM release build (a no-op when nothing changed), checks that no source, plugin, asset, manifest or bundle-script file is newer than the bundle (not the SwiftPM products: another agent's `swift test` makes SwiftPM relink them without any source change, which does not make the bundle stale), and verifies the signature. Criterion 4's unsigned stand-in is the SwiftPM release offstage-mcp, which is linker-signed with no team; it is copied to a scratch path, never bundled or registered. Criterion 6 covers MCPTools, History and MCPHost: docs/architecture.md says all three import no WebKit (MCPHost is the MCP plumbing, so it counts as an MCP tool module here). Criterion 5 also runs the standalone `harness/gate.zsh --quick`: check.zsh's gate metrics read the newest target=binary gate result and call it STALE when harness/lib or harness/gate changed since, which a --bundle run does not refresh.",
+  "build_paths": [
+    "build/Offstage.app"
+  ],
+  "criteria": [
+    {
+      "criterion": "`swift build -c release --disable-sandbox` (Command Line Tools only) plus the bundle script produce build/Offstage.app, and `codesign --verify --deep --strict build/Offstage.app` exits 0.",
+      "commands": [
+        {
+          "run": "scripts/swiftpm.zsh build",
+          "max_seconds": 900
+        },
+        {
+          "run": "app=build/Offstage.app/Contents/MacOS/Offstage; test -x $app || { print -u2 \"missing $app; run scripts/bundle.zsh dev\"; exit 1 }; newer=(); for f in Sources/**/*(.N) Plugins/**/*(.N) assets/**/*(.N) Package.swift Package.resolved scripts/bundle.zsh; do [[ $f -nt $app ]] && newer+=$f; done; (( $#newer == 0 )) || { print -u2 \"build/Offstage.app is older than ${(j: :)newer[1,5]}; run scripts/bundle.zsh dev, redo the manual checks, then rerun\"; exit 1 }"
+        },
+        {
+          "run": "codesign --verify --deep --strict build/Offstage.app"
+        }
+      ]
+    },
+    {
+      "criterion": "`harness/e2e.zsh --suite skeleton` passes every id in harness/suites/skeleton.required, including reattach-same-id: after a helper kill and reconnect with the same CLAUDE_CODE_SESSION_ID, the same tab id and URL return.",
+      "commands": [
+        {
+          "run": "harness/e2e.zsh --suite skeleton",
+          "max_seconds": 900
+        }
+      ]
+    },
+    {
+      "criterion": "Across the skeleton suite: 0 activations, 0 Offstage windows on a display and 0 frontmost changes not attributable to a 1Password or TCC prompt. `offstage-mcp status --windows --json` shows sharingType none and collectionBehavior transient and ignoresCycle for every Offstage window. With a live-mode session open on the one-colour marker page, `harness/manual.zsh mission-control-m1` records none in Mission Control or App Exposé, and `offstage-capture-check` exits 0: a capture of each Offstage window by id fails with the parked-window error (-3811) or holds no marker pixel, a capture of each display holds no marker (fewer than 100 matching pixels), with positive controls (the session unlocked and on the console, every active display awake, no display capture blank, and a capture of another app's window by id that works), and no Offstage window that ScreenCaptureKit lists as on screen has a frame on a display, other than the status item inside a display's menu bar strip; ScreenCaptureKit's full window list is for information only.",
+      "commands": [
+        {
+          "run": "report=$(mktemp -t m1-skeleton) && harness/e2e.zsh --suite skeleton --json > $report; jq -e '.ok == true and .cases > 0 and .invariants.unattributed == 0' $report >/dev/null; rc=$?; jq -c '{ok,cases,invariants}' $report; rm -f $report; exit $rc",
+          "max_seconds": 900
+        },
+        {
+          "run": "harness/e2e.zsh --suite invisibility --only live-windows-policy",
+          "max_seconds": 300
+        }
+      ],
+      "manual": "mission-control-m1"
+    },
+    {
+      "criterion": "An unsigned same-user test binary is refused by the app listener and cannot list sessions.",
+      "commands": [
+        {
+          "run": "codesign -dv build/swiftpm/release/offstage-mcp 2>&1 | rg -q 'linker-signed' && codesign -dv build/swiftpm/release/offstage-mcp 2>&1 | rg -q 'TeamIdentifier=not set'"
+        },
+        {
+          "run": "OFFSTAGE_UNSIGNED=$PWD/build/swiftpm/release/offstage-mcp scripts/test-mcp-relay.zsh peer-check",
+          "max_seconds": 300
+        }
+      ]
+    },
+    {
+      "criterion": "`harness/gate.zsh --bundle --quick` exits 0, and `harness/check.zsh --milestone M1` exits 0 (launch_ms ≤300, first blank page ≤500 ms, read text ≤8,000 characters inline on all 5 corpus pages).",
+      "commands": [
+        {
+          "run": "lockf -t 1800 build/offstage-app.lock harness/gate.zsh --bundle --quick",
+          "max_seconds": 900
+        },
+        {
+          "run": "harness/gate.zsh --quick",
+          "max_seconds": 600
+        },
+        {
+          "run": "harness/tokens.zsh",
+          "max_seconds": 600
+        },
+        {
+          "run": "harness/check.zsh --milestone M1 --strict",
+          "max_seconds": 60
+        }
+      ]
+    },
+    {
+      "criterion": "`rg -l 'import WebKit'` over the MCP tool and history modules returns nothing.",
+      "commands": [
+        {
+          "run": "rg -l 'import WebKit' Sources/MCPTools Sources/History Sources/MCPHost",
+          "expect_exit": 1
+        }
+      ]
+    }
+  ]
+}

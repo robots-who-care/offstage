@@ -1,0 +1,206 @@
+import Darwin
+import Foundation
+import OffstageIdentity
+import RelayWire
+
+/// The helper as Claude Code runs it: a stdio MCP server that relays to the app.
+public enum StdioRelay {
+    /// Runs until Claude Code closes stdin, a signal arrives, or the parent exits. Never returns.
+    /// `profileFlag` is the `--profile` value from the arguments; it goes to the app in every hello.
+    public static func run(profileFlag: String? = nil) -> Never {
+        for warning in RelayArguments.warnings(profileFlag: profileFlag, environment: ProcessInfo.processInfo.environment) {
+            FileHandle.standardError.write(Data((warning + "\n").utf8))
+        }
+        let log = FileRelayLog()
+        let queue = DispatchQueue(label: "offstage-mcp.relay")
+        let terminate: @Sendable (Int32, String) -> Void = { code, reason in
+            log.event("exit", ["code": String(code), "reason": reason])
+            if code != 0 { FileHandle.standardError.write(Data("offstage-mcp: \(reason)\n".utf8)) }
+            exit(code)
+        }
+        let core = RelayCore(
+            queue: queue,
+            links: XPCAppLinkFactory(log: log),
+            output: FileDescriptorSink(),
+            log: log,
+            makeHello: { HelperHello.forCurrentProcess(profileFlag: profileFlag, isReconnect: $0) },
+            terminate: terminate
+        )
+        log.event("start", ["ppid": String(getppid()), "session": ProcessInfo.processInfo.environment["CLAUDE_CODE_SESSION_ID"] ?? ""])
+        // The lifetime watchers are Dispatch sources, which stop when released: keep them for the
+        // life of the process.
+        let lifetime = ProcessLifetime(log: log, terminate: terminate)
+        lifetime.start()
+        core.start()
+        StdinReader.start(onFrame: core.receiveFromClaude, onEnd: core.claudeInputEnded)
+        withExtendedLifetime((lifetime, core)) { dispatchMain() }
+    }
+}
+
+/// The helper's command-line queries, which are not part of the relay.
+public enum HelperCommands {
+    /// `--status`: prints the app's session listing as JSON. Returns the exit code.
+    public static func printStatus() -> Int32 {
+        AppStatusQuery.run()
+    }
+
+    /// `--counters`: prints the app's invisibility counters as JSON (the harness reads them).
+    public static func printCounters() -> Int32 {
+        AppStatusQuery.run(command: "counters")
+    }
+
+    /// `--dev-icon-state <state>`: forces the menubar icon to a state (or `auto`) in a dev-signed app.
+    public static func setIconStateForTests(_ state: String) -> Int32 {
+        AppStatusQuery.run(command: "dev-icon-state=\(state)")
+    }
+
+    /// `--dev-force-activation`: asks a dev-signed app to count one activation without activating
+    /// (the e2e runner's `OFFSTAGE_TEST_ACTIVATE=1` hook). Prints the app's answer as JSON.
+    public static func forceActivationForTests() -> Int32 {
+        AppStatusQuery.run(command: "dev-force-activation")
+    }
+
+    /// `--dev-silent-sound`: asks a dev-signed app to play a system sound of all-zero samples, one inaudible request to
+    /// the sound server (`OFFSTAGE_TEST_SILENT_SOUND=1` in harness/gate.zsh and harness/e2e.zsh, ofs-285.15). Prints the
+    /// app's answer as JSON.
+    public static func silentSoundForTests() -> Int32 {
+        AppStatusQuery.run(command: "dev-silent-sound")
+    }
+
+    /// `--dev-hosting live|hidden`: switches the tabs of the session named by this process's
+    /// `CLAUDE_CODE_SESSION_ID` between live and hidden hosting in a dev-signed app. Prints the
+    /// app's answer as JSON.
+    public static func hostingForTests(_ mode: String, environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
+        guard let command = hostingCommand(mode: mode, sessionID: environment["CLAUDE_CODE_SESSION_ID"]) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-hosting takes live or hidden, and needs CLAUDE_CODE_SESSION_ID in the environment\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-hosting`, or nil when the mode is unknown or there is no session id.
+    static func hostingCommand(mode: String, sessionID: String?) -> String? {
+        guard mode == "live" || mode == "hidden", let sessionID, !sessionID.isEmpty else { return nil }
+        return "dev-hosting=\(mode):\(sessionID)"
+    }
+
+    /// `--dev-spi-disable <name>[,<name>...]`: in a dev-signed app, treats those private symbols as missing from now until
+    /// the app quits, as `OFFSTAGE_SPI_DISABLE` would at launch (the e2e harness's way to show a case failing with a
+    /// feature stubbed out). Prints the app's answer as JSON.
+    public static func spiDisableForTests(_ names: String) -> Int32 {
+        guard let command = spiDisableCommand(names: names) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-spi-disable takes one or more symbol names separated by commas\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-spi-disable`, or nil when the list has no names or an empty one. Names may hold spaces
+    /// (`-[WKWebView _name:]`); the app splits on commas only.
+    static func spiDisableCommand(names: String) -> String? {
+        let entries = names.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !entries.isEmpty, entries.allSatisfy({ !$0.isEmpty && !$0.contains("\n") }) else { return nil }
+        return "dev-spi-disable=" + entries.joined(separator: ",")
+    }
+
+    /// `--dev-store <uuid>`: in a dev-signed app, gives the browser of the session named by this
+    /// process's `CLAUDE_CODE_SESSION_ID`, once created, the persistent store with that identifier
+    /// (ofs-1t4.22's end-to-end check). Prints the app's answer as JSON.
+    public static func storeForTests(_ store: String, environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
+        guard let command = storeCommand(store: store, sessionID: environment["CLAUDE_CODE_SESSION_ID"]) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-store takes a store UUID, and needs CLAUDE_CODE_SESSION_ID in the environment\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-store`, or nil when the store is no UUID or there is no session id.
+    static func storeCommand(store: String, sessionID: String?) -> String? {
+        guard let uuid = UUID(uuidString: store), let sessionID, !sessionID.isEmpty else { return nil }
+        return "dev-store=\(uuid.uuidString):\(sessionID)"
+    }
+
+    /// `--dev-input-route <auto|spi|nsevent|script> [--missing sym,sym]`: in a dev-signed app, pins the input route of the
+    /// session named by this process's `CLAUDE_CODE_SESSION_ID` (ofs-5uz.3): its actions take that route alone, with the
+    /// named interaction symbols treated as missing; `auto` clears the pin. Prints the app's answer as JSON.
+    public static func inputRouteForTests(_ arguments: [String], environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
+        guard let command = inputRouteCommand(arguments, sessionID: environment["CLAUDE_CODE_SESSION_ID"]) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-input-route takes auto, spi, nsevent or script, then optionally --missing <symbol>[,<symbol>...], and needs CLAUDE_CODE_SESSION_ID in the environment\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-input-route`, or nil when the route is unknown, the options are malformed or there is
+    /// no session id.
+    static func inputRouteCommand(_ arguments: [String], sessionID: String?) -> String? {
+        guard let route = arguments.first, ["auto", "spi", "nsevent", "script"].contains(route),
+              let sessionID, !sessionID.isEmpty else { return nil }
+        var missing: [String] = []
+        switch arguments.count {
+        case 1: break
+        case 3 where arguments[1] == "--missing":
+            missing = arguments[2].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard !missing.isEmpty, missing.allSatisfy({ !$0.isEmpty }) else { return nil }
+        default: return nil
+        }
+        let object: [String: Any] = ["session": sessionID, "route": route, "missing": missing]
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else {
+            return nil
+        }
+        return "dev-input-route=" + String(decoding: data, as: UTF8.self)
+    }
+
+    /// `--dev-end-session`: in a dev-signed app, ends the session named by this process's
+    /// `CLAUDE_CODE_SESSION_ID` as `close` will (a hard unload). Prints the app's answer as JSON.
+    public static func endSessionForTests(environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
+        guard let command = endSessionCommand(sessionID: environment["CLAUDE_CODE_SESSION_ID"]) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-end-session needs CLAUDE_CODE_SESSION_ID in the environment\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-end-session`, or nil when there is no session id.
+    static func endSessionCommand(sessionID: String?) -> String? {
+        guard let sessionID, !sessionID.isEmpty else { return nil }
+        return "dev-end-session=\(sessionID)"
+    }
+
+    /// `--dev-quit`: asks a dev-signed app to quit as the menubar's Quit item does, so a test can
+    /// exercise the helpers' stand-down without AppleScript (ofs-gck). Prints the app's answer.
+    public static func quitForTests() -> Int32 {
+        AppStatusQuery.run(command: "dev-quit")
+    }
+
+    /// `--dev-quit-reason <reason>`: asks a dev-signed app to send itself the quit Apple Event of a
+    /// logout, restart or shutdown with that reason (`logout`, `really-logout`, `restart`,
+    /// `shutdown`, ..., or `none`; then `:parameter` and `:run-loop`, see the app's
+    /// `dev-quit-reason`), so a test can measure that quit without logging anyone out
+    /// (ofs-285.11). The app checks the name. Prints its answer.
+    public static func quitWithReasonForTests(_ reason: String) -> Int32 {
+        guard let command = quitReasonCommand(reason: reason) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-quit-reason takes a reason name, such as logout, shutdown or none\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-quit-reason`, or nil for an empty name or one with a character
+    /// no reason name has.
+    static func quitReasonCommand(reason: String) -> String? {
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz-:")
+        guard !reason.isEmpty, reason.allSatisfy(allowed.contains) else { return nil }
+        return "dev-quit-reason=\(reason)"
+    }
+
+    /// `--dev-gate <command>`: sends `dev-gate-run=<json>` or `dev-gate-status` to a dev-signed app
+    /// (harness/gate.zsh --bundle). Anything else is refused here, so the flag is no general channel.
+    public static func gateCommandForTests(_ command: String) -> Int32 {
+        guard command == "dev-gate-status" || command.hasPrefix("dev-gate-run=") else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-gate takes dev-gate-status or dev-gate-run=<json>\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+}

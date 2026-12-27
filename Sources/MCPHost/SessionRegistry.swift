@@ -1,0 +1,315 @@
+import Foundation
+import MCPTools
+import OffstageEngine
+
+/// Why a registry call failed.
+public enum SessionRegistryError: Error, Equatable, CustomStringConvertible, Sendable {
+    /// The helper had no `CLAUDE_CODE_SESSION_ID`, so there is no session to map it to.
+    case anonymousCaller
+    /// The Claude session never attached, or has been ended.
+    case unknownSession(String)
+    /// Offstage refused to choose the session's profile (ofs-5mq.1); the problem says why and who fixes it.
+    case profileRefused(ProfileProblem)
+    case engine(EngineError)
+
+    public var description: String {
+        switch self {
+        case .anonymousCaller: "the caller has no Claude session id"
+        case .unknownSession(let id): "no Offstage session for Claude session \(id)"
+        case .profileRefused(let problem): problem.message
+        case .engine(let error): String(describing: error)
+        }
+    }
+}
+
+/// Maps `CLAUDE_CODE_SESSION_ID` to a browser session: profile, data store, tabs and timers.
+///
+/// - A helper disconnecting is a detach (`AttachmentLedger`); the same id reattaches to the same
+///   engine session and the same tab ids, and a new id gets a fresh one.
+/// - The profile is chosen when the helper attaches (`AttachmentLedger.attach`, through the
+///   ledger's `ProfileSelector`) and recorded then; the browser is created on that profile. A
+///   reattach with another profile closes a browser on the old one (`retireBrowser`).
+/// - The engine session is created on the first call that needs it, not at hello, so a connection
+///   that only lists tools never builds a browser.
+/// - Everything goes through `BrowserEngine`; nothing here touches WebKit or the disk.
+/// - State lives in the ledger only. The actor holds just the plumbing: in-flight creations and
+///   the tasks that copy engine events into the ledger.
+public actor SessionRegistry {
+    nonisolated let ledger: AttachmentLedger
+    let engine: any BrowserEngine
+    private let storage: ProfileStorage
+    /// What each profile allows (ofs-5uz.7): read on every call that a profile can switch off.
+    private let policies: any ProfilePolicyProviding
+    private let now: @Sendable () -> Date
+    /// Called after a session gets a new name, so the menubar can show it at once instead of at
+    /// its next once-a-second refresh. Runs on the registry's actor; it must only schedule work.
+    let sessionNamed: @Sendable () -> Void
+
+    private var creations: [String: Task<SessionID, any Error>] = [:]
+    private var eventTasks: [String: Task<Void, Never>] = [:]
+    private var firstTabOpenings: [String: Task<TabID, any Error>] = [:]
+    /// Claude sessions whose browser gets a persistent store with this identifier instead of the
+    /// profile's storage. Only the dev hook behind `offstage-mcp --dev-store` sets it, so an
+    /// end-to-end test can check what survives a quit (ofs-1t4.22); memory only, so a relaunch
+    /// forgets it.
+    private var devStores: [String: UUID] = [:]
+    /// Claude sessions whose browser routes input by a dev pin (ofs-5uz.3): one route, and interaction SPI treated as
+    /// missing. Only the dev hook behind `offstage-mcp --dev-input-route` sets it, so an end-to-end run can pin the route
+    /// it measures; applied when the browser is created, or at once if it exists. Memory only.
+    private var devInputPins: [String: InputRoutePin] = [:]
+
+    /// A registry with non-persistent stores and 24 h retention. `profiles` chooses each session's profile when its
+    /// helper attaches (the app passes a `ProfileSelector` with the state folder's `profiles.json`; the default has no
+    /// map). `sessionNamed` is called whenever a session gets a new name (see the property). `policies` says what each
+    /// profile allows; every profile allows everything by default.
+    public init(engine: any BrowserEngine, policies: any ProfilePolicyProviding = StandardProfilePolicies(),
+                profiles: any SessionProfileResolving = ProfileSelector(),
+                sessionNamed: @escaping @Sendable () -> Void = {}) {
+        self.init(engine: engine, ledger: AttachmentLedger(profiles: profiles), policies: policies, sessionNamed: sessionNamed)
+    }
+
+    init(
+        engine: any BrowserEngine,
+        ledger: AttachmentLedger,
+        storage: ProfileStorage = ProfileStorage(),
+        policies: any ProfilePolicyProviding = StandardProfilePolicies(),
+        sessionNamed: @escaping @Sendable () -> Void = {}
+    ) {
+        self.engine = engine
+        self.ledger = ledger
+        self.storage = storage
+        self.policies = policies
+        self.now = ledger.now
+        self.sessionNamed = sessionNamed
+    }
+
+    /// The sessions as the menubar and `status --json` read them. Never waits on the engine.
+    nonisolated func snapshot() -> (sessions: [AttachmentLedger.SessionRecord], refusals: Int, liveConnections: Int) {
+        ledger.snapshot()
+    }
+
+    // MARK: Sessions and tabs
+
+    /// The engine session of the caller's Claude session, created on first use.
+    public func engineSession(for caller: CallerIdentity) async throws(SessionRegistryError) -> SessionID {
+        let claudeSessionID = try requireSessionID(of: caller)
+        if let existing = ledger.record(for: claudeSessionID)?.engineSessionID { return existing }
+        let profile = try chosenProfile(of: caller, claudeSessionID: claudeSessionID)
+        let creation = creations[claudeSessionID] ?? startCreation(on: profile, claudeSessionID: claudeSessionID)
+        do {
+            return try await creation.value
+        } catch let error as EngineError {
+            throw .engine(error)
+        } catch {
+            throw .engine(.invalidRequest(String(describing: error)))
+        }
+    }
+
+    /// Opens a blank tab in the caller's session and records it.
+    public func openTab(for caller: CallerIdentity) async throws(SessionRegistryError) -> TabID {
+        let session = try await engineSession(for: caller)
+        let tab: TabID
+        do { tab = try await engine.openTab(in: session) } catch { throw .engine(error) }
+        let claudeSessionID = try requireSessionID(of: caller)
+        guard ledger.record(for: claudeSessionID) != nil else { throw .unknownSession(claudeSessionID) }
+        guard ledger.addTab(tab, in: session, for: claudeSessionID) else {
+            throw .engine(.invalidRequest("this session's browser was closed while the tab opened (its profile changed); call again"))
+        }
+        await catchUp(on: tab, in: session, claudeSessionID: claudeSessionID)
+        return tab
+    }
+
+    /// The caller's open tabs, oldest first.
+    func openTabs(of caller: CallerIdentity) throws(SessionRegistryError) -> [TabID] {
+        let claudeSessionID = try requireSessionID(of: caller)
+        return ledger.record(for: claudeSessionID)?.tabs.map(\.tab) ?? []
+    }
+
+    /// Opens the session's first tab. Callers racing on a session with no tab share one opening,
+    /// so subagents starting together do not each open a blank tab.
+    func openFirstTab(for caller: CallerIdentity) async throws(SessionRegistryError) -> TabID {
+        let claudeSessionID = try requireSessionID(of: caller)
+        let opening = firstTabOpenings[claudeSessionID] ?? Task {
+            defer { firstTabOpenings[claudeSessionID] = nil }
+            return try await openTab(for: caller)
+        }
+        firstTabOpenings[claudeSessionID] = opening
+        do {
+            return try await opening.value
+        } catch let error as SessionRegistryError {
+            throw error
+        } catch {
+            throw .engine(.invalidRequest(String(describing: error)))
+        }
+    }
+
+    /// Fills in what the tab already shows. Events the engine sent before the ledger knew the tab
+    /// were dropped (the early-event gap), so the registry asks for the state once instead.
+    private func catchUp(on tab: TabID, in session: SessionID, claudeSessionID: String) async {
+        guard let summary = try? await engine.tabs(in: session).first(where: { $0.tab == tab }) else { return }
+        ledger.fillBlanks(of: summary, for: claudeSessionID)
+    }
+
+    /// Closes one tab and forgets it.
+    public func closeTab(_ tab: TabID, for caller: CallerIdentity) async throws(SessionRegistryError) {
+        let claudeSessionID = try requireSessionID(of: caller)
+        guard ledger.record(for: claudeSessionID)?.tabs.contains(where: { $0.tab == tab }) == true else {
+            throw .engine(.unknownTab(tab))
+        }
+        do { try await engine.closeTab(tab) } catch { throw .engine(error) }
+        if let session = ledger.record(for: claudeSessionID)?.engineSessionID {
+            ledger.apply(.tabClosed(tab), in: session)
+        }
+    }
+
+    // MARK: Profile policy (ofs-5uz.7)
+
+    /// The caller's profile and its policy: the profile recorded when its helper attached, which its browser is (or
+    /// will be) created on (ofs-5mq.1).
+    func profilePolicy(of caller: CallerIdentity) throws(SessionRegistryError) -> ResolvedProfilePolicy {
+        let claudeSessionID = try requireSessionID(of: caller)
+        let profile = try chosenProfile(of: caller, claudeSessionID: claudeSessionID)
+        return ResolvedProfilePolicy(profile: profile.name, policy: policies.policy(for: profile))
+    }
+
+    /// The profile recorded for the session, or why there is none.
+    private func chosenProfile(of caller: CallerIdentity, claudeSessionID: String) throws(SessionRegistryError) -> ResolvedProfile {
+        if let problem = ledger.profileProblem(of: caller) { throw .profileRefused(problem) }
+        guard let profile = ledger.record(for: claudeSessionID)?.profileChoice?.resolution.profile else {
+            throw .unknownSession(claudeSessionID)
+        }
+        return profile
+    }
+
+    /// Closes a browser whose session attached again with another profile (`AttachmentLedger.ProfileSwitch`). The
+    /// record has already dropped it, so the next call opens a new browser on the new profile; the old one's store is
+    /// never served again.
+    func retireBrowser(_ closed: AttachmentLedger.ProfileSwitch) async {
+        try? await engine.unload(closed.engineSession, depth: .terminateProcesses)
+    }
+
+    // MARK: Lifetime
+
+    /// Moves the session's keep-until later, for the agent (on the user's request) or the menubar.
+    @discardableResult
+    public func extendKeep(until date: Date, for caller: CallerIdentity) throws(SessionRegistryError) -> Date {
+        let claudeSessionID = try requireSessionID(of: caller)
+        guard let kept = ledger.extendKeep(until: date, for: claudeSessionID) else {
+            throw .unknownSession(claudeSessionID)
+        }
+        return kept
+    }
+
+    /// Ends one session: unloads its engine session and forgets it. A later hello with the same
+    /// id starts fresh (this is what `/clear` and the `close` tool use).
+    public func end(claudeSessionID: String) async {
+        creations[claudeSessionID]?.cancel()
+        creations[claudeSessionID] = nil
+        devStores[claudeSessionID] = nil
+        devInputPins[claudeSessionID] = nil
+        eventTasks.removeValue(forKey: claudeSessionID)?.cancel()
+        guard let record = ledger.remove(claudeSessionID), let session = record.engineSessionID else { return }
+        try? await engine.unload(session, depth: .terminateProcesses)
+    }
+
+    /// Ends every detached session whose keep-until has passed and returns their ids. The idle and
+    /// close tasks call it on their own schedule; the registry starts no timer of its own.
+    @discardableResult
+    public func endExpiredSessions() async -> [String] {
+        let expired = ledger.expiredSessionIDs(at: now())
+        for claudeSessionID in expired { await end(claudeSessionID: claudeSessionID) }
+        return expired
+    }
+
+    // MARK: Dev hooks
+
+    /// Gives the Claude session's browser, when it is created, a persistent store with identifier
+    /// `profile`. The dev hook behind `offstage-mcp --dev-store`; the product's sessions get their
+    /// storage from the profile. The session must be attached and have no browser yet.
+    public func useDevStore(_ profile: UUID, forClaudeSession claudeSessionID: String) throws(SessionRegistryError) {
+        guard let record = ledger.record(for: claudeSessionID) else { throw .unknownSession(claudeSessionID) }
+        guard record.engineSessionID == nil, creations[claudeSessionID] == nil else {
+            throw .engine(.invalidRequest("session \(claudeSessionID) already has a browser session"))
+        }
+        devStores[claudeSessionID] = profile
+    }
+
+    /// Pins the Claude session's input route (`InputRoutePin`: one route or automatic, and interaction SPI treated as
+    /// missing) for its browser: at once when it has one, else when it is created. The dev hook behind
+    /// `offstage-mcp --dev-input-route` (ofs-5uz.3); the product's sessions route automatically. Returns whether the pin
+    /// is in effect now (false: it waits for the browser). A default pin clears it.
+    @discardableResult
+    public func pinDevInputRoute(_ pin: InputRoutePin, forClaudeSession claudeSessionID: String) async throws(SessionRegistryError) -> Bool {
+        guard let record = ledger.record(for: claudeSessionID) else { throw .unknownSession(claudeSessionID) }
+        guard let control = engine as? any SessionInputRouteControl else {
+            throw .engine(.invalidRequest("the engine does not route input per session"))
+        }
+        devInputPins[claudeSessionID] = pin.isDefault ? nil : pin
+        guard let session = record.engineSessionID else { return false }
+        do {
+            _ = try await control.pinInputRoute(pin.route, treatingAsMissing: pin.missing, for: session)
+        } catch {
+            throw .engine(error)
+        }
+        return true
+    }
+
+    /// The dev pin of a Claude session's input route, or nil (ofs-5uz.3).
+    public func devInputPin(ofClaudeSession claudeSessionID: String) -> InputRoutePin? {
+        devInputPins[claudeSessionID]
+    }
+
+    /// Ends a session the ledger knows, as `close` and `/clear` will: a hard unload, then the
+    /// record is forgotten. The dev hook behind `offstage-mcp --dev-end-session`.
+    public func endKnownSession(_ claudeSessionID: String) async throws(SessionRegistryError) {
+        guard ledger.record(for: claudeSessionID) != nil else { throw .unknownSession(claudeSessionID) }
+        await end(claudeSessionID: claudeSessionID)
+    }
+
+    // MARK: Creation
+
+    func requireSessionID(of caller: CallerIdentity) throws(SessionRegistryError) -> String {
+        guard let id = caller.claudeSessionID else { throw .anonymousCaller }
+        guard ledger.record(for: id) != nil else { throw .unknownSession(id) }
+        return id
+    }
+
+    private func startCreation(on profile: ResolvedProfile, claudeSessionID: String) -> Task<SessionID, any Error> {
+        let options = devStores[claudeSessionID].map { SessionOptions(storage: .persistent(profile: $0)) }
+            ?? storage.options(for: profile)
+        let task = Task {
+            try await createAndRecord(options, profile: profile, claudeSessionID: claudeSessionID)
+        }
+        creations[claudeSessionID] = task
+        return task
+    }
+
+    /// Creates the engine session, records it in the ledger and starts copying its events there,
+    /// all before any waiting caller gets the id, so a second call never creates another.
+    private func createAndRecord(
+        _ options: SessionOptions, profile: ResolvedProfile, claudeSessionID: String
+    ) async throws(EngineError) -> SessionID {
+        defer { creations[claudeSessionID] = nil }
+        let session = try await engine.createSession(options)
+        let isPersistent = options.storage != .ephemeral
+        guard !Task.isCancelled,
+              ledger.setEngineSession(session, profile: profile, isPersistent: isPersistent, for: claudeSessionID)
+        else {
+            try? await engine.unload(session, depth: .releasePages)
+            throw .invalidRequest("session \(claudeSessionID) ended, or its profile changed, while its browser session was being created")
+        }
+        if let pin = devInputPins[claudeSessionID], let control = engine as? any SessionInputRouteControl {
+            _ = try await control.pinInputRoute(pin.route, treatingAsMissing: pin.missing, for: session)
+        }
+        await watchEvents(of: session, claudeSessionID: claudeSessionID)
+        return session
+    }
+
+    private func watchEvents(of session: SessionID, claudeSessionID: String) async {
+        guard let events = try? await engine.events(for: session) else { return }
+        let ledger = ledger
+        eventTasks[claudeSessionID] = Task {
+            for await event in events { ledger.apply(event, in: session) }
+        }
+    }
+}

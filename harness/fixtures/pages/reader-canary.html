@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reader canary</title>
+<!-- The reader bridge's canary (ofs-vhe.3): known lines that must come out a known way, so a WebKit change to the
+     text extraction's JSON or to one of its optional switches shows up as a failing test instead of a quietly worse
+     read. Each element's comment names what it watches. Tests/WebKitEngineTests/ReaderBridgeTests.swift compares the
+     rendered read, with refs masked, against its expected lines. Not in cases.json. -->
+<style>
+  body { font: 16px -apple-system, system-ui, sans-serif; margin: 20px; width: 900px; }
+  section { margin: 8px 0; }
+  .faint { opacity: 0; }
+  .shut { height: 0; overflow: hidden; }
+  .icon-search::before { content: "Search"; }
+</style>
+</head>
+<body>
+<h2>Canary</h2>
+<section>
+  <!-- url (read.urls): the line ends "-> /canary-plain". -->
+  <a href="/canary-plain">Plain link</a>
+  <!-- accessibility keys (read.accessibility-attributes): aria-label names the link, not its text. -->
+  <a href="/canary-labelled" aria-label="Labelled link">Ignored text</a>
+  <!-- nearly transparent content (read.nearly-transparent-content off): an opacity 0 link stays. -->
+  <a href="/canary-faint" class="faint">Faint link</a>
+</section>
+<section>
+  <!-- clipped content (read.clipped-content off): a link its ancestor clips to nothing is left out. WebKit's default
+       keeps it, with its full rect (27.3), so without the switch it shows. -->
+  <div class="shut"><a href="/canary-clipped">Clipped link</a></div>
+  <button>Push</button>
+  <input placeholder="Your city">
+  <div role="checkbox" aria-checked="true" tabindex="0">Agree</div>
+  <select aria-label="Pick"><option>One</option><option selected>Two</option></select>
+</section>
+<section>
+  <!-- The merge: WebKit gives the CSS-only button no name; the reader script's "Search" replaces it. -->
+  <button class="icon-search"></button>
+  <!-- Orphans: WebKit gives these no uid; the read gives them script refs. -->
+  <details><summary>More</summary><p>Inside</p></details>
+  <canary-tabs></canary-tabs>
+</section>
+<script>
+  customElements.define('canary-tabs', class extends HTMLElement {
+    connectedCallback() {
+      const root = this.attachShadow({ mode: 'open' });
+      root.innerHTML = '<div role="tab" aria-selected="true">Shadow tab</div>';
+    }
+  });
+</script>
+</body>
+</html>

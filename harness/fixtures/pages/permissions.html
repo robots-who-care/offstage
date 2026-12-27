@@ -1,0 +1,12 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture permissions</title></head><body>
+
+<button id="geo" aria-label="FxGeo">geo</button>
+<button id="notif" aria-label="FxNotif">notif</button>
+<script>
+geo.onclick = () => { __fixture.set('geo_requested', true);
+  navigator.geolocation.getCurrentPosition(p => __fixture.set('geo_result', 'granted'), e => __fixture.set('geo_result', 'error:' + e.code), { timeout: 3000 }); };
+notif.onclick = async () => { __fixture.set('notif_requested', true);
+  try { __fixture.set('notif_result', typeof Notification === 'undefined' ? 'unsupported' : await Notification.requestPermission()); }
+  catch (e) { __fixture.set('notif_result', 'error:' + e.name); } };
+</script>
+</body></html>

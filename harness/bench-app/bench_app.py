@@ -1,0 +1,259 @@
+"""Runs one scenario of the memory bench against the real Offstage host (ofs-faf.20).
+
+    python3 -I harness/bench-app/bench_app.py --scenario five_idle --rep 1 --out native.jsonl \\
+        --pages-file corpus-pages.json --blank-url http://blank.localhost:18770/__corpus/blank
+
+Plays Claude Code's side of MCP through the real helper (scripts/e2e/mcp_relay_scenarios.py), so
+the pages load in the app's own sessions, with the same dev signing and launch path as a user.
+Scenarios copy spike 2's names, pages, pauses and step labels (harness/bench-native/Sources/
+Scenarios.swift) and add `five_sessions` (5 sessions, 1 page each). Each scenario starts from a
+quit app, so the launch is cold. One JSON line is appended to --out with engine "app", in the
+layout harness/check.zsh reads for the native engines.
+
+Exit 0: line written. Exit 3: a window of the app reached a display (the run is aborted, nothing
+is written). Exit 2: usage, or the app could not be started or quit.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/e2e"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import host_probe as probe  # noqa: E402
+import mcp_relay_scenarios as relay  # noqa: E402
+
+SCENARIOS = ("cold", "cold_blank", "one", "five_idle", "three_ctx", "five_sessions")
+LAUNCHD_THROTTLE_SECONDS = 11  # launchd refuses to restart a job within 10 s of its last start
+EXIT_WINDOW_ON_DISPLAY = 3
+
+
+class WindowOnDisplay(Exception):
+    """A window of the app was seen on a display; the run must stop."""
+
+
+class AppBench:
+    def __init__(self, pages: list[str], blank_url: str, idle_ms: int, audit_network: bool) -> None:
+        self.pages = pages
+        self.blank_url = blank_url
+        self.idle_ms = idle_ms
+        self.audit_network = audit_network
+        self.helpers: list[relay.Helper] = []
+        self.steps: list[dict] = []
+        self.errors: list[str] = []
+        self.extras: dict = {}
+        self.last_status: dict | None = None
+        self.last_launch_time = 0.0
+        self.windows = probe.WindowWatch()
+
+    # MARK: Waiting and measuring
+
+    def pause(self, milliseconds: float) -> None:
+        deadline = time.monotonic() + milliseconds / 1000
+        while (remaining := deadline - time.monotonic()) > 0:
+            self.check_windows()
+            time.sleep(min(0.25, remaining))
+        self.check_windows()
+
+    def check_windows(self) -> None:
+        if self.windows.saw_window:
+            raise WindowOnDisplay(json.dumps(self.windows.sightings[0]))
+
+    def status(self) -> dict:
+        status = probe.read_status()
+        if status is None:
+            raise RuntimeError("the app did not answer status --json")
+        self.last_status = status
+        return status
+
+    def measure(self, label: str, cpu_before_status: bool = False) -> dict:
+        """One step. With `cpu_before_status` the CPU is read before the status request, so the
+        request's own cost stays out of an idle CPU delta."""
+        known_pids = probe.attributed_pids(self.last_status) if self.last_status else []
+        early_cpu = probe.cpu_seconds(known_pids) if cpu_before_status else None
+        status = self.status()
+        pids = probe.attributed_pids(status)
+        cpu = early_cpu if early_cpu is not None and set(pids) <= set(known_pids) else probe.cpu_seconds(pids)
+        step = probe.measurement(label, status, cpu)
+        self.steps.append(step)
+        return step
+
+    def step(self, label: str, **options) -> dict:
+        """spike 2's `step`: settle for two seconds, then measure."""
+        self.pause(2000)
+        return self.measure(label, **options)
+
+    # MARK: The app and its sessions
+
+    def restart_app(self) -> None:
+        """Leaves the app quit and waits out launchd's restart throttle."""
+        for helper in self.helpers:
+            helper.stop()
+        self.helpers = []
+        if not probe.quit_app():
+            raise SystemExit("bench_app: the app did not quit within 30 s")
+        wait = self.last_launch_time + LAUNCHD_THROTTLE_SECONDS - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+
+    def start_session(self) -> relay.Helper:
+        """A new Claude session: its own helper, project folder and (so the host says) store."""
+        helper = relay.Helper()
+        self.helpers.append(helper)
+        if helper.handshake() is None:
+            raise SystemExit("bench_app: initialize was not answered")
+        return helper
+
+    def start_app(self) -> None:
+        started = time.monotonic()
+        self.start_session()
+        self.extras["coldStartToHandshakeMs"] = int((time.monotonic() - started) * 1000)
+        self.last_launch_time = started
+        self.extras["launchMs"] = self.status()["app"].get("launch_ms")
+
+    def call(self, helper: relay.Helper, tool: str, arguments: dict) -> float:
+        """Calls a tool, records a failure in `errors`, returns the call's duration in ms."""
+        started = time.monotonic()
+        reply = helper.call(tool, arguments, timeout=60)
+        elapsed = (time.monotonic() - started) * 1000
+        result = (reply or {}).get("result")
+        if result is None or result.get("isError"):
+            text = result["content"][0]["text"][:200] if result else "no reply"
+            self.errors.append(f"{tool} {arguments.get('url', '')}: {text}")
+        self.check_windows()
+        return elapsed
+
+    def open_page(self, helper: relay.Helper, url: str, first: bool) -> None:
+        if first:
+            self.call(helper, "navigate", {"url": url})
+        else:
+            self.call(helper, "tabs", {"action": "new", "url": url})
+
+    # MARK: Scenarios
+
+    def run(self, scenario: str) -> dict:
+        self.restart_app()
+        self.extras["loadStart"] = probe.load_average()
+        self.start_app()
+        self.pause(3000)
+        getattr(self, f"scenario_{scenario}")()
+        self.finish()
+        return {"scenario": scenario, "errors": self.errors, "steps": self.steps, **self.extras}
+
+    def scenario_cold(self) -> None:
+        self.step("cold")
+
+    def scenario_cold_blank(self) -> None:
+        # The blank page is an empty page on the corpus server: navigate takes only http(s).
+        elapsed = self.call(self.helpers[0], "navigate", {"url": self.blank_url})
+        self.extras["firstBlankPageMs"] = int(elapsed)
+        self.step("cold_blank")
+
+    def scenario_one(self) -> None:
+        self.open_page(self.helpers[0], self.pages[0], first=True)
+        self.step("1page")
+
+    def scenario_five_idle(self) -> None:
+        for index, url in enumerate(self.pages):
+            self.open_page(self.helpers[0], url, first=index == 0)
+            self.pause(1000)
+        five_tabs = self.step("5tabs")
+        if self.audit_network:
+            audit = probe.external_connections(probe.attributed_pids(self.last_status))
+            self.extras["externalConnections"] = audit["external"]
+            self.extras["socketsSeen"] = audit["socketsSeen"]
+        idle_start = self.measure("idle_start")
+        self.pause(self.idle_ms)
+        idle_end = self.measure("idle_end", cpu_before_status=True)
+        self.extras["idleCpuSec"] = idle_end["cpuSec"] - idle_start["cpuSec"]
+        self.extras["idleSecs"] = self.idle_ms // 1000
+        self.extras["fiveTabsKinds"] = five_tabs["kinds"]
+
+    def scenario_three_ctx(self) -> None:
+        sessions = [self.helpers[0]] + [self.start_session() for _ in range(2)]
+        for session_index, helper in enumerate(sessions):
+            for page_index in range(2):
+                self.open_page(helper, self.pages[(session_index + page_index * 2) % 5], first=page_index == 0)
+                self.pause(500)
+        self.step("3ctx_x2")
+        for helper in sessions:
+            helper.stop()
+        self.helpers = []
+        self.step("after_ctx_close")
+        self.pause(8000)
+        self.measure("after_ctx_close+8s")
+
+    def scenario_five_sessions(self) -> None:
+        sessions = [self.helpers[0]] + [self.start_session() for _ in range(4)]
+        for url, helper in zip(self.pages, sessions):
+            self.open_page(helper, url, first=True)
+            self.pause(1000)
+        self.step("5sessions")
+
+    def finish(self) -> None:
+        """spike 2's `finish`: measure, let go of everything, count what stays. Ending a helper
+        detaches its session but does not close the session's pages (the host keeps them until
+        its idle policy unloads them), so `leftover` here counts what the host still holds."""
+        pre_close = self.measure("pre_close")
+        self.extras["preCloseKinds"] = pre_close["kinds"]
+        for helper in self.helpers:
+            helper.stop()
+        self.helpers = []
+        self.pause(2500)
+        after = self.measure("after_close_all")
+        self.extras["leftover"] = after["n"] - 1
+        self.extras["leftoverKinds"] = after["kinds"]
+        self.extras["counters"] = self.last_status["app"]["counters"]
+        self.extras["suppression"] = self.last_status["app"]["suppression"]
+        self.extras["alertBeepsSuppressed"] = self.last_status["app"]["suppression"].get("alert_beeps", 0)
+        self.extras["version"] = self.last_status["app"]["version"]
+        self.extras["loadEnd"] = probe.load_average()
+
+    def close(self) -> None:
+        for helper in self.helpers:
+            helper.stop()
+        self.windows.stop()
+        shutil.rmtree(relay.SCRATCH, ignore_errors=True)
+
+
+def parse_arguments(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--scenario", required=True, choices=SCENARIOS)
+    parser.add_argument("--rep", type=int, required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--pages-file", required=True, help="JSON array of the five page URLs (the local corpus)")
+    parser.add_argument("--blank-url", required=True)
+    parser.add_argument("--idle-ms", type=int, default=120_000)
+    parser.add_argument("--audit-network", action="store_true")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str]) -> int:
+    arguments = parse_arguments(argv)
+    pages = json.loads(Path(arguments.pages_file).read_text())
+    if len(pages) != 5:
+        print("bench_app: --pages-file must hold 5 URLs", file=sys.stderr)
+        return 2
+    bench = AppBench(pages, arguments.blank_url, arguments.idle_ms, arguments.audit_network)
+    try:
+        line = bench.run(arguments.scenario)
+    except WindowOnDisplay as seen:
+        print(f"bench_app: ABORT, an Offstage window is on a display: {seen}", file=sys.stderr)
+        return EXIT_WINDOW_ON_DISPLAY
+    finally:
+        bench.close()
+    line.update(engine="app", rep=arguments.rep, windowGuardCleanPolls=bench.windows.clean_samples,
+                pages=pages, load=line.get("loadEnd"))
+    with open(arguments.out, "a") as output:
+        output.write(json.dumps(line, sort_keys=True) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

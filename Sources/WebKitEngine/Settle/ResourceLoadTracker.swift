@@ -1,0 +1,308 @@
+import Foundation
+import OffstageEngine
+import SPIGuard
+import WebKit
+
+/// One request as a tab saw it, from the guarded resource-load observer: what settle counts, and what the
+/// requests tool (ofs-xqd.3) will list. No bodies. The full URL is kept in memory for that tool; anything
+/// written to a log or a reply uses `loggableURL`, which drops the query, fragment and credentials.
+struct RequestRecord: Sendable, Equatable {
+    /// How a request stopped being open.
+    enum End: String, Sendable, Equatable {
+        case finished
+        case failed
+        /// WebKit reported it cancelled. Rare: WebKit reports nothing at all for a load the page aborts
+        /// (`AbortController`, `XMLHttpRequest.abort()`), or for one a frame drops as it navigates or is removed.
+        case cancelled
+        /// The main frame committed a new document while the request, from the old page, was open. Its
+        /// completion, if one still comes, fills in the status.
+        case mainFrameCommitted
+        /// The committed document's own load was still open, with no end reported, when the main frame
+        /// stopped loading (a `window.stop()`, for one).
+        case mainFrameLoadEnded
+        /// The page's web content process ended.
+        case processEnded
+    }
+
+    let id: UInt64
+    let kind: ResourceLoadKind
+    let method: String
+    let url: URL
+    let start: ContinuousClock.Instant
+    var end: ContinuousClock.Instant?
+    var ended: End?
+    var statusCode: Int?
+    var isFromCache: Bool
+    /// An `EventSource`: it stays open as long as the page wants, so it never counts toward settle.
+    let isEventStream: Bool
+    /// The document that issued it, and whether that was the main frame's (nil: unknown, when
+    /// `network.resource-load-documents` is unavailable).
+    var documentID: UUID? = nil
+    var isMainFrame: Bool? = nil
+    /// Open when the main frame committed, and kept open through the commit because the committed document sent it:
+    /// its own load, or a load it sent before the commit reached the app (see `ResourceLoadTracker`).
+    var keptAcrossCommit = false
+
+    /// Whether the request counts toward the in-flight number.
+    var counts: Bool { !isEventStream }
+
+    /// The address without query, fragment or credentials, for logs.
+    var loggableURL: String { Self.loggable(url) }
+
+    static func loggable(_ url: URL) -> String {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.scheme ?? "?" }
+        components.query = nil
+        components.fragment = nil
+        components.user = nil
+        components.password = nil
+        return components.string ?? url.scheme ?? "?"
+    }
+}
+
+/// A tab's requests in flight, from the guarded resource-load observer (`network.resource-loads`), for the
+/// settle wait's network signal (ofs-vhe.14) and later the requests tool (ofs-xqd.3).
+///
+/// WebKit reports the main document, subframe documents and every subresource (XHR, fetch, beacons, scripts,
+/// images...), each once by its load id however many redirects it follows (each redirect is reported apart, with
+/// `network.resource-load-redirects`, and only sets the main-frame document's method; a main-frame redirect to another
+/// site moves to a new process, which reports the redirected request as a load of its own); a disk-cache hit can arrive as a
+/// completion with no start. It does not report WebSocket connections at all, and it reports an `EventSource` as
+/// kind `other` with `Accept: text/event-stream`, which never counts here. It reports nothing when a load is
+/// cancelled: not for a page's own abort, not for a frame that navigates or is removed, not for the page leaving
+/// (measured on macOS 27.3). So a main-frame commit ends the old page's open requests, a web content process end
+/// ends them all, and an aborted request stays open, holding the network signal, until one of those or the settle
+/// wait's optional long-request limit.
+///
+/// A commit reaches the app from the web content process, load reports from the network process, so a load the
+/// new document sends at once could be reported before the commit that made it. So a commit spares the loads of the
+/// document it commits, using which document issued each load (`network.resource-load-documents`). WebKit gives a
+/// main-frame document load the id of the document it will become, the id that document's own loads then carry
+/// (measured on macOS 27.3), so the latest main-frame document load names the committed document. A commit spares
+/// that load, which can still be downloading, and every open load with its document id; the rest are the old
+/// page's and end. The spared document load ends at its completion or, if none comes, when the main frame stops
+/// loading (`mainFrameStoppedLoading()`). Without that feature, or when no main-frame document load came before the
+/// commit (a back-forward cache restore), a commit ends every open request.
+///
+/// Bounded: at most `maximumOpenRecords` open requests keep a record (later ones are still counted, by id), and
+/// the newest `maximumFinished` finished ones are kept.
+@MainActor
+final class ResourceLoadTracker {
+    static let maximumOpenRecords = 2048
+    static let maximumFinished = 256
+    static let maximumCountChanges = 512
+
+    /// Nil while the observer is installed; otherwise why there is no network signal for this tab.
+    private(set) var unavailableReason: String?
+    /// Requests open now, by load id.
+    private(set) var open: [UInt64: RequestRecord] = [:]
+    /// Counted requests open past `maximumOpenRecords`: counted by id, no record.
+    private var overflowOpen: Set<UInt64> = []
+    /// Finished requests, oldest first.
+    private(set) var finished: [RequestRecord] = []
+    private(set) var droppedFinished = 0
+    /// The last time a counted request ended (or the tracker began): when the in-flight count last fell.
+    private(set) var lastCountedEnd: ContinuousClock.Instant
+    /// In-flight count changes, oldest first (at most `maximumCountChanges`; older ones are dropped).
+    private(set) var countChanges: [(at: ContinuousClock.Instant, count: Int)] = []
+    /// Called after every change to the open set.
+    var onChange: (@MainActor () -> Void)?
+    /// The latest main-frame document load sent since the last commit, and the document it becomes: what the next
+    /// commit normally commits. `method` is the one its last request was sent with (see `lastCommittedDocumentMethod`).
+    private var pendingMainDocument: (id: UInt64, document: UUID?, method: String)?
+    /// The HTTP method of the request that produced the document the last commit committed: the main-frame document load's
+    /// method after its server redirects (`network.resource-load-redirects`), so a POST answered 301, 302 or 303 reads GET
+    /// and one answered 307 or 308 still reads POST. Without that feature it is the load's original method, so any POST
+    /// that redirected on the same site reads POST. A redirect to another site needs no callback: WebKit moves the load to a
+    /// new process and reports the redirected request as a main-frame document load of its own, with the method after the
+    /// redirect (measured). A redirect is applied only while its load is pending, so one reported after the commit leaves
+    /// POST (refused, the safe side). Nil when that commit had no document load the tracker saw (a page-cache restore, or
+    /// no observer). The hosting switch keeps form submissions out of a restore with it (ofs-3jg.3, ofs-3jg.21): WebKit keeps
+    /// a history item's form data only when the request that produced its document was a POST, and a restore sends it again
+    /// (measured in `HostingSwitchTests`: a 303's target restored as one GET; a 307's or 308's as a second POST).
+    private(set) var lastCommittedDocumentMethod: String?
+    /// The committed document's own load, kept open through the commit, until it ends.
+    private var committedDocumentLoad: UInt64?
+    /// Whether a frame's document load (any frame but the main one, or one whose frame the observer does not name) was a
+    /// POST since the tracker was attached to its current view. A history item keeps its frames' form data, and a restored
+    /// `interactionState` sent a frame's form again (measured in `HostingSwitchTests`), so the hosting switch never
+    /// replaces a view that saw one (ofs-3jg.3). A frame's POST counts by its original method, whatever its redirects did.
+    private(set) var sawFrameDocumentPost = false
+
+    private var observer: ResourceLoadObserver?
+    private let now: @MainActor () -> ContinuousClock.Instant
+
+    init(now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
+        self.now = now
+        lastCountedEnd = now()
+    }
+
+    /// Installs the observer on `webView`, before its first load. When the feature is unavailable the tracker
+    /// records why and counts nothing; the settle wait then skips the network signal with that reason.
+    func attach(to webView: WKWebView) {
+        sawFrameDocumentPost = false
+        let observer = ResourceLoadObserver { [weak self] event in self?.handle(event) }
+        do {
+            try SPIWebView(webView).setResourceLoadObserver(observer)
+            self.observer = observer
+            unavailableReason = nil
+        } catch {
+            unavailableReason = "the resource-load observer is unavailable (\(error.description))"
+        }
+    }
+
+    func detach(from webView: WKWebView) {
+        guard observer != nil else { return }
+        try? SPIWebView(webView).setResourceLoadObserver(nil)
+        observer = nil
+    }
+
+    var isObserving: Bool { unavailableReason == nil && observer != nil }
+
+    /// Whether the tracker tells main-frame document loads apart, so `lastCommittedDocumentMethod` means something.
+    var seesMainFrameDocuments: Bool { isObserving && readsDocuments }
+
+    /// Whether loads say which document and frame issued them (`network.resource-load-documents`), so a commit
+    /// can spare the new document's loads.
+    var readsDocuments: Bool { observer?.readsDocuments ?? false }
+
+    /// Whether server redirects are reported (`network.resource-load-redirects`), so `lastCommittedDocumentMethod` is the
+    /// method after them.
+    var readsRedirects: Bool { observer?.readsRedirects ?? false }
+
+    /// Counted requests open now.
+    var inFlight: Int { open.values.filter(\.counts).count + overflowOpen.count }
+
+    // MARK: Events
+
+    func handle(_ event: ResourceLoadEvent) {
+        let at = now()
+        switch event.phase {
+        case .sent:
+            // A load id WebKit already reported is the same load (a redirect, or a repeated report): counted once.
+            guard open[event.loadIdentifier] == nil, !overflowOpen.contains(event.loadIdentifier) else { return }
+            let record = RequestRecord(id: event.loadIdentifier, kind: event.kind, method: event.method, url: event.url, start: at,
+                                       isFromCache: event.isFromCache, isEventStream: event.isEventStream,
+                                       documentID: event.documentID, isMainFrame: event.isMainFrame)
+            if event.kind == .document, event.isMainFrame == true {
+                pendingMainDocument = (event.loadIdentifier, event.documentID, event.method)
+            } else if event.kind == .document, event.method.uppercased() == "POST" {
+                sawFrameDocumentPost = true
+            }
+            if open.count < Self.maximumOpenRecords {
+                open[record.id] = record
+            } else if record.counts {
+                overflowOpen.insert(record.id)
+            } else {
+                return
+            }
+            if record.counts { noteCount(at: at) }
+        case .redirected(_, let method):
+            // Only the main-frame document's method matters, for what its history item keeps. Nothing counted changes.
+            if let pending = pendingMainDocument, pending.id == event.loadIdentifier {
+                pendingMainDocument = (pending.id, pending.document, method)
+            }
+            return
+        case .completed(let statusCode, let errorDescription, let wasCancelled):
+            let end: RequestRecord.End = wasCancelled ? .cancelled : (errorDescription == nil ? .finished : .failed)
+            if event.loadIdentifier == committedDocumentLoad { committedDocumentLoad = nil }
+            if var record = open.removeValue(forKey: event.loadIdentifier) {
+                record.end = at
+                record.ended = end
+                record.statusCode = statusCode
+                record.isFromCache = record.isFromCache || event.isFromCache
+                keep(record)
+                if record.counts { countedRequestEnded(at: at) }
+            } else if overflowOpen.remove(event.loadIdentifier) != nil {
+                countedRequestEnded(at: at)
+            } else if let index = finished.lastIndex(where: { $0.id == event.loadIdentifier }) {
+                // Closed early by a commit or a process end; its completion fills in what happened. No count change.
+                finished[index].statusCode = statusCode
+                finished[index].end = at
+                finished[index].ended = end
+            } else {
+                // A completion with no start: a disk-cache hit. Never open, so no count change.
+                keep(RequestRecord(id: event.loadIdentifier, kind: event.kind, method: event.method, url: event.url, start: at,
+                                   end: at, ended: end, statusCode: statusCode, isFromCache: true, isEventStream: false))
+            }
+        }
+        onChange?()
+    }
+
+    /// The main frame committed a new document: the old page's open requests end; the committed document's own
+    /// load and its early loads stay open (see the type's notes).
+    func mainFrameCommitted() {
+        var spared: Set<UInt64> = []
+        committedDocumentLoad = nil
+        lastCommittedDocumentMethod = pendingMainDocument?.method
+        if let pending = pendingMainDocument {
+            if open[pending.id] != nil {
+                spared.insert(pending.id)
+                committedDocumentLoad = pending.id
+            }
+            if let document = pending.document {
+                for record in open.values where record.documentID == document { spared.insert(record.id) }
+            }
+        }
+        pendingMainDocument = nil
+        closeAll(as: .mainFrameCommitted, sparing: spared)
+    }
+
+    /// The main frame stopped loading: the committed document's own load has ended, whether or not WebKit said so.
+    func mainFrameStoppedLoading() {
+        guard let id = committedDocumentLoad else { return }
+        committedDocumentLoad = nil
+        guard var record = open.removeValue(forKey: id) else { return }
+        let at = now()
+        record.end = at
+        record.ended = .mainFrameLoadEnded
+        keep(record)
+        if record.counts { countedRequestEnded(at: at) }
+        onChange?()
+    }
+
+    /// The web content process ended: every open request ends.
+    func processEnded() {
+        pendingMainDocument = nil
+        committedDocumentLoad = nil
+        closeAll(as: .processEnded)
+    }
+
+    private func closeAll(as end: RequestRecord.End, sparing spared: Set<UInt64> = []) {
+        for id in spared { open[id]?.keptAcrossCommit = true }
+        let closing = open.values.filter { !spared.contains($0.id) }
+        guard !closing.isEmpty || !overflowOpen.isEmpty else {
+            if !spared.isEmpty { onChange?() }
+            return
+        }
+        let at = now()
+        let before = inFlight
+        for var record in closing.sorted(by: { $0.start < $1.start }) {
+            open.removeValue(forKey: record.id)
+            record.end = at
+            record.ended = end
+            keep(record)
+        }
+        // Requests past the record bound have no document to tell them apart: they end with the old page.
+        overflowOpen.removeAll()
+        if inFlight < before { countedRequestEnded(at: at) }
+        onChange?()
+    }
+
+    private func countedRequestEnded(at instant: ContinuousClock.Instant) {
+        lastCountedEnd = instant
+        noteCount(at: instant)
+    }
+
+    private func noteCount(at instant: ContinuousClock.Instant) {
+        countChanges.append((instant, inFlight))
+        if countChanges.count > Self.maximumCountChanges { countChanges.removeFirst(countChanges.count - Self.maximumCountChanges) }
+    }
+
+    private func keep(_ record: RequestRecord) {
+        finished.append(record)
+        if finished.count > Self.maximumFinished {
+            droppedFinished += finished.count - Self.maximumFinished
+            finished.removeFirst(finished.count - Self.maximumFinished)
+        }
+    }
+}

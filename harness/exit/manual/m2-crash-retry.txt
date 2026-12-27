@@ -1,0 +1,8 @@
+ofs-dmx: interactive Claude Code retries a tool call after the Offstage app crashes.
+Procedure: docs/m2-sitting.md, section D. In one interactive Claude Code session:
+  1. A tool call to the offstage server works (any answer from the app, including "not implemented").
+  2. The app is killed (launchctl kill SIGKILL on the agent label).
+  3. The next tool call returns JSON-RPC error -32050 with data.retryable true to the model.
+  4. The model's retry (its own, or asked for once) reaches the relaunched app and gets an answer.
+Record pass only if 3 and 4 both happened. The note must quote the error text the model saw
+and say whether the model retried by itself or was asked to.

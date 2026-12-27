@@ -1,0 +1,163 @@
+import AppKit
+import Foundation
+import SPIGuard
+
+/// The app's shell: the private state folder, the status item and the invisibility counters.
+/// `AppController` owns one and calls `start()` at launch and `stop()` at quit; later modules
+/// reach the counters and the state folder through it.
+@MainActor
+public final class HostShell {
+    /// Where `stop()` leaves the counters, in the state folder, for harnesses that read them
+    /// after the app has quit.
+    public static let lastRunCountersFileName = "last-run-counters.json"
+
+    public let counters = HostCounters()
+    public let stateDirectory: StateDirectory
+
+    private let version: String
+    private var statusItem: StatusItemController?
+    private var stateRepairs = StateDirectory.RepairReport(repaired: [], skipped: [])
+    private var stateProblem: String?
+    private var iconInputs: @MainActor () -> StatusIconInputs = { StatusIconInputs() }
+    private var sessionRows: @MainActor () -> [SessionMenuRow] = { [] }
+    private var capabilityProblems: [String] = []
+    private var iconOverride: StatusIconState?
+    private var iconTimer: DispatchSourceTimer?
+
+    /// How often the icon is re-derived from the registry.
+    static let iconRefreshInterval: DispatchTimeInterval = .seconds(1)
+
+    public init(stateDirectory: StateDirectory = .standard(), version: String) {
+        self.stateDirectory = stateDirectory
+        self.version = version
+    }
+
+    /// Makes the process private by default, prepares the state folder, starts the counters and
+    /// puts the status item in the menubar. A state folder problem is logged and reported, not
+    /// fatal: the menubar item and the capability list work without it.
+    public func start() {
+        // Files and folders any module creates are owner-only from the first byte.
+        umask(0o077)
+        prepareStateDirectory()
+        counters.start()
+        statusItem = StatusItemController(version: version)
+        startIconTimer()
+        HostLog.host.info("host shell started, version \(self.version, privacy: .public)")
+    }
+
+    /// Fills the status item's capability submenu from the launch report.
+    public func showCapabilities(_ report: CapabilityReport) {
+        statusItem?.showCapabilities(CapabilityMenuRow.rows(for: report.features))
+        capabilityProblems = report.features.filter { $0.state == .unavailable }.map { "capability \($0.identifier) is unavailable" }
+        refreshStatusIcon()
+    }
+
+    /// Tells the shell where the registry's facts come from; the icon follows them once a second
+    /// and whenever `refreshStatusIcon()` runs.
+    public func setIconInputs(_ inputs: @escaping @MainActor () -> StatusIconInputs) {
+        iconInputs = inputs
+        refreshStatusIcon()
+    }
+
+    /// Tells the shell where the session list comes from; the menu follows it once a second,
+    /// together with the icon.
+    public func setSessionRows(_ rows: @escaping @MainActor () -> [SessionMenuRow]) {
+        sessionRows = rows
+        refreshStatusIcon()
+    }
+
+    /// Forces one icon state, or `nil` to follow the registry again. For the e2e harness, which
+    /// cannot make the real conditions on demand (a dev-signed build only; the caller checks).
+    public func overrideIconState(_ state: StatusIconState?) {
+        iconOverride = state
+        refreshStatusIcon()
+    }
+
+    /// The session rows the status menu holds now, for `status --json`; nil without a status item.
+    /// Reading them never opens or draws the menu.
+    public func shownSessionRows() -> [SessionMenuRow]? {
+        statusItem?.shownSessionRows
+    }
+
+    /// The icon state and why, as the registry and the capability report say now.
+    public func iconAssessment() -> StatusIconAssessment {
+        // The clipboard and DOM paste gates' problems are read live: either backstop can act at any time (ofs-vhe.32,
+        // ofs-vhe.34).
+        let assessed = StatusIconAssessment.assess(iconInputs(),
+                                                   problems: capabilityProblems + PasteboardGate.problems + DOMPasteGate.problems)
+        guard let iconOverride else { return assessed }
+        return StatusIconAssessment(state: iconOverride, reasons: iconOverride == .pausedOrError ? ["forced by the dev hook"] : [])
+    }
+
+    /// Derives the icon state and shows it.
+    public func refreshStatusIcon() {
+        statusItem?.show(iconAssessment().state)
+        statusItem?.showSessions(sessionRows())
+    }
+
+    /// Stops the counters, saves them to the state folder and takes the status item down.
+    public func stop() {
+        iconTimer?.cancel()
+        iconTimer = nil
+        counters.stop()
+        saveCounters()
+        statusItem?.remove()
+        statusItem = nil
+    }
+
+    /// Everything the shell can say about itself, for `Offstage --shell-report`.
+    public func report() -> ShellReport {
+        ShellReport(
+            activationPolicy: NSApp.activationPolicy().description,
+            counters: counters.snapshot(),
+            stateDirectory: ShellReport.StateFacts(
+                path: stateDirectory.root.path, repaired: stateRepairs.repaired,
+                skipped: stateRepairs.skipped, problem: stateProblem),
+            statusItem: statusItem?.facts())
+    }
+
+    private func startIconTimer() {
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + Self.iconRefreshInterval, repeating: Self.iconRefreshInterval, leeway: .milliseconds(250))
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.refreshStatusIcon() }
+        }
+        timer.activate()
+        iconTimer = timer
+    }
+
+    private func prepareStateDirectory() {
+        do {
+            stateRepairs = try stateDirectory.prepare()
+            HostLog.host.info("state folder ready, \(self.stateRepairs.repaired.count, privacy: .public) modes repaired")
+            for repair in stateRepairs.repaired {
+                HostLog.host.notice("repaired \(repair.path, privacy: .private): \(repair.was, privacy: .public) to \(repair.now, privacy: .public)")
+            }
+        } catch {
+            stateProblem = String(describing: error)
+            HostLog.host.error("state folder unusable: \(error.description, privacy: .private)")
+        }
+    }
+
+    private func saveCounters() {
+        guard stateProblem == nil else { return }
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try stateDirectory.write(try encoder.encode(counters.snapshot()), named: Self.lastRunCountersFileName)
+        } catch {
+            HostLog.host.error("cannot save counters: \(String(describing: error), privacy: .private)")
+        }
+    }
+}
+
+extension NSApplication.ActivationPolicy {
+    fileprivate var description: String {
+        switch self {
+        case .regular: "regular"
+        case .accessory: "accessory"
+        case .prohibited: "prohibited"
+        @unknown default: "unknown"
+        }
+    }
+}

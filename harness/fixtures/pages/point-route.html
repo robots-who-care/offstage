@@ -1,0 +1,71 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><title>Point route</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+button,a.box{display:block;margin:8px 0;padding:8px 16px}
+.stack{position:relative;width:320px;height:48px;margin:8px 0}
+.cover{position:absolute;left:0;top:0;width:320px;height:48px;background:rgba(0,0,0,.2)}
+#empty{display:block;width:0;height:0;overflow:visible;margin:8px 0 48px}
+#empty span{display:block;width:160px;height:32px;background:#ddd}
+#far{margin-top:3000px}
+#elsewhere{margin-top:40px;padding:8px;border:1px dashed #999}
+</style></head><body>
+<!-- The point route's cases (Tests/WebKitEngineTests/PointRouteTests.swift, ofs-vhe.8). Every target records the trusted
+     clicks and hovers that reach it in window.__fixtureHits, from the page's own world, so a test sees exactly which
+     element the input landed on: an element under a cover never records anything, the cover records what landed on it. -->
+<button id="plain">Plain</button>
+<div class="stack"><button id="covered">Under cover</button><div id="cover" class="cover" role="dialog" aria-label="Cookie notice"></div></div>
+<a id="empty" href="#empty-target"><span id="emptyChild">Child box</span></a>
+<details id="details"><summary id="summary">More details</summary><p>Inside the details</p></details>
+<x-closed id="closedHost"></x-closed>
+<!-- Shadow buttons whose label is a light-DOM span slotted into them: the hit test at the button's middle is the span,
+     which is inside the button only in the flat tree (span, slot, button). One open root, one closed. -->
+<x-slotted id="slottedOpen"><span>Slotted label</span></x-slotted>
+<x-slotted-closed id="slottedClosed"><span>Closed slotted label</span></x-slotted-closed>
+<button id="mover">Mover</button>
+<div class="stack"><input id="field" aria-label="Covered field"><div id="fieldCover" class="cover"></div></div>
+<div class="stack"><select id="menu" aria-label="Covered menu"><option value="a">Alpha</option><option value="b">Bravo</option></select><div id="menuCover" class="cover"></div></div>
+<!-- A link that takes no pointer input inside its line: the hit test at every point of it is the line, which contains
+     it (the same answer GitHub's file list gives for a link under a text-overflow ellipsis). -->
+<div id="line" style="width:320px;padding:4px 0">Before <a id="truncated" href="#truncated-target" style="pointer-events:none">Inert link</a> after</div>
+<div id="elsewhere">Elsewhere</div>
+<button id="far">Far down</button>
+<script>
+window.__fixtureHits = [];
+const record = (id, event) => window.__fixtureHits.push({ id, type: event.type, trusted: event.isTrusted });
+const watch = el => {
+  for (const type of ['click', 'mouseover']) el.addEventListener(type, event => { if (event.target === el || el.contains(event.target)) record(el.id, event); });
+};
+for (const el of document.querySelectorAll('button, a, #cover, #fieldCover, #menuCover, #elsewhere, #line')) watch(el);
+// The summary is recorded from the document, not by a listener of its own: a listener would give it a WebKit uid, and
+// the case here is the orphan (a script ref with no uid), as on MDN.
+document.addEventListener('click', event => { if (event.target.closest && event.target.closest('summary')) record('summary', event); });
+document.getElementById('truncated').addEventListener('click', event => event.preventDefault());
+document.getElementById('empty').addEventListener('click', event => event.preventDefault());
+customElements.define('x-closed', class extends HTMLElement {
+  constructor() {
+    super();
+    const root = this.attachShadow({ mode: 'closed' });
+    root.innerHTML = '<div role="tab" tabindex="0" id="closedTab" aria-selected="false">Closed tab</div>';
+    // The listener sits on the root, not on the tab: a listener on the tab would give it a WebKit uid, and the case
+    // here is the orphan (a script ref with no uid), as on the oracle's page.
+    root.addEventListener('click', event => {
+      if (event.target.id !== 'closedTab') return;
+      record('closedTab', event);
+      event.target.setAttribute('aria-selected', 'true');
+    });
+    root.addEventListener('keydown', event => { if (event.target.id === 'closedTab') record('closedTab', event); });
+  }
+});
+const slotted = mode => class extends HTMLElement {
+  constructor() {
+    super();
+    const root = this.attachShadow({ mode });
+    root.innerHTML = '<button style="display:block;margin:8px 0;padding:8px 16px;font:16px -apple-system,sans-serif"><slot></slot></button>';
+    const button = root.querySelector('button');
+    root.addEventListener('click', event => { if (event.composedPath().includes(button)) record(this.id, event); });
+  }
+};
+customElements.define('x-slotted', slotted('open'));
+customElements.define('x-slotted-closed', slotted('closed'));
+</script>
+</body></html>

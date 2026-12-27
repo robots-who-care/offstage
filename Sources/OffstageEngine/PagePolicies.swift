@@ -1,0 +1,348 @@
+import Foundation
+
+// Page policies (ofs-vhe.17; docs/decisions.md, "Agent policies: dialogs, evaluate and focus"):
+// JavaScript dialogs, the answer to them, the permissions pages are refused, and what the next tool
+// reply says about all of it. docs/architecture.md, "Page policies", has the state machine.
+
+/// A JavaScript dialog a page opened: `alert`, `confirm` or `prompt`.
+///
+/// `message`, `defaultText` and `origin` come from the page. They are untrusted text: a tool puts
+/// them inside the response contract's untrusted block, never in Offstage's own line.
+public struct PageDialog: Sendable, Equatable, Identifiable {
+    public enum Kind: String, Sendable, Equatable, CaseIterable {
+        case alert, confirm, prompt
+    }
+
+    /// How long an unanswered confirm or prompt is held before it is dismissed (docs/decisions.md,
+    /// 2026-12-23, coordinator default).
+    public static let holdLimit: Duration = .seconds(600)
+
+    /// Unique within its session, increasing in the order the session's dialogs open. Ids count
+    /// per session, so they reveal nothing about other sessions.
+    public let id: Int
+    /// The tab whose page opened it. A dialog from a subframe belongs to the frame's tab, and one
+    /// from a page-opened popup to the popup's own tab.
+    public let tab: TabID
+    public let kind: Kind
+    /// The text the page passed. Untrusted.
+    public let message: String
+    /// The prompt's prefilled text; nil for alerts and confirms. Untrusted.
+    public let defaultText: String?
+    /// The opening frame's origin (`scheme://host[:port]`), nil when it is opaque. Untrusted.
+    public let origin: String?
+    /// False when a frame inside the page opened it.
+    public let isMainFrame: Bool
+    public let openedAt: Date
+
+    public init(id: Int, tab: TabID, kind: Kind, message: String, defaultText: String? = nil,
+                origin: String?, isMainFrame: Bool, openedAt: Date = Date()) {
+        self.id = id
+        self.tab = tab
+        self.kind = kind
+        self.message = message
+        self.defaultText = defaultText
+        self.origin = origin
+        self.isMainFrame = isMainFrame
+        self.openedAt = openedAt
+    }
+}
+
+/// How a held confirm or prompt is answered: the page sees OK or Cancel.
+public enum DialogAnswer: Sendable, Equatable {
+    /// OK. For a prompt, `promptText` is what the page receives; nil sends its default text (an
+    /// empty string when it has none), as a person pressing OK without typing would. Ignored for a
+    /// confirm.
+    case accept(promptText: String? = nil)
+    /// Cancel: a confirm returns false, a prompt null.
+    case dismiss
+
+    public var isAccept: Bool {
+        if case .accept = self { return true }
+        return false
+    }
+}
+
+/// How long the dialog tool waits after an answer for a load the answer starts (ofs-vhe.27).
+///
+/// This is the tool's only wait until settle-after-action (ofs-vhe.15) gives every action one
+/// settle: a main-frame load that begins within `startWindow` is followed for up to `timeout`, the
+/// way `navigate` follows its own load. Script work that ends without a load is not waited for.
+public struct DialogLoadWait: Sendable, Equatable {
+    /// How long after the answer a main-frame load may take to begin. None begun by then means the
+    /// answer started none.
+    public var startWindow: Duration
+    /// How long a load that began may take to finish. A load that committed but is still loading
+    /// then is reported as still loading, as `navigate` reports it.
+    public var timeout: Duration
+
+    public init(startWindow: Duration, timeout: Duration) {
+        self.startWindow = startWindow
+        self.timeout = timeout
+    }
+}
+
+/// What answering a held dialog led to (`BrowserEngine.answerDialog(_:in:thenWaiting:)`).
+public struct DialogAnswerOutcome: Sendable, Equatable {
+    /// What the page did after the answer.
+    public enum NextStep: Sendable, Equatable {
+        /// No main-frame load began within the start window. The page may still have changed
+        /// without one (script, a same-document URL change).
+        case noLoad
+        /// A load began and finished, or committed and was still loading at the timeout
+        /// (`NavigationOutcome.isStillLoading`).
+        case loaded(NavigationOutcome)
+        /// A load began and failed: a network error, an HTTP 4xx or 5xx page, a refused download,
+        /// or no commit before the timeout. The answer itself was given.
+        case loadFailed(EngineError)
+        /// The page, or one sharing its process, holds another confirm or prompt; the wait ended
+        /// the moment it opened.
+        case heldDialog(PageDialog)
+    }
+
+    /// The dialog that was answered: the tab's oldest held one.
+    public let answered: PageDialog
+    public let next: NextStep
+
+    public init(answered: PageDialog, next: NextStep) {
+        self.answered = answered
+        self.next = next
+    }
+}
+
+/// An answer given before the dialog opens, for the duration of one action
+/// (`BrowserEngine.answeringDialogs`). A kind with no answer here is held as usual.
+public struct DialogPreAnswer: Sendable, Equatable {
+    /// The answer to every confirm the action raises; nil holds them.
+    public var confirm: DialogAnswer?
+    /// The answer to every prompt the action raises; nil holds them.
+    public var prompt: DialogAnswer?
+
+    public init(confirm: DialogAnswer? = nil, prompt: DialogAnswer? = nil) {
+        self.confirm = confirm
+        self.prompt = prompt
+    }
+
+    /// click's `acceptDialogs` (docs/decisions.md, 2026-12-23): confirms are accepted, so an
+    /// expected "Are you sure?" never pauses. Prompts are still held: they ask for text the flag
+    /// cannot carry, so the agent answers them with the dialog tool. Alerts are always accepted.
+    public static let acceptDialogs = DialogPreAnswer(confirm: .accept(), prompt: nil)
+
+    /// The answer this gives a dialog of `kind`, or nil when the dialog is held. Alerts are
+    /// accepted whatever the pre-answer says.
+    public func answer(for kind: PageDialog.Kind) -> DialogAnswer? {
+        switch kind {
+        case .alert: .accept()
+        case .confirm: confirm
+        case .prompt: prompt
+        }
+    }
+}
+
+/// Why a held dialog was dismissed without an answer. Each one is reported in the next reply.
+public enum DialogDismissal: String, Sendable, Equatable, CaseIterable {
+    case tabClosed = "its tab closed"
+    case sessionUnloaded = "the session's pages were released"
+    case timedOut = "nobody answered it within the time limit"
+    case processEnded = "the page's process ended"
+    /// The hosting switch replaced the page's web view (ofs-3jg.3). A safety net only: the switch never replaces a view
+    /// whose page holds a dialog, and checks that right before the swap.
+    case viewReplaced = "its page moved to a new web view"
+}
+
+/// How a dialog ended.
+public enum DialogResolution: Sendable, Equatable {
+    /// An alert, accepted the moment it opened.
+    case acceptedAlert
+    /// Answered through `BrowserEngine.answerDialog`.
+    case answered(DialogAnswer)
+    /// Answered at once by the pre-answer of the action that raised it.
+    case answeredInAdvance(DialogAnswer)
+    /// Dismissed without an answer: the page saw Cancel.
+    case dismissed(DialogDismissal)
+}
+
+/// What a page asked for and was refused. Pages in Offstage never get these.
+public enum PermissionKind: String, Sendable, Equatable, CaseIterable {
+    case camera
+    case microphone
+    case cameraAndMicrophone = "camera and microphone"
+    case geolocation = "location"
+}
+
+/// One refused permission request.
+public struct PermissionRefusal: Sendable, Equatable {
+    public let tab: TabID
+    public let kind: PermissionKind
+    /// The requesting origin (`scheme://host[:port]`). Untrusted.
+    public let origin: String?
+    public let isMainFrame: Bool
+
+    public init(tab: TabID, kind: PermissionKind, origin: String?, isMainFrame: Bool) {
+        self.tab = tab
+        self.kind = kind
+        self.origin = origin
+        self.isMainFrame = isMainFrame
+    }
+}
+
+// MARK: Native UI surfaces (ofs-5uz.15)
+
+/// A form control's native picker. WebKit shows each one in the app process, and Offstage keeps every one of them off
+/// the screen while a session is hidden (docs/architecture.md, "Native UI surfaces").
+public enum PickerKind: String, Sendable, Equatable, CaseIterable {
+    /// A `<select>` menu.
+    case selectMenu = "select menu"
+    /// The date and time picker of a `date`, `time`, `datetime-local`, `month` or `week` input.
+    case dateTime = "date or time picker"
+    /// The color picker of a `color` input (WebKit's popover, and the color panel behind it).
+    case color = "color picker"
+    /// A text field's `<datalist>` suggestions.
+    case datalist = "suggestion list"
+    /// A picker the layer that stopped it cannot name (a child window of a live session's host window, seen without
+    /// WebKit's picker request).
+    case unknown = "picker"
+}
+
+/// An HTTP authentication scheme a server asked for. Offstage gives none of them credentials in v1.
+public enum HTTPAuthenticationScheme: String, Sendable, Equatable, CaseIterable {
+    case basic = "Basic"
+    case digest = "Digest"
+    case ntlm = "NTLM"
+    case negotiate = "Negotiate"
+    /// A scheme WebKit names in a way Offstage does not know.
+    case other = "another HTTP scheme"
+}
+
+/// A file chooser a page asked for (`<input type=file>`: its click or `showPicker()`).
+public struct FileChooserRequest: Sendable, Equatable {
+    /// The input takes several files (`multiple`).
+    public let allowsMultipleSelection: Bool
+    /// The input picks a folder (`webkitdirectory`).
+    public let allowsDirectories: Bool
+    /// The MIME types and file extensions the input's `accept` names, as WebKit hands them over; empty when it names
+    /// none or WebKit's list is unavailable. Untrusted page text.
+    public let acceptedTypes: [String]
+
+    public init(allowsMultipleSelection: Bool = false, allowsDirectories: Bool = false, acceptedTypes: [String] = []) {
+        self.allowsMultipleSelection = allowsMultipleSelection
+        self.allowsDirectories = allowsDirectories
+        self.acceptedTypes = acceptedTypes
+    }
+}
+
+/// A native surface a page asked for that Offstage kept off the screen and answered by policy (ofs-5uz.15).
+public enum NativeSurface: Sendable, Equatable {
+    /// Cancelled at once, as the Cancel button would: uploads are not supported yet (ofs-xqd.6).
+    case fileChooser(FileChooserRequest)
+    /// Not shown: the page sees the picker closed again, its value unchanged.
+    case picker(PickerKind)
+    /// A native context menu, refused as if dismissed (the DOM paste backstop).
+    case contextMenu
+    /// A form validation bubble (`reportValidity()`, or submitting a form with an invalid field): a popover, not shown.
+    case validationMessage
+    /// An HTTP authentication challenge, continued without credentials, so the page shows the server's own response.
+    /// `realm` and `host` come from the server: untrusted.
+    case httpAuthentication(scheme: HTTPAuthenticationScheme, realm: String?, host: String?)
+    /// A TLS client-certificate request, continued without a certificate. `host` is untrusted.
+    case clientCertificate(host: String?)
+    /// `window.print()`: nothing is printed and no print panel is shown.
+    case print
+    /// `document.requestStorageAccess()`, refused without WebKit's panel. Both domains come from the page: untrusted.
+    case storageAccess(requestingDomain: String, currentDomain: String)
+}
+
+/// One request for a native surface and the tab whose page made it. A request repeated before the next reply is counted
+/// on the queued notice instead of filling the reply (`count`).
+public struct SurfaceRefusal: Sendable, Equatable {
+    /// How the request was tied to its tab.
+    public enum Attribution: String, Sendable, Equatable {
+        /// WebKit named the web view (a delegate call, a gate's anchor view, a picker request, the page guard).
+        case exact
+        /// WebKit named no view (a windowless context menu): the only tab with a page call open or ended moments before.
+        case byTiming
+    }
+
+    public let tab: TabID
+    public let surface: NativeSurface
+    /// The requesting frame's origin (`scheme://host[:port]`) when WebKit names the frame. Untrusted.
+    public let origin: String?
+    /// False when a frame inside the page asked; nil when WebKit does not say.
+    public let isMainFrame: Bool?
+    public let attribution: Attribution
+    /// How many times the same request came before the reply that reports it.
+    public var count: Int
+
+    public init(tab: TabID, surface: NativeSurface, origin: String? = nil, isMainFrame: Bool? = nil,
+                attribution: Attribution = .exact, count: Int = 1) {
+        self.tab = tab
+        self.surface = surface
+        self.origin = origin
+        self.isMainFrame = isMainFrame
+        self.attribution = attribution
+        self.count = count
+    }
+
+    /// True when `other` is the same request again: same tab, surface and frame.
+    public func isRepeat(of other: SurfaceRefusal) -> Bool {
+        tab == other.tab && surface == other.surface && origin == other.origin && isMainFrame == other.isMainFrame
+    }
+}
+
+/// Something a page did that the next tool reply on its session reports.
+public enum PageNotice: Sendable, Equatable {
+    /// A dialog closed without the agent's answer: an alert accepted, a confirm answered in advance,
+    /// or a held dialog dismissed. Dialogs the agent answered are not repeated here.
+    case dialogClosed(PageDialog, DialogResolution)
+    case permissionRefused(PermissionRefusal)
+    /// The page asked to confirm leaving it (`beforeunload`) and Offstage left at once, as a person
+    /// pressing Leave would. `beforeunload` never blocks a navigation or a close. `message` is the text the page set
+    /// (its `returnValue`), often empty: untrusted.
+    case leftDespiteWarning(tab: TabID, origin: String?, message: String = "")
+    /// The page asked for a native surface (a file chooser, a picker, a context menu, HTTP sign-in, a client
+    /// certificate, printing, storage access, a validation bubble) and Offstage answered by policy without showing anything
+    /// (ofs-5uz.15).
+    case surfaceRefused(SurfaceRefusal)
+    /// Offstage replaced the tab's web view and loaded its page again from its history, as the hosting switch does (the
+    /// same store and address, refs from before stale, what the page held only in memory gone), for `cause` (ofs-zrb).
+    case pageReloaded(tab: TabID, cause: PageReloadCause)
+}
+
+/// Why Offstage loaded a tab's page again on its own (`PageNotice.pageReloaded`).
+public enum PageReloadCause: Sendable, Equatable {
+    /// A script call (`evaluate`) that timed out was still open in the hidden page this many seconds after its timeout,
+    /// keeping the page's process awake, and the page did not run the end Offstage sent it.
+    case abandonedScriptCall(secondsAfterTimeout: Int)
+}
+
+/// A session's dialogs still open and its notices since the last `takePageNotices`.
+public struct PageNotices: Sendable, Equatable {
+    /// Confirms and prompts held now, oldest first. Each pauses its page until answered.
+    public var openDialogs: [PageDialog]
+    /// What happened since the last take, oldest first.
+    public var events: [PageNotice]
+    /// Notices dropped because more arrived than a reply can carry.
+    public var droppedEvents: Int
+    /// Clipboard writes of the session's pages since the last take that no action outcome carried (ofs-vhe.32): made
+    /// outside any action (a timer after a click, a script's own write), oldest first, text redacted by the engine.
+    public var clipboardWrites: [ClipboardWrite]
+    /// Writes kept off the system clipboard whose content is withheld: another session could have made them too, so
+    /// the engine cannot tell whose they are.
+    public var withheldClipboardWrites: Int
+    /// Writes kept off the system clipboard and not listed: more arrived than a reply can carry.
+    public var droppedClipboardWrites: Int
+
+    public init(openDialogs: [PageDialog] = [], events: [PageNotice] = [], droppedEvents: Int = 0,
+                clipboardWrites: [ClipboardWrite] = [], withheldClipboardWrites: Int = 0, droppedClipboardWrites: Int = 0) {
+        self.openDialogs = openDialogs
+        self.events = events
+        self.droppedEvents = droppedEvents
+        self.clipboardWrites = clipboardWrites
+        self.withheldClipboardWrites = withheldClipboardWrites
+        self.droppedClipboardWrites = droppedClipboardWrites
+    }
+
+    public var isEmpty: Bool {
+        openDialogs.isEmpty && events.isEmpty && droppedEvents == 0
+            && clipboardWrites.isEmpty && withheldClipboardWrites == 0 && droppedClipboardWrites == 0
+    }
+}

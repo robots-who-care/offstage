@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reader ARIA fixture, frame</title>
+<!-- Loaded twice by aria.html: same-origin (?origin=same) and from the second origin (?origin=cross).
+     The script prefixes every data-fx key with the origin, so the probe can tell the frames apart. -->
+<style>
+  body { font: 16px -apple-system, system-ui, sans-serif; margin: 6px; }
+  .row > * { margin-right: 10px; }
+  .toggle { display: inline-block; width: 40px; height: 20px; border-radius: 10px; background: #8c8; vertical-align: middle; }
+</style>
+</head>
+<body>
+<div class="row">
+  <button data-fx="frame-button" data-expect="button|Frame button" data-kind="frame">Frame button</button>
+  <a href="/frame-link" data-fx="frame-link" data-expect="link|Frame link" data-kind="frame">Frame link</a>
+  <input aria-label="Frame field" data-fx="frame-input" data-expect="textbox|Frame field" data-kind="frame">
+  <div role="switch" tabindex="0" aria-checked="false" aria-label="Frame switch" class="toggle" data-fx="frame-switch" data-expect="switch|Frame switch" data-kind="frame"></div>
+</div>
+<script>
+  const origin = new URLSearchParams(location.search).get('origin') || 'unknown';
+  for (const el of document.querySelectorAll('[data-fx]')) el.dataset.fx = origin + ':' + el.dataset.fx;
+  const bump = (el, key) => { el.dataset[key] = String((Number(el.dataset[key]) || 0) + 1); };
+  for (const type of ['input', 'change']) {
+    document.addEventListener(type, event => {
+      const el = event.composedPath()[0];
+      if (!(el instanceof Element)) return;
+      bump(el, type + 's');
+      if (event.isTrusted) bump(el, 'trusted' + type[0].toUpperCase() + type.slice(1) + 's');
+    }, true);
+  }
+  const toggle = document.querySelector('[role=switch]');
+  toggle.addEventListener('click', () => toggle.setAttribute('aria-checked', String(toggle.getAttribute('aria-checked') !== 'true')));
+</script>
+</body>
+</html>

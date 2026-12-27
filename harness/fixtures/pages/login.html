@@ -1,0 +1,16 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>1Password test login</title></head><body>
+
+<form id="f" autocomplete="on" onsubmit="return false">
+<input id="user" name="username" autocomplete="username" aria-label="FxUsername" type="text">
+<input id="pass" name="password" autocomplete="current-password" aria-label="FxPassword" type="password">
+<button id="submit" type="submit" aria-label="FxSubmit">Sign in</button></form>
+<script>
+submit.addEventListener('click', async () => {
+  const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: user.value, password: pass.value }) });
+  __fixture.set('login_status', r.status);
+  if (r.ok) { const j = await r.json(); localStorage.setItem('fixture_token', j.token); }
+  const w = await fetch('/api/whoami'); __fixture.set('whoami_status', w.status);
+});
+__fixture.liveState = () => ({ cookie: document.cookie, local_token: localStorage.getItem('fixture_token') });
+</script>
+</body></html>

@@ -1,0 +1,40 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}</style><title>Fixture dialog tool</title></head><body>
+
+<!--
+  The dialog tool (ofs-vhe.27; Tests/WebKitEngineTests/DialogAnswerTests.swift, the act suite's dialog-tool-* cases).
+  ?ask= opens a dialog from the load handler, so the load (and the navigate that started it) cannot
+  finish until it is answered, and the page shows what it got as visible text (for read) and in
+  __fixture state (for the engine tests):
+  - confirm: confirm(message) -> "confirm returned true|false" (confirm_result)
+  - prompt: prompt(message, default) -> "prompt returned <JSON>" (prompt_result); ?default= sets the default text
+  - submit: confirm(message); OK submits the form (GET to ?to=, default /nav-target.html, with from=dialog),
+    Cancel shows "confirm returned false"
+  - twice: confirm('fx-first'), then at once prompt('fx-second', 'fx-second-default') -> "twice returned <JSON>"
+  ?message= replaces the message.
+-->
+<p id="status">dialog tool</p>
+<p id="result">no answer yet</p>
+<form id="form" method="get"><input type="hidden" name="from" value="dialog"></form>
+<script>
+const params = new URLSearchParams(location.search);
+const ask = params.get('ask');
+const message = params.get('message');
+const form = document.getElementById('form');
+form.action = params.get('to') || '/nav-target.html';
+const show = (kind, value) => {
+  __fixture.set(kind + '_result', value);
+  document.getElementById('result').textContent = `${kind} returned ${JSON.stringify(value)}`;
+};
+window.addEventListener('load', () => {
+  if (ask === 'confirm') show('confirm', confirm(message ?? 'fx-confirm'));
+  if (ask === 'prompt') show('prompt', prompt(message ?? 'fx-prompt', params.get('default') ?? ''));
+  if (ask === 'submit') {
+    if (confirm(message ?? 'fx-submit')) form.submit(); else show('confirm', false);
+  }
+  if (ask === 'twice') {
+    const first = confirm('fx-first');
+    show('twice', [first, prompt('fx-second', 'fx-second-default')]);
+  }
+});
+</script>
+</body></html>

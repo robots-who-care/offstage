@@ -1,0 +1,429 @@
+import Foundation
+
+/// What `offstage-mcp status --json` prints: the running app's facts, its sessions, and the
+/// processes it answers for. The app builds it (`MCPHost` for the sessions, the app target for
+/// `AppStatus`) and the helper decodes it for the human listing, so both sides share these types.
+///
+/// Keys are snake_case and spelled out in each type's `CodingKeys`: a key-conversion strategy
+/// would also rewrite the keys of the counter and tool-call dictionaries.
+public struct StatusReport: Codable, Equatable, Sendable {
+    public var app: AppStatus
+    public var connections: Int
+    /// Peers the code-signing check turned away since the app started.
+    public var refusals: Int
+    public var sessions: [SessionStatus]
+    /// The profile map (`profiles.json` in the state folder) as the app last read it; nil from an app that predates
+    /// profile selection (ofs-5mq.1).
+    public var profileMap: ProfileMapStatus?
+
+    public init(app: AppStatus, connections: Int, refusals: Int, sessions: [SessionStatus], profileMap: ProfileMapStatus? = nil) {
+        self.app = app
+        self.connections = connections
+        self.refusals = refusals
+        self.sessions = sessions
+        self.profileMap = profileMap
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case app, connections, refusals, sessions
+        case profileMap = "profile_map"
+    }
+
+    /// Encodes with sorted keys, for stdout and for tests.
+    public func jsonString() -> String {
+        StatusJSON.string(from: self)
+    }
+}
+
+/// JSON in the form the status commands print.
+public enum StatusJSON {
+    public static func string(from value: some Encodable) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+
+    public static func decode<Value: Decodable>(_ type: Value.Type, from json: String) throws -> Value {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(type, from: Data(json.utf8))
+    }
+}
+
+/// The facts only the app process knows: what the menubar shows, the invisibility counters, the
+/// popup and beep suppression counts, and where the memory is.
+public struct AppStatus: Codable, Equatable, Sendable {
+    public var pid: Int
+    public var version: String
+    /// One of `StatusIconStateName`: what the menubar icon shows now.
+    public var iconState: String
+    /// Why the icon is in an error state; empty otherwise.
+    public var iconReasons: [String]
+    /// `CounterSnapshot`, by its snake_case keys. Every one must stay 0 in a normal run.
+    public var counters: [String: Int]
+    /// Native UI stopped before it could appear: `menus`, `popovers`, `refused_child_windows`,
+    /// `dom_paste_menus`, `print_operations` (the print backstop, ofs-5uz.15) and `alert_beeps`.
+    public var suppression: [String: Int]
+    public var footprint: FootprintStatus
+    /// WebKit's networking and GPU processes, which serve every session and belong to none.
+    public var sharedProcesses: [ProcessStatus]
+    /// Every window the app owns; present only for `status --windows`.
+    public var windows: [WindowStatus]?
+    /// Milliseconds from process start to the XPC listener accepting; nil when this run never
+    /// listened (a report run). Measured by `LaunchClock`.
+    public var launchMs: Double?
+    /// The session rows the status menu holds now, in order, read without opening the menu. The
+    /// menu follows the sessions once a second, so a change shows here within about a second.
+    /// Nil when the app has no status item (a report run).
+    public var menuSessions: [MenuSessionStatus]?
+
+    public init(
+        pid: Int, version: String, iconState: String, iconReasons: [String], counters: [String: Int],
+        suppression: [String: Int], footprint: FootprintStatus, sharedProcesses: [ProcessStatus],
+        windows: [WindowStatus]?, launchMs: Double? = nil, menuSessions: [MenuSessionStatus]? = nil
+    ) {
+        self.menuSessions = menuSessions
+        self.launchMs = launchMs
+        self.pid = pid
+        self.version = version
+        self.iconState = iconState
+        self.iconReasons = iconReasons
+        self.counters = counters
+        self.suppression = suppression
+        self.footprint = footprint
+        self.sharedProcesses = sharedProcesses
+        self.windows = windows
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case pid, version, counters, suppression, footprint, windows
+        case launchMs = "launch_ms"
+        case iconState = "icon_state"
+        case iconReasons = "icon_reasons"
+        case sharedProcesses = "shared_processes"
+        case menuSessions = "menu_sessions"
+    }
+}
+
+/// One session row of the status menu, as it shows: the title (the session's name, or folder, id
+/// and profile), the line beneath, the badge and the tooltip.
+public struct MenuSessionStatus: Codable, Equatable, Sendable {
+    public var title: String
+    public var subtitle: String?
+    public var badge: String
+    public var toolTip: String?
+
+    public init(title: String, subtitle: String?, badge: String, toolTip: String?) {
+        self.title = title
+        self.subtitle = subtitle
+        self.badge = badge
+        self.toolTip = toolTip
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case title, subtitle, badge
+        case toolTip = "tool_tip"
+    }
+}
+
+/// The memory the app is responsible for: itself plus every process macOS charges to it.
+public struct FootprintStatus: Codable, Equatable, Sendable {
+    /// Footprints are in mebibytes, as `footprint(1)` prints them.
+    public static let bytesPerMegabyte = 1_048_576.0
+
+    public var hostMb: Double
+    /// The host plus every process whose responsible pid is the app (`footprint(1)`'s number).
+    public var totalFootprintMb: Double
+    /// The processes behind `total_footprint_mb`, other than the host.
+    public var responsibleProcesses: [ResponsibleProcess]
+
+    public init(hostMb: Double, totalFootprintMb: Double, responsibleProcesses: [ResponsibleProcess]) {
+        self.hostMb = hostMb
+        self.totalFootprintMb = totalFootprintMb
+        self.responsibleProcesses = responsibleProcesses
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case hostMb = "host_mb"
+        case totalFootprintMb = "total_footprint_mb"
+        case responsibleProcesses = "responsible_processes"
+    }
+}
+
+/// One process the app is responsible for.
+public struct ResponsibleProcess: Codable, Equatable, Sendable {
+    public var pid: Int
+    /// The executable's name, as the kernel reports it.
+    public var name: String
+    public var footprintMb: Double
+
+    public init(pid: Int, name: String, footprintMb: Double) {
+        self.pid = pid
+        self.name = name
+        self.footprintMb = footprintMb
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case pid, name
+        case footprintMb = "footprint_mb"
+    }
+}
+
+/// One WebKit helper process, as the engine reports it.
+public struct ProcessStatus: Codable, Equatable, Sendable {
+    public var pid: Int
+    /// `web-content`, `networking` or `gpu`.
+    public var role: String
+    /// `foreground`, `background`, `suspended` or `unknown`.
+    public var state: String
+    /// User plus system CPU time since the process started.
+    public var cpuSeconds: Double
+    public var footprintMb: Double
+    /// The process macOS holds responsible for this one; the app's own pid when attribution works.
+    /// Nil when the responsibility call is unavailable.
+    public var responsiblePid: Int?
+
+    public init(pid: Int, role: String, state: String, cpuSeconds: Double, footprintMb: Double, responsiblePid: Int?) {
+        self.pid = pid
+        self.role = role
+        self.state = state
+        self.cpuSeconds = cpuSeconds
+        self.footprintMb = footprintMb
+        self.responsiblePid = responsiblePid
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case pid, role, state
+        case cpuSeconds = "cpu_seconds"
+        case footprintMb = "footprint_mb"
+        case responsiblePid = "responsible_pid"
+    }
+}
+
+/// One window of the app, with the properties that keep it out of the user's way.
+public struct WindowStatus: Codable, Equatable, Sendable {
+    public var number: Int
+    public var windowClass: String
+    public var isVisible: Bool
+    /// `NSWindow.SharingType` by name: `none`, `readOnly` or `readWrite`.
+    public var sharingType: String
+    public var collectionBehaviorRaw: UInt
+    /// The names of the collection behavior bits that are set.
+    public var collectionBehavior: [String]
+    public var level: Int
+    /// The frame in screen coordinates: x, y, width, height.
+    public var frame: [Double]
+    /// The web views in the window's content: a session window holds every live page of its session (ofs-ml8.2). Nil from
+    /// an app that predates the count.
+    public var webViews: Int?
+
+    public init(
+        number: Int, windowClass: String, isVisible: Bool, sharingType: String, collectionBehaviorRaw: UInt,
+        collectionBehavior: [String], level: Int, frame: [Double], webViews: Int? = nil
+    ) {
+        self.number = number
+        self.windowClass = windowClass
+        self.isVisible = isVisible
+        self.sharingType = sharingType
+        self.collectionBehaviorRaw = collectionBehaviorRaw
+        self.collectionBehavior = collectionBehavior
+        self.level = level
+        self.frame = frame
+        self.webViews = webViews
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case number, level, frame
+        case windowClass = "class"
+        case isVisible = "is_visible"
+        case sharingType = "sharing_type"
+        case collectionBehaviorRaw = "collection_behavior_raw"
+        case collectionBehavior = "collection_behavior"
+        case webViews = "web_views"
+    }
+}
+
+/// Seconds a session has spent in each state. `hidden` and `live` are the hosting modes of a
+/// session that has pages; `unloaded` is time with no page open; `suspended` is the time WebKit
+/// kept the session's WebContent processes suspended, which overlaps `hidden`.
+public struct TimeInState: Codable, Equatable, Sendable {
+    public var hidden: Double
+    public var live: Double
+    public var suspended: Double
+    public var unloaded: Double
+
+    public init(hidden: Double, live: Double, suspended: Double, unloaded: Double) {
+        self.hidden = hidden
+        self.live = live
+        self.suspended = suspended
+        self.unloaded = unloaded
+    }
+}
+
+/// One Claude session as `status --json` reports it.
+public struct SessionStatus: Codable, Equatable, Sendable {
+    public struct Tab: Codable, Equatable, Sendable {
+        public var id: String
+        public var url: String?
+        public var title: String?
+
+        public init(id: String, url: String?, title: String?) {
+            self.id = id
+            self.url = url
+            self.title = title
+        }
+    }
+
+    /// What the engine knows about the session's browser; absent until the first call that needs one.
+    public struct Browser: Codable, Equatable, Sendable {
+        public var hosting: String
+        public var timeInState: TimeInState
+        public var processes: [ProcessStatus]
+        /// The sum of the processes' footprints.
+        public var footprintMb: Double
+        public var isAudioMuted: Bool?
+        public var audioMuteMethod: String?
+        public var beepsSuppressed: Int?
+        /// Hosting switches the engine made on its own, newest last (ofs-zrb: a hidden page's view replaced because a
+        /// timed-out script call kept its process awake, or why it was not; ofs-5uz.11: a screenshot that needed the page
+        /// to render, to live and back to hidden); absent when there were none.
+        public var automaticSwitches: [AutomaticSwitch]?
+
+        public init(
+            hosting: String, timeInState: TimeInState, processes: [ProcessStatus], footprintMb: Double,
+            isAudioMuted: Bool?, audioMuteMethod: String?, beepsSuppressed: Int?, automaticSwitches: [AutomaticSwitch]? = nil
+        ) {
+            self.hosting = hosting
+            self.timeInState = timeInState
+            self.processes = processes
+            self.footprintMb = footprintMb
+            self.isAudioMuted = isAudioMuted
+            self.audioMuteMethod = audioMuteMethod
+            self.beepsSuppressed = beepsSuppressed
+            self.automaticSwitches = automaticSwitches
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case hosting, processes
+            case timeInState = "time_in_state"
+            case footprintMb = "footprint_mb"
+            case isAudioMuted = "is_audio_muted"
+            case audioMuteMethod = "audio_mute_method"
+            case beepsSuppressed = "beeps_suppressed"
+            case automaticSwitches = "automatic_switches"
+        }
+    }
+
+    /// One hosting switch the engine made on its own: the fields of the dev hook's switch report that say what happened.
+    public struct AutomaticSwitch: Codable, Equatable, Sendable {
+        public var tab: String
+        public var from: String
+        public var to: String
+        /// `in-place` (a screenshot's switch to live), `replaced`, or `unchanged` when a refusal kept the view (the reason
+        /// says which).
+        public var method: String
+        public var reason: String?
+        public var willSuspend: Bool
+        public var elapsedMilliseconds: Double
+
+        public init(tab: String, from: String, to: String, method: String, reason: String?, willSuspend: Bool, elapsedMilliseconds: Double) {
+            self.tab = tab
+            self.from = from
+            self.to = to
+            self.method = method
+            self.reason = reason
+            self.willSuspend = willSuspend
+            self.elapsedMilliseconds = elapsedMilliseconds
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case tab, from, to, method, reason
+            case willSuspend = "will_suspend"
+            case elapsedMilliseconds = "elapsed_ms"
+        }
+    }
+
+    public var claudeSessionId: String
+    /// The name the agent gave the session with `navigate`'s `session_name`; nil while it has none.
+    public var sessionName: String?
+    public var projectDirectory: String?
+    /// `attached` while a helper is connected, otherwise `detached`.
+    public var state: String
+    public var helperPid: Int
+    /// False when the helper that last attached is no longer running.
+    public var isHelperAlive: Bool
+    /// The session's browser profile, chosen when its helper attached (ofs-5mq.1); nil when Offstage refused to
+    /// choose one (`profileProblem`).
+    public var profile: String?
+    /// The precedence step that chose the profile, or whose value was refused: `flag`, `env`, `map` or `folder`.
+    public var profileSource: String?
+    /// Why no profile was chosen, in the words the session's tool calls fail with; nil when one was.
+    public var profileProblem: String?
+    /// Calls served per tool name.
+    public var toolCalls: [String: Int]
+    public var toolCallsTotal: Int
+    /// The same calls by tool, then by the session's hosting mode when the call started: `hidden`,
+    /// `live`, or `none` while the session had no browser.
+    public var toolCallsByMode: [String: [String: Int]]
+    public var tabs: [Tab]
+    public var browser: Browser?
+    /// Why the browser could not be read, when the engine failed to answer.
+    public var browserProblem: String?
+
+    public init(
+        claudeSessionId: String, projectDirectory: String?, state: String, helperPid: Int, isHelperAlive: Bool,
+        profile: String?, toolCalls: [String: Int], toolCallsByMode: [String: [String: Int]] = [:],
+        tabs: [Tab], browser: Browser?, browserProblem: String?, sessionName: String? = nil,
+        profileSource: String? = nil, profileProblem: String? = nil
+    ) {
+        self.profileSource = profileSource
+        self.profileProblem = profileProblem
+        self.sessionName = sessionName
+        self.toolCallsByMode = toolCallsByMode
+        self.claudeSessionId = claudeSessionId
+        self.projectDirectory = projectDirectory
+        self.state = state
+        self.helperPid = helperPid
+        self.isHelperAlive = isHelperAlive
+        self.profile = profile
+        self.toolCalls = toolCalls
+        self.toolCallsTotal = toolCalls.values.reduce(0, +)
+        self.tabs = tabs
+        self.browser = browser
+        self.browserProblem = browserProblem
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case state, profile, tabs, browser
+        case claudeSessionId = "claude_session_id"
+        case sessionName = "session_name"
+        case projectDirectory = "project_directory"
+        case helperPid = "helper_pid"
+        case isHelperAlive = "is_helper_alive"
+        case toolCalls = "tool_calls"
+        case toolCallsTotal = "tool_calls_total"
+        case toolCallsByMode = "tool_calls_by_mode"
+        case browserProblem = "browser_problem"
+        case profileSource = "profile_source"
+        case profileProblem = "profile_problem"
+    }
+}
+
+/// The names `AppStatus.iconState` takes, one per state of the menubar icon.
+public enum StatusIconStateName {
+    public static let noSessions = "no_sessions"
+    public static let waiting = "waiting"
+    public static let acting = "acting"
+    public static let needsYou = "needs_you"
+    public static let pausedOrError = "paused_or_error"
+
+    /// In the order the e2e case flips them.
+    public static let all = [noSessions, waiting, acting, needsYou, pausedOrError]
+}
+
+/// The helper commands that ask for a `StatusReport`.
+public enum StatusReportCommand {
+    public static let plain = "status-report"
+    public static let withWindows = "status-report:windows"
+}

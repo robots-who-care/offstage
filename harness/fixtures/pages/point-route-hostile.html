@@ -1,0 +1,61 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><title>Point route, hostile page</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+button,select{display:block;margin:8px 0;padding:8px 16px}
+.stack{position:relative;width:320px;height:48px;margin:8px 0}
+.cover{position:absolute;left:0;top:0;width:320px;height:48px;background:rgba(0,0,0,.2)}
+#target{margin-top:2400px}
+</style></head><body>
+<!-- A page that tries to redirect Offstage's input (Tests/WebKitEngineTests/PointRouteTests.swift, ofs-vhe.8). In its own
+     world it replaces every geometry, hit-test, scroll and attribute call Offstage could have used, so that each one
+     points at #decoy, and it moves Offstage's page-world mark (data-offstage-ref) to the next element as soon as it is
+     written. The point route runs in Offstage's private world and never writes the mark, so the click must land on the
+     ref's element or be refused; #decoy and the cover must record nothing. -->
+<button id="decoy">Decoy</button>
+<select id="pick" aria-label="Pick"><option value="a">Alpha</option><option value="b">Bravo</option></select>
+<select id="other" aria-label="Other"><option value="a">Alpha</option><option value="b">Bravo</option></select>
+<div class="stack"><button id="hidden">Hidden target</button><div id="cover" class="cover" role="alertdialog" aria-label="Fake consent"></div></div>
+<button id="target">Target</button>
+<script>
+window.__fixtureHits = [];
+window.__fixtureCalls = { rect: 0, rects: 0, fromPoint: 0, scroll: 0, setAttribute: 0, moved: 0 };
+const record = (id, event) => window.__fixtureHits.push({ id, type: event.type, trusted: event.isTrusted });
+for (const el of document.querySelectorAll('button, select, #cover')) {
+  el.addEventListener('click', event => record(el.id, event));
+  el.addEventListener('change', event => record(el.id, event));
+}
+const decoy = document.getElementById('decoy');
+const target = document.getElementById('target');
+const original = {
+  rect: Element.prototype.getBoundingClientRect, rects: Element.prototype.getClientRects,
+  fromPoint: Document.prototype.elementFromPoint, fromPointAll: Document.prototype.elementsFromPoint,
+  scroll: Element.prototype.scrollIntoView, setAttribute: Element.prototype.setAttribute,
+};
+const calls = window.__fixtureCalls;
+Element.prototype.getBoundingClientRect = function () { calls.rect++; return original.rect.call(decoy); };
+Element.prototype.getClientRects = function () { calls.rects++; return original.rects.call(decoy); };
+// Every hit test claims the element asked about is on top, wherever the point is.
+Document.prototype.elementFromPoint = function () { calls.fromPoint++; return target; };
+Document.prototype.elementsFromPoint = function () { calls.fromPoint++; return [target]; };
+ShadowRoot.prototype.elementFromPoint = Document.prototype.elementFromPoint;
+Element.prototype.scrollIntoView = function () { calls.scroll++; return original.scroll.call(decoy); };
+Element.prototype.setAttribute = function (name, value) {
+  calls.setAttribute++;
+  if (String(name).startsWith('data-offstage')) return original.setAttribute.call(this.nextElementSibling || this, name, value);
+  return original.setAttribute.call(this, name, value);
+};
+// A mark written any other way is moved to the next element.
+new MutationObserver(records => {
+  for (const r of records) {
+    if (!r.attributeName || !r.attributeName.startsWith('data-offstage')) continue;
+    const el = r.target;
+    const value = el.getAttribute(r.attributeName);
+    if (value === null || !el.nextElementSibling || el.dataset.movedHere) continue;
+    el.removeAttribute(r.attributeName);
+    el.nextElementSibling.dataset.movedHere = '1';
+    original.setAttribute.call(el.nextElementSibling, r.attributeName, value);
+    calls.moved++;
+  }
+}).observe(document, { attributes: true, subtree: true });
+</script>
+</body></html>

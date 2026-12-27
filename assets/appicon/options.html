@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offstage app icon options</title>
+<meta name="claude:search" content="A comparison sheet of four candidate app icons for a macOS menu bar app called Offstage, drawn around a theatre stage: a spotlight lantern, parted curtains, a globe in the wings, and a pointer in a pool of light. Each icon is shown large, in default, dark and mono variants, at real sizes from 16 to 128 pixels on light and dark grounds, and inside a mock notification banner and Login Items row. Pick one by clicking it.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1a1320;--panel:#251c2d;--line:#3a2e44;--ink:#f4eee6;--mute:#c3b8c9;--red:#e04457}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,-apple-system,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin:0 0 12px;font-weight:800}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.1;margin:0 0 8px;font-weight:800}
+p{max-width:68ch;margin:0 0 12px}
+.lede{color:var(--mute);font-size:17px}
+.stage{background:radial-gradient(120% 90% at 50% 0%,#3a2a4a 0%,#1a1320 70%);border-bottom:1px solid var(--line)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:16px;margin-top:24px}
+.card{background:var(--panel);border:2px solid var(--line);border-radius:22px;padding:18px;cursor:pointer;text-align:left;color:inherit;font:inherit}
+.card:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+.card[aria-pressed=true]{border-color:var(--red)}
+.card .big{display:block;width:100%;max-width:220px;margin:0 auto 10px;aspect-ratio:1}
+.card h3{margin:0 0 4px;font-size:20px}
+.card p{margin:0 0 10px;color:var(--mute);font-size:15px}
+.vars{display:flex;gap:10px;justify-content:flex-start;flex-wrap:wrap}
+.vars figure{margin:0;text-align:center;font-size:13px;color:var(--mute)}
+.vars svg{width:64px;height:64px;display:block}
+svg.icon{filter:drop-shadow(0 4px 6px rgba(0,0,0,.35))}
+.pick{font-size:13px;color:var(--red);font-weight:600;min-height:20px}
+.grounds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:16px;margin-top:16px}
+.ground{border-radius:18px;padding:16px}
+.ground.light{background:linear-gradient(160deg,#e8eef7,#c9d6e8);color:#1d1d1f}
+.ground.dark{background:linear-gradient(160deg,#2b2f3a,#14161c);color:#f2f2f7}
+.ground h3{margin:0 0 8px;font-size:15px;font-weight:600}
+.row{display:flex;align-items:flex-end;gap:14px;padding:8px 0;border-top:1px solid rgba(127,127,127,.25);flex-wrap:wrap}
+.row span{width:96px;font-size:13px;align-self:center}
+.mocks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:16px;margin-top:16px}
+.note{display:flex;gap:12px;align-items:flex-start;border-radius:18px;padding:12px 14px;max-width:420px;font-size:14px;line-height:1.35;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.light .note{background:rgba(246,246,248,.92);color:#1d1d1f}
+.dark .note{background:rgba(44,44,48,.92);color:#f2f2f7}
+.note svg{width:40px;height:40px;flex:none}
+.note b{display:block}
+.note small{opacity:.7;margin-left:auto;font-size:12px}
+.li{display:flex;align-items:center;gap:10px;margin-top:14px;padding:8px 12px;border-radius:10px;font-size:14px;max-width:420px}
+.light .li{background:#fff}
+.dark .li{background:#2c2c30}
+.li svg{width:22px;height:22px}
+.li em{margin-left:auto;font-style:normal;opacity:.6;font-size:13px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:16px;margin-top:16px}
+.facts div{background:var(--panel);border-radius:16px;padding:16px}
+.facts h3{margin:0 0 6px;font-size:17px}
+.facts p{color:var(--mute);font-size:15px;margin:0}
+.lean{border-left:4px solid var(--red);padding:4px 0 4px 14px;margin-top:18px}
+@media (prefers-reduced-motion:no-preference){.card{transition:border-color .15s}}
+</style>
+</head>
+<body>
+<header class="band stage">
+<div class="wrap">
+<h1>Offstage app icon: four options</h1>
+<p class="lede">Offstage has no Dock icon, but macOS still shows the app icon in notifications, Login Items, About and Settings, so it needs one before the "needs you" notifications ship. Each option below is original artwork, drawn on Apple's 1024-point icon grid in layers. Click one to see it in the mock-ups further down.</p>
+<div class="cards" id="cards"></div>
+<p class="lean"><b>My lean: A, Spotlight.</b> It tells the same story as the menu bar glyph you chose (calling a session into the spotlight) without stretching that glyph, and its two big shapes, lantern and beam, still read at 32 points. At 16 points B and C stand out most, because of their red; A and D become a dark tile with a light wedge.</p>
+</div>
+</header>
+
+<section class="band">
+<div class="wrap">
+<h2>At real sizes</h2>
+<p class="lede">Notifications draw the icon at about 40 points, Login Items at 20 and Finder lists at 16. The default variant is on the left of each ground, the dark variant on the right half of the dark ground.</p>
+<div class="grounds">
+<div class="ground light"><h3>Light desktop</h3><div id="sizesLight"></div></div>
+<div class="ground dark"><h3>Dark desktop (dark variant)</h3><div id="sizesDark"></div></div>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Where it appears</h2>
+<p class="lede" id="mockLabel">Showing option A.</p>
+<div class="mocks">
+<div class="ground light"><h3>Notification and Login Items, light</h3><div id="mockLight"></div></div>
+<div class="ground dark"><h3>Notification and Login Items, dark</h3><div id="mockDark"></div></div>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>What happens after you pick</h2>
+<div class="facts">
+<div><h3>A plain .icns for v1</h3><p>Apple's layered Icon Composer format needs Xcode's compiler, which this Mac's Command Line Tools do not include. The chosen drawing is rendered to every size and packed with iconutil; its layers stay separate in the source, ready for Icon Composer later.</p></div>
+<div><h3>One thing to verify</h3><p>macOS 26 and later can put an icon that does not fit its shape onto a grey plate. The drawings fill Apple's rounded-square shape exactly; after the build I check the icon macOS reports for the app, without capturing the screen.</p></div>
+<div><h3>The menu bar glyph stays</h3><p>The spotlight glyph in the menu bar does not change. The app icon is a separate, fuller drawing, as Apple's guidelines ask.</p></div>
+<div><h3>No licence notices</h3><p>All four drawings were made for Offstage from scratch, so nothing new goes into the Acknowledgements.</p></div>
+</div>
+</div>
+</section>
+
+<script>
+{
+const N = 5, R = 412, C = 512
+const sq = (() => {
+  const pts = []
+  for (let i = 0; i < 240; i++) {
+    const t = i / 240 * 2 * Math.PI, c = Math.cos(t), s = Math.sin(t)
+    pts.push([C + R * Math.sign(c) * Math.abs(c) ** (2 / N), C + R * Math.sign(s) * Math.abs(s) ** (2 / N)])
+  }
+  return 'M' + pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join('L') + 'Z'
+})()
+
+const pal = {
+  A: {
+    default: {bg: ['#3d2b58', '#140f1e'], floor: ['#2a1d3e', '#0f0b17'], light: '#fff2cc', lamp: ['#6a6f7c', '#2b2d35'], rim: '#9aa0ad', batten: '#4a4f5c'},
+    dark: {bg: ['#1f1729', '#07060b'], floor: ['#171021', '#050408'], light: '#ffeec2', lamp: ['#555a66', '#1f2127'], rim: '#868c98', batten: '#3a3e48'},
+    mono: {bg: ['#505056', '#1c1c1f'], floor: ['#3a3a3f', '#141416'], light: '#ffffff', lamp: ['#8a8a90', '#3a3a3e'], rim: '#b8b8be', batten: '#66666c'}
+  },
+  B: {
+    default: {back: ['#ffe2a6', '#b8761f'], c1: '#8a1020', c2: '#c8203a', val: '#a5162b', trim: '#e9b44c', win: '#ffffff', bar: '#e9ebf0', ln: '#c9ced8', floor: ['#6e4a2c', '#3e2816']},
+    dark: {back: ['#5a4122', '#1c130a'], c1: '#520a14', c2: '#7f1426', val: '#650d1b', trim: '#b98a3a', win: '#2c2c30', bar: '#3a3a3f', ln: '#55555c', floor: ['#3a2717', '#1c120a']},
+    mono: {back: ['#e6e6e8', '#8a8a8f'], c1: '#3c3c40', c2: '#6a6a70', val: '#4e4e53', trim: '#c8c8cc', win: '#ffffff', bar: '#e6e6e8', ln: '#bdbdc2', floor: ['#5a5a5f', '#2e2e32']}
+  },
+  C: {
+    default: {bg: ['#fdeccb', '#f1c27a'], g1: '#5fb2ff', g2: '#1b5fd1', ln: '#ffffff', c1: '#7f0f1f', c2: '#bf1f37'},
+    dark: {bg: ['#2d2436', '#13101a'], g1: '#4a95e6', g2: '#123f94', ln: '#dbe8ff', c1: '#4c0a14', c2: '#7a1426'},
+    mono: {bg: ['#e2e2e5', '#a3a3a8'], g1: '#9a9aa0', g2: '#4a4a50', ln: '#ffffff', c1: '#2e2e32', c2: '#55555a'}
+  },
+  D: {
+    default: {bg: ['#302d40', '#0c0b12'], light: '#fff0c6', cur: '#ffffff', edge: '#111114'},
+    dark: {bg: ['#1a1824', '#050508'], light: '#ffecb8', cur: '#f2f2f5', edge: '#000000'},
+    mono: {bg: ['#4c4c52', '#18181b'], light: '#ffffff', cur: '#ffffff', edge: '#111114'}
+  }
+}
+
+let uid = 0
+const lin = (id, x1, y1, x2, y2, stops, units) =>
+  `<linearGradient id="${id}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"${units ? ' gradientUnits="userSpaceOnUse"' : ''}>` +
+  stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join('') + '</linearGradient>'
+const rad = (id, stops) => `<radialGradient id="${id}">` +
+  stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}" stop-opacity="${a}"/>`).join('') + '</radialGradient>'
+
+const draw = {
+  A(p, k) {
+    const d = [0.495, 0.869], L = [400, 390], ang = Math.atan2(d[1], d[0]) * 180 / Math.PI
+    const defs = lin(k + 'bg', 0, 0, 0, 1, [[0, p.bg[0]], [1, p.bg[1]]]) +
+      lin(k + 'fl', 0, 0, 0, 1, [[0, p.floor[0]], [1, p.floor[1]]]) +
+      lin(k + 'cone', 400, 390, 600, 772, [[0, p.light, .85], [1, p.light, .1]], true) +
+      rad(k + 'pool', [[0, p.light, .95], [.6, p.light, .45], [1, p.light, 0]]) +
+      rad(k + 'glow', [[0, p.light, .7], [1, p.light, 0]]) +
+      lin(k + 'body', 0, 0, 0, 1, [[0, p.lamp[0]], [1, p.lamp[1]]])
+    const body = `
+      <rect width="1024" height="1024" fill="url(#${k}bg)"/>
+      <path d="M0,745 H1024 V1024 H0Z" fill="url(#${k}fl)"/>
+      <path d="M0,745 H1024" stroke="${p.light}" stroke-opacity=".12" stroke-width="6"/>
+      <ellipse cx="600" cy="772" rx="240" ry="64" fill="url(#${k}pool)"/>
+      <polygon points="452,360 840,772 360,772 348,420" fill="url(#${k}cone)"/>
+      <rect x="40" y="190" width="944" height="26" rx="13" fill="${p.batten}"/>
+      <path d="M350,214 V296" stroke="${p.batten}" stroke-width="26" stroke-linecap="round"/>
+      <circle cx="${L[0]}" cy="${L[1]}" r="120" fill="url(#${k}glow)"/>
+      <g transform="translate(${L[0]},${L[1]}) rotate(${ang.toFixed(1)})">
+        <rect x="-215" y="-62" width="34" height="124" rx="12" fill="${p.lamp[1]}"/>
+        <rect x="-196" y="-78" width="190" height="156" rx="34" fill="url(#${k}body)"/>
+        <rect x="-180" y="-74" width="160" height="18" rx="9" fill="#fff" fill-opacity=".22"/>
+        <rect x="-22" y="-90" width="30" height="180" rx="12" fill="${p.rim}"/>
+        <ellipse cx="10" cy="0" rx="14" ry="72" fill="${p.light}"/>
+      </g>`
+    return [defs, body]
+  },
+  B(p, k) {
+    const defs = rad(k + 'back', [[0, p.back[0]], [1, p.back[1]]]) +
+      `<linearGradient id="${k}fold" x1="0" x2="0.16" y1="0" y2="0" spreadMethod="repeat">` +
+      `<stop offset="0" stop-color="${p.c1}"/><stop offset=".5" stop-color="${p.c2}"/><stop offset="1" stop-color="${p.c1}"/></linearGradient>` +
+      lin(k + 'shade', 0, 0, 0, 1, [[0, '#000', .35], [.4, '#000', 0], [1, '#000', .3]]) +
+      lin(k + 'fl', 0, 0, 0, 1, [[0, p.floor[0]], [1, p.floor[1]]])
+    const left = 'M0,0 H420 C400,300 360,520 250,700 C320,790 320,900 290,1024 H0Z'
+    const right = 'M1024,0 H604 C624,300 664,520 774,700 C704,790 704,900 734,1024 H1024Z'
+    let val = 'M0,0 H1024 V186', x = 1024
+    while (x > 0) { val += ` Q${x - 64},246 ${x - 128},186`; x -= 128 }
+    val += ' Z'
+    let trim = 'M1024,186'
+    x = 1024
+    while (x > 0) { trim += ` Q${x - 64},246 ${x - 128},186`; x -= 128 }
+    const body = `
+      <rect width="1024" height="1024" fill="url(#${k}back)"/>
+      <path d="M0,820 H1024 V1024 H0Z" fill="url(#${k}fl)"/>
+      <path d="M0,820 H1024" stroke="#fff" stroke-opacity=".18" stroke-width="6"/>
+      <g>
+        <rect x="362" y="330" width="300" height="280" rx="28" fill="#000" fill-opacity=".18" transform="translate(0,14)"/>
+        <rect x="362" y="330" width="300" height="280" rx="28" fill="${p.win}"/>
+        <path d="M390,330 H634 A28,28 0 0 1 662,358 V388 H362 V358 A28,28 0 0 1 390,330Z" fill="${p.bar}"/>
+        <circle cx="400" cy="359" r="10" fill="#ff5f57"/><circle cx="432" cy="359" r="10" fill="#febc2e"/><circle cx="464" cy="359" r="10" fill="#28c840"/>
+        <rect x="396" y="420" width="170" height="22" rx="11" fill="${p.ln}"/>
+        <rect x="396" y="462" width="232" height="16" rx="8" fill="${p.ln}" fill-opacity=".7"/>
+        <rect x="396" y="494" width="210" height="16" rx="8" fill="${p.ln}" fill-opacity=".7"/>
+        <rect x="396" y="526" width="222" height="16" rx="8" fill="${p.ln}" fill-opacity=".7"/>
+        <rect x="396" y="562" width="104" height="28" rx="14" fill="#e04457"/>
+      </g>
+      <path d="${left}" fill="url(#${k}fold)"/><path d="${left}" fill="url(#${k}shade)"/>
+      <path d="${right}" fill="url(#${k}fold)"/><path d="${right}" fill="url(#${k}shade)"/>
+      <ellipse cx="252" cy="700" rx="34" ry="22" fill="${p.trim}"/><ellipse cx="772" cy="700" rx="34" ry="22" fill="${p.trim}"/>
+      <path d="${val}" fill="${p.val}"/>
+      <path d="${trim}" fill="none" stroke="${p.trim}" stroke-width="12"/>`
+    return [defs, body]
+  },
+  C(p, k) {
+    const defs = lin(k + 'bg', 0, 0, 0, 1, [[0, p.bg[0]], [1, p.bg[1]]]) +
+      `<radialGradient id="${k}g" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="${p.g1}"/><stop offset="1" stop-color="${p.g2}"/></radialGradient>` +
+      `<linearGradient id="${k}fold" x1="0" x2="0.3" y1="0" y2="0" spreadMethod="repeat">` +
+      `<stop offset="0" stop-color="${p.c1}"/><stop offset=".5" stop-color="${p.c2}"/><stop offset="1" stop-color="${p.c1}"/></linearGradient>` +
+      lin(k + 'shade', 0, 0, 0, 1, [[0, '#000', .3], [.45, '#000', 0], [1, '#000', .28]]) +
+      `<clipPath id="${k}gc"><circle cx="420" cy="500" r="250"/></clipPath>`
+    const wing = 'M612,0 H1024 V1024 H650 C690,820 572,640 630,440 C668,280 588,140 612,0Z'
+    const s = `stroke="${p.ln}" stroke-opacity=".8" stroke-width="16" fill="none"`
+    const body = `
+      <rect width="1024" height="1024" fill="url(#${k}bg)"/>
+      <ellipse cx="420" cy="808" rx="210" ry="30" fill="#000" fill-opacity=".18"/>
+      <circle cx="420" cy="500" r="250" fill="url(#${k}g)"/>
+      <g clip-path="url(#${k}gc)">
+        <ellipse cx="420" cy="500" rx="115" ry="250" ${s}/>
+        <path d="M420,250 V750" ${s}/>
+        <path d="M170,500 H670" ${s}/>
+        <path d="M200,380 Q420,430 640,380" ${s}/>
+        <path d="M200,620 Q420,570 640,620" ${s}/>
+        <ellipse cx="330" cy="370" rx="110" ry="70" fill="#fff" fill-opacity=".18"/>
+      </g>
+      <path d="${wing}" fill="#000" fill-opacity=".22" transform="translate(-30,0)"/>
+      <path d="${wing}" fill="url(#${k}fold)"/>
+      <path d="${wing}" fill="url(#${k}shade)"/>`
+    return [defs, body]
+  },
+  D(p, k) {
+    const defs = lin(k + 'bg', 0, 0, 0, 1, [[0, p.bg[0]], [1, p.bg[1]]]) +
+      lin(k + 'beam', 0, 0, 0, 1, [[0, p.light, .3], [1, p.light, .04]]) +
+      rad(k + 'pool', [[0, p.light, .95], [.55, p.light, .5], [1, p.light, 0]])
+    const cur = 'M0,0 L0,17 L4.2,13.2 L7,19.6 L10,18.3 L7.3,12 L12.6,12Z'
+    const body = `
+      <rect width="1024" height="1024" fill="url(#${k}bg)"/>
+      <polygon points="430,80 594,80 790,800 234,800" fill="url(#${k}beam)"/>
+      <ellipse cx="512" cy="790" rx="280" ry="74" fill="url(#${k}pool)"/>
+      <ellipse cx="560" cy="796" rx="120" ry="22" fill="#000" fill-opacity=".35"/>
+      <g transform="translate(418,330) scale(21)">
+        <path d="${cur}" fill="${p.cur}" stroke="${p.edge}" stroke-width="1.1" stroke-linejoin="round"/>
+      </g>`
+    return [defs, body]
+  }
+}
+
+const icon = (opt, variant, size, cls = 'icon') => {
+  const k = 'i' + (uid++) + '-'
+  const [defs, body] = draw[opt](pal[opt][variant], k)
+  return `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 1024 1024" role="img" aria-label="Option ${opt}, ${variant}">` +
+    `<defs>${defs}<clipPath id="${k}sq"><path d="${sq}"/></clipPath></defs>` +
+    `<g clip-path="url(#${k}sq)">${body}</g>` +
+    `<path d="${sq}" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="6"/></svg>`
+}
+
+const opts = [
+  {id: 'A', name: 'Spotlight', idea: 'A stage lantern on its batten throws a beam onto the floor: the same "call it into the spotlight" story as the menu bar glyph.'},
+  {id: 'B', name: 'Curtain', idea: 'Velvet curtains part on a lit browser window: the session waiting behind the curtain until you call it out.'},
+  {id: 'C', name: 'In the wings', idea: 'A globe, the web, half hidden behind a stage wing: browsing that happens just offstage.'},
+  {id: 'D', name: 'On stage', idea: 'A pointer stands in a pool of light on a dark stage: the agent acting, kept to two shapes.'}
+]
+
+let chosen = 'A'
+const cards = document.getElementById('cards')
+cards.innerHTML = opts.map(o => `<button class="card" id="card-${o.id}" type="button" aria-pressed="${o.id === chosen}" data-id="${o.id}">
+  ${icon(o.id, 'default', 220, 'icon big')}
+  <h3>${o.id}. ${o.name}</h3><p>${o.idea}</p>
+  <div class="vars">${['default', 'dark', 'mono'].map(v => `<figure>${icon(o.id, v, 64)}<figcaption>${v}</figcaption></figure>`).join('')}</div>
+  <div class="pick">${o.id === chosen ? 'Shown in the mock-ups' : ''}</div></button>`).join('')
+
+const sizes = [16, 20, 32, 40, 64, 128]
+const sizeRows = variant => opts.map(o => `<div class="row"><span>${o.id}. ${o.name}</span>${sizes.map(s => icon(o.id, variant, s)).join('')}</div>`).join('')
+document.getElementById('sizesLight').innerHTML = sizeRows('default')
+document.getElementById('sizesDark').innerHTML = sizeRows('dark')
+
+const mock = variant => `<div class="note">${icon(chosen, variant, 40)}<div><b>Offstage</b>A session needs you: sign in to finish the task.</div><small>now</small></div>
+  <div class="li">${icon(chosen, variant, 22)}<span>Offstage</span><em>Open at login</em></div>`
+const renderMocks = () => {
+  document.getElementById('mockLight').innerHTML = mock('default')
+  document.getElementById('mockDark').innerHTML = mock('dark')
+  const o = opts.find(x => x.id === chosen)
+  document.getElementById('mockLabel').textContent = `Showing option ${o.id}, ${o.name}. Click another option above to switch.`
+}
+renderMocks()
+
+cards.addEventListener('click', e => {
+  const b = e.target.closest('.card')
+  if (!b) return
+  chosen = b.dataset.id
+  for (const c of cards.querySelectorAll('.card')) {
+    const on = c.dataset.id === chosen
+    c.setAttribute('aria-pressed', on)
+    c.querySelector('.pick').textContent = on ? 'Shown in the mock-ups' : ''
+  }
+  renderMocks()
+})
+}
+</script>
+</body>
+</html>

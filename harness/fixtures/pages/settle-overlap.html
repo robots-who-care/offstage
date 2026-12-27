@@ -1,0 +1,24 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture settle overlap</title>
+<script>
+// ?early=1: a request sent while the page parses its head, the closest a new document's request comes to its commit.
+if (new URLSearchParams(location.search).has('early')) fetch('/api/delay?ms=600&tag=early').then(() => __fixture.set('early_done', true));
+</script></head><body>
+
+<button id="go" aria-label="FxGoOverlap">go</button>
+<button id="leave" aria-label="FxLeave">leave</button>
+<script>
+const get = (ms, tag, xhr) => new Promise(done => {
+  if (!xhr) return fetch('/api/delay?ms=' + ms + '&tag=' + tag).then(done, done);
+  const x = new XMLHttpRequest(); x.open('GET', '/api/delay?ms=' + ms + '&tag=' + tag); x.onloadend = done; x.send();
+});
+// Four overlapping requests, the later three inside the first: the in-flight count goes 1, 2, 3, 2, 1, 2, 1, 0 and
+// is 0 only once all four have ended.
+go.onclick = () => { __fixture.set('overlap_started', 4); let done = 0; const end = () => __fixture.set('overlap_done', ++done);
+  get(2500, 'a').then(end);
+  setTimeout(() => get(300, 'b', true).then(end), 100);
+  setTimeout(() => get(600, 'c').then(end), 250);
+  setTimeout(() => get(200, 'd', true).then(end), 900); };
+// A request the page leaves open as it navigates: WebKit reports no end for it, and the server sees the client give it up.
+leave.onclick = () => { get(3000, 'left'); setTimeout(() => { location.href = '/settle-overlap.html?early=1'; }, 300); };
+</script>
+</body></html>

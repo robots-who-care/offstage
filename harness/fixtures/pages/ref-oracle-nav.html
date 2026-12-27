@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><title>Ref oracle navigation</title>
+<script>
+// A page listener on window, capture phase, added while the page parses. It navigates when #leave is clicked. The
+// recorder's own listener, added at document start, runs first and stops it; a recorder installed after the load runs
+// after it, so the click navigates and the oracle must notice (Tests/RefOracleTests/RefOracleTests.swift).
+addEventListener('click', event => { if (event.target && event.target.id === 'leave') location.href = 'nav-target.html'; }, true);
+</script></head><body>
+<button id="leave">Leave by script</button>
+<button id="stay">Stay</button>
+</body></html>

@@ -1,0 +1,95 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><title>Screenshot media</title>
+<style>
+html,body{margin:0;padding:0;background:rgb(255,255,255)}
+.cell{position:absolute;top:40px;width:200px;height:100px;border:0;margin:0;padding:0;display:block}
+#plain{left:20px;background:rgb(255,0,0)}
+#canvas2d{left:240px}
+#webgl{left:460px}
+#webglKeep{left:680px}
+#video{left:900px;object-fit:fill;background:rgb(255,255,255)}
+#anim{left:20px;top:200px;animation:fade 2s linear infinite alternate}
+@keyframes fade{from{background:rgb(0,0,0)}to{background:rgb(255,255,255)}}
+#changed{left:240px;top:200px;background:rgb(255,255,0)}
+#webglRaf{left:460px;top:200px}
+#canvasRaf{left:680px;top:200px}
+#videoAuto{left:900px;top:200px;object-fit:fill;background:rgb(255,255,255)}
+</style></head><body>
+<!-- What a screenshot holds of each kind of content, hidden and live (ofs-5uz.11;
+     Tests/WebKitEngineTests/ScreenshotTests.swift, the measurement table in docs/architecture.md "The screenshot tool").
+     Cells 200x100 at y=40 on a white page: a plain red block (x=20); a 2D canvas filled blue (x=240); a WebGL canvas
+     cleared to green (x=460, preserveDrawingBuffer false, the default); a WebGL canvas cleared to magenta with
+     preserveDrawingBuffer true (x=680); a muted <video> playing a canvas captureStream of cyan frames (x=900; no file,
+     no network, never getUserMedia); at y=200 a block whose CSS animation fades black to white and back over 2 s (x=20),
+     a yellow block the test recolours after the page's process is suspended (x=240), a WebGL canvas cleared to orange
+     only inside requestAnimationFrame (x=460), a 2D canvas filled purple only inside requestAnimationFrame (x=680) and an
+     autoplay muted <video> on another captureStream that the page never calls play() on (x=900). window.__mediaState()
+     says what the page could set up (contexts, the videos' state, animation frames run). ?novideo removes both videos
+     before anything starts, so only the canvases can need rendering. Nothing here makes a sound, opens a picker or asks
+     for a permission. -->
+<div id="plain" class="cell"></div>
+<canvas id="canvas2d" class="cell" width="200" height="100"></canvas>
+<canvas id="webgl" class="cell" width="200" height="100"></canvas>
+<canvas id="webglKeep" class="cell" width="200" height="100"></canvas>
+<video id="video" class="cell" width="200" height="100" muted playsinline></video>
+<div id="anim" class="cell"></div>
+<div id="changed" class="cell"></div>
+<canvas id="webglRaf" class="cell" width="200" height="100"></canvas>
+<canvas id="canvasRaf" class="cell" width="200" height="100"></canvas>
+<video id="videoAuto" class="cell" width="200" height="100" muted playsinline autoplay></video>
+<script>
+if (new URLSearchParams(location.search).has('novideo')) {
+  for (const id of ['video', 'videoAuto']) document.getElementById(id).remove();
+}
+const media = window.__media = { canvas2d: false, webgl: false, webglKeep: false, video: { stream: false } };
+const flat = document.getElementById('canvas2d').getContext('2d');
+if (flat) { flat.fillStyle = 'rgb(0,0,255)'; flat.fillRect(0, 0, 200, 100); media.canvas2d = true; }
+function clearGL(id, rgb, preserve) {
+  const gl = document.getElementById(id).getContext('webgl', { preserveDrawingBuffer: preserve, antialias: false });
+  if (!gl) return false;
+  gl.clearColor(rgb[0], rgb[1], rgb[2], 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  return true;
+}
+media.webgl = clearGL('webgl', [0, 1, 0], false);
+media.webglKeep = clearGL('webglKeep', [1, 0, 1], true);
+const video = document.getElementById('video');
+const source = document.createElement('canvas');
+source.width = 200; source.height = 100;
+const paint = source.getContext('2d');
+let tick = 0;
+function frame() {
+  paint.fillStyle = 'rgb(0,255,255)'; paint.fillRect(0, 0, 200, 100);
+  paint.fillStyle = 'rgb(0,128,128)'; paint.fillRect((tick++ % 40) * 5, 0, 4, 4);
+}
+frame();
+if (video && typeof source.captureStream === 'function') {
+  const stream = source.captureStream(30);
+  media.video.stream = true;
+  frame();
+  setInterval(frame, 50);
+  video.srcObject = stream;
+  video.play().then(() => { media.video.played = true; }, error => { media.video.playError = String(error && error.name); });
+}
+// Drawn only from animation frames, as a WebGL scene or a chart animation is: a hidden page runs few or none.
+const rafGL = document.getElementById('webglRaf').getContext('webgl', { antialias: false });
+const rafFlat = document.getElementById('canvasRaf').getContext('2d');
+media.rafFrames = 0;
+function animate() {
+  media.rafFrames++;
+  if (rafGL) { rafGL.clearColor(1, 0.5, 0, 1); rafGL.clear(rafGL.COLOR_BUFFER_BIT); }
+  if (rafFlat) { rafFlat.fillStyle = 'rgb(128,0,128)'; rafFlat.fillRect(0, 0, 200, 100); }
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+const autoVideo = document.getElementById('videoAuto');
+if (autoVideo && typeof source.captureStream === 'function') autoVideo.srcObject = source.captureStream(30);
+window.__mediaState = () => ({
+  rafFrames: media.rafFrames,
+  videoAuto: autoVideo && { paused: autoVideo.paused, readyState: autoVideo.readyState, videoWidth: autoVideo.videoWidth },
+  canvas2d: media.canvas2d, webgl: media.webgl, webglKeep: media.webglKeep,
+  video: video && Object.assign({}, media.video, { paused: video.paused, readyState: video.readyState, videoWidth: video.videoWidth,
+                                                   currentTime: video.currentTime }),
+  visibility: document.visibilityState,
+});
+</script>
+</body></html>

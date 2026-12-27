@@ -1,0 +1,22 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture beforeunload probe</title></head><body>
+<!-- Minimal beforeunload probe. Every lifecycle event leaves a trace on the server (/api/mark, which survives the
+     page), so a handler that ran is visible even when the page is gone. ?dialog=0 omits preventDefault/returnValue,
+     ?sync=1 marks with a synchronous XHR instead of a beacon. -->
+<button id="activate" aria-label="FxActivate">activate</button>
+<a id="leave" href="/nav-target.html" aria-label="FxLeave" style="display:block;padding:10px;background:#eee">leave</a>
+<script>
+const q = new URLSearchParams(location.search), tag = q.get('tag') || 'none';
+const mark = (name, v = '') => {
+  const url = `/api/mark?tag=${tag}&name=${name}&v=${encodeURIComponent(v)}`;
+  if (q.get('sync') === '1') { const x = new XMLHttpRequest(); x.open('GET', url, false); x.send(); } else navigator.sendBeacon(url);
+};
+addEventListener('beforeunload', e => {
+  mark('beforeunload', 'activation=' + navigator.userActivation.hasBeenActive);
+  sessionStorage.setItem('bu', '1'); localStorage.setItem('bu', '1');
+  if (q.get('dialog') !== '0') { e.preventDefault(); e.returnValue = ''; }
+});
+addEventListener('pagehide', () => mark('pagehide'));
+addEventListener('unload', () => mark('unload'));
+addEventListener('click', () => mark('click'), true);
+mark('loaded', 'activation=' + navigator.userActivation.hasBeenActive);
+</script></body></html>

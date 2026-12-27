@@ -1,0 +1,39 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Fixture snapshot</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+#many{display:flex;flex-wrap:wrap;gap:2px;max-width:1240px}
+#many button{font-size:9px;padding:0 1px;margin:0;height:14px}
+.caret::after{content:"Caret"}
+#frame{width:320px;height:70px;border:1px solid #999}
+#far{margin-top:2600px}
+#scroller{width:300px;height:44px;overflow:auto;border:1px solid #999}
+#partial{margin-top:30px}
+#scrollerSpacer{height:200px}
+</style></head><body>
+<!-- The read tool's snapshot mode (ofs-vhe.6): elements in the 1280x800 viewport, a same-origin frame in view, a
+     link named only by CSS generated content (the reader script's name wins: extraction-empty), a role=tab, a
+     checked checkbox, plain text and a heading (lines without refs), a 44 px scroll box in view holding a button it
+     clips in part and one it clips away entirely (its own box still in the viewport), and two elements 2,600 px
+     below the fold.
+     ?many=N adds N small buttons in view, enough at N=400 to cut the inline list at the 8,000-character cap. -->
+<h1>Snapshot fixture</h1>
+<p>Plain text that has no ref.</p>
+<div id="many"></div>
+<a id="home" href="nav-target.html">Home</a>
+<button id="save">Save</button>
+<label><input type="checkbox" id="agree" checked> Agree</label>
+<input id="email" aria-label="Email">
+<a id="caret" class="caret" href="#far"></a>
+<div role="tab" aria-selected="true" id="tab1" tabindex="0">First tab</div>
+<iframe id="frame" src="snapshot-frame.html"></iframe>
+<div id="scroller"><button id="partial">Partly clipped</button><div id="scrollerSpacer"></div><button id="clipped">Clipped away</button></div>
+<div id="far"><button id="farButton">Far below</button> <a id="farLink" href="#top">Far link</a></div>
+<script>
+const count = Math.min(+new URLSearchParams(location.search).get('many') || 0, 2000);
+for (let i = 0; i < count; i++) {
+  const button = document.createElement('button');
+  button.textContent = 'Many ' + i;
+  document.getElementById('many').append(button);
+}
+</script>
+</body></html>

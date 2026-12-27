@@ -1,0 +1,128 @@
+import AppKit
+import Foundation
+import Testing
+
+@testable import HostShell
+
+@Suite("Session menu rows")
+struct SessionMenuRowTests {
+    private let utc = TimeZone(identifier: "UTC")!
+    private let english = Locale(identifier: "en_US")
+    /// 2026-12-17 12:00 UTC.
+    private let now = Date(timeIntervalSince1970: 1_797_508_800)
+
+    private func row(_ facts: SessionMenuFacts) -> SessionMenuRow {
+        SessionMenuRow(facts, now: now, locale: english, timeZone: utc)
+    }
+
+    /// The subtitle with the narrow no-break space the formatter puts before AM/PM made plain.
+    private func subtitle(_ facts: SessionMenuFacts) -> String? {
+        row(facts).subtitle?.replacingOccurrences(of: "\u{202F}", with: " ")
+    }
+
+    private func facts(
+        name: String? = nil, tabTitle: String? = "Checkout", isDetached: Bool = false, keepUntil: Date? = nil,
+        working: Int = 0, waiting: Int = 0
+    ) -> SessionMenuFacts {
+        SessionMenuFacts(
+            claudeSessionID: "9f3c1a7e-0000-4000-8000-000000000000", sessionName: name, projectFolder: "shop", profile: "work",
+            tabTitle: tabTitle, isDetached: isDetached, keepUntil: keepUntil, callsWorking: working, callsWaitingForHuman: waiting)
+    }
+
+    @Test("the label is project folder, six-character id and profile; the tab title sits beneath")
+    func label() {
+        let row = row(facts())
+        #expect(row.title == "shop · 9f3c1a · work")
+        #expect(row.subtitle == "Checkout")
+        #expect(row.badge == .idle)
+    }
+
+    @Test("a named session's title is only its name, with the tab title beneath and folder, id and profile in the tooltip")
+    func named() {
+        let row = row(facts(name: "Checkout bug"))
+        #expect(row.title == "Checkout bug")
+        #expect(row.subtitle == "Checkout")
+        #expect(row.toolTip == "shop · 9f3c1a · work")
+        #expect(row.badge == .idle)
+    }
+
+    @Test("an unnamed session keeps the old label and has no tooltip, which would only repeat it")
+    func unnamedTooltip() {
+        #expect(row(facts()).toolTip == nil)
+        #expect(row(facts(name: "")).title == "shop · 9f3c1a · work")
+        #expect(row(facts(name: "")).toolTip == nil)
+    }
+
+    @Test("a detached named session keeps its name, with the keep-until beneath")
+    func namedDetached() {
+        let today = now.addingTimeInterval(3 * 3600)
+        let detached = facts(name: "Checkout bug", isDetached: true, keepUntil: today)
+        #expect(row(detached).title == "Checkout bug")
+        #expect(subtitle(detached) == "Checkout · kept until 3:00 PM")
+        #expect(row(detached).badge == .detached)
+        #expect(row(detached).toolTip == "shop · 9f3c1a · work")
+    }
+
+    @Test("a working call is driving; a call waiting for the human needs you and outranks driving")
+    func badges() {
+        #expect(row(facts(working: 1)).badge == .driving)
+        #expect(row(facts(working: 2, waiting: 1)).badge == .needsYou)
+    }
+
+    @Test("a detached session says so and shows its keep-until, the time alone when it is today")
+    func detached() {
+        let today = now.addingTimeInterval(3 * 3600)
+        let tomorrow = now.addingTimeInterval(24 * 3600)
+        #expect(subtitle(facts(isDetached: true, keepUntil: today)) == "Checkout · kept until 3:00 PM")
+        #expect(row(facts(isDetached: true, keepUntil: today)).badge == .detached)
+        #expect(subtitle(facts(tabTitle: nil, isDetached: true, keepUntil: tomorrow)) == "kept until Dec 18, 2026 at 12:00 PM")
+        // A work badge never overrides detached: nothing is running without a helper.
+        #expect(row(facts(isDetached: true, working: 1)).badge == .detached)
+    }
+
+    @Test("no tab and no keep-until leaves the subtitle empty; the keep-until is ignored while attached")
+    func emptySubtitle() {
+        #expect(row(facts(tabTitle: nil)).subtitle == nil)
+        #expect(row(facts(tabTitle: nil, keepUntil: now)).subtitle == nil)
+    }
+
+    @Test("every badge has its wording")
+    func badgeWords() {
+        #expect(SessionBadge.allCases.map(\.rawValue) == [
+            "driving", "idle", "suspended", "unloaded", "needs you", "waiting for approval", "opted out", "detached",
+        ])
+    }
+}
+
+@MainActor
+@Suite("Session menu items")
+struct SessionMenuItemTests {
+    /// The menu as the status item builds it, without a status item: nothing appears in the menubar.
+    private func menu(for rows: [SessionMenuRow]) -> NSMenu {
+        let menu = NSMenu(title: "Offstage")
+        menu.autoenablesItems = false
+        for item in SessionMenuItems.items(for: rows) { menu.addItem(item) }
+        return menu
+    }
+
+    @Test("each row becomes an item with its title, subtitle, badge and tooltip")
+    func itemsCarryTheRow() throws {
+        let menu = menu(for: [
+            SessionMenuRow(title: "shop · 9f3c1a · work", subtitle: "Checkout", badge: .driving),
+            SessionMenuRow(title: "notes · 0b2d44 · default", subtitle: nil, badge: .detached),
+            SessionMenuRow(title: "Checkout bug", subtitle: "Cart", badge: .idle, toolTip: "shop · 7a7a7a · work"),
+        ])
+        #expect(menu.items.map(\.title) == ["shop · 9f3c1a · work", "notes · 0b2d44 · default", "Checkout bug"])
+        #expect(menu.items.map(\.subtitle) == ["Checkout", nil, "Cart"])
+        #expect(menu.items.map { $0.badge?.stringValue } == ["driving", "detached", "idle"])
+        #expect(menu.items.map(\.toolTip) == [nil, nil, "shop · 7a7a7a · work"])
+        #expect(menu.items.allSatisfy { $0.action == nil && !$0.isSeparatorItem })
+    }
+
+    @Test("an empty list shows a disabled placeholder")
+    func placeholder() throws {
+        let menu = menu(for: [])
+        #expect(menu.items.map(\.title) == ["No sessions"])
+        #expect(try #require(menu.items.first).isEnabled == false)
+    }
+}

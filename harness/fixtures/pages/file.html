@@ -1,0 +1,5 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture file input</title></head><body>
+
+<input id="file" type="file" aria-label="FxFile">
+<script>file.addEventListener('change', () => { __fixture.set('file_count', file.files.length); __fixture.set('file_name', file.files[0] && file.files[0].name); });</script>
+</body></html>

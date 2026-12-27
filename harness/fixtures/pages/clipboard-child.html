@@ -1,0 +1,23 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Clipboard, cross-origin child</title></head><body>
+<!-- The cross-origin frame of clipboard.html (ofs-vhe.32): its button copies a synthetic string with execCommand and its
+     own copy handler, and records what it saw in window.__clipChild (the frame's page world). -->
+<span id="childText">fx-clip-child-selection</span>
+<button id="childCopy">Copy in the child frame</button>
+<script>
+window.__clipChild = [];
+let pending = null;
+document.addEventListener('copy', e => {
+  if (!pending) return;
+  e.clipboardData.setData('text/plain', pending);
+  pending = null;
+  e.preventDefault();
+});
+document.getElementById('childCopy').addEventListener('click', e => {
+  getSelection().selectAllChildren(document.getElementById('childText'));
+  pending = 'fx-clip-cross-origin-child';
+  const ok = document.execCommand('copy');
+  pending = null;
+  window.__clipChild.push({ ok, trusted: e.isTrusted });
+});
+</script>
+</body></html>

@@ -1,0 +1,68 @@
+import Foundation
+import MCP
+import MCPTools
+
+/// Builds the MCP `Server` for one helper connection.
+///
+/// Every connection gets a server of its own with its own handlers, so a call is answered by the
+/// server of the connection it came in on and carries that connection's `CallerIdentity`. The
+/// tools registered are the frozen v1 surface; what they do is up to the `ToolHandling`.
+struct ConnectionServerFactory: Sendable {
+    var handler: any ToolHandling
+    var activity: ToolCallActivity
+    var ledger: AttachmentLedger
+    var serverVersion: String
+    /// The hosting mode label for a Claude session, read when a call starts; nil files every call
+    /// under `none`.
+    var hostingMode: (@Sendable (_ claudeSessionID: String?) async -> String)?
+
+    init(
+        handler: any ToolHandling = NotImplementedToolHandler(),
+        activity: ToolCallActivity = ToolCallActivity(),
+        ledger: AttachmentLedger,
+        serverVersion: String = ConnectionServerFactory.bundleVersion,
+        hostingMode: (@Sendable (_ claudeSessionID: String?) async -> String)? = nil
+    ) {
+        self.hostingMode = hostingMode
+        self.handler = handler
+        self.activity = activity
+        self.ledger = ledger
+        self.serverVersion = serverVersion
+    }
+
+    /// The app's version from its Info.plist, or "dev" when run outside a bundle.
+    static var bundleVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    }
+
+    /// A server with every v1 tool registered, ready to start on the connection's transport.
+    func makeServer(for caller: CallerIdentity) async -> Server {
+        let server = Server(name: "offstage", version: serverVersion)
+        for tool in V1Tool.allCases {
+            await server.addTool(tool.definition) { arguments, _ in
+                try await run(ToolCall(tool: tool, arguments: arguments, caller: caller))
+            }
+        }
+        return server
+    }
+
+    /// One call: counted against the caller's session, and holding the activity while it runs.
+    private func run(_ original: ToolCall) async throws -> CallTool.Result {
+        let call = withCurrentSession(original)
+        let mode = await hostingMode?(call.caller.claudeSessionID) ?? SessionRegistry.noBrowserMode
+        ledger.recordCall(tool: call.tool.rawValue, mode: mode, connectionID: call.caller.connectionID)
+        return try await activity.hold(for: "\(call.tool.rawValue) call", session: call.caller.claudeSessionID) { _ in
+            try await handler.handle(call)
+        }
+    }
+
+    /// The call with the caller's Claude session id as it is now: a `SessionStart` hook may have
+    /// moved the connection to a new session (`/clear`) since the hello fixed the identity.
+    private func withCurrentSession(_ call: ToolCall) -> ToolCall {
+        guard let current = ledger.sessionID(ofConnection: call.caller.connectionID),
+              current != call.caller.claudeSessionID else { return call }
+        var updated = call
+        updated.caller.claudeSessionID = current
+        return updated
+    }
+}

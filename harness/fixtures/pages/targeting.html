@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture targeting</title></head><body>
+
+<div style="display:grid;grid-template-columns:repeat(5,150px);gap:6px">
+<button id="b1" aria-label="Alpha">Alpha</button><button id="b2" aria-label="Bravo">Bravo</button>
+<button id="b3" aria-label="Save">Save</button><button id="b4" aria-label="Delta">Delta</button>
+<button id="b5" aria-label="Echo">Echo</button><button id="b6" aria-label="Foxtrot">Foxtrot</button>
+<button id="b7" aria-label="Golf">Golf</button><button id="b8" aria-label="Save">Save</button>
+<button id="b9" aria-label="India">India</button><button id="b10" aria-label="Juliet">Juliet</button></div>
+<div id="host" style="margin:10px 0"></div>
+<div id="frameBox"></div>
+<script>
+document.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { __fixture.set('clicked', b.id); __fixture.count('click_total'); }));
+const root = host.attachShadow({ mode: 'open' });
+root.innerHTML = '<button id="sbtn" aria-label="FxShadowButton">shadow button</button><input id="sinput" aria-label="FxShadowInput">';
+root.getElementById('sbtn').addEventListener('click', () => __fixture.set('shadow_clicked', true));
+const mk = (id, src) => { const f = document.createElement('iframe'); f.id = id; f.name = id; f.src = src; f.style.cssText = 'width:200px;height:70px;border:1px solid #999;margin-right:10px'; frameBox.append(f); };
+mk('same', '/frame.html');
+mk('cross', __fixture.otherOrigin() + '/frame.html');
+__fixture.liveState = () => ({ shadow_value: root.getElementById('sinput').value, active: document.activeElement.id });
+</script>
+<!-- Targeting by role and name, or by text (ofs-vhe.12). Everything below is new; nothing above changed. No name below
+     contains "Save", so role button name "Save" stays the two buttons above. A clickable card whose text is a heading and
+     a paragraph with mixed case and extra whitespace (text lines inside an element with a ref); a labelled email field; a
+     button whose name starts with "Alpha" like b1's (substring vs exact); a role=tab WebKit gives no node id (a script
+     ref); plain text inside no clickable element; and two frames of targeting-frame.html, same-origin and cross-origin,
+     each with one button named after its label. Clicks on the card and the new button set state.clicked as b1-b10 do. -->
+<div id="card" style="border:1px solid #999;padding:2px 8px;width:560px;margin:8px 0"><h3 style="margin:4px 0">Quarterly report</h3>
+<p style="margin:4px 0">The   QUARTERLY   figures are ready
+   for review, with notes from the finance team attached below.</p></div>
+<label for="workEmail">Work email</label><input id="workEmail" type="email">
+<button id="alphaLong">Alpha Centauri</button>
+<div role="tab" id="tabOrphan" tabindex="0" aria-selected="false">Oscar tab</div>
+<p id="loose">Plain words with no clickable element around them.</p>
+<div id="namedFrames"></div>
+<script>
+['card', 'alphaLong'].forEach(id => document.getElementById(id).addEventListener('click', () => { __fixture.set('clicked', id); __fixture.count('click_total'); }));
+const mkNamed = (id, origin, label) => { const f = document.createElement('iframe'); f.id = id; f.name = id; f.src = origin + '/targeting-frame.html?label=' + encodeURIComponent(label); f.style.cssText = 'width:200px;height:44px;border:1px solid #999;margin-right:10px'; namedFrames.append(f); };
+mkNamed('sameNamed', '', 'Kilo');
+mkNamed('crossNamed', __fixture.otherOrigin(), 'Lima');
+const baseLiveState = __fixture.liveState;
+__fixture.liveState = () => Object.assign(baseLiveState(), { work_email: document.getElementById('workEmail').value });
+</script>
+<!-- A link whose name holds the text of a button inside it (ofs-vhe.12, the innermost text match): text "Keep offer"
+     matches the link's name and the button, and means the button. WebKit names a link by its own text, without a nested
+     button's, so the name comes from aria-label, as an author's often repeats what the link holds. The button floats
+     right, so the link's centre is the link's own. Both clicks set state.clicked and cancel the default, so the link
+     never navigates; the button's click does not reach the link's listener. -->
+<a id="offer" href="#offer" aria-label="Keep offer: winter prices on every plan" style="display:flow-root;width:560px;padding:2px 8px;border:1px solid #999;margin:8px 0">Winter prices on every plan <button id="offerKeep" type="button" style="float:right;margin:0;min-width:120px">Keep offer</button></a>
+<script>
+offer.addEventListener('click', e => { e.preventDefault(); __fixture.set('clicked', 'offer'); __fixture.count('click_total'); });
+offerKeep.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); __fixture.set('clicked', 'offerKeep'); __fixture.count('click_total'); });
+</script>
+</body></html>

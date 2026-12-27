@@ -1,0 +1,11 @@
+{
+  "build_paths": ["harness/exit/test-build.stamp"],
+  "criteria": [
+    {"criterion": "trivial command passes", "commands": [{"run": "true"}]},
+    {"criterion": "trivial command fails", "commands": [{"run": "print boom; exit 3"}]},
+    {"criterion": "expected non-zero exit counts as pass", "commands": [{"run": "exit 1", "expect_exit": 1}]},
+    {"criterion": "missing script is MISSING", "commands": [{"run": "harness/does-not-exist.zsh"}]},
+    {"criterion": "manual result older than the build is STALE", "manual": "test-stale"},
+    {"criterion": "manual result newer than the build passes", "manual": "test-fresh"}
+  ]
+}

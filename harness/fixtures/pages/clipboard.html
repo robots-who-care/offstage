@@ -1,0 +1,63 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><title>Clipboard writes</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+button,input{display:block;margin:8px 0}
+iframe{display:block;width:420px;height:90px;border:1px solid #888;margin:8px 0}
+</style></head><body>
+<!-- Clipboard writes for the clipboard capture (Tests/ClipboardTests, ofs-vhe.32). Every string the page writes starts
+     with fx-clip-, so a write that ever reached a real clipboard would be obvious. The page never reads the clipboard.
+     One copy handler serves every execCommand('copy'): it writes window.__clip.next and cancels the default, as a copy
+     button on a real site does. Each button and the key field record what the page saw in window.__clip.log (page
+     world): execCommand's return value (true: it selects the paragraph first), whether a writeText promise resolved,
+     and whether the events were trusted. The
+     cross-origin frame (clipboard-child.html on http://localhost:<this port + 1>) copies on its own button. -->
+<p id="selectable">fx-clip-selection-text</p>
+<button id="copyButton">Copy with execCommand</button>
+<button id="asyncButton">Copy with the async clipboard</button>
+<button id="richButton">Copy rich text</button>
+<button id="laterButton">Copy after the call</button>
+<input id="keyField" aria-label="Key copy field" value="">
+<script>
+window.__clip = { log: [], next: null };
+function record(entry) { window.__clip.log.push(entry); }
+document.addEventListener('copy', e => {
+  const next = window.__clip.next;
+  if (!next) return;  // a selection copy with no button behind it goes through as WebKit writes it
+  window.__clip.next = null;
+  e.clipboardData.setData('text/plain', next.text);
+  if (next.html) e.clipboardData.setData('text/html', next.html);
+  e.preventDefault();
+  record({ kind: 'copy-event', trusted: e.isTrusted });
+});
+function execCopy(text, html, source) {
+  // execCommand('copy') returns whether there was a selection to copy (WebCore's executeCopy returns canCopy()), even
+  // when a copy handler supplies the data, so select something first, as copy buttons do with a hidden field.
+  getSelection().selectAllChildren(document.getElementById('selectable'));
+  window.__clip.next = { text, html };
+  const ok = document.execCommand('copy');
+  window.__clip.next = null;
+  record({ kind: 'execCommand', source, ok });
+  return ok;
+}
+function writeText(text, source) {
+  return navigator.clipboard.writeText(text).then(
+    () => record({ kind: 'writeText', source, ok: true }),
+    error => record({ kind: 'writeText', source, ok: false, error: String(error) }));
+}
+window.execCopy = execCopy;
+document.getElementById('copyButton').addEventListener('click', e =>
+  execCopy('fx-clip-button-' + (e.isTrusted ? 'trusted' : 'untrusted'), null, 'copyButton'));
+document.getElementById('asyncButton').addEventListener('click', () => writeText('fx-clip-async-button', 'asyncButton'));
+document.getElementById('richButton').addEventListener('click', () =>
+  execCopy('fx-clip-rich-plain', '<b>fx-clip-rich-html</b>', 'richButton'));
+document.getElementById('laterButton').addEventListener('click', () =>
+  setTimeout(() => writeText('fx-clip-after-call', 'laterButton'), 1500));
+document.getElementById('keyField').addEventListener('keydown', e => {
+  if (e.key !== 'k') return;
+  e.preventDefault();
+  execCopy('fx-clip-keydown-' + (e.isTrusted ? 'trusted' : 'untrusted'), null, 'keyField');
+});
+const second = 'http://localhost:' + (Number(location.port) + 1);
+document.write('<iframe id="child" title="Cross-origin child" src="' + second + '/clipboard-child.html"></iframe>');
+</script>
+</body></html>

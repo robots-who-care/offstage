@@ -1,0 +1,366 @@
+{
+ "about": "The fields BarPrevious reads (Sources/offstage-reader-bar/BarPrevious.swift), per page, copied unchanged from the reader bar run at 638d8c7 (harness/results/reader-bar/20261224T202733Z.json in the development repository, whose results folder is not published). Read by Tests/ReaderBarTests/CensusFollowUpTests.swift.",
+ "tool": "offstage-reader-bar",
+ "git_sha": "638d8c735ecba5900dae14a7ae71de340f1cb5a3",
+ "timestamp": "20261224T202733Z",
+ "pages": [
+  {
+   "page": "bbc",
+   "bar": {
+    "1": {
+     "judged": 121,
+     "pass": true,
+     "unrendered": 0
+    },
+    "2": {
+     "note": "not assessable: no hit test passes for either reader",
+     "pass": null
+    },
+    "3": {
+     "matchedNamed": 116,
+     "named": 116,
+     "pass": true,
+     "value": 1
+    },
+    "4": {
+     "equalOrContained": 116,
+     "matchedNamed": 116,
+     "pass": true,
+     "value": 1
+    },
+    "5": {
+     "matched": 116,
+     "pass": true,
+     "roleExact": 116,
+     "value": 1
+    }
+   },
+   "census": {
+    "production": {
+     "hitTestOk": 0,
+     "samples": 121,
+     "hitTestOkHoverLanded": 0
+    },
+    "playwright": {
+     "hitTestOk": 0,
+     "samples": 120,
+     "hitTestOkHoverLanded": 0
+    }
+   },
+   "reachable": {
+    "playwrightInteractive": 120,
+    "reachable": 116,
+    "leftOut": {
+     "hitTestFailure": 0,
+     "hitTestFailureBy": {},
+     "total": 4,
+     "unrendered": 4
+    },
+    "hitTestApplied": false,
+    "hitTestFailuresNotApplied": 116
+   }
+  },
+  {
+   "page": "github",
+   "bar": {
+    "1": {
+     "judged": 277,
+     "pass": true,
+     "unrendered": 0
+    },
+    "2": {
+     "pass": true
+    },
+    "3": {
+     "matchedNamed": 273,
+     "named": 273,
+     "pass": true,
+     "value": 1
+    },
+    "4": {
+     "equalOrContained": 273,
+     "matchedNamed": 273,
+     "pass": true,
+     "value": 1
+    },
+    "5": {
+     "matched": 273,
+     "pass": true,
+     "roleExact": 273,
+     "value": 1
+    }
+   },
+   "census": {
+    "production": {
+     "hitTestOk": 273,
+     "samples": 277,
+     "hitTestOkHoverLanded": 273
+    },
+    "playwright": {
+     "hitTestOk": 273,
+     "samples": 289,
+     "hitTestOkHoverLanded": 273
+    }
+   },
+   "reachable": {
+    "playwrightInteractive": 289,
+    "reachable": 273,
+    "leftOut": {
+     "hitTestFailure": 16,
+     "hitTestFailureBy": {
+      "hit div": 10,
+      "hit relative-time": 4,
+      "hit span": 1,
+      "hit svg": 1
+     },
+     "total": 16,
+     "unrendered": 0
+    },
+    "hitTestApplied": true,
+    "hitTestFailuresNotApplied": 0
+   }
+  },
+  {
+   "page": "wikipedia",
+   "bar": {
+    "1": {
+     "judged": 2971,
+     "pass": true,
+     "unrendered": 0
+    },
+    "2": {
+     "pass": true
+    },
+    "3": {
+     "matchedNamed": 2866,
+     "named": 2866,
+     "pass": true,
+     "value": 1
+    },
+    "4": {
+     "equalOrContained": 2866,
+     "matchedNamed": 2866,
+     "pass": true,
+     "value": 1
+    },
+    "5": {
+     "matched": 2971,
+     "pass": true,
+     "roleExact": 2971,
+     "value": 1
+    }
+   },
+   "census": {
+    "production": {
+     "hitTestOk": 2971,
+     "samples": 2971,
+     "hitTestOkHoverLanded": 2971
+    },
+    "playwright": {
+     "hitTestOk": 2971,
+     "samples": 2972,
+     "hitTestOkHoverLanded": 2971
+    }
+   },
+   "reachable": {
+    "playwrightInteractive": 2972,
+    "reachable": 2971,
+    "leftOut": {
+     "hitTestFailure": 1,
+     "hitTestFailureBy": {
+      "outside-viewport": 1
+     },
+     "total": 1,
+     "unrendered": 0
+    },
+    "hitTestApplied": true,
+    "hitTestFailuresNotApplied": 0
+   }
+  },
+  {
+   "page": "react",
+   "bar": {
+    "1": {
+     "judged": 109,
+     "pass": true,
+     "unrendered": 0
+    },
+    "2": {
+     "pass": true
+    },
+    "3": {
+     "matchedNamed": 98,
+     "named": 98,
+     "pass": true,
+     "value": 1
+    },
+    "4": {
+     "equalOrContained": 98,
+     "matchedNamed": 98,
+     "pass": true,
+     "value": 1
+    },
+    "5": {
+     "matched": 98,
+     "pass": true,
+     "roleExact": 98,
+     "value": 1
+    }
+   },
+   "census": {
+    "production": {
+     "hitTestOk": 109,
+     "samples": 109,
+     "hitTestOkHoverLanded": 109
+    },
+    "playwright": {
+     "hitTestOk": 98,
+     "samples": 98,
+     "hitTestOkHoverLanded": 98
+    }
+   },
+   "reachable": {
+    "playwrightInteractive": 98,
+    "reachable": 98,
+    "leftOut": {
+     "hitTestFailure": 0,
+     "hitTestFailureBy": {},
+     "total": 0,
+     "unrendered": 0
+    },
+    "hitTestApplied": true,
+    "hitTestFailuresNotApplied": 0
+   }
+  },
+  {
+   "page": "mdn",
+   "bar": {
+    "1": {
+     "judged": 169,
+     "pass": true,
+     "unrendered": 0
+    },
+    "2": {
+     "pass": true
+    },
+    "3": {
+     "matchedNamed": 141,
+     "named": 141,
+     "pass": true,
+     "value": 1
+    },
+    "4": {
+     "equalOrContained": 141,
+     "matchedNamed": 141,
+     "pass": true,
+     "value": 1
+    },
+    "5": {
+     "matched": 141,
+     "pass": true,
+     "roleExact": 141,
+     "value": 1
+    }
+   },
+   "census": {
+    "production": {
+     "hitTestOk": 152,
+     "samples": 169,
+     "hitTestOkHoverLanded": 152
+    },
+    "playwright": {
+     "hitTestOk": 141,
+     "samples": 159,
+     "hitTestOkHoverLanded": 141
+    }
+   },
+   "reachable": {
+    "playwrightInteractive": 159,
+    "reachable": 141,
+    "leftOut": {
+     "hitTestFailure": 17,
+     "hitTestFailureBy": {
+      "hit mdn-color-theme": 1,
+      "hit mdn-content-feedback": 2,
+      "hit mdn-language-switcher": 2,
+      "hit mdn-placement-bottom": 2,
+      "hit mdn-placement-sidebar": 3,
+      "hit mdn-placement-top": 2,
+      "hit mdn-search-button": 1,
+      "hit mdn-sidebar-filter": 1,
+      "hit mdn-user-menu": 1,
+      "outside-viewport": 2
+     },
+     "total": 18,
+     "unrendered": 1
+    },
+    "hitTestApplied": true,
+    "hitTestFailuresNotApplied": 0
+   }
+  },
+  {
+   "page": "aria",
+   "information": {
+    "1": {
+     "judged": 80,
+     "pass": true,
+     "unrendered": 0
+    },
+    "2": {
+     "pass": false
+    },
+    "3": {
+     "matchedNamed": 63,
+     "named": 63,
+     "pass": true,
+     "value": 1
+    },
+    "4": {
+     "equalOrContained": 63,
+     "matchedNamed": 63,
+     "pass": true,
+     "value": 1
+    },
+    "5": {
+     "matched": 63,
+     "pass": true,
+     "roleExact": 63,
+     "value": 1
+    }
+   },
+   "bar": {
+    "6": {
+     "pass": true
+    }
+   },
+   "census": {
+    "production": {
+     "hitTestOk": 70,
+     "samples": 80,
+     "hitTestOkHoverLanded": 69
+    },
+    "playwright": {
+     "hitTestOk": 63,
+     "samples": 69,
+     "hitTestOkHoverLanded": 62
+    }
+   },
+   "reachable": {
+    "playwrightInteractive": 69,
+    "reachable": 63,
+    "leftOut": {
+     "hitTestFailure": 6,
+     "hitTestFailureBy": {
+      "hit fx-button": 1,
+      "hit fx-card": 4,
+      "hit section": 1
+     },
+     "total": 6,
+     "unrendered": 0
+    },
+    "hitTestApplied": true,
+    "hitTestFailuresNotApplied": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,101 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><title>Actionability</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+button,input,select{display:block;margin:6px 0;padding:6px 12px;font:16px -apple-system,sans-serif}
+.row{display:flex;gap:16px;align-items:flex-start}
+.col{width:300px}
+.stack{position:relative;width:280px;height:44px;margin:6px 0}
+#modal{position:absolute;left:-6px;top:-6px;width:292px;height:56px;background:rgba(255,255,255,.9);border:1px solid #999}
+.lane{position:relative;height:44px;width:600px}
+#mover{position:absolute;left:0;top:0;margin:0}
+#line{width:280px;padding:4px 0}
+fieldset{margin:6px 0;width:260px}
+#notes{border:1px solid #999;padding:4px;width:260px;min-height:24px}
+</style></head><body>
+<!-- The actionability checks (ofs-vhe.13, Tests/WebKitEngineTests/ActionabilityTests.swift). Every target records the
+     clicks, inputs and changes that reach it in window.__ac.log, from the page's own world, with isTrusted, so a test sees
+     whether anything was sent. window.__ac starts the page's own changes on demand: hiding an element after the read,
+     a script-driven mover (a hidden page freezes CSS animations, so only timers move things there), a modal dialog removed
+     by a page timer, a button enabled by one. Everything fits in a 1280x800 viewport; nothing here asks for an animation
+     frame, and the selects are only ever chosen with select, never clicked. The key tabs are orphans (a role=tab in a
+     closed shadow root, its listeners on the root, so WebKit gives it no node id): a key press at one clicks it first. -->
+<div class="row">
+<div class="col">
+<button id="plain">Plain</button>
+<button id="toHide">Hide me</button>
+<button id="toInvisible">Make me invisible</button>
+<button id="gone">Gone soon</button>
+<button id="disabled" disabled>Disabled button</button>
+<div id="ariaParent" aria-disabled="true"><button id="ariaChild">Inside aria-disabled</button></div>
+<fieldset id="lockedSet" disabled><legend>Locked group <button id="legendButton">In the legend</button></legend><button id="fieldsetButton">In disabled fieldset</button></fieldset>
+<button id="enableLater" disabled>Enabled later</button>
+</div>
+<div class="col">
+<div class="stack"><button id="underModal">Under modal</button><div id="modal" role="dialog" aria-label="Subscribe to our newsletter"></div></div>
+<input id="field" aria-label="Plain field">
+<input id="readonly" aria-label="Read-only field" readonly value="fixed">
+<input id="ariaReadonly" aria-label="Aria read-only field" aria-readonly="true" value="fixed too">
+<div id="notes" role="textbox" contenteditable="true" aria-readonly="true" aria-label="Read-only notes">Notes</div>
+<select id="pick" aria-label="Pick"><option value="a">Alpha</option><option value="b">Bravo</option></select>
+<select id="pickLocked" aria-label="Locked pick" disabled><option value="a">Alpha</option><option value="b">Bravo</option></select>
+<key-tab id="keyHost" data-label="Key tab"></key-tab>
+<key-tab id="lockedKeyHost" data-label="Locked key tab" aria-disabled="true"></key-tab>
+<div id="line">Before <a id="inert" href="#inert-target" style="pointer-events:none">Inert link</a> after</div>
+</div>
+</div>
+<div class="lane"><button id="mover">Mover</button></div>
+<script>
+(() => {
+  const byId = id => document.getElementById(id);
+  const log = [];
+  const record = (id, event) => log.push({ id, type: event.type, trusted: event.isTrusted });
+  for (const el of document.querySelectorAll('button, input, select, #notes, #modal, #inert, #line')) {
+    for (const type of ['click', 'mousedown', 'input', 'change']) {
+      el.addEventListener(type, event => { if (event.target === el || el.contains(event.target)) record(el.id, event); });
+    }
+  }
+  byId('inert').addEventListener('click', event => event.preventDefault());
+  customElements.define('key-tab', class extends HTMLElement {
+    constructor() {
+      super();
+      const root = this.attachShadow({ mode: 'closed' });
+      const tabId = this.id.replace(/Host$/, 'Tab');
+      root.innerHTML = `<div role="tab" tabindex="0" id="${tabId}" aria-selected="false">${this.dataset.label}</div>`;
+      for (const type of ['click', 'mousedown', 'keydown']) {
+        root.addEventListener(type, event => { if (event.target.id === tabId) record(tabId, event); });
+      }
+    }
+  });
+  let mover = null;
+  const state = { moverSteps: 0 };
+  const stopMover = () => { if (mover !== null) clearInterval(mover); mover = null; return state.moverSteps; };
+  window.__ac = Object.freeze({
+    log,
+    state,
+    reset() { log.length = 0; return true; },
+    /** The ids that saw a click, with " untrusted" for an untrusted one. */
+    clicks() { return log.filter(entry => entry.type === 'click').map(entry => entry.id + (entry.trusted ? '' : ' untrusted')); },
+    hide(id) { byId(id).style.display = 'none'; return true; },
+    invisible(id) { byId(id).style.visibility = 'hidden'; return true; },
+    remove(id) { byId(id).remove(); return true; },
+    /** Moves #mover by `px` every `ms` (a page timer, as a carousel would), for `forMs` if given, else until stopped. */
+    startMover({ ms = 50, px = 6, forMs = 0 } = {}) {
+      stopMover();
+      const el = byId('mover');
+      mover = setInterval(() => {
+        state.moverSteps += 1;
+        el.style.left = ((parseFloat(el.style.left || '0') + px) % 400) + 'px';
+      }, ms);
+      if (forMs > 0) setTimeout(stopMover, forMs);
+      return true;
+    },
+    stopMover,
+    /** Removes the modal dialog `ms` from now, by the page's own timer. */
+    removeModalAfter(ms) { setTimeout(() => { const modal = byId('modal'); if (modal) modal.remove(); }, ms); return true; },
+    /** Enables #enableLater `ms` from now, by the page's own timer. */
+    enableAfter(ms) { setTimeout(() => { byId('enableLater').disabled = false; }, ms); return true; },
+    value(id) { const el = byId(id); return el.value !== undefined ? el.value : el.textContent; },
+  });
+})();
+</script>
+</body></html>

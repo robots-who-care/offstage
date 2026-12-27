@@ -1,0 +1,140 @@
+{
+  "start": "2026-12-17",
+  "days_per_week": 5,
+  "counts": "estimate_days of every task not tier:done, in milestone order",
+  "total_days": 190.15,
+  "milestones": [
+    {
+      "id": "M0",
+      "name": "Foundation: spikes closed, Gate G0, decisions, measurement instrument",
+      "task_days": 10.85,
+      "cumulative_days": 10.85,
+      "week": 2.17,
+      "week_rounded": 2,
+      "plan_date": "2027-01-01",
+      "epic_due": "2027-01-05"
+    },
+    {
+      "id": "M1",
+      "name": "Walking skeleton: Claude Code reads a hidden page",
+      "task_days": 18.25,
+      "cumulative_days": 29.1,
+      "week": 5.82,
+      "week_rounded": 6,
+      "plan_date": "2027-01-27",
+      "epic_due": "2027-02-07"
+    },
+    {
+      "id": "M2",
+      "name": "Risk spikes on the real engine and platform; Gate G1",
+      "task_days": 12.7,
+      "cumulative_days": 41.8,
+      "week": 8.36,
+      "week_rounded": 8,
+      "plan_date": "2027-02-14",
+      "epic_due": "2027-01-28"
+    },
+    {
+      "id": "M3",
+      "name": "Act on pages: reader, trusted input, settle, core action tools",
+      "task_days": 19.85,
+      "cumulative_days": 61.65,
+      "week": 12.33,
+      "week_rounded": 12,
+      "plan_date": "2027-03-13",
+      "epic_due": "2027-03-07"
+    },
+    {
+      "id": "M4",
+      "name": "Dogfood: 1Password sign-in and the first real task",
+      "task_days": 10.75,
+      "cumulative_days": 72.4,
+      "week": 14.48,
+      "week_rounded": 14,
+      "plan_date": "2027-03-28",
+      "epic_due": "2027-03-27"
+    },
+    {
+      "id": "M5",
+      "name": "Full v1 agent surface and the input fallback",
+      "task_days": 14.1,
+      "cumulative_days": 86.5,
+      "week": 17.3,
+      "week_rounded": 17,
+      "plan_date": "2027-04-17",
+      "epic_due": "2027-04-20"
+    },
+    {
+      "id": "M6",
+      "name": "Persistent logins, profile selection, concurrency and history logging",
+      "task_days": 8.6,
+      "cumulative_days": 95.1,
+      "week": 19.02,
+      "week_rounded": 19,
+      "plan_date": "2027-04-29",
+      "epic_due": "2027-05-06"
+    },
+    {
+      "id": "M7",
+      "name": "Menubar and human handoff",
+      "task_days": 8.25,
+      "cumulative_days": 103.35,
+      "week": 20.67,
+      "week_rounded": 21,
+      "plan_date": "2027-05-11",
+      "epic_due": "2027-05-22"
+    },
+    {
+      "id": "M8",
+      "name": "Idle unload, restore and close",
+      "task_days": 8.1,
+      "cumulative_days": 111.45,
+      "week": 22.29,
+      "week_rounded": 22,
+      "plan_date": "2027-05-22",
+      "epic_due": "2027-06-08"
+    },
+    {
+      "id": "M9",
+      "name": "Hardening: frames, invisibility, reliability, leaks, soak",
+      "task_days": 5.75,
+      "cumulative_days": 117.2,
+      "week": 23.44,
+      "week_rounded": 23,
+      "plan_date": "2027-05-30",
+      "epic_due": "2027-06-19"
+    },
+    {
+      "id": "M10",
+      "name": "v1 shipped via Homebrew stage 1",
+      "task_days": 9.1,
+      "cumulative_days": 126.3,
+      "week": 25.26,
+      "week_rounded": 25,
+      "plan_date": "2027-06-12",
+      "epic_due": "2027-07-06"
+    },
+    {
+      "id": "M11",
+      "name": "v1.x: remaining tools, deferred hardening and the Stage 2 notarized cask",
+      "task_days": 31.55,
+      "cumulative_days": 157.85,
+      "week": 31.57,
+      "week_rounded": 32,
+      "plan_date": "2027-07-26",
+      "epic_due": "2027-08-24"
+    },
+    {
+      "id": "M12",
+      "name": "Later backlog and the Playwright-hub contingency",
+      "task_days": 32.3,
+      "cumulative_days": 190.15,
+      "week": 38.03,
+      "week_rounded": 38,
+      "plan_date": "2027-09-09",
+      "epic_due": "2027-10-23"
+    }
+  ],
+  "generated_at": "2026-12-23T16:03:22-08:00",
+  "source_sha": "uncommitted-064b4d56858e"
+}

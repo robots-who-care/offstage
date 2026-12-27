@@ -1,0 +1,34 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}select[size]{height:90px}</style><title>Fixture select</title></head><body>
+
+<input id="before" aria-label="FxBeforeSelect">
+<select id="menu" aria-label="FxMenu"><option>Alpha</option><option>Bravo</option><option>Charlie</option><option>Delta</option></select>
+<select id="dependent" aria-label="FxDependent" disabled><option>(choose a letter first)</option></select>
+<select id="coded" aria-label="FxCoded"><option value="a1">Apple</option><option value="b2">Banana</option><option value="c3">Cherry</option></select>
+<select id="listbox" size="3" aria-label="FxListbox"><option>Red</option><option>Green</option><option>Blue</option></select>
+<select id="animals" aria-label="FxAnimals"><option>Bat</option><option>Bear</option><option>Beaver</option><option>Otter</option></select>
+<select id="pens" aria-label="FxPens"><option>Pen</option><option>Pencil</option><option>Pencil case</option><option>Marker</option></select>
+<select id="gems" aria-label="FxGems"><option>Ruby</option><option disabled>Quartz</option><option>Sapphire</option></select>
+<span id="status" aria-label="FxStatus">idle</span>
+<script>
+// A dependent dropdown and a validation message that react only to `change`,
+// the way real forms do. handler_* state records what the page's own handlers saw.
+const followers = { Alpha: ['Ant', 'Ape'], Bravo: ['Bat', 'Bee'], Charlie: ['Cat', 'Cow'], Delta: ['Dog', 'Duck'] };
+menu.addEventListener('input', e => { __fixture.count('handler_menu_input'); __fixture.set('handler_menu_input_trusted', e.isTrusted); });
+menu.addEventListener('change', e => {
+  __fixture.count('handler_menu_change');
+  __fixture.set('handler_menu_change_trusted', e.isTrusted);
+  dependent.replaceChildren(...followers[menu.value].map(n => new Option(n)));
+  dependent.disabled = false;
+  status.textContent = 'chose ' + menu.value;
+});
+for (const id of ['animals', 'pens', 'gems']) {
+  const el = document.getElementById(id);
+  el.addEventListener('change', () => { __fixture.count('handler_' + id + '_change'); __fixture.set(id + '_values', [...(__fixture.get(id + '_values') || []), el.value]); });
+}
+coded.addEventListener('change', e => { __fixture.count('handler_coded_change'); __fixture.set('handler_coded_change_trusted', e.isTrusted); });
+listbox.addEventListener('change', e => { __fixture.count('handler_listbox_change'); __fixture.set('handler_listbox_change_trusted', e.isTrusted); });
+__fixture.liveState = () => ({ menu: menu.value, menu_index: menu.selectedIndex, dependent_options: [...dependent.options].map(o => o.text),
+  dependent_enabled: !dependent.disabled, coded: coded.value, animals: animals.value, pens: pens.value, gems: gems.value, listbox: listbox.value, status: status.textContent,
+  active: document.activeElement.id });
+</script>
+</body></html>

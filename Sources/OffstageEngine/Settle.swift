@@ -1,0 +1,221 @@
+import Foundation
+
+// The settle signals (ofs-vhe.14) and the wait built on them. Which signals settle an action, the quiet
+// window and the cap are undecided (ofs-1t4.5, after the ofs-1t4.4 measurement): the wait takes them as
+// parameters, and every default below is provisional (docs/architecture.md, "Settle signals").
+
+/// One thing a settle wait can wait on.
+public enum SettleSignal: String, Sendable, Hashable, CaseIterable, Codable, Comparable {
+    /// The main frame is not loading (`WKWebView.isLoading` false: the load event has run).
+    case navigation
+    /// No counted request has been in flight for the quiet window. Event streams never count, and
+    /// WebSocket connections are never seen; see `SettleOpenRequest.Exclusion`.
+    case network
+    /// No frame's DOM has changed for the quiet window.
+    case dom
+
+    public static func < (lhs: SettleSignal, rhs: SettleSignal) -> Bool {
+        allCases.firstIndex(of: lhs)! < allCases.firstIndex(of: rhs)!
+    }
+}
+
+/// What a settle wait waits for, and for how long. `provisional` holds the defaults; they are not a
+/// decision (ofs-1t4.5 decides the composition, the quiet window and the cap from ofs-1t4.4's numbers).
+public struct SettleRequest: Sendable, Equatable {
+    /// The signals to wait on. A requested signal the engine cannot observe is skipped, with its reason in
+    /// `SettleOutcome.skipped`, and the wait runs on the others.
+    public var signals: Set<SettleSignal>
+    /// How long the network and the DOM must each stay quiet. Navigation has no window: it is met while
+    /// the main frame is not loading.
+    public var quietWindow: Duration
+    /// The longest the wait runs. At the cap it returns `.cap`, not settled.
+    public var cap: Duration
+    /// When set, a counted request open longer than this stops holding the wait back (it is reported as
+    /// `isLong`). Nil (the provisional default): an open request always counts, so a long poll, or a
+    /// request the page aborted (WebKit reports no end for those), runs the wait to the cap.
+    public var longRequestLimit: Duration?
+    /// Turn off hidden-page DOM timer throttling while the wait runs, and restore it after. In a hidden
+    /// view WebKit runs page timers about once a second, so without this a page that changes its DOM every
+    /// 100 ms looks quiet between ticks (docs/architecture.md, "Settle signals"). Provisional default: on.
+    public var unthrottlesTimers: Bool
+    /// False (the default): quiet counts from the later of the wait's start and the last activity, so
+    /// the shortest settle is one quiet window. True: activity before the start counts too, so a page
+    /// already quiet settles at once; with a zero cap this is a snapshot of the signals (the probe's
+    /// fixed-sleep comparison).
+    public var countsQuietBeforeStart: Bool
+
+    public init(signals: Set<SettleSignal> = Set(SettleSignal.allCases), quietWindow: Duration = Self.provisionalQuietWindow,
+                cap: Duration = Self.provisionalCap, longRequestLimit: Duration? = nil, unthrottlesTimers: Bool = true,
+                countsQuietBeforeStart: Bool = false) {
+        self.signals = signals
+        self.quietWindow = quietWindow
+        self.cap = cap
+        self.longRequestLimit = longRequestLimit
+        self.unthrottlesTimers = unthrottlesTimers
+        self.countsQuietBeforeStart = countsQuietBeforeStart
+    }
+
+    /// Provisional: docs/feature-priorities.md's recommendation, 500 ms of quiet. Not decided (ofs-1t4.5).
+    public static let provisionalQuietWindow: Duration = .milliseconds(500)
+    /// Provisional: the recommended 10 s cap. Not decided (ofs-1t4.5).
+    public static let provisionalCap: Duration = .seconds(10)
+    /// Every signal, with the provisional window and cap.
+    public static let provisional = SettleRequest()
+
+    /// The signals as of now, without waiting: quiet counted from before the call, zero cap.
+    public static func snapshot(signals: Set<SettleSignal> = Set(SettleSignal.allCases),
+                                quietWindow: Duration = Self.provisionalQuietWindow) -> SettleRequest {
+        SettleRequest(signals: signals, quietWindow: quietWindow, cap: .zero, unthrottlesTimers: false, countsQuietBeforeStart: true)
+    }
+}
+
+/// A request open when the wait ended. No URL: settle results go to logs.
+public struct SettleOpenRequest: Sendable, Equatable {
+    /// Why an open request does not hold the wait back.
+    public enum Exclusion: String, Sendable, Equatable {
+        /// An `EventSource` (the request asked for `text/event-stream`): it stays open for as long as the
+        /// page wants, so it never counts. WebSocket connections are not reported at all.
+        case eventStream
+    }
+
+    /// WebKit's kind for the load (`document`, `xhr`, `fetch`, `script`, `image`, `beacon`, `other`, ...).
+    public var kind: String
+    public var method: String
+    /// How long it had been open when the wait ended.
+    public var age: Duration
+    /// Nil when it counts toward the in-flight number.
+    public var excludedAs: Exclusion?
+    /// Open longer than `SettleRequest.longRequestLimit`, so it no longer held the wait back.
+    public var isLong: Bool
+    /// Open when the main frame last committed a document, and kept open through the commit because the committed
+    /// document sent it: the document's own load, or a load it sent before the commit reached the app
+    /// (docs/architecture.md, "Settle signals").
+    public var keptAcrossCommit: Bool
+
+    public init(kind: String, method: String, age: Duration, excludedAs: Exclusion? = nil, isLong: Bool = false,
+                keptAcrossCommit: Bool = false) {
+        self.kind = kind
+        self.method = method
+        self.age = age
+        self.excludedAs = excludedAs
+        self.isLong = isLong
+        self.keptAcrossCommit = keptAcrossCommit
+    }
+}
+
+/// One change of the in-flight count during a wait: `count` counted requests open from `offset` (after the
+/// wait's start) on. The first entry, at offset zero, is the count when the wait began.
+public struct NetworkCountChange: Sendable, Equatable {
+    public var offset: Duration
+    public var count: Int
+
+    public init(offset: Duration, count: Int) {
+        self.offset = offset
+        self.count = count
+    }
+}
+
+/// What a settle wait found (`BrowserEngine.waitForSettle(in:_:)`).
+public struct SettleOutcome: Sendable, Equatable {
+    /// Why the wait ended without settling.
+    public enum Reason: Sendable, Equatable {
+        /// The cap passed with a signal still busy (`unmet` says which).
+        case cap
+        /// A confirm or prompt pauses the page (its own, or one sharing its process). The wait returns at
+        /// once, as every call that needs the page does (docs/architecture.md, "Page policies").
+        case heldDialog(PageDialog)
+        /// The tab closed during the wait.
+        case tabClosed
+        /// No requested signal can be observed, so there is nothing to wait on.
+        case noSignals
+    }
+
+    /// Why a DOM read could not read the main frame.
+    public enum DOMReadFailure: String, Sendable, Equatable {
+        /// The frame did not answer in time: a page busy in a long script, or suspended.
+        case timedOut
+        /// The read failed or answered something unexpected: the frame was navigating, for one.
+        case failed
+    }
+
+    /// Nil when the page settled.
+    public var reason: Reason?
+    public var isSettled: Bool { reason == nil }
+    public var request: SettleRequest
+    /// Requested signals met when the wait ended.
+    public var met: Set<SettleSignal>
+    /// Requested signals the engine could not observe, with the reason. The wait ran without them.
+    public var skipped: [SettleSignal: String]
+    /// Requested, observed and not met when the wait ended.
+    public var unmet: Set<SettleSignal> { request.signals.subtracting(met).subtracting(skipped.keys) }
+    /// When the wait began (wall clock), so a log can line its offsets up with a server's.
+    public var startedAt: Date
+    public var elapsed: Duration
+    /// Whether the main frame was loading when the wait ended.
+    public var isLoading: Bool
+    /// Counted requests in flight when the wait ended (long ones included); nil when the network signal was
+    /// not requested or was skipped.
+    public var inFlight: Int?
+    /// Every request open when the wait ended, counted or not, oldest first (at most 20).
+    public var openRequests: [SettleOpenRequest]
+    /// How long since the last DOM change in any frame read, at the last read; nil when the DOM signal was
+    /// not requested, was skipped or could not be read.
+    public var sinceLastMutation: Duration?
+    /// Frames the last DOM read reached, and frames it left out (past the frame bounds or not answering).
+    public var framesRead: Int
+    public var framesOmitted: Int
+    /// DOM reads the wait made.
+    public var domReads: Int
+    /// DOM reads that could not read the main frame. Such a read says nothing about quiet, so the DOM signal
+    /// stays unmet until a read succeeds.
+    public var domReadFailures: Int
+    /// Why the last DOM read failed; nil when it succeeded or none was made. With `unmet` holding `dom`, it
+    /// tells a page that could not be read from one that kept changing.
+    public var lastDOMReadFailure: DOMReadFailure?
+    /// For each signal met at the end, how long after the wait's start it became met (zero when it already
+    /// was). For measurements: what a composition without the other signals would have waited.
+    public var metAt: [SettleSignal: Duration]
+    /// In-flight count changes during the wait (at most 100; later ones are counted in
+    /// `droppedNetworkChanges`).
+    public var networkChanges: [NetworkCountChange]
+    public var droppedNetworkChanges: Int
+    /// Whether hidden-page timer throttling was off for the wait (`SettleRequest.unthrottlesTimers`, when
+    /// the engine can change it).
+    public var timersUnthrottled: Bool
+
+    public init(reason: Reason?, request: SettleRequest, met: Set<SettleSignal> = [], skipped: [SettleSignal: String] = [:],
+                startedAt: Date = Date(), elapsed: Duration = .zero, isLoading: Bool = false, inFlight: Int? = nil,
+                openRequests: [SettleOpenRequest] = [], sinceLastMutation: Duration? = nil, framesRead: Int = 0,
+                framesOmitted: Int = 0, domReads: Int = 0, domReadFailures: Int = 0, lastDOMReadFailure: DOMReadFailure? = nil,
+                metAt: [SettleSignal: Duration] = [:], networkChanges: [NetworkCountChange] = [], droppedNetworkChanges: Int = 0,
+                timersUnthrottled: Bool = false) {
+        self.reason = reason
+        self.request = request
+        self.met = met
+        self.skipped = skipped
+        self.startedAt = startedAt
+        self.elapsed = elapsed
+        self.isLoading = isLoading
+        self.inFlight = inFlight
+        self.openRequests = openRequests
+        self.sinceLastMutation = sinceLastMutation
+        self.framesRead = framesRead
+        self.framesOmitted = framesOmitted
+        self.domReads = domReads
+        self.domReadFailures = domReadFailures
+        self.lastDOMReadFailure = lastDOMReadFailure
+        self.metAt = metAt
+        self.networkChanges = networkChanges
+        self.droppedNetworkChanges = droppedNetworkChanges
+        self.timersUnthrottled = timersUnthrottled
+    }
+}
+
+extension BrowserEngine {
+    /// An engine that cannot observe its pages has no signal to wait on.
+    public func waitForSettle(in tab: TabID, _ request: SettleRequest) async throws(EngineError) -> SettleOutcome {
+        let reason = "this engine cannot observe its pages"
+        return SettleOutcome(reason: .noSignals, request: request,
+                             skipped: Dictionary(uniqueKeysWithValues: request.signals.map { ($0, reason) }))
+    }
+}

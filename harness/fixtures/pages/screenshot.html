@@ -1,0 +1,45 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><title>Screenshot fixture</title>
+<style>
+html,body{margin:0;padding:0;background:rgb(255,255,255)}
+body{font:16px -apple-system,sans-serif;height:3400px}
+.block{position:absolute;border:0;padding:0;margin:0;font:12px -apple-system,sans-serif;color:transparent}
+#red{left:0;top:0;width:200px;height:100px;background:rgb(255,0,0)}
+#blue{left:1080px;top:700px;width:200px;height:100px;background:rgb(0,0,255)}
+#green{left:300px;top:200px;width:160px;height:60px;background:rgb(0,160,0)}
+#edge{left:1200px;top:420px;width:160px;height:60px;background:rgb(255,128,0)}
+#far{left:500px;top:3000px;width:160px;height:60px;background:rgb(128,0,128)}
+#shrink{left:40px;top:560px;width:120px;height:40px;background:rgb(90,90,90)}
+#gone{left:200px;top:560px;width:120px;height:40px;background:rgb(60,60,60)}
+#changed{left:600px;top:40px;width:120px;height:80px;background:rgb(255,255,0)}
+#offside{left:-400px;top:620px;width:120px;height:40px;background:rgb(0,0,0)}
+iframe{position:absolute;border:0;margin:0;padding:0;width:360px;height:120px}
+#same{left:300px;top:320px}
+#cross{left:700px;top:320px}
+#rim{left:1180px;top:500px;width:200px;height:80px}
+</style></head><body>
+<!-- The screenshot tool's page (ofs-5uz.11; Tests/WebKitEngineTests/ScreenshotTests.swift). Every block is absolutely
+     placed on a white page in the 1280x800 viewport, so a capture's pixels can be checked by place: red at the top left
+     (0,0 200x100), blue at the bottom right (1080,700 200x100), a green button (300,200 160x60), an orange button half
+     past the right edge (1200,420 160x60, 80 px in view), a purple button 3,000 px down, a grey button the test shrinks to
+     no area after a read, another the test removes, a yellow block the test recolours, a black button 400 px left of the
+     page where no scroll can bring it (-400,620 120x40); a same-origin frame (300,320
+     360x120) holding a teal button and a cross-origin frame on localhost:<port + 1> (700,320 360x120,
+     screenshot-child.html) holding an olive button, each 20 px inside its frame, 120x40; and a same-origin frame past
+     the right edge (1180,500 200x80) whose cyan button (20 px inside, 120x40) the viewport cuts to 80 px. No text is visible (transparent
+     labels), nothing moves, nothing opens a picker, plays sound or asks for a permission. -->
+<div id="red" class="block"></div>
+<div id="blue" class="block"></div>
+<button id="green" class="block">Green</button>
+<button id="edge" class="block">Edge</button>
+<button id="far" class="block">Far</button>
+<button id="shrink" class="block">Shrink</button>
+<button id="gone" class="block">Gone</button>
+<button id="offside" class="block">Offside</button>
+<div id="changed" class="block"></div>
+<iframe id="same" srcdoc="<style>html,body{margin:0;background:rgb(255,255,255)}button{position:absolute;left:20px;top:20px;width:120px;height:40px;border:0;padding:0;background:rgb(0,200,200);color:transparent}</style><button id=teal>Teal</button>"></iframe>
+<iframe id="rim" srcdoc="<style>html,body{margin:0;background:rgb(255,255,255)}button{position:absolute;left:20px;top:20px;width:120px;height:40px;border:0;padding:0;background:rgb(0,255,255);color:transparent}</style><button id=cyan>Rim</button>"></iframe>
+<script>
+  const second = 'http://localhost:' + (Number(location.port) + 1);
+  document.write('<iframe id="cross" src="' + second + '/screenshot-child.html"></iframe>');
+</script>
+</body></html>

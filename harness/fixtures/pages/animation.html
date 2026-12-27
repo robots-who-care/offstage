@@ -1,0 +1,12 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture animation</title></head><body>
+
+<style>@keyframes slide{from{transform:translateX(0)}to{transform:translateX(100px)}}#box{width:40px;height:40px;background:#48c;animation:slide 300ms 1 forwards}</style>
+<div id="box"></div>
+<script>
+let frames = 0, ended = false, ticks = 0;
+box.addEventListener('animationend', () => { ended = true; });
+(function tick(){ frames++; requestAnimationFrame(tick); })();
+setInterval(() => ticks++, 50);
+__fixture.liveState = () => ({ raf_frames: frames, css_animation_ended: ended, interval_ticks: ticks });
+</script>
+</body></html>

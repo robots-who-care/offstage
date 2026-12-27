@@ -1,0 +1,14 @@
+ofs-285.11: a real logout quits Offstage on the first request without cancelling the logout.
+Procedure: docs/m2-sitting.md, section H. Only at a sitting, only if the user agrees to log out,
+and only by the user's own hand. With one Claude Code session attached to Offstage (1 tab open):
+  1. The user logs out from the Apple menu. The logout goes through on the first try, and no
+     dialog says that Offstage cancelled or stopped it.
+  2. After logging back in, the app's host log for the old pid shows exactly one
+     "terminate request 1: origin system ...: goodbye and flush, then terminate now" (any reason, as an
+     attribute or a parameter, or "system (power-off announced, no reason in the event)"),
+     no "terminate request 2", no "quit prepared", a "stores written before quit:" line, and
+     "quit answered on the first request in N ms (goodbye sent; ...)" with N under 2500.
+Record pass only if 1 and 2 both held. The note must give the reason code and placement from the
+terminate line, its "power-off announced N ms before" gap if it has one, the wait N, and whether
+the main queue drained. Another app stopping the logout is no result.
+No terminate line at all (launchd ended the app with the session) is a fail; say so in the note.

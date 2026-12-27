@@ -1,0 +1,42 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture evaluate</title></head><body>
+
+<!--
+  The evaluate tool (ofs-5uz.7; Tests/WebKitEngineTests/EvaluateTests.swift, the tools-power suite's tool-evaluate case).
+  - window.pageSecretValue is a page global: world page sees it, world isolated does not.
+  - The page replaces JSON.stringify (it returns "fx-page-stringify"), and <form name="querySelector"> shadows
+    document.querySelector in the page world (legacy named access): neither reaches the isolated world.
+  - #host holds a closed shadow root with "fx-closed-shadow-text": the isolated world opens it, the page world cannot.
+  - #save counts its clicks, and the trusted ones, in its own text (#clicks) and in __fixture state
+    (save_clicks, save_trusted).
+  - ?open=interval: the page's own script calls window.open('/nav-target.html?from=page-script') every 250 ms, at most
+    80 times, until one returns a window, recording each result in __fixture state page_opens ("null,null,window"):
+    whether an evaluate call leaves the page itself a user activation.
+-->
+<h1 id="heading">Evaluate fixture</h1>
+<form name="querySelector"></form>
+<div id="host"></div>
+<button id="save" type="button">Save</button>
+<p id="clicks">clicks: 0 (trusted 0)</p>
+<script>
+window.pageSecretValue = 'fx-page-global-41c7';
+document.getElementById('host').attachShadow({ mode: 'closed' }).innerHTML = '<span>fx-closed-shadow-text</span>';
+let clicks = 0, trusted = 0;
+document.getElementById('save').addEventListener('click', event => {
+  clicks += 1;
+  if (event.isTrusted) trusted += 1;
+  __fixture.set('save_clicks', clicks);
+  __fixture.set('save_trusted', trusted);
+  document.getElementById('clicks').textContent = `clicks: ${clicks} (trusted ${trusted})`;
+});
+if (new URLSearchParams(location.search).get('open') === 'interval') {
+  const results = [];
+  const timer = setInterval(() => {
+    const opened = window.open('/nav-target.html?from=page-script');
+    results.push(opened ? 'window' : 'null');
+    __fixture.set('page_opens', results.join(','));
+    if (opened || results.length >= 80) clearInterval(timer);
+  }, 250);
+}
+JSON.stringify = function () { return 'fx-page-stringify'; };
+</script>
+</body></html>

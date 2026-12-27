@@ -1,0 +1,188 @@
+#!/bin/zsh
+# Checks a public tree, the output of scripts/public-export.zsh, for anything that must stay private
+# (docs/decisions.md, "Source repo: public under robots-who-care, MIT, a filtered public tree"; bead ofs-7cz.2).
+#
+# Usage: scripts/check-public-tree.zsh [--patterns <file>] <dir>
+#
+# Exit 0 when the tree is clean, 1 on any finding, 2 on a usage error. Each finding is one line,
+# `<path>[:<line>]: <rule>`, and never shows the matched text, so the report leaks nothing itself:
+#   excluded-path    a path the export leaves out exists: research/, spikes/, harness/results/, harness/corpus/data/,
+#                    CLAUDE.md, AGENTS.md, .claude/, .beads/, the private patterns file, or a __pycache__ folder
+#   home-path        a macOS home-folder path (one under the Users folder), in a file or a file path
+#   email            an email address other than a placeholder at example.com, example.org or example.net (or a
+#                    subdomain of one) or at a reserved name: .test, .example, .invalid, .localhost
+#   private-ipv4     an IPv4 address in 10/8, 172.16/12, 192.168/16, 100.64/10 or 169.254/16 (loopback is fine)
+#   private-literal  a literal from the private patterns file, case-insensitive, in a file or a file path
+#   large-file       a file over 50 MB
+#   link-outside-tree  a symbolic link whose target is absolute or outside the tree (targets are also searched by
+#                    the rules above, since git publishes a link's target as its content)
+# File paths are printed with any private literal or matched address masked as ***. Contents are searched as text,
+# binaries included (rg -a). .git is skipped; ignore files are not honoured, so an ignored file is still checked.
+#
+# The private literals live in scripts/public-export/private-patterns.txt (format in its header), which the export
+# leaves out, so this script holds none. scripts/public-export.zsh passes it with --patterns. Without --patterns the
+# check uses that file when it is present and otherwise skips the private-literal rule, saying so (as in a public
+# clone). An explicit --patterns file that is missing is a usage error.
+#
+# Self-test: scripts/check-public-tree-selftest.zsh.
+set -uo pipefail
+setopt extendedglob
+export LC_ALL=C
+
+script_dir=${0:A:h}
+patterns_file="" patterns_given=0
+while (( $# )); do
+  case $1 in
+    --patterns) [[ $# -ge 2 ]] || { print -u2 "check-public-tree.zsh: --patterns needs a file"; exit 2 }
+                patterns_file=$2; patterns_given=1; shift 2 ;;
+    -h|--help) sed -n '2,/^set -uo/p' ${0:A} | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) print -u2 "check-public-tree.zsh: unknown option $1"; exit 2 ;;
+    *) break ;;
+  esac
+done
+(( $# == 1 )) || { print -u2 "usage: scripts/check-public-tree.zsh [--patterns <file>] <dir>"; exit 2 }
+[[ -d $1 ]] || { print -u2 "check-public-tree.zsh: not a folder: $1"; exit 2 }
+dir=${1:A}
+if (( patterns_given )); then
+  [[ -f $patterns_file ]] || { print -u2 "check-public-tree.zsh: no patterns file at $patterns_file"; exit 2 }
+  patterns_file=${patterns_file:A}
+elif [[ -f $script_dir/public-export/private-patterns.txt ]]; then
+  patterns_file=$script_dir/public-export/private-patterns.txt
+fi
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/check-public-tree.XXXXXX") || exit 2
+trap 'rm -rf $work' EXIT
+
+# The private literals and the lines allowed in spite of them.
+literals=()
+typeset -A allowed_lines allowed_files
+if [[ -n $patterns_file ]]; then
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ -z ${line//[[:space:]]/} || $line == \#* ]] && continue
+    if [[ $line == '!allow-line '* ]]; then
+      rest=${line#'!allow-line '}
+      allowed_lines[${rest%% *}$'\0'${rest#* }]=1
+      allowed_files[${rest%% *}]=1
+      continue
+    fi
+    literals+=($line)
+  done < $patterns_file
+  print -rl -- $literals > $work/literals
+fi
+
+cd $dir || exit 2
+findings=0
+typeset -A seen
+
+# Masks private literals and the given matched texts in a path before it is printed.
+masked() {
+  local text=$1 part
+  shift
+  for part in $literals $@; do text=${text//(#i)$part/***}; done
+  print -r -- $text
+}
+
+report() {
+  local where=$1 rule=$2
+  [[ -n ${seen[$where$'\0'$rule]:-} ]] && return
+  seen[$where$'\0'$rule]=1
+  print -r -- "$where: $rule"
+  (( findings += 1 ))
+}
+
+# Every file and link, relative, .git skipped.
+files=("${(@0)$(find . -path ./.git -prune -o \( -type f -o -type l \) -print0)}")
+files=(${${files:#}#./})
+
+# Excluded paths.
+for p in research spikes harness/results harness/corpus/data CLAUDE.md AGENTS.md .claude .beads \
+         scripts/public-export/private-patterns.txt; do
+  [[ -e $p || -L $p ]] && report $p excluded-path
+done
+for p in "${(@0)$(find . -path ./.git -prune -o -type d -name __pycache__ -print0)}"; do
+  [[ -n $p ]] && report "$(masked ${p#./})" excluded-path
+done
+
+# Large files.
+for p in "${(@0)$(find . -path ./.git -prune -o -type f -size +50M -print0)}"; do
+  [[ -n $p ]] && report "$(masked ${p#./})" large-file
+done
+
+# Symbolic links: git publishes a link's target as its content, and rg does not follow links, so each target is
+# checked with the paths below, and one that is absolute or leaves the tree is a finding of its own.
+names=(/${^files}) owners=(${files})
+for p in $files; do
+  [[ -L $p ]] || continue
+  target=$(readlink ./$p)
+  names+=($target) owners+=($p)
+  resolved=$dir/${p:h}/$target
+  if [[ $target == /* || ${resolved:a} != $dir/* ]]; then
+    report "$(masked $p)" link-outside-tree
+  fi
+done
+
+# The content rules: name, then an rg regex. The home-folder pattern is spelled with a class so this file
+# holds no such path itself.
+home_regex='/User[s]/'
+email_regex='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
+ipv4_regex='\b(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3}|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}|169\.254\.[0-9]{1,3}\.[0-9]{1,3})\b'
+
+# Whether a matched address is an allowed placeholder.
+allowed_email() {
+  local domain=${(L)1##*@}
+  [[ $domain == (*.|)example.(com|org|net) || $domain == *.(test|example|invalid|localhost) ]]
+}
+
+rg_files=(rg --no-config --no-ignore --hidden --text --no-messages --glob '!.git' --line-number --no-heading
+          --with-filename --null --only-matching --color never)
+
+# scan <rule> <rg pattern arguments...>: every match in the files' contents, then in their paths.
+scan() {
+  # (Not `path`: in zsh that is the PATH array.)
+  local rule=$1 entry file rest number text line_text
+  shift
+  for entry in "${(@f)$("${rg_files[@]}" "$@" -- . 2>/dev/null)}"; do
+    [[ -n $entry ]] || continue
+    file=${${entry%%$'\0'*}#./}
+    rest=${entry#*$'\0'}
+    number=${rest%%:*}
+    text=${rest#*:}
+    if [[ $rule == email ]] && allowed_email $text; then continue; fi
+    if [[ $rule == private-literal && -n ${allowed_files[$file]:-} ]]; then
+      line_text=$(sed -n "${number}p" ./$file)
+      [[ -n ${allowed_lines[$file$'\0'$line_text]:-} ]] && continue
+    fi
+    report "$(masked $file):$number" $rule
+  done
+  # Paths, one per line, each with a leading slash so a top-level folder is seen whole, then link targets.
+  print -rl -- $names > $work/paths
+  for entry in "${(@f)$(rg --no-config --text --line-number --no-heading --only-matching --color never "$@" -- $work/paths 2>/dev/null)}"; do
+    [[ -n $entry ]] || continue
+    number=${entry%%:*}
+    text=${entry#*:}
+    if [[ $rule == email ]] && allowed_email $text; then continue; fi
+    if (( number > ${#files} )); then
+      report "$(masked ${owners[$number]} $text)" "$rule (in the link target)"
+    else
+      report "$(masked ${owners[$number]} $text)" "$rule (in the path)"
+    fi
+  done
+}
+
+scan home-path -e $home_regex
+scan email -e $email_regex
+scan private-ipv4 -e $ipv4_regex
+if (( ${#literals} )); then
+  scan private-literal --ignore-case --fixed-strings --file $work/literals
+elif [[ -n $patterns_file ]]; then
+  print -u2 "check-public-tree.zsh: note: $patterns_file lists no literals; the private-literal rule found nothing to look for"
+else
+  print -u2 "check-public-tree.zsh: note: no private patterns file (scripts/public-export/private-patterns.txt); private-literal rule skipped"
+fi
+
+if (( findings )); then
+  print -u2 "check-public-tree.zsh: $findings finding(s) in $dir (${#files} files)"
+  exit 1
+fi
+print "check-public-tree.zsh: clean: $dir (${#files} files)"
+exit 0

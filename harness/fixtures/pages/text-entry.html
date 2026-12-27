@@ -1,0 +1,262 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><title>Text entry</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+section{margin:8px 0;padding:4px;border:1px solid #ddd}
+input,textarea{font:16px -apple-system,sans-serif;margin:4px;padding:4px}
+.box{width:32px;text-align:center}
+.wide{width:320px}
+.editor{width:320px;min-height:28px;border:1px solid #999;padding:4px}
+</style></head><body>
+<!-- Text entry (ofs-vhe.11; Tests/WebKitEngineTests/TextEntryTests.swift and the opt-in TextEntryMeasureTests). Each case
+     sits in its own section, so a one-time-code group is judged only from its own boxes. The page's own world records every
+     input-related event in window.__te.log: the innermost target's id, whether it was trusted, an input event's inputType
+     and data length, and a key event's key (never for the password fields, whose keys are logged as their length only).
+     window.__te.values() gives every field's value; window.__te.state the counters. -->
+
+<!-- 1. A six-box one-time code that moves the focus to the next box on input, as such widgets do for a person. -->
+<section id="otpSection"><form id="otpForm" onsubmit="return false">
+  <input id="otp0" class="box" maxlength="1" inputmode="numeric" autocomplete="one-time-code" aria-label="Digit 1"><input id="otp1" class="box" maxlength="1" inputmode="numeric" aria-label="Digit 2"><input id="otp2" class="box" maxlength="1" inputmode="numeric" aria-label="Digit 3"><span>-</span><input id="otp3" class="box" maxlength="1" inputmode="numeric" aria-label="Digit 4"><input id="otp4" class="box" maxlength="1" inputmode="numeric" aria-label="Digit 5"><input id="otp5" class="box" maxlength="1" inputmode="numeric" aria-label="Digit 6">
+</form></section>
+
+<!-- 2. One field with autocomplete="one-time-code". -->
+<section><input id="otpField" class="wide" autocomplete="one-time-code" inputmode="numeric" aria-label="One-time code"></section>
+
+<!-- 3. A field that accepts a character only right after a trusted keydown for it (a keystroke-checking widget). -->
+<section><input id="keyed" class="wide" aria-label="Keyed field"></section>
+
+<!-- 4. A field that cancels paste and insertFromPaste. -->
+<section><input id="nopaste" class="wide" aria-label="No paste field"></section>
+
+<!-- 5. A phone mask that reformats the digits as (555) 123-4567. -->
+<section><input id="phone" class="wide" inputmode="tel" aria-label="Phone"></section>
+
+<!-- 6. A React-style controlled input: a value tracker on the node, state from input events, the value restored from state. -->
+<section><input id="react" class="wide" aria-label="React field"></section>
+
+<!-- 7. maxlength 5. -->
+<section><input id="limited" class="wide" maxlength="5" aria-label="Limited field"></section>
+
+<!-- 8. A plain contenteditable. -->
+<section><div id="editable" class="editor" contenteditable="true" role="textbox" aria-label="Editable"></div></section>
+
+<!-- 9. A Lexical-style editor: it cancels every beforeinput and makes the change itself. -->
+<section><div id="lexical" class="editor" contenteditable="true" role="textbox" aria-label="Lexical editor"></div></section>
+
+<!-- 10. A plain field, a text area and a field with text already in it. -->
+<section><input id="plain" class="wide" aria-label="Plain field"><textarea id="area" class="wide" aria-label="Text area"></textarea><input id="prefilled" class="wide" value="hello" aria-label="Prefilled field"></section>
+
+<!-- 11. A password field, and one whose page keeps only the first 4 characters of what it is given. -->
+<section><input id="secret" class="wide" type="password" aria-label="Password"><input id="mangled" class="wide" type="password" aria-label="Short password"></section>
+
+<!-- 12. A field whose page moves the focus away after the second character. -->
+<section><input id="jumpy" class="wide" aria-label="Jumpy field"><input id="jumpTarget" class="wide" aria-label="Jump target"></section>
+
+<!-- 13. A field its page replaces with a copy on the first input (a framework re-rendering it under a new key). -->
+<section id="replacedSection"><input id="replaced" class="wide" aria-label="Replaced field"><input id="replacedsecret" class="wide" type="password" aria-label="Replaced password"></section>
+
+<!-- 14. A password field that cancels paste and insertFromPaste, as some sign-in pages do. -->
+<section><input id="nopastesecret" class="wide" type="password" aria-label="No paste password"></section>
+
+<!-- 15. Focus thieves, for the key guard: a field and a password field whose page moves the focus to the thief target inside
+     their third trusted keydown handler (WebKit then sends that key's character to the new focus); a field whose page,
+     from its first trusted input on, moves the focus back and forth between itself and the thief target on a 3 ms timer
+     for 1.5 s (a key can arrive between Offstage's focus check and the key press); and a field whose page moves the focus
+     into the frame field of section 16 inside its third trusted keydown handler. -->
+<section><input id="keythief" class="wide" aria-label="Key thief field"><input id="thiefsecret" class="wide" type="password" aria-label="Thief password"><input id="timerthief" class="wide" aria-label="Timer thief field"><input id="framethief" class="wide" aria-label="Frame thief field"><input id="thiefTarget" class="wide" aria-label="Thief target"></section>
+
+<!-- 16. Same-origin frames: a field typed into per key inside a frame (its trusted keydowns in the frame's window.__frameKeys),
+     and a password field whose frame removes itself on the field's first input (the page left the document before the
+     read-back). -->
+<section><iframe id="entryFrame" style="width:360px;height:60px" srcdoc="<input id=framefield style='width:300px' aria-label='Frame field'><script>window.__frameKeys=[];document.addEventListener('keydown',e=>{if(e.isTrusted)__frameKeys.push(e.key)},true)</script>"></iframe><iframe id="leavingFrame" style="width:360px;height:60px" srcdoc="<input id=leaving type=password style='width:300px' aria-label='Leaving password'><script>document.getElementById('leaving').addEventListener('input',()=>frameElement.remove(),{once:true})</script>"></iframe></section>
+
+<script>
+(() => {
+  const log = [];
+  const state = { keyedRejected: 0, pasteBlocked: 0, lexicalHandled: 0, reactChanges: 0, reactSetterCalls: 0, thiefKeydowns: 0, timerSteals: 0 };
+  const thieves = { keydowns: 0, timer: null };
+  window.__te = {
+    log, state,
+    reset() {
+      log.length = 0;
+      thieves.keydowns = 0;
+      if (thieves.timer) clearInterval(thieves.timer);
+      thieves.timer = null;
+      timerStarted = false;
+    },
+  };
+  let timerStarted = false;
+  const byId = id => document.getElementById(id);
+  const idOf = node => (node && node.nodeType === 1 ? node.id || node.localName : node === document ? 'document' : node ? node.nodeName : null);
+  // Key events at these log only the key's length, never the key (a secret's characters, or one stolen from it).
+  const secretIds = new Set(['secret', 'mangled', 'replacedsecret', 'nopastesecret', 'thiefsecret', 'thiefTarget']);
+  const TYPES = ['pointerdown', 'mousedown', 'click', 'focusin', 'focusout', 'keydown', 'keypress', 'keyup', 'beforeinput', 'input',
+    'change', 'paste', 'select'];
+  for (const type of TYPES) {
+    document.addEventListener(type, event => {
+      const id = idOf(event.composedPath()[0] || event.target);
+      const entry = { type, id, trusted: event.isTrusted };
+      if (event.inputType !== undefined) entry.inputType = event.inputType;
+      if (typeof event.data === 'string') entry.dataLength = event.data.length;
+      if (event.dataTransfer) entry.dataTransfer = true;
+      if (type.startsWith('key')) {
+        if (secretIds.has(id)) entry.keyLength = String(event.key).length;
+        else { entry.key = event.key; entry.code = event.code; }
+      }
+      log.push(entry);
+    }, true);
+  }
+
+  // 1. The six boxes: a digit moves the focus to the next box, as a person sees it.
+  const boxes = [...document.querySelectorAll('#otpForm input')];
+  boxes.forEach((box, i) => box.addEventListener('input', () => { if (box.value && boxes[i + 1]) boxes[i + 1].focus(); }));
+
+  // 3. A character goes in only right after a trusted keydown for it.
+  const keyed = byId('keyed');
+  let allowed = null;
+  keyed.addEventListener('keydown', event => { allowed = event.isTrusted && event.key.length === 1 ? event.key : null; });
+  keyed.addEventListener('beforeinput', event => {
+    if (event.inputType.startsWith('delete')) return;
+    if (event.inputType === 'insertText' && allowed !== null && event.data === allowed) { allowed = null; return; }
+    allowed = null;
+    event.preventDefault();
+    state.keyedRejected += 1;
+  });
+
+  // 4. No pasting.
+  const nopaste = byId('nopaste');
+  nopaste.addEventListener('paste', event => { event.preventDefault(); state.pasteBlocked += 1; });
+  nopaste.addEventListener('beforeinput', event => {
+    if (event.inputType === 'insertFromPaste' || event.inputType === 'insertFromPasteAsQuotation') { event.preventDefault(); state.pasteBlocked += 1; }
+  });
+
+  // 5. The phone mask: digits only, shown as (555) 123-4567.
+  const phone = byId('phone');
+  const format = digits => {
+    const d = digits.slice(0, 10);
+    if (d.length <= 3) return d.length ? '(' + d : '';
+    if (d.length <= 6) return '(' + d.slice(0, 3) + ') ' + d.slice(3);
+    return '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6);
+  };
+  phone.addEventListener('input', () => { phone.value = format(phone.value.replace(/\D/g, '')); });
+
+  // 6. React-style: react-dom's value tracker is an own `value` property on the node, so the page sees every write made
+  // through it; on input the page compares what it last saw with the node's real value and counts only a difference (its
+  // onChange), keeps that as its state, and writes the state back (a controlled input). A change it did not count is undone.
+  const react = byId('react');
+  const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  let tracked = native.get.call(react);
+  let reactState = tracked;
+  Object.defineProperty(react, 'value', {
+    configurable: true,
+    get() { return native.get.call(this); },
+    set(value) { state.reactSetterCalls += 1; tracked = String(value); native.set.call(this, value); },
+  });
+  react.addEventListener('input', () => {
+    const actual = native.get.call(react);
+    if (actual !== tracked) { tracked = actual; reactState = actual; state.reactChanges += 1; }
+    queueMicrotask(() => { if (native.get.call(react) !== reactState) { native.set.call(react, reactState); tracked = reactState; } });
+  });
+
+  // 9. The Lexical-style editor: every beforeinput is cancelled and the editor changes its own text.
+  const lexical = byId('lexical');
+  lexical.addEventListener('beforeinput', event => {
+    event.preventDefault();
+    state.lexicalHandled += 1;
+    const selection = getSelection();
+    if (!selection.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (!lexical.contains(range.commonAncestorContainer)) return;
+    const type = event.inputType;
+    let text = null;
+    if (type === 'insertText' || type === 'insertReplacementText') text = event.data ?? (event.dataTransfer ? event.dataTransfer.getData('text/plain') : '');
+    else if (type === 'insertFromPaste' || type === 'insertFromDrop') text = event.dataTransfer ? event.dataTransfer.getData('text/plain') : (event.data ?? '');
+    else if (type.startsWith('delete')) {
+      if (range.collapsed && type === 'deleteContentBackward' && range.startOffset > 0 && range.startContainer.nodeType === 3) range.setStart(range.startContainer, range.startOffset - 1);
+      range.deleteContents();
+      return;
+    } else return;
+    range.deleteContents();
+    const node = document.createTextNode(text);
+    range.insertNode(node);
+    lexical.normalize();
+    const after = document.createRange();
+    after.selectNodeContents(lexical);
+    after.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(after);
+  });
+
+  // 11. A password field whose page keeps only the first 4 characters.
+  const mangled = byId('mangled');
+  mangled.addEventListener('input', () => { if (mangled.value.length > 4) mangled.value = mangled.value.slice(0, 4); });
+
+  // 12. After its second character the page moves the focus to the next field.
+  const jumpy = byId('jumpy');
+  jumpy.addEventListener('input', () => { if (jumpy.value.length === 2) byId('jumpTarget').focus(); });
+
+  // 13. On its first input the field is swapped for a copy holding the same value.
+  const replaced = byId('replaced');
+  replaced.addEventListener('input', () => {
+    const copy = replaced.cloneNode();
+    copy.value = replaced.value;
+    replaced.replaceWith(copy);
+  }, { once: true });
+
+  // 14. No pasting into the password field either.
+  const nopastesecret = byId('nopastesecret');
+  nopastesecret.addEventListener('paste', event => { event.preventDefault(); state.pasteBlocked += 1; });
+  nopastesecret.addEventListener('beforeinput', event => {
+    if (event.inputType === 'insertFromPaste' || event.inputType === 'insertFromPasteAsQuotation') { event.preventDefault(); state.pasteBlocked += 1; }
+  });
+
+  // 13. The password field is swapped the same way.
+  const replacedsecret = byId('replacedsecret');
+  replacedsecret.addEventListener('input', () => {
+    const copy = replacedsecret.cloneNode();
+    copy.value = replacedsecret.value;
+    replacedsecret.replaceWith(copy);
+  }, { once: true });
+
+  // 15. The thieves.
+  const thiefTarget = byId('thiefTarget');
+  for (const thief of [byId('keythief'), byId('thiefsecret')]) {
+    thief.addEventListener('keydown', event => {
+      if (!event.isTrusted) return;
+      thieves.keydowns += 1;
+      state.thiefKeydowns += 1;
+      if (thieves.keydowns === 3) thiefTarget.focus();
+    });
+  }
+  const framethief = byId('framethief');
+  framethief.addEventListener('keydown', event => {
+    if (!event.isTrusted) return;
+    thieves.keydowns += 1;
+    if (thieves.keydowns === 3) byId('entryFrame').contentDocument.getElementById('framefield').focus();
+  });
+  const timerthief = byId('timerthief');
+  timerthief.addEventListener('input', event => {
+    if (!event.isTrusted || timerStarted) return;
+    timerStarted = true;
+    const until = performance.now() + 1500;
+    thieves.timer = setInterval(() => {
+      if (performance.now() > until) { clearInterval(thieves.timer); thieves.timer = null; return; }
+      state.timerSteals += 1;
+      (document.activeElement === timerthief ? thiefTarget : timerthief).focus();
+    }, 3);
+  });
+
+  window.__te.values = () => ({
+    otp: boxes.map(b => b.value).join(''), otpBoxes: boxes.map(b => b.value), otpField: byId('otpField').value, keyed: keyed.value,
+    nopaste: nopaste.value, phone: phone.value, react: native.get.call(react), reactState, limited: byId('limited').value,
+    editable: byId('editable').textContent, lexical: lexical.textContent, plain: byId('plain').value, area: byId('area').value,
+    prefilled: byId('prefilled').value, secretLength: byId('secret').value.length, mangledLength: mangled.value.length,
+    jumpy: jumpy.value, jumpTarget: byId('jumpTarget').value, replaced: byId('replaced').value, active: idOf(document.activeElement),
+    nopasteSecretLength: nopastesecret.value.length, keythief: byId('keythief').value, thiefSecretLength: byId('thiefsecret').value.length,
+    timerthief: timerthief.value, framethief: framethief.value, thiefTargetLength: thiefTarget.value.length, replacedSecretLength: byId('replacedsecret').value.length,
+    frameField: (byId('entryFrame').contentDocument?.getElementById('framefield') || {}).value, frameKeys: byId('entryFrame').contentWindow?.__frameKeys,
+    leavingFrameGone: !byId('leavingFrame'),
+  });
+  window.__te.setValue = (id, value) => { native.set.call(byId(id), value); };
+})();
+</script>
+</body></html>

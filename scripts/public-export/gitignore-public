@@ -1,0 +1,7 @@
+
+# Public tree only (appended by scripts/public-export.zsh): folders the development repository keeps and this one
+# never publishes. Harness runs write results/, and harness/corpus/record.zsh records third-party pages into data/.
+harness/results/
+harness/corpus/data/
+research/
+spikes/

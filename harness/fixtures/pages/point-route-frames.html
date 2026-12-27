@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><title>Point route, frames</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+iframe{display:block;width:360px;height:90px;border:1px solid #888;margin:8px 0}
+.stack{position:relative;width:362px;height:92px;margin:8px 0}
+.cover{position:absolute;left:0;top:0;width:362px;height:92px;background:rgba(0,0,0,.2)}
+#late{margin-top:2600px}
+</style></head><body>
+<!-- Frames for the point route (Tests/WebKitEngineTests/PointRouteTests.swift, ofs-vhe.8): a same-origin frame in view, a
+     same-origin frame under an overlay of this page (the frame's own hit test sees only its button, so only this page's
+     hit test finds the cover), a frame far below the fold, and a cross-origin frame on the second fixture origin
+     (FixtureServer.startPair: http://localhost:<this port + 1>). Each frame's button records its trusted clicks in its
+     own window.__fixtureHits; this page records clicks on the cover. The first frame and the cross-origin frame each
+     hold a <select> that records any mousedown: with the menu gate stubbed, a click at it must be refused before
+     anything reaches it. -->
+<iframe id="open" srcdoc="<button id=inner style='margin:20px'>Inner button</button><select id=frameMenu aria-label='Frame menu'><option>Alpha</option><option>Bravo</option></select><script>window.__fixtureHits=[];document.getElementById('inner').addEventListener('click',e=>__fixtureHits.push({id:'inner',trusted:e.isTrusted}));document.getElementById('frameMenu').addEventListener('mousedown',e=>__fixtureHits.push({id:'frameMenu',type:'mousedown',trusted:e.isTrusted}))</script>"></iframe>
+<div class="stack"><iframe id="shut" srcdoc="<button id=shutInner style='margin:20px'>Shut button</button><script>window.__fixtureHits=[];document.getElementById('shutInner').addEventListener('click',e=>__fixtureHits.push({id:'shutInner',trusted:e.isTrusted}))</script>"></iframe><div id="frameCover" class="cover" role="dialog" aria-label="Frame cover"></div></div>
+<script>
+  window.__fixtureHits = [];
+  document.getElementById('frameCover').addEventListener('click', e => __fixtureHits.push({ id: 'frameCover', trusted: e.isTrusted }));
+  const second = 'http://localhost:' + (Number(location.port) + 1);
+  document.write('<iframe id="cross" src="' + second + '/point-route-child.html"></iframe>');
+</script>
+<iframe id="late" srcdoc="<button id=lateInner style='margin:20px'>Late button</button><script>window.__fixtureHits=[];document.getElementById('lateInner').addEventListener('click',e=>__fixtureHits.push({id:'lateInner',trusted:e.isTrusted}))</script>"></iframe>
+</body></html>

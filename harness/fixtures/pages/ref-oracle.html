@@ -1,0 +1,36 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><title>Ref oracle judge</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+#nested{padding:0;border:0;margin:6px 0;background:none;display:block}
+#nested span{display:block;padding:14px 28px;background:#cde}
+.stack{position:relative;width:280px;height:52px;margin:8px 0}
+#covered{width:240px;height:40px}
+#overlay{position:absolute;left:0;top:0;width:280px;height:52px;background:rgba(0,0,0,.15)}
+#far{display:block;margin-top:2600px}
+</style></head><body>
+<!-- The ref-click oracle's judge cases (Tests/RefOracleTests/RefOracleTests.swift, ofs-vhe.5):
+     a button filled by a child span (a click at its centre lands on the span: a descendant), a button under a
+     transparent overlay, a link to another page, buttons in an open and a closed shadow root and a role=tab in the
+     closed one (an orphan ref), and a button 2,600 px below the fold. Page listeners count every pointer event that
+     reaches the document: the recorder stops them all, so the counts stay 0. -->
+<button id="nested" aria-label="Nested"><span id="inner">Nested</span></button>
+<div class="stack"><button id="covered">Covered</button><div id="overlay"></div></div>
+<a id="away" href="nav-target.html">Go away</a>
+<x-open id="openHost"></x-open>
+<x-closed id="closedHost"></x-closed>
+<button id="far">Far below</button>
+<script>
+window.pageSaw = { click: 0, mousedown: 0, pointerdown: 0, mouseup: 0 };
+for (const type of Object.keys(window.pageSaw)) document.addEventListener(type, () => { window.pageSaw[type] += 1; }, true);
+customElements.define('x-open', class extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<button id="openInner">Open inner</button>'; }
+});
+customElements.define('x-closed', class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'closed' }).innerHTML =
+      '<button id="closedInner">Closed inner</button><div role="tab" tabindex="0" id="closedTab">Closed tab</div>';
+  }
+});
+</script>
+</body></html>

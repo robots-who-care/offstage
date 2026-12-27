@@ -1,0 +1,67 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:4px 0;height:30px;font-size:15px;min-width:200px}iframe{width:300px;height:60px;border:1px solid #ccc}</style><title>Fixture native UI</title></head><body>
+
+<!-- Every native surface a page can ask for that Offstage answers by policy (ofs-5uz.15; docs/architecture.md,
+     "Native UI surfaces"; Tests/WebKitEngineTests/NativeSurfaceTests.swift). Pickers and file inputs, each with a button
+     that calls showPicker() from its own click handler (the route a page guard cannot see), window.print(), a
+     beforeunload handler with a message, a frame that loads a 401 challenge (FixtureServer's /auth/challenge), and a form
+     whose empty required field asks for WebKit's validation bubble.
+     Never here: fullscreen, getUserMedia, geolocation, WebAuthn, notifications or clipboard reads. -->
+<input id="date" type="date" aria-label="FxDate">
+<input id="time" type="time" aria-label="FxTime">
+<input id="color" type="color" value="#336699" aria-label="FxColor">
+<input id="fruit" list="fruits" aria-label="FxFruit">
+<datalist id="fruits"><option value="Apple"><option value="Apricot"><option value="Banana"></datalist>
+<select id="menu" aria-label="FxPickMenu"><option>Alpha</option><option>Bravo</option><option>Charlie</option></select>
+<input id="file-one" type="file" accept="image/png,.pdf" aria-label="FxFileOne">
+<input id="file-many" type="file" multiple aria-label="FxFileMany">
+<input id="file-folder" type="file" webkitdirectory aria-label="FxFileFolder">
+<button id="open-date" aria-label="FxOpenDate">date showPicker()</button>
+<button id="open-time" aria-label="FxOpenTime">time showPicker()</button>
+<button id="open-color" aria-label="FxOpenColor">color showPicker()</button>
+<button id="open-fruit" aria-label="FxOpenFruit">suggestions showPicker()</button>
+<button id="open-menu" aria-label="FxOpenMenu">select showPicker()</button>
+<button id="open-file-one" aria-label="FxOpenFileOne">file showPicker()</button>
+<button id="open-file-click" aria-label="FxOpenFileClick">file click() from a handler</button>
+<button id="print" aria-label="FxPrint">window.print()</button>
+<button id="arm-leave" aria-label="FxArmLeave">warn before leaving</button>
+<button id="auth-frame" aria-label="FxAuthFrame">load a 401 frame</button>
+<form id="needs" onsubmit="event.preventDefault(); __fixture.count('needs_submitted')"><input id="required" required aria-label="FxRequired"><button id="validate" type="button" aria-label="FxValidate">reportValidity()</button><button id="submit-needs" aria-label="FxSubmitNeeds">submit with an empty required field</button></form>
+<div id="frames"></div>
+<script>
+const byId = id => document.getElementById(id);
+// showPicker() from another element's click handler: it needs the click's activation, which an Offstage click carries.
+for (const id of ['date', 'time', 'color', 'fruit', 'menu', 'file-one']) {
+  byId('open-' + id).addEventListener('click', () => {
+    const control = byId(id);
+    if (typeof control.showPicker !== 'function') return __fixture.set('show_picker_' + id, 'unsupported');
+    if (id === 'fruit') control.focus();
+    try { control.showPicker(); __fixture.set('show_picker_' + id, 'called'); } catch (e) { __fixture.set('show_picker_' + id, e.name); }
+  });
+}
+byId('open-file-click').addEventListener('click', () => { byId('file-many').click(); __fixture.set('file_click', 'called'); });
+for (const id of ['date', 'time', 'color', 'fruit', 'menu', 'file-one', 'file-many', 'file-folder']) {
+  byId(id).addEventListener('input', () => __fixture.count('input_' + id));
+  byId(id).addEventListener('change', () => __fixture.count('change_' + id));
+  byId(id).addEventListener('cancel', () => __fixture.count('cancel_' + id));
+}
+byId('print').addEventListener('click', () => { __fixture.count('print_called'); window.print(); __fixture.count('print_returned'); });
+// The message is the event's returnValue, which WebKit hands the panel callback (harness/fixtures/notes/beforeunload.md).
+byId('arm-leave').addEventListener('click', () => {
+  addEventListener('beforeunload', e => { localStorage.setItem('fx_leave_fired', String(Number(localStorage.getItem('fx_leave_fired') || 0) + 1)); e.preventDefault(); e.returnValue = 'fx-leave-message'; });
+  __fixture.set('leave_armed', true);
+});
+byId('validate').addEventListener('click', () => __fixture.set('valid', byId('needs').reportValidity()));
+byId('required').addEventListener('invalid', () => __fixture.count('invalid_required'));
+byId('auth-frame').addEventListener('click', () => {
+  const frame = document.createElement('iframe');
+  frame.src = '/auth/challenge?scheme=Basic&realm=fx-frame-realm';
+  frame.onload = () => __fixture.set('auth_frame_loaded', true);
+  byId('frames').appendChild(frame);
+});
+const isOpen = el => { try { return el.matches(':open'); } catch (e) { return 'unsupported'; } };
+__fixture.liveState = () => ({ date: byId('date').value, time: byId('time').value, color: byId('color').value, fruit: byId('fruit').value,
+  menu: byId('menu').value, files: ['file-one', 'file-many', 'file-folder'].map(id => byId(id).files.length),
+  fullscreenEnabled: document.fullscreenEnabled === true,
+  open: Object.fromEntries(['date', 'time', 'color', 'fruit', 'menu'].map(id => [id, isOpen(byId(id))])) });
+</script>
+</body></html>

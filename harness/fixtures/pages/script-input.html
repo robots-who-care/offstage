@@ -1,0 +1,151 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><title>Script input</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+button,a.box,input,textarea,select,label.box,.box{display:block;margin:6px 0;padding:6px 12px;font:16px -apple-system,sans-serif}
+.row{display:flex;gap:16px;align-items:center}
+.stack{position:relative;width:320px;height:44px;margin:6px 0}
+.cover{position:absolute;left:0;top:0;width:320px;height:44px;background:rgba(0,0,0,.2)}
+#hover{width:240px;padding:8px;border:1px solid #999}
+#hover:hover{background:rgb(255,0,0)}
+#editable,#rich{width:320px;min-height:32px;border:1px solid #999;padding:4px}
+#rich p{margin:2px 0}
+#scroller{width:320px;height:120px;overflow:auto;border:1px solid #999}
+#scroller div{height:2000px}
+#far{margin-top:2600px}
+</style></head><body>
+<!-- The script input route's cases (Tests/WebKitEngineTests/ScriptInputTests.swift and the opt-in ScriptInputMeasureTests,
+     ofs-vhe.9). The page's own world records every event it sees in window.__si.log, with the innermost target's id, whether
+     it was trusted, and an input event's inputType and data length (never the data). State a test reads is in
+     window.__si.state. Nothing here opens a picker on its own: the pickers are only there to be refused. -->
+<div class="row">
+  <button id="button">Press</button>
+  <a id="link" class="box" href="/nav-target.html?from=script-input-link">Go to the target</a>
+  <button id="disabledButton" disabled>Disabled</button>
+  <button id="noFocus">No focus</button>
+  <div id="focusTarget" class="box" tabindex="0">Focusable div</div>
+  <div id="plainDiv" class="box">Plain div</div>
+</div>
+<div class="row">
+  <label id="checkLabel" class="box"><input id="check" type="checkbox"> Accept terms</label>
+  <input id="radioA" type="radio" name="pick" value="a" aria-label="Radio A">
+  <input id="radioB" type="radio" name="pick" value="b" aria-label="Radio B">
+  <label id="forLabel" class="box" for="forTarget">Label for the box</label>
+  <input id="forTarget" type="checkbox" aria-label="Box by label">
+  <details id="details"><summary id="summary">More details</summary><p>Inside the details</p></details>
+</div>
+<form id="form" class="row" action="/nav-target.html" method="get">
+  <input type="hidden" name="from" value="script-input-form">
+  <input id="formField" name="q" aria-label="Query">
+  <button id="submit" type="submit">Send</button>
+</form>
+<div class="row">
+  <button id="popup">Open popup</button>
+  <button id="popupLater">Open popup after a timer</button>
+  <button id="popupAwait">Open popup after a fetch</button>
+  <button id="confirm">Ask to confirm</button>
+  <div id="hover" class="box">Hover over me</div>
+</div>
+<div class="stack"><button id="covered">Under cover</button><div id="cover" class="cover" role="dialog" aria-label="Cookie notice"></div></div>
+<div class="row">
+  <input id="text" aria-label="Text field">
+  <textarea id="area" aria-label="Text area"></textarea>
+  <div id="editable" contenteditable="true" role="textbox" aria-label="Editable"></div>
+</div>
+<div class="row">
+  <div id="rich" contenteditable="true" role="textbox" aria-label="Rich editor" aria-multiline="true"><p id="richFirst">First line with <a id="richLink" href="#rich-link">Editor link</a></p><p id="richSecond" role="textbox" aria-label="Second paragraph">Second line</p></div>
+</div>
+<div class="row">
+  <input id="limited" maxlength="5" aria-label="Limited field">
+  <input id="readonly" readonly value="fixed" aria-label="Read-only field">
+  <input id="disabledField" disabled aria-label="Disabled field">
+  <input id="react" aria-label="React field">
+  <input id="secret" type="password" aria-label="Password">
+  <input id="pointerCancel" aria-label="Pointer cancelled field">
+</div>
+<div class="row">
+  <select id="select" aria-label="Choice"><option value="a">Alpha</option><option value="b">Bravo</option><option value="c" disabled>Charlie</option><option value="d">Delta</option></select>
+  <input id="color" type="color" aria-label="Colour">
+  <label id="colorLabel" class="box" for="color">Pick a colour</label>
+  <input id="date" type="date" aria-label="Date">
+  <input id="time" type="time" aria-label="Time">
+  <input id="file" type="file" aria-label="File">
+</div>
+<div id="scroller" aria-label="Scroller" role="region" tabindex="0"><div>Tall content</div></div>
+<button id="far">Far down</button>
+<script>
+(() => {
+  const log = [];
+  const state = { popups: [], confirms: [] };
+  window.__si = { log, state, reset() { log.length = 0; } };
+  const TYPES = ['pointerover', 'pointerenter', 'pointerout', 'pointerleave', 'pointermove', 'pointerdown', 'pointerup',
+    'mouseover', 'mouseenter', 'mouseout', 'mouseleave', 'mousemove', 'mousedown', 'mouseup', 'click', 'auxclick', 'dblclick',
+    'focus', 'blur', 'focusin', 'focusout', 'beforeinput', 'input', 'change', 'submit', 'toggle', 'keydown', 'keypress', 'keyup',
+    'scroll', 'select', 'wheel'];
+  const idOf = node => (node && node.nodeType === 1 ? node.id || node.localName : node === document ? 'document' : node === window ? 'window' : node ? node.nodeName : null);
+  for (const type of TYPES) {
+    document.addEventListener(type, event => {
+      const entry = { type, id: idOf(event.composedPath()[0] || event.target), trusted: event.isTrusted };
+      if (event.inputType !== undefined) entry.inputType = event.inputType;
+      if (typeof event.data === 'string') entry.dataLength = event.data.length;
+      if (event.relatedTarget !== undefined && event.relatedTarget !== null) entry.related = idOf(event.relatedTarget);
+      if (type.startsWith('pointer')) entry.pointerType = event.pointerType;
+      // Key events: the modifiers held, and the key's name only for a named key or a chord (never a typed character).
+      if (type.startsWith('key')) {
+        entry.mods = (event.metaKey ? 'M' : '') + (event.ctrlKey ? 'C' : '') + (event.altKey ? 'A' : '') + (event.shiftKey && (event.metaKey || event.ctrlKey || event.altKey || event.key.length > 1) ? 'S' : '');
+        if (event.key.length > 1 || event.metaKey || event.ctrlKey || event.altKey) entry.key = event.key;
+      }
+      if (type === 'wheel') { entry.deltaY = Math.round(event.deltaY); entry.deltaX = Math.round(event.deltaX); }
+      if (event.clientX !== undefined && (type.startsWith('mouse') || type.startsWith('pointer') || type === 'click')) {
+        entry.x = Math.round(event.clientX);
+        entry.y = Math.round(event.clientY);
+      }
+      log.push(entry);
+    }, true);
+  }
+  const byId = id => document.getElementById(id);
+  const record = (list, value) => { list.push(value); document.title = 'Script input: ' + list.length; };
+  byId('popup').addEventListener('click', () => record(state.popups, window.open('/nav-target.html?popup=sync') ? 'window' : 'null'));
+  byId('popupLater').addEventListener('click', () => setTimeout(() => record(state.popups, window.open('/nav-target.html?popup=timer') ? 'window' : 'null'), 50));
+  byId('popupAwait').addEventListener('click', async () => {
+    await fetch('/delay/300');
+    record(state.popups, window.open('/nav-target.html?popup=fetch') ? 'window' : 'null');
+  });
+  byId('confirm').addEventListener('click', () => record(state.confirms, confirm('Proceed with the fixture?')));
+  byId('noFocus').addEventListener('mousedown', event => event.preventDefault());
+  byId('pointerCancel').addEventListener('pointerdown', event => event.preventDefault());
+  byId('form').addEventListener('submit', event => {
+    sessionStorage.setItem('script-input-submit', JSON.stringify({ trusted: event.isTrusted, submitter: event.submitter ? event.submitter.id : null }));
+  });
+  // A React-style value tracker (react-dom's inputValueTracking): an own `value` property on the node shadows the
+  // prototype's, so the page sees every write made through it; on `input` the page compares what it last saw with the
+  // node's real value, and only a difference counts as a change (React's onChange). A write through the page's own
+  // setter is therefore invisible as a change, while a write the page's setter does not see is one.
+  const react = byId('react');
+  const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  let tracked = native.get.call(react);
+  state.reactSetterCalls = 0;
+  state.reactChanges = 0;
+  Object.defineProperty(react, 'value', {
+    configurable: true,
+    get() { return native.get.call(this); },
+    set(value) { state.reactSetterCalls += 1; tracked = String(value); native.set.call(this, value); },
+  });
+  react.addEventListener('input', () => {
+    const actual = native.get.call(react);
+    if (actual === tracked) return;
+    tracked = actual;
+    state.reactChanges += 1;
+    state.reactValue = actual;
+  });
+  window.__si.values = () => ({
+    text: byId('text').value, area: byId('area').value, editable: byId('editable').textContent, limited: byId('limited').value,
+    react: native.get.call(react), select: byId('select').value, selectedIndex: byId('select').selectedIndex,
+    check: byId('check').checked, forTarget: byId('forTarget').checked, radioA: byId('radioA').checked, radioB: byId('radioB').checked,
+    details: byId('details').open, active: idOf(document.activeElement), hover: byId('hover').matches(':hover'),
+    scrollerTop: byId('scroller').scrollTop, scrollY: Math.round(scrollY),
+    textSelection: [byId('text').selectionStart, byId('text').selectionEnd], color: byId('color').value, date: byId('date').value,
+    secretLength: byId('secret').value.length, richFirst: byId('richFirst').textContent, richSecond: byId('richSecond').textContent,
+  });
+})();
+</script>
+</body></html>

@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Point route, cross-origin child</title></head><body>
+<!-- The cross-origin frame of point-route-frames.html (ofs-vhe.8). -->
+<button id="crossInner" style="margin:20px">Cross button</button>
+<select id="crossMenu" aria-label="Cross menu"><option>Alpha</option><option>Bravo</option></select>
+<script>
+window.__fixtureHits = [];
+document.getElementById('crossInner').addEventListener('click', e => __fixtureHits.push({ id: 'crossInner', trusted: e.isTrusted }));
+document.getElementById('crossMenu').addEventListener('mousedown', e => __fixtureHits.push({ id: 'crossMenu', type: 'mousedown', trusted: e.isTrusted }));
+</script>
+</body></html>

@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture reveal counter</title></head><body>
+
+<p id="p">reveal counter</p>
+<script>
+let vis = 0, foc = 0, blur = 0;
+document.addEventListener('visibilitychange', () => vis++);
+addEventListener('focus', () => foc++); addEventListener('blur', () => blur++);
+__fixture.liveState = () => ({ visibilitychange_count: vis, focus_count: foc, blur_count: blur, visibility: document.visibilityState, has_focus: document.hasFocus() });
+</script>
+</body></html>

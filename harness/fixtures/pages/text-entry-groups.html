@@ -1,0 +1,49 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><title>Text entry groups</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+section{margin:8px 0;padding:4px;border:1px solid #ddd}
+input{font:16px -apple-system,sans-serif;margin:4px;padding:4px;width:32px;text-align:center}
+input.wide{width:200px;text-align:left}
+</style></head><body>
+<!-- The boundaries of a one-time-code group (ofs-vhe.11; Tests/WebKitEngineTests/TextEntryTests.swift): at least 4 adjacent
+     single-character inputs (maxlength 1, or size 1 with a numeric or text inputmode), owned by the same form, with no other
+     field between them. Only the wrapped four and the size-1 four are groups; neither moves the focus for the agent: the
+     wrapped four move it on input as such widgets do, the size-1 four never do, so Offstage moves it after its short wait. -->
+
+<!-- A lone maxlength-1 field: no group. -->
+<section><input id="lone" maxlength="1" aria-label="Lone box"></section>
+
+<!-- Three boxes: no group. -->
+<section><form onsubmit="return false"><input id="three0" maxlength="1" aria-label="Three 1"><input id="three1" maxlength="1" aria-label="Three 2"><input id="three2" maxlength="1" aria-label="Three 3"></form></section>
+
+<!-- Four boxes, each wrapped in its own element: a group, found by looking up past the wrappers. -->
+<section><form id="wrappedForm" onsubmit="return false"><span><input id="wrapped0" maxlength="1" inputmode="numeric" aria-label="Wrapped 1"></span><span><input id="wrapped1" maxlength="1" inputmode="numeric" aria-label="Wrapped 2"></span><span><input id="wrapped2" maxlength="1" inputmode="numeric" aria-label="Wrapped 3"></span><span><input id="wrapped3" maxlength="1" inputmode="numeric" aria-label="Wrapped 4"></span></form></section>
+
+<!-- Six boxes split three and three by a text field: no group (each run has three). -->
+<section><form onsubmit="return false"><input id="split0" maxlength="1" aria-label="Split 1"><input id="split1" maxlength="1" aria-label="Split 2"><input id="split2" maxlength="1" aria-label="Split 3"><input id="splitter" class="wide" aria-label="Splitter"><input id="split3" maxlength="1" aria-label="Split 4"><input id="split4" maxlength="1" aria-label="Split 5"><input id="split5" maxlength="1" aria-label="Split 6"></form></section>
+
+<!-- Four adjacent boxes owned by two forms, two each: no group. -->
+<form id="formA" onsubmit="return false"></form><form id="formB" onsubmit="return false"></form>
+<section><div><input id="pair0" maxlength="1" form="formA" aria-label="Pair A1"><input id="pair1" maxlength="1" form="formA" aria-label="Pair A2"><input id="pair2" maxlength="1" form="formB" aria-label="Pair B1"><input id="pair3" maxlength="1" form="formB" aria-label="Pair B2"></div></section>
+
+<!-- Four size-1 boxes with a numeric inputmode and no maxlength, whose page never moves the focus: a group. -->
+<section><div><input id="sized0" size="1" inputmode="numeric" aria-label="Sized 1"><input id="sized1" size="1" inputmode="numeric" aria-label="Sized 2"><input id="sized2" size="1" inputmode="numeric" aria-label="Sized 3"><input id="sized3" size="1" inputmode="numeric" aria-label="Sized 4"></div></section>
+
+<script>
+(() => {
+  const log = [];
+  window.__teg = { log, reset() { log.length = 0; } };
+  for (const type of ['keydown', 'beforeinput', 'input', 'focusin']) {
+    document.addEventListener(type, event => {
+      const target = event.composedPath()[0] || event.target;
+      log.push({ type, id: target && target.id || null, trusted: event.isTrusted, inputType: event.inputType });
+    }, true);
+  }
+  const wrapped = [...document.querySelectorAll('#wrappedForm input')];
+  wrapped.forEach((box, i) => box.addEventListener('input', () => { if (box.value && wrapped[i + 1]) wrapped[i + 1].focus(); }));
+  const ids = ['lone', 'three0', 'three1', 'three2', 'wrapped0', 'wrapped1', 'wrapped2', 'wrapped3', 'split0', 'split1', 'split2', 'splitter',
+    'split3', 'split4', 'split5', 'pair0', 'pair1', 'pair2', 'pair3', 'sized0', 'sized1', 'sized2', 'sized3'];
+  window.__teg.values = () => Object.fromEntries(ids.map(id => [id, document.getElementById(id).value]));
+})();
+</script>
+</body></html>

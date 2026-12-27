@@ -1,0 +1,9 @@
+{
+  "name": "offstage-playwright-baseline",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned Playwright install for the Offstage benchmark baseline",
+  "dependencies": {
+    "playwright": "1.66.0"
+  }
+}

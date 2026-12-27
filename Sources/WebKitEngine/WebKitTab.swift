@@ -1,0 +1,682 @@
+import Foundation
+import OffstageEngine
+import SPIGuard
+import WebKit
+
+/// One tab: a windowless WKWebView and its delegates.
+///
+/// Pages are hidden by default and run under `.suspend`; spike 1 showed every input route
+/// works there (docs/decisions.md, "default hosting"). `WebViewFactory` builds the web view and
+/// `TabHost` moves it between hidden and live hosting.
+///
+/// The web view can change: a live page goes back to hidden in a fresh view (the hosting switch, ofs-3jg.3,
+/// `HostingSwitch.swift`), because a view that has been live never reaches `suspended` again. The tab, its id, its
+/// delegates, dialogs, reader bridge, input actor and settle signals stay; each moves to the new view.
+@MainActor
+final class WebKitTab {
+    let id: TabID
+    private(set) var webView: WKWebView
+    /// The reader bridge (ofs-vhe.3): holds the tab's latest read and acts on its refs. Internal: the read and
+    /// action tools reach it through ofs-vhe.6 and ofs-vhe.12.
+    let reader: ReaderBridge
+    /// Where the view lives: no window, or the session's one host window (`SessionWindow`, ofs-ml8.2).
+    private let host: TabHost
+    /// The SPI input driver's actor (ofs-vhe.7); the router reaches it through `SPIInputDriver`.
+    let input: InputActor
+    private let navigationTracker: NavigationTracker
+    private let uiDelegate: TabUIDelegate
+    /// The settle signals (ofs-vhe.14): loading state, requests in flight and DOM quiet. The resource-load observer
+    /// goes on here, before the first load, so every request is counted.
+    let settle: SettleSignals
+    private var historyObserver: HistoryObserver?
+    private var pageStateObserver: PageStateObserver?
+    private let emit: EventSink
+    /// Beeps swallowed on the views this tab had before the hosting switch replaced them.
+    private var beepsOnReplacedViews = 0
+    /// History items of the current view whose document came from a form POST (the method of the request that produced
+    /// the document, after its redirects: `ResourceLoadTracker.lastCommittedDocumentMethod`): a restore would send them
+    /// again, so the hosting switch never replaces a view whose history holds one (ofs-3jg.3). A POST answered 303 (or 301,
+    /// 302) produced its page with a GET and is not one (ofs-3jg.21); one answered 307 or 308 is.
+    private var formSubmissionItems = NSHashTable<WKBackForwardListItem>.weakObjects()
+    /// Main-frame commits of this tab's views since it opened, page-cache restores included.
+    private(set) var mainFrameCommits = 0
+    /// Views this tab has had replaced by the hosting switch.
+    private(set) var replacedViews = 0
+    /// Whether the current view has been in the live host window. Such a view never reaches `suspended` again
+    /// (spikes/idle-transition), even hidden in place.
+    private(set) var currentViewWasLive = false
+    /// Set by `close`: a hosting switch that was waiting on the page stops before it touches the tab again.
+    private(set) var isClosed = false
+
+    /// A tab around a web view the factory built, either fresh or for a popup. `openedBy` is the tab
+    /// whose page opened this one; a popup shares its opener's web content process.
+    /// `sessionWindow` is the session's host window, which every live view of the session shares (ofs-ml8.2).
+    init(id: TabID, webView: WKWebView, hosting: HostingMode, lifecycle: (any TabLifecycleHandling)?,
+         openedBy: TabID? = nil, dialogHoldLimit: Duration = TabDialogs.defaultHoldLimit, sessionWindow: SessionWindow = SessionWindow(),
+         emit: @escaping EventSink) {
+        self.id = id
+        self.webView = webView
+        host = TabHost(sessionWindow: sessionWindow)
+        self.openedBy = openedBy
+        self.emit = emit
+        input = InputActor(webView: webView)
+        reader = ReaderBridge(webView: webView, input: input)
+        navigationTracker = NavigationTracker(tab: id, emit: emit)
+        let settle = SettleSignals(webView: webView)
+        self.settle = settle
+        let dialogs = TabDialogs(tab: id, holdLimit: dialogHoldLimit, reporter: lifecycle, emit: emit)
+        self.dialogs = dialogs
+        // A held dialog's page is gone with its process: dismiss it, so its handler is called. Its requests end too.
+        navigationTracker.onWebContentProcessTerminated = { [weak dialogs, weak settle] in
+            dialogs?.dismissAll(because: .processEnded)
+            settle?.processEnded()
+        }
+        // Native surfaces (ofs-5uz.15): the delegates report through the tab's reporter, the app-side gates by view.
+        let surfaces = SurfaceReports.Reporter(tab: id, policies: lifecycle)
+        self.surfaces = surfaces
+        navigationTracker.surfaces = surfaces
+        uiDelegate = TabUIDelegate(tab: id, lifecycle: lifecycle, dialogs: dialogs, surfaces: surfaces, emit: emit)
+        // A commit ends every request the old document had open: WebKit reports no end for loads a page drops.
+        navigationTracker.onMainFrameCommit = { [weak self, weak reader, weak settle] in
+            reader?.mainFrameCommitted()
+            settle?.mainFrameCommitted()
+            self?.noteMainFrameCommit()
+        }
+        attachDelegates()
+        host.apply(hosting, to: webView)
+        currentViewWasLive = hosting == .live
+    }
+
+    /// Puts the tab's delegates, observers and surface reporter on its current web view: at creation, and on the view the
+    /// hosting switch puts in place of the old one.
+    private func attachDelegates() {
+        webView.navigationDelegate = navigationTracker
+        webView.uiDelegate = uiDelegate
+        SurfaceReports.register(surfaces, for: webView)
+        observeHistory(emit: emit)
+    }
+
+    /// Takes the tab's delegates, observers and registrations off `view`, which the tab is leaving (it closes, or the
+    /// hosting switch replaced it). The navigation delegate becomes the shared
+    /// `ClosedTabNavigationDelegate`, which only answers authentication challenges, so a challenge still on its way gets
+    /// Offstage's answer and not WebKit's default handling (ofs-5uz.15); nothing the view reports reaches the tab again.
+    private func detachDelegates(from view: WKWebView) {
+        pageStateObserver?.invalidate()
+        pageStateObserver = nil
+        try? SPIWebView(view).setHistoryObserver(nil)
+        historyObserver = nil
+        view.navigationDelegate = ClosedTabNavigationDelegate.shared
+        view.uiDelegate = nil
+        SurfaceReports.unregister(view)
+        beepsOnReplacedViews += BeepAttribution.suppressedBeepCount(for: view)
+        BeepAttribution.untrack(view)
+    }
+
+    /// The form-POST record of the commit that just happened (see `formSubmissionItems`).
+    private func noteMainFrameCommit() {
+        mainFrameCommits += 1
+        guard settle.requests.lastCommittedDocumentMethod?.uppercased() == "POST", let item = webView.backForwardList.currentItem else { return }
+        formSubmissionItems.add(item)
+    }
+
+    /// Whether the current view's history holds a page that came from a form POST; nil when Offstage cannot tell (the
+    /// resource-load observer does not tell main-frame documents apart) and the view has any history.
+    var historyHoldsFormSubmission: Bool? {
+        let list = webView.backForwardList
+        let items = list.backList + [list.currentItem].compactMap { $0 } + list.forwardList
+        guard !items.isEmpty else { return false }
+        if items.contains(where: formSubmissionItems.contains) { return true }
+        return settle.requests.seesMainFrameDocuments ? false : nil
+    }
+
+    /// Whether the current history item's page came from a form POST.
+    var currentPageCameFromFormSubmission: Bool {
+        webView.backForwardList.currentItem.map(formSubmissionItems.contains) ?? false
+    }
+
+    /// Moves the tab to `replacement`, a view the factory built from the current one's configuration, and returns the view
+    /// it left. The old view is off every delegate, observer, registry and window when this returns, its page stopped; the
+    /// caller drops it, which closes its page in WebKit. Refs handed out before go stale as a navigation makes them
+    /// (`ReaderBridge.rebind`). The caller restores the page (`HostingSwitch.swift`). A dialog still held on the old page
+    /// is dismissed first (`DialogDismissal.viewReplaced`), so no completion handler goes with the old view unanswered; the
+    /// switch's last check keeps a page with a held dialog from getting here.
+    func swapView(to replacement: WKWebView, hosting: HostingMode) -> WKWebView {
+        let old = webView
+        // A safety net: the switch's last check refuses a page with a held dialog, but a dialog left held here would keep
+        // the old view's completion handler waiting on a page that is gone. Dismissed, it is answered and reported.
+        if !dialogs.openDialogs.isEmpty {
+            HostingSwitchLog.logger.fault("a view was replaced with \(self.dialogs.openDialogs.count, privacy: .public) dialog(s) held; dismissing them")
+            dialogs.dismissAll(because: .viewReplaced)
+        }
+        detachDelegates(from: old)
+        // After the delegates: whatever the stop reports goes to the stand-in, not to this tab's tracker.
+        old.stopLoading()
+        NativePopupSuppression.forget(old)
+        // A live view replaced by a live one keeps its place in the session window, which stays open (ofs-ml8.2); any other
+        // old view leaves the window now.
+        let keepsWindowPlace = host.mode == .live && hosting == .live
+        if !keepsWindowPlace { host.tearDown(webView: old) }
+        webView = replacement
+        formSubmissionItems = NSHashTable<WKBackForwardListItem>.weakObjects()
+        input.rebind(to: replacement)
+        reader.rebind(to: replacement)
+        settle.rebind(to: replacement)
+        attachDelegates()
+        if keepsWindowPlace {
+            host.replace(old, with: replacement, hosting: hosting)
+        } else {
+            host.apply(hosting, to: replacement)
+        }
+        currentViewWasLive = hosting == .live
+        replacedViews += 1
+        return old
+    }
+
+    /// Starts watching for the next main-frame load, for the restore in a replaced view.
+    func watchRestoreLoad() -> NavigationTracker.NextLoad { navigationTracker.watchNextLoad() }
+
+    /// The tab's hosting now.
+    var hostingMode: HostingMode { host.mode }
+
+    /// True while a call into this tab's page runs (`WebKitSession.whileUnblocked`): an action, a navigation, a read, a
+    /// settle wait or a script. The hosting switch is refused then.
+    var hasPageCallRunning: Bool { surfaces.openPageCalls > 0 }
+
+    /// File choosers the page has open now. Offstage cancels each at once, so this is 0 between calls; it exists for the
+    /// seam a revealed session or uploads will add (`FileChooserPolicy`).
+    var openFileChoosers: Int { uiDelegate.openFileChoosers }
+
+    convenience init(id: TabID, dataStore: WKWebsiteDataStore, startsMuted: Bool, hosting: HostingMode,
+                     lifecycle: (any TabLifecycleHandling)?, dialogHoldLimit: Duration = TabDialogs.defaultHoldLimit,
+                     domPasteGate: @escaping WebViewFactory.DOMPasteGateStatus = { DOMPasteRefusal.ensureInstalled() },
+                     sessionWindow: SessionWindow = SessionWindow(), emit: @escaping EventSink) throws(EngineError) {
+        let webView = try WebViewFactory.makeWebView(dataStore: dataStore, startsMuted: startsMuted, domPasteGate: domPasteGate)
+        self.init(id: id, webView: webView, hosting: hosting, lifecycle: lifecycle, dialogHoldLimit: dialogHoldLimit,
+                  sessionWindow: sessionWindow, emit: emit)
+    }
+
+    /// Dismisses any held dialog (reporting `reason`), stops the page and detaches every delegate,
+    /// so the web view can be released; the navigation delegate becomes the shared `ClosedTabNavigationDelegate`,
+    /// which only answers authentication challenges. Every wait on a load ends here too, `navigate`'s and a dialog
+    /// answer's (`followLoad`), since WebKit reports nothing once the delegate is gone; a wait left
+    /// open would hold this tab, and so its page and process, until its timeout (ofs-vhe.28).
+    func close(because reason: DialogDismissal = .tabClosed) {
+        isClosed = true
+        dialogs.dismissAll(because: reason)
+        reader.forget()
+        navigationTracker.endForClosedTab(with: .navigationFailed("the tab closed before the page finished loading"))
+        settle.close()
+        webView.stopLoading()
+        host.tearDown(webView: webView)
+        // The navigation delegate is not nil afterwards: a challenge still on its way gets Offstage's answer, not WebKit's
+        // default handling (ofs-5uz.15).
+        detachDelegates(from: webView)
+    }
+
+    /// Reports the native surfaces this tab's page asks for, and tracks its page calls for viewless ones (ofs-5uz.15).
+    let surfaces: SurfaceReports.Reporter
+
+    // MARK: Dialogs
+
+    /// The page's JavaScript dialogs: held, answered and pre-answered here (ofs-vhe.17).
+    let dialogs: TabDialogs
+
+    /// The tab whose page opened this one, for a page-opened popup.
+    let openedBy: TabID?
+
+    /// The pid of the web content process serving the page; nil before it has one or when the
+    /// guarded call is unavailable.
+    var webContentProcessIdentifier: pid_t? {
+        guard let pid = try? SPIWebView(webView).webContentProcessIdentifier(), pid > 0 else { return nil }
+        return pid
+    }
+
+    /// Mutes or unmutes this tab's page audio.
+    func setAudioMuted(_ isMuted: Bool) throws(EngineError) {
+        try PageAudioMuting.apply(isMuted, to: webView)
+    }
+
+    /// Moves the page into `mode` in place: the same web view, into the session window or out of it (ofs-ml8.2). The
+    /// hosting switch (`WebKitSession.switchHosting`) decides when that is enough; it is not for a live page asked to go
+    /// hidden when a replacement is safe, since that page would never be suspended. A view entering the window comes in at
+    /// the front, so the window shows it.
+    func moveInPlace(to mode: HostingMode) {
+        // A closed tab is never hosted again (a switch that waited on its page can come back after the close).
+        guard !isClosed else { return }
+        host.apply(mode, to: webView)
+        if mode == .live { currentViewWasLive = true }
+    }
+
+    /// Whether the session window shows this tab: it is live and its view is the window's frontmost (ofs-ml8.2).
+    var isShownInSessionWindow: Bool { host.isShown(webView) }
+
+    /// Brings this live tab's view to the front of the session window, so the window shows it. No navigation, and no view
+    /// moves in or out of the window. Returns whether the order changed; false for a hidden tab or one already shown.
+    @discardableResult
+    func showInSessionWindow() -> Bool {
+        guard host.mode == .live else { return false }
+        return SessionWindow.bringToFront(webView)
+    }
+
+    /// Alert beeps swallowed on this tab's pages, the views the hosting switch replaced included.
+    var suppressedBeepCount: Int { beepsOnReplacedViews + BeepAttribution.suppressedBeepCount(for: webView) }
+
+    /// File choosers this tab's pages asked for and Offstage cancelled (`TabUIDelegate`).
+    var refusedFileChoosers: Int { uiDelegate.refusedFileChoosers }
+
+    var summary: TabSummary {
+        TabSummary(tab: id, url: webView.url, title: webView.title)
+    }
+
+    // MARK: Navigation
+
+    /// Starts the navigation and waits for it to finish. A page that committed but is still
+    /// loading when the timeout comes is reported as such, not as a failure: its content is
+    /// already usable.
+    func navigate(to target: NavigationTarget, timeout: Duration) async throws(EngineError) -> NavigationOutcome {
+        if let fragmentURL = sameDocumentTarget(of: target) { return try await moveWithinDocument(to: fragmentURL, timeout: timeout) }
+        let historyDestination = historyDestination(of: target)
+        let urlBeforeMove = webView.url
+        guard let navigation = startNavigation(target) else {
+            throw .invalidRequest("cannot go \(target) from \(webView.url?.absoluteString ?? "a blank tab")")
+        }
+        let requestedURL = target.requestedURL ?? webView.url
+        do {
+            let report = try await awaitCallback("navigation", timeout: timeout) { done in
+                navigationTracker.wait(for: navigation, requestedURL: requestedURL, completion: done)
+                if let historyDestination {
+                    watchForSameDocumentMove(navigation, to: historyDestination, from: urlBeforeMove, completion: done)
+                }
+            }.get()
+            return await outcome(for: report, isStillLoading: false)
+        } catch let error as SPIError {
+            guard case .timedOut = error, navigationTracker.didCommit(navigation) else { throw EngineError(error) }
+            return await outcome(for: navigationTracker.report(for: navigation), isStillLoading: true)
+        } catch let error as EngineError {
+            throw error
+        } catch {
+            throw .navigationFailed(String(describing: error))
+        }
+    }
+
+    // MARK: Loads the page starts (the dialog tool, ofs-vhe.27)
+
+    /// Starts watching for the next main-frame load, before something that may start one (a dialog
+    /// answer resumes the page). Pass the watch to `followLoad`, or to `stopWatching`.
+    func watchNextLoad() -> NavigationTracker.NextLoad {
+        navigationTracker.watchNextLoad()
+    }
+
+    func stopWatching(_ load: NavigationTracker.NextLoad) {
+        navigationTracker.stopWatching(load)
+    }
+
+    /// Follows the watched load: up to `wait.startWindow` for it to begin, then up to `wait.timeout`
+    /// for it to finish, ending as `navigate` does (a commit still loading at the timeout is usable).
+    func followLoad(_ load: NavigationTracker.NextLoad, wait: DialogLoadWait) async -> DialogAnswerOutcome.NextStep {
+        do {
+            try await awaitCallback("load start", timeout: wait.startWindow) { done in
+                load.whenStarted { done(()) }
+            }
+        } catch {
+            navigationTracker.stopWatching(load)
+            return .noLoad
+        }
+        do {
+            let report = try await awaitCallback("navigation", timeout: wait.timeout) { done in
+                load.whenEnded { if let result = load.result { done(result) } }
+            }.get()
+            return .loaded(await outcome(for: report, isStillLoading: false))
+        } catch let error as SPIError {
+            guard case .timedOut = error, load.didCommit else { return .loadFailed(EngineError(error)) }
+            let report = load.navigation.map(navigationTracker.report(for:)) ?? NavigationTracker.Report(statusCode: nil, redirectedFrom: [])
+            return .loaded(await outcome(for: report, isStillLoading: true))
+        } catch let error as EngineError {
+            return .loadFailed(error)
+        } catch {
+            return .loadFailed(.navigationFailed(String(describing: error)))
+        }
+    }
+
+    /// Where a back or forward move lands, from the history list; nil for other targets.
+    private func historyDestination(of target: NavigationTarget) -> URL? {
+        switch target {
+        case .back: webView.backForwardList.backItem?.url
+        case .forward: webView.backForwardList.forwardItem?.url
+        case .url, .reload: nil
+        }
+    }
+
+    /// A history move between `pushState` entries of one document loads nothing, so WebKit calls
+    /// no navigation delegate method and the wait would run to its timeout. A URL that reaches
+    /// `destination` with no load started or committed shortly after is the same-document case
+    /// (ofs-28r). When the entries share one URL nothing changes to watch, so a
+    /// short grace period decides instead.
+    private func watchForSameDocumentMove(_ navigation: WKNavigation, to destination: URL, from startURL: URL?,
+                                          completion: @escaping NavigationTracker.Completion) {
+        let tracker = navigationTracker
+        let resolveIfNoLoadStarted = { @Sendable in
+            Task { @MainActor in
+                try? await Task.sleep(for: Self.loadStartGracePeriod)
+                guard !tracker.hasProgress(navigation) else { return }
+                tracker.forget(navigation)
+                completion(.success(NavigationTracker.Report(statusCode: nil, redirectedFrom: [])))
+            }
+        }
+        guard startURL != destination else {
+            Task { @MainActor in
+                try? await Task.sleep(for: Self.sameURLGracePeriod)
+                resolveIfNoLoadStarted()
+            }
+            return
+        }
+        pageStateObserver?.whenURL(is: destination, currentURL: webView.url) { resolveIfNoLoadStarted() }
+    }
+
+    /// How long a history move to an entry with the same URL waits for WebKit to start a load.
+    private static let sameURLGracePeriod: Duration = .milliseconds(150)
+
+    /// How long after the URL changes to a history entry the wait looks for a load before it
+    /// calls the move same-document. A history move that restores a cached page may report its
+    /// start and commit just after the URL changes; this covers that.
+    private static let loadStartGracePeriod: Duration = .milliseconds(100)
+
+    /// The target when it only changes the URL fragment of the loaded page. WebKit handles that
+    /// without a load, so no delegate callback ends it.
+    private func sameDocumentTarget(of target: NavigationTarget) -> URL? {
+        guard case .url(let url) = target, url.fragment != nil, let current = webView.url, current != url else { return nil }
+        let withoutFragment = { (url: URL) in url.absoluteString.prefix { $0 != "#" } }
+        return withoutFragment(url) == withoutFragment(current) ? url : nil
+    }
+
+    private func moveWithinDocument(to url: URL, timeout: Duration) async throws(EngineError) -> NavigationOutcome {
+        webView.load(URLRequest(url: url))
+        do {
+            try await awaitCallback("navigation", timeout: timeout) { done in
+                pageStateObserver?.whenURL(is: url, currentURL: webView.url) { done(()) }
+            }
+        } catch {
+            throw EngineError(error)
+        }
+        return NavigationOutcome(url: webView.url, title: await currentTitle())
+    }
+
+    private func outcome(for report: NavigationTracker.Report, isStillLoading: Bool) async -> NavigationOutcome {
+        NavigationOutcome(url: webView.url, title: await currentTitle(), statusCode: report.statusCode,
+                          redirectedFrom: report.redirectedFrom, isStillLoading: isStillLoading)
+    }
+
+    /// The page's title. WebKit can report a load finished before it has published the title to
+    /// `webView.title` (seen on a first load in a cold process), so an empty title is read from
+    /// the document, which is authoritative.
+    private func currentTitle() async -> String? {
+        if let title = webView.title, !title.isEmpty { return title }
+        let script = "return document.title"
+        guard case .string(let documentTitle)? = try? await evaluate(script, arguments: [:], timeout: .seconds(2)),
+              !documentTitle.isEmpty else { return webView.title }
+        return documentTitle
+    }
+
+    private func startNavigation(_ target: NavigationTarget) -> WKNavigation? {
+        switch target {
+        case .url(let url): webView.load(URLRequest(url: url))
+        case .back: webView.goBack()
+        case .forward: webView.goForward()
+        case .reload: webView.reload()
+        }
+    }
+
+    // MARK: Reading
+
+    /// Text: the agent world's `innerText` of every frame. Markdown: the markdown converter in every frame text mode
+    /// reads (ofs-5uz.5). Snapshot: the reader bridge's read (ofs-vhe.3), which the bridge then holds, so refs from this
+    /// read are the ones actions resolve against (ofs-vhe.6).
+    func read(as mode: ReadMode, timeout: Duration) async throws(EngineError) -> PageContent {
+        switch mode {
+        case .text:
+            let body = try await FrameTextReader(webView: webView).readText(timeout: timeout)
+            return PageContent(url: webView.url, title: await currentTitle(), body: body)
+        case .markdown:
+            // The page's URL as the reply gives it: relative link targets resolve against it.
+            let url = webView.url
+            let body = try await FrameTextReader(webView: webView).readMarkdown(base: url, timeout: timeout)
+            return PageContent(url: url, title: await currentTitle(), body: body)
+        case .snapshot:
+            let read = try await reader.read(timeout: timeout)
+            let snapshot = PageSnapshot(read, viewport: webView.bounds.size)
+            return PageContent(url: read.url ?? webView.url, title: await currentTitle(), body: read.text, snapshot: snapshot)
+        }
+    }
+
+    // MARK: Actions
+
+    /// How this tab routes input (ofs-vhe.10); the session sets it from the engine's.
+    var inputRouter = InputRouter.standard
+
+    /// The web view has WebKit's text extraction setting on, which the SPI route's input needs (whether or not the
+    /// extraction call itself is usable, ofs-xqd.23).
+    var isTextExtractionEnabled: Bool { SPIConfiguration.isTextExtractionSettingOn(in: webView.configuration.preferences) }
+
+    /// The window the web view is in: the session's host window, or nil while the tab is hosted hidden. The NSEvent route
+    /// needs it (ofs-5uz.3).
+    var hostWindow: NSWindow? { webView.window }
+
+    /// The route the router would try first for `action` now; nil when no route can take it.
+    func firstInputRoute(for action: PageAction) -> ActionRoute? {
+        inputRouter.plan(for: action, textExtractionEnabled: isTextExtractionEnabled, hostWindow: hostWindow).drivers.first?.route
+    }
+
+    /// The actionability cap (ofs-vhe.13, `ActionabilityLoop`); the session sets it from the engine's.
+    var actionabilityCap = ActionabilityLoop.defaultCap
+
+    /// Sends `action` by the input router (ofs-vhe.10): the SPI route when the capability record lets it, the script
+    /// route when it does not or when the SPI route could not do the action and sent nothing. The outcome names the route
+    /// that ran and any that failed first. `attempt` records the way as it goes, for a caller that may end the call early.
+    ///
+    /// A role or text target is resolved first, once (ofs-vhe.12, `ReaderBridge.locate`): a new read, which becomes the
+    /// held read, and the one element the locator matches there, or `ambiguousTarget` / `targetNotFound` before anything is
+    /// sent. The action then goes on at that ref, with what is left of the timeout; the outcome names the ref
+    /// (`ActionOutcome.resolvedTarget`).
+    ///
+    /// An action at a ref waits for its element to be actionable first (ofs-vhe.13, `performChecked`): visible, enabled,
+    /// editable, stable and receiving events as the action needs, retried until they pass or the actionability cap runs
+    /// out, then the router, whose routes, fallthrough and refusals are those of a ref.
+    func perform(_ action: PageAction, sensitivity: ActionSensitivity, redact: @escaping @Sendable (String) -> String,
+                 timeout: Duration, attempt: InputAttempt? = nil) async throws(EngineError) -> ActionOutcome {
+        let attempt = attempt ?? InputAttempt()
+        // With no input route left the router fails at once, before anything is sent: no read and no check for a target it
+        // cannot act on.
+        guard firstInputRoute(for: action) != nil else {
+            return try await inputRouter.perform(action, in: self, sensitivity: sensitivity, redact: redact, timeout: timeout, attempt: attempt)
+        }
+        let deadline = ContinuousClock.now + timeout
+        var action = action
+        var resolved: ResolvedTarget?
+        if let locator = action.target?.locator {
+            let found = try await reader.locate(locator, timeout: timeout)
+            attempt.resolved = found
+            resolved = found
+            action = action.retargeted(to: .ref(found.ref))
+            guard ContinuousClock.now < deadline else { throw .timedOut(operation: "resolving the target") }
+        }
+        let outcome: ActionOutcome
+        if case .ref(let ref)? = action.target {
+            outcome = try await performChecked(action, at: ref, sensitivity: sensitivity, redact: redact, deadline: deadline, attempt: attempt)
+        } else {
+            outcome = try await inputRouter.perform(action, in: self, sensitivity: sensitivity, redact: redact,
+                                                    timeout: ContinuousClock.now.duration(to: deadline), attempt: attempt)
+        }
+        return outcome.resolved(to: resolved)
+    }
+
+    // MARK: Script
+
+    /// Runs the agent's script (`evaluate`, ofs-5uz.7) in `world` inside `AgentScript`'s wrapper, so an exception comes
+    /// back with its name, message and place. The argument names are checked first: WebKit binds them as parameters.
+    /// The main frame's commit count is taken before the call, so a call WebKit ends because its awaited promise was
+    /// collected can say whether the page was replacing its document meanwhile (a commit during the call, or a main-frame
+    /// load still uncommitted when it ends), and WebKit's private message for the exception is read through SPIGuard
+    /// (`AgentScript.failure`, ofs-5uz.23).
+    ///
+    /// A call Offstage gives up on at its timeout is ended from inside the page (ofs-zrb, `AgentScript.runner`): WebKit
+    /// would otherwise keep it open, and the page's process in the foreground, until the awaited promise settles, which
+    /// for a promise held in a global is never. The caller still gets `timedOut`; the end only lets WebKit's call
+    /// complete, and the script itself goes on. `abandon(_:)` sends the end and hands the call to the session's fallback.
+    func evaluateAgentScript(_ body: String, arguments: [String: ScriptValue], world: ScriptWorld,
+                             timeout: Duration) async throws(EngineError) -> ScriptValue {
+        let names = Array(arguments.keys)
+        try AgentScript.validate(argumentNames: names)
+        let call = AgentScriptCall(world: world, view: webView)
+        var javaScriptArguments = arguments.mapValues(\.javaScriptArgument)
+        javaScriptArguments[AgentScript.endIdName] = call.id
+        javaScriptArguments[AgentScript.endKeyName] = call.key
+        let source = AgentScript.wrapped(body)
+        let commitsBefore = mainFrameCommits
+        let outcome: Result<ScriptValue, EngineError>
+        do {
+            outcome = try await awaitCallback("script", timeout: timeout) { done in
+                webView.callAsyncJavaScript(source, arguments: javaScriptArguments, in: nil, in: world.contentWorld) { [weak self] result in
+                    call.answered(result)
+                    self?.forgetAnswered(call)
+                    switch result {
+                    case .success(let reply):
+                        done(AgentScript.outcome(of: reply, body: body))
+                    case .failure(let error):
+                        let documentChanged = self.map {
+                            $0.mainFrameCommits != commitsBefore || $0.navigationTracker.hasUncommittedLoad
+                        } ?? false
+                        done(.failure(AgentScript.failure(error, body: body, argumentNames: names, world: world,
+                                                          documentChanged: documentChanged,
+                                                          webKitMessage: SPIScriptErrors.exceptionMessage(of: error))))
+                    }
+                }
+            }
+        } catch {
+            if case .timedOut = error { abandon(call) }
+            throw EngineError(error)
+        }
+        return try outcome.get()
+    }
+
+    /// Agent script calls Offstage gave up on at their timeout that WebKit still holds open (ofs-zrb), oldest first. A call
+    /// leaves when WebKit answers it, or when its view is no longer the tab's (a replacement closes the old view's calls).
+    var abandonedCalls: [AgentScriptCall] {
+        openAbandonedCalls.removeAll { !$0.isOpen || $0.view !== webView }
+        return openAbandonedCalls
+    }
+    private var openAbandonedCalls: [AgentScriptCall] = []
+    /// The last few abandoned calls, answered or not, newest last: for tests and the fallback's report.
+    private(set) var recentAbandonedCalls: [AgentScriptCall] = []
+    /// Set by the session when it registers the tab: sends the end and watches the call for the fallback
+    /// (`WebKitSession.scriptCallAbandoned`). Without it, the tab sends the end itself.
+    var onScriptCallAbandoned: (@MainActor (WebKitTab, AgentScriptCall) -> Void)?
+
+    /// Offstage gave up on `call` at its timeout. Unless WebKit answered it meanwhile, it is ended from inside the page
+    /// (`sendEnd`) and the session watches it.
+    private func abandon(_ call: AgentScriptCall) {
+        guard call.isOpen, !isClosed else { return }
+        call.abandoned()
+        openAbandonedCalls.append(call)
+        recentAbandonedCalls.append(call)
+        if recentAbandonedCalls.count > 8 { recentAbandonedCalls.removeFirst(recentAbandonedCalls.count - 8) }
+        if let handler = onScriptCallAbandoned {
+            handler(self, call)
+        } else {
+            sendEnd(for: call)
+        }
+    }
+
+    private func forgetAnswered(_ call: AgentScriptCall) {
+        openAbandonedCalls.removeAll { $0 === call }
+    }
+
+    /// Runs the call's end (`AgentScript.endSource`) in its world and main frame, on the view the call ran in. Fire and
+    /// forget: WebKit answers it once the page runs it (at once on a page that is not busy), when the view closes, or
+    /// never while the page stays busy; `answered` is called with the time either way, once.
+    func sendEnd(for call: AgentScriptCall, answered: (@MainActor () -> Void)? = nil) {
+        guard let view = call.view, view === webView, !isClosed else {
+            answered?()
+            return
+        }
+        call.endSent()
+        view.callAsyncJavaScript(AgentScript.endSource, arguments: ["id": call.id, "key": call.key], in: nil,
+                                 in: call.world.contentWorld) { result in
+            call.endAnswered(found: (try? result.get()) as? Bool ?? false)
+            answered?()
+        }
+    }
+
+    /// A script of Offstage's own in the agent world, unwrapped: the title fallback here, and the checks
+    /// (`WebKitEngine.evaluate(_:arguments:in:timeout:)`). Never the agent's script.
+    func evaluate(_ script: String, arguments: [String: ScriptValue], timeout: Duration) async throws(EngineError) -> ScriptValue {
+        let javaScriptArguments = arguments.mapValues(\.javaScriptArgument)
+        let result: Result<ScriptValue, EngineError>
+        do {
+            result = try await awaitCallback("script", timeout: timeout) { done in
+                webView.callAsyncJavaScript(script, arguments: javaScriptArguments, in: nil, in: WebViewFactory.agentWorld) { outcome in
+                    switch outcome {
+                    case .success(let value): done(.success(ScriptValue(javaScriptResult: value)))
+                    case .failure(let error): done(.failure(.scriptFailed(error.localizedDescription)))
+                    }
+                }
+            }
+        } catch {
+            throw EngineError(error)
+        }
+        return try result.get()
+    }
+
+    // MARK: Screenshot (ofs-5uz.11, `WebKitTab+Screenshot.swift`)
+
+    /// Tests only (nil in the product): awaited at each `ScreenshotStage` of a capture, so a test can engage the fill lock
+    /// while one runs.
+    var screenshotProbe: (@MainActor (ScreenshotStage) async -> Void)?
+
+    // MARK: Fill lock (the seam, ofs-5uz.7)
+
+    /// Whether a secret filled on this page waits for its submit, and how many times a lock has engaged here, so a call
+    /// that ran while one engaged and released can still tell (`WebKitSession.fillLock(blocking:engagedSince:)`).
+    struct FillLockState: Equatable {
+        var isHeld = false
+        var engagements = 0
+    }
+
+    private(set) var fillLockState = FillLockState()
+
+    /// Engages the tab's fill lock. ofs-57v.7 calls it on a secret fill; until then only tests do.
+    func engageFillLock() {
+        guard !fillLockState.isHeld else { return }
+        fillLockState.isHeld = true
+        fillLockState.engagements += 1
+    }
+
+    /// Releases it: ofs-57v.7, when the submit completes or the field clears.
+    func releaseFillLock() {
+        fillLockState.isHeld = false
+    }
+
+    // MARK: Events
+
+    /// URL and title come from KVO; redirects from the private history delegate where it exists
+    /// (the navigation delegate reports server redirects too).
+    private func observeHistory(emit: @escaping EventSink) {
+        let tab = id
+        pageStateObserver?.invalidate()
+        pageStateObserver = PageStateObserver(webView: webView, tab: tab, emit: emit)
+        let observer = HistoryObserver { change in
+            switch change {
+            case .clientRedirect(let from, let to): emit(.redirected(tab, from: from, to: to))
+            case .serverRedirect, .titleUpdated: break  // the navigation delegate and KVO already report these
+            }
+        }
+        if (try? SPIWebView(webView).setHistoryObserver(observer)) != nil { historyObserver = observer }
+    }
+}
+
+private extension NavigationTarget {
+    /// The address a `.url` navigation was asked to load; nil for history moves and reloads.
+    var requestedURL: URL? {
+        guard case .url(let url) = self else { return nil }
+        return url
+    }
+}

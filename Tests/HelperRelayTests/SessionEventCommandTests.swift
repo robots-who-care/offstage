@@ -1,0 +1,132 @@
+import Foundation
+import Testing
+@testable import HelperRelay
+
+@Suite("offstage-mcp session-event")
+struct SessionEventCommandTests {
+    @Test("a SessionStart payload becomes an event with the ancestors attached")
+    func buildsEvent() throws {
+        let payload = Data("""
+        {"session_id":"abc","transcript_path":"/t/abc.jsonl","cwd":"/work","hook_event_name":"SessionStart","source":"clear","model":"x"}
+        """.utf8)
+
+        let event = try #require(SessionEventCommand.makeEvent(from: payload, ancestorPIDs: [10, 20]))
+
+        #expect(event.sessionID == "abc" && event.source == "clear" && event.currentDirectory == "/work")
+        #expect(event.transcriptPath == "/t/abc.jsonl" && event.ancestorPIDs == [10, 20])
+    }
+
+    @Test("a payload with no session id, or no JSON, yields no event")
+    func rejectsBadPayloads() {
+        #expect(SessionEventCommand.makeEvent(from: Data(#"{"source":"clear"}"#.utf8), ancestorPIDs: [1]) == nil)
+        #expect(SessionEventCommand.makeEvent(from: Data(#"{"session_id":""}"#.utf8), ancestorPIDs: [1]) == nil)
+        #expect(SessionEventCommand.makeEvent(from: Data("not json".utf8), ancestorPIDs: [1]) == nil)
+    }
+
+    @Test("ancestry walks parents nearest first and stops at launchd, a missing process or a loop")
+    func ancestryWalk() {
+        let parents: [Int32: Int32] = [100: 90, 90: 80, 80: 1]
+        #expect(ProcessAncestry.ancestors(of: 100, parentOf: { parents[$0] }) == [90, 80])
+        #expect(ProcessAncestry.ancestors(of: 5, parentOf: { _ in nil }) == [])
+        #expect(ProcessAncestry.ancestors(of: 1, parentOf: { _ in 2 }).count == 1)
+    }
+
+    @Test("the real ancestry of this process starts with its parent")
+    func realAncestry() {
+        #expect(ProcessAncestry.ancestors().first == Int(getppid()))
+    }
+}
+
+@Suite("offstage-mcp --dev-hosting")
+struct DevHostingCommandTests {
+    @Test("the wire command carries the mode and this process's Claude session id")
+    func buildsCommand() {
+        #expect(HelperCommands.hostingCommand(mode: "live", sessionID: "abc-123") == "dev-hosting=live:abc-123")
+        #expect(HelperCommands.hostingCommand(mode: "hidden", sessionID: "abc-123") == "dev-hosting=hidden:abc-123")
+    }
+
+    @Test("an unknown mode or a missing session id builds nothing, and the command exits 64")
+    func refusesBadInput() {
+        #expect(HelperCommands.hostingCommand(mode: "sideways", sessionID: "abc") == nil)
+        #expect(HelperCommands.hostingCommand(mode: "live", sessionID: nil) == nil)
+        #expect(HelperCommands.hostingCommand(mode: "live", sessionID: "") == nil)
+        #expect(HelperCommands.hostingForTests("live", environment: [:]) == 64)
+    }
+}
+
+@Suite("offstage-mcp --dev-input-route")
+struct DevInputRouteCommandTests {
+    @Test("the wire command carries this process's Claude session id, the route and the symbols as JSON")
+    func buildsCommand() {
+        #expect(HelperCommands.inputRouteCommand(["nsevent"], sessionID: "abc-123")
+                == #"dev-input-route={"missing":[],"route":"nsevent","session":"abc-123"}"#)
+        #expect(HelperCommands.inputRouteCommand(["spi", "--missing", "_performInteraction:, _exampleSymbol:"], sessionID: "abc")
+                == #"dev-input-route={"missing":["_performInteraction:","_exampleSymbol:"],"route":"spi","session":"abc"}"#)
+        #expect(HelperCommands.inputRouteCommand(["auto"], sessionID: "abc")?.contains(#""route":"auto""#) == true)
+    }
+
+    @Test("an unknown route, malformed options or a missing session id build nothing, and the command exits 64")
+    func refusesBadInput() {
+        for arguments in [["js"], ["nsevent", "--missing"], ["nsevent", "--skip", "x"], ["nsevent", "--missing", ","], []] {
+            #expect(HelperCommands.inputRouteCommand(arguments, sessionID: "abc") == nil, "\(arguments)")
+        }
+        #expect(HelperCommands.inputRouteCommand(["nsevent"], sessionID: nil) == nil)
+        #expect(HelperCommands.inputRouteCommand(["nsevent"], sessionID: "") == nil)
+        #expect(HelperCommands.inputRouteForTests(["nsevent"], environment: [:]) == 64)
+    }
+}
+
+@Suite("offstage-mcp --dev-store and --dev-end-session")
+struct DevSessionCommandTests {
+    @Test("the wire commands carry the store (upper case) and this process's Claude session id")
+    func buildsCommands() {
+        #expect(HelperCommands.storeCommand(store: "0b7c2e4a-5d6f-4a1b-9c3d-2e1f0a9b8c7d", sessionID: "abc-123")
+            == "dev-store=0B7C2E4A-5D6F-4A1B-9C3D-2E1F0A9B8C7D:abc-123")
+        #expect(HelperCommands.endSessionCommand(sessionID: "abc-123") == "dev-end-session=abc-123")
+    }
+
+    @Test("a store that is no UUID or a missing session id builds nothing, and the commands exit 64")
+    func refusesBadInput() {
+        #expect(HelperCommands.storeCommand(store: "default", sessionID: "abc") == nil)
+        #expect(HelperCommands.storeCommand(store: "0b7c2e4a-5d6f-4a1b-9c3d-2e1f0a9b8c7d", sessionID: nil) == nil)
+        #expect(HelperCommands.endSessionCommand(sessionID: "") == nil)
+        #expect(HelperCommands.storeForTests("0b7c2e4a-5d6f-4a1b-9c3d-2e1f0a9b8c7d", environment: [:]) == 64)
+        #expect(HelperCommands.endSessionForTests(environment: [:]) == 64)
+    }
+}
+
+@Suite("offstage-mcp --dev-spi-disable")
+struct DevSPIDisableCommandTests {
+    @Test("the wire command carries the names as given, trimmed; a name may hold spaces")
+    func buildsCommand() {
+        #expect(HelperCommands.spiDisableCommand(names: "-[Example _name:]")
+                == "dev-spi-disable=-[Example _name:]")
+        #expect(HelperCommands.spiDisableCommand(names: "_a:, _b") == "dev-spi-disable=_a:,_b")
+    }
+
+    @Test("no names, an empty name or a newline builds nothing, and the command exits 64 without asking the app")
+    func refusesBadInput() {
+        for names in ["", ",", "_a,", ",_a", "_a,,_b", "  ", "_a\n_b"] {
+            #expect(HelperCommands.spiDisableCommand(names: names) == nil, "\(names)")
+        }
+        #expect(HelperCommands.spiDisableForTests("") == 64)
+    }
+}
+
+@Suite("offstage-mcp --dev-quit-reason")
+struct DevQuitReasonCommandTests {
+    @Test("the wire command carries the reason name as given; the app checks it")
+    func buildsCommand() {
+        #expect(HelperCommands.quitReasonCommand(reason: "logout") == "dev-quit-reason=logout")
+        #expect(HelperCommands.quitReasonCommand(reason: "really-logout:parameter") == "dev-quit-reason=really-logout:parameter")
+        #expect(HelperCommands.quitReasonCommand(reason: "none") == "dev-quit-reason=none")
+    }
+
+    @Test("an empty name, or one with a character no reason name has, builds nothing and exits 64 without asking the app")
+    func refusesBadInput() {
+        for reason in ["", "Logout", "log out", "logout=1", "shut\ndown"] {
+            #expect(HelperCommands.quitReasonCommand(reason: reason) == nil, "\(reason)")
+        }
+        #expect(HelperCommands.quitWithReasonForTests("") == 64)
+    }
+}

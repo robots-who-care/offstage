@@ -1,0 +1,32 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture beforeunload probe</title></head><body>
+
+<a id="leave" href="/nav-target.html" aria-label="FxLeave" style="display:block;padding:10px;background:#eee">leave</a>
+<button id="act" aria-label="FxActivate">activate</button>
+<input id="field" aria-label="FxField">
+<script>
+// A beforeunload probe. Query: v = listener | property | trace-only (how the handler is attached and
+// whether it asks for a prompt), tag = key for the server-side trace. Every unload-family event leaves a
+// trace in three places that survive navigation: sessionStorage, localStorage and a beacon to /api/mark.
+// The trace value records the page's sticky and transient user activation at that moment.
+const query = new URLSearchParams(location.search);
+const variant = query.get('v') || 'listener';
+const tag = query.get('tag') || 'none';
+function trace(name) {
+  const activation = navigator.userActivation;
+  const detail = `${activation.hasBeenActive ? 'sticky' : 'no-sticky'}${activation.isActive ? '+transient' : ''}`;
+  for (const store of [sessionStorage, localStorage]) { try { store.setItem('bu_' + name, detail); } catch (e) {} }
+  const queued = navigator.sendBeacon(`/api/mark?tag=${tag}&name=${name}&v=${detail}`);
+  try { sessionStorage.setItem('bu_beacon_' + name, String(queued)); } catch (e) {}
+}
+if (variant === 'listener') {
+  addEventListener('beforeunload', e => { trace('fired'); e.preventDefault(); e.returnValue = ''; });
+} else if (variant === 'property') {
+  window.onbeforeunload = () => { trace('fired'); return 'leave?'; };
+} else if (variant === 'trace-only') {
+  addEventListener('beforeunload', () => trace('fired'));
+}
+addEventListener('pagehide', () => trace('pagehide'));
+addEventListener('unload', () => trace('unload'));
+document.addEventListener('visibilitychange', () => trace('visibility_' + document.visibilityState));
+</script>
+</body></html>

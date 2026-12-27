@@ -1,0 +1,141 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><title>Clipboard writes after a call</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+button{display:block;margin:8px 0}
+</style></head><body>
+<!-- How long after a call into it a hidden page can still write the clipboard (Tests/ClipboardTests/ReadWindowTests.swift,
+     ofs-vhe.35). Every string the page writes starts with fx-clip-window-; the page never reads the clipboard.
+
+     The ticker (started as the page parses, page world) runs probe('tick') every 50 ms, and a MessageChannel loop, which
+     timer throttling does not slow, runs probe('m') at most every 20 ms. A probe records, in
+     window.__win.ticks, [Date.now(), source, navigator.userActivation.isActive, .hasBeenActive (-1 without the API),
+     execCommand('copy')'s result on a selected paragraph, whether the copy handler ran (the write was allowed: the
+     handler supplies the text and cancels the default), writeText's outcome (-1 pending, 1 resolved, 0 rejected)].
+
+     Carry chains: page code that runs inside a call keeps the call's gesture by starting timers and fetches (WebKit
+     forwards a gesture to both). carry(kind) starts one chain of each, probing every 100 ms for 12 s: a timer chain
+     (probe source tN) and a fetch chain (fN, a fetch of this page, probing in the fetch's own completion). The agent's
+     evaluate calls window.__win.carry directly. 25 events a call into the page could fire (24 on the window,
+     visibilitychange on the document) and a MutationObserver on the whole document call hook(kind): recorded in
+     window.__win.hooks as [time, kind, isActive], and it starts a chain unless one started within 1 s (a hook with
+     activation starts one anyway when the last one started without). The copy event is not hooked (the probes fire it),
+     nor selectionchange (the probes select).
+
+     ?ticker=off turns the probes and hooks off. ?busyAt=<ms>&busyFor=<ms> keeps the page's main thread busy for busyFor
+     ms from busyAt ms after the script ran, so a read sent then stays open meanwhile. #copyButton copies
+     fx-clip-window-button with execCommand from its click handler. #plainButton has no handler of its own. -->
+<p id="selectable">fx-clip-window-selection</p>
+<button id="plainButton">Plain button</button>
+<button id="copyButton">Copy now</button>
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const ua = navigator.userActivation;
+  const W = window.__win = { ticks: [], hooks: [], chains: 0, started: Date.now(), hasUserActivation: !!ua, busy: null };
+  const selectable = document.getElementById('selectable');
+  let copyText = null;
+  let copyRan = false;
+  document.addEventListener('copy', e => {
+    if (copyText === null) return;
+    e.clipboardData.setData('text/plain', copyText);
+    e.preventDefault();
+    copyRan = true;
+  }, true);
+  const flag = value => value === undefined ? -1 : (value ? 1 : 0);
+
+  let count = 0;
+  function probe(source) {
+    const entry = [Date.now(), source, flag(ua?.isActive), flag(ua?.hasBeenActive), 0, 0, -1];
+    count += 1;
+    const selection = getSelection();
+    if (selection.toString() !== selectable.textContent) selection.selectAllChildren(selectable);
+    copyText = 'fx-clip-window-exec-' + count;
+    copyRan = false;
+    try { entry[4] = document.execCommand('copy') ? 1 : 0; } catch (e) { entry[4] = 0; }
+    entry[5] = copyRan ? 1 : 0;
+    copyText = null;
+    try {
+      navigator.clipboard.writeText('fx-clip-window-async-' + count).then(() => { entry[6] = 1; }, () => { entry[6] = 0; });
+    } catch (e) {
+      entry[6] = 0;
+    }
+    W.ticks.push(entry);
+  }
+
+  let lastChainStart = -Infinity;
+  let lastChainActive = false;
+  function carry(kind) {
+    const active = !!ua?.isActive;
+    lastChainStart = Date.now();
+    lastChainActive = active;
+    const id = ++W.chains;
+    W.hooks.push([Date.now(), 'chain' + id + ':' + kind, active ? 1 : 0]);
+    const until = Date.now() + 12000;
+    const timerStep = () => {
+      probe('t' + id);
+      if (Date.now() < until) setTimeout(timerStep, 100);
+    };
+    setTimeout(timerStep, 0);
+    const fetchStep = () => {
+      fetch(location.pathname + '?carry=' + id + '&n=' + Date.now(), { cache: 'no-store' }).then(response => {
+        probe('f' + id);
+        response.body?.cancel();
+        if (Date.now() < until) setTimeout(fetchStep, 100);
+      }, () => W.hooks.push([Date.now(), 'fetch-failed' + id, 0]));
+    };
+    fetchStep();
+    return id;
+  }
+  W.carry = carry;
+
+  function hook(kind) {
+    const active = !!ua?.isActive;
+    W.hooks.push([Date.now(), kind, active ? 1 : 0]);
+    if (Date.now() - lastChainStart < 1000 && !(active && !lastChainActive)) return;
+    carry(kind);
+  }
+
+  if (params.get('ticker') !== 'off') {
+    const events = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu',
+      'keydown', 'keyup', 'keypress', 'beforeinput', 'input', 'focus', 'blur', 'focusin', 'focusout', 'scroll',
+      'resize', 'wheel', 'message', 'hashchange', 'popstate', 'pageshow'];
+    for (const type of events) window.addEventListener(type, () => hook(type), { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => hook('visibilitychange'), true);
+    new MutationObserver(records => hook('mutation' + records.length))
+      .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    setInterval(() => probe('tick'), 50);
+    // The fast probe: a MessageChannel loop, which timer throttling does not slow, probing at most every 20 ms.
+    const channel = new MessageChannel();
+    let lastFast = 0;
+    channel.port1.onmessage = () => {
+      const now = Date.now();
+      if (now - lastFast >= 20) {
+        lastFast = now;
+        probe('m');
+      }
+      channel.port2.postMessage(0);
+    };
+    channel.port2.postMessage(0);
+  }
+
+  document.getElementById('copyButton').addEventListener('click', () => {
+    getSelection().selectAllChildren(selectable);
+    copyText = 'fx-clip-window-button';
+    copyRan = false;
+    const ok = document.execCommand('copy');
+    copyText = null;
+    W.hooks.push([Date.now(), 'copyButton:' + ok + ':' + copyRan, ua?.isActive ? 1 : 0]);
+  });
+
+  const busyAt = Number(params.get('busyAt'));
+  const busyFor = Number(params.get('busyFor'));
+  if (busyAt > 0 && busyFor > 0) {
+    setTimeout(() => {
+      const from = Date.now();
+      while (Date.now() - from < busyFor) {}
+      W.busy = [from, Date.now()];
+    }, busyAt);
+  }
+})();
+</script>
+</body></html>

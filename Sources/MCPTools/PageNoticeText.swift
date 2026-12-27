@@ -1,0 +1,251 @@
+import Foundation
+import OffstageEngine
+
+/// One thing the reply says about the page's policies (ofs-vhe.17): a sentence in Offstage's own
+/// voice, and the page text that goes with it. The response contract puts `line` with the outcome
+/// and `pageText` inside the untrusted block, so a dialog's message can never pass for Offstage.
+public struct ReplyNotice: Sendable, Equatable {
+    /// Offstage's own sentence. Never holds page text.
+    public var line: String
+    /// The page's words (a dialog's message, an origin), labelled to match `line`; nil when none.
+    public var pageText: String?
+
+    public init(line: String, pageText: String? = nil) {
+        self.line = line
+        self.pageText = pageText
+    }
+}
+
+extension ToolReply {
+    /// The reply with what the session's pages did since the last reply: dialogs still open,
+    /// alerts accepted, dialogs answered in advance or dismissed, refused permissions, and clipboard writes no action
+    /// outcome carried (`ToolReply.clipboard`, ofs-vhe.32). Every tool that
+    /// acts on a tab ends this way (docs/architecture.md, "Page policies").
+    public func withPageNotices(from engine: any BrowserEngine, for tab: TabTarget) async -> ToolReply {
+        guard let notices = try? await engine.takePageNotices(in: tab.session), !notices.isEmpty else { return self }
+        var reply = self
+        reply.notices += PageNoticeText.notices(for: notices, actingOn: tab.tab)
+        reply.clipboard.writes += notices.clipboardWrites
+        reply.clipboard.withheld += notices.withheldClipboardWrites
+        reply.clipboard.dropped += notices.droppedClipboardWrites
+        return reply
+    }
+}
+
+/// Offstage's words for page notices. The page's own text goes in `ReplyNotice.pageText` only.
+public enum PageNoticeText {
+    /// The longest message a reply quotes for a dialog still open, which the agent must decide on;
+    /// the rest is cut with an ellipsis.
+    static let maximumMessageLength = 1_000
+    /// The longest message quoted for a dialog already closed, so a page that shows 20 long alerts
+    /// cannot fill a reply.
+    static let maximumClosedMessageLength = 300
+
+    /// True once the dialog tool (ofs-vhe.27) is in the tool surface. `tools/list` is generated from
+    /// `V1Tool`, so the hint names the tool exactly when the agent can call it.
+    public static var isDialogToolListed: Bool { V1Tool(rawValue: "dialog") != nil }
+
+    /// What the agent can do about a held dialog: answer it with the dialog tool once that is
+    /// listed, or close its tab with `tabs`, which dismisses it.
+    public static func answerHint(tab: TabID, actingOn current: TabID?, dialogToolListed: Bool = isDialogToolListed) -> String {
+        let closing = (tab == current ? "close the tab" : "close tab \(tab)") + " (\(V1Tool.tabs.rawValue), action close)"
+        let limit = "unanswered, it is dismissed after \(minutes(PageDialog.holdLimit))."
+        guard dialogToolListed else {
+            return "No tool can answer it yet: \(closing) to dismiss it, and the page sees Cancel; \(limit)"
+        }
+        return "Answer it with the dialog tool, or \(closing) to dismiss it; \(limit)"
+    }
+
+    /// The dialog tool's own line for a dialog it answered (ofs-vhe.27): answers the agent gives
+    /// are not queued as notices, so the tool's reply is where the outcome is said. The page's
+    /// text goes in `pageText`, like every other notice.
+    public static func answered(_ dialog: PageDialog, with answer: DialogAnswer, actingOn tab: TabID?) -> ReplyNotice {
+        closed(dialog, .answered(answer), actingOn: tab)
+    }
+
+    public static func notices(for notices: PageNotices, actingOn tab: TabID?) -> [ReplyNotice] {
+        var lines = notices.openDialogs.map { open($0, actingOn: tab) }
+        lines += notices.events.map { event($0, actingOn: tab) }
+        if notices.droppedEvents > 0 {
+            let count = notices.droppedEvents
+            lines.append(ReplyNotice(line: "\(count) more page notice\(count == 1 ? " was" : "s were") dropped: the page did more than one reply can list."))
+        }
+        return lines
+    }
+
+    // MARK: Dialogs
+
+    private static func open(_ dialog: PageDialog, actingOn tab: TabID?) -> ReplyNotice {
+        let place = dialog.tab == tab ? "this tab" : "tab \(dialog.tab)"
+        let line = "Dialog \(dialog.id): a \(dialog.kind.rawValue)\(frameNote(dialog)) is open on \(place), and its page is paused until it is answered. "
+            + answerHint(tab: dialog.tab, actingOn: tab) + messageNote(dialog)
+        return ReplyNotice(line: line, pageText: quote(dialog, limit: maximumMessageLength))
+    }
+
+    private static func closed(_ dialog: PageDialog, _ resolution: DialogResolution, actingOn tab: TabID?) -> ReplyNotice {
+        let place = dialog.tab == tab ? "" : " on tab \(dialog.tab)"
+        let line: String
+        switch resolution {
+        case .acceptedAlert:
+            line = "Alert \(dialog.id)\(place): the page showed an alert\(frameNote(dialog)) and Offstage pressed OK."
+        case .answeredInAdvance(let answer):
+            line = "Dialog \(dialog.id)\(place): the page asked a \(dialog.kind.rawValue)\(frameNote(dialog)) and Offstage answered \(button(answer)) at once, as the action asked."
+        case .answered(let answer):
+            // Only through `answered(_:with:actingOn:)`: the engine queues no notice for an answer the agent gave.
+            line = "Dialog \(dialog.id)\(place): the \(dialog.kind.rawValue) was answered \(button(answer))\(sentText(dialog, answer))."
+        case .dismissed(let reason):
+            line = "Dialog \(dialog.id)\(place): the \(dialog.kind.rawValue)\(frameNote(dialog)) was dismissed because \(reason.rawValue); the page saw Cancel."
+        }
+        return ReplyNotice(line: line + messageNote(dialog), pageText: quote(dialog, limit: maximumClosedMessageLength))
+    }
+
+    private static func event(_ notice: PageNotice, actingOn tab: TabID?) -> ReplyNotice {
+        switch notice {
+        case .dialogClosed(let dialog, let resolution):
+            return closed(dialog, resolution, actingOn: tab)
+        case .permissionRefused(let refusal):
+            let place = refusal.tab == tab ? "" : " on tab \(refusal.tab)"
+            let frame = refusal.isMainFrame ? "" : " (from a frame inside the page)"
+            let line = "The page\(place) asked for the \(refusal.kind.rawValue)\(frame) and Offstage refused: pages never get the camera, the microphone or the location."
+            return ReplyNotice(line: line, pageText: refusal.origin.map { "\(refusal.kind.rawValue) request from \($0)" })
+        case .leftDespiteWarning(let leftTab, let origin, let message):
+            let place = leftTab == tab ? "" : " on tab \(leftTab)"
+            let flat = limited(message, to: maximumClosedMessageLength)
+            let textNote = flat.trimmingCharacters(in: .whitespaces).isEmpty ? "" : " Its text is in the page block."
+            var pageText: String?
+            if origin != nil || !textNote.isEmpty {
+                pageText = "leave warning" + (origin.map { " from \($0)" } ?? "") + (textNote.isEmpty ? "" : ": \(flat)")
+            }
+            return ReplyNotice(line: "The page\(place) asked to confirm leaving it (unsaved changes, perhaps); Offstage left without asking.\(textNote)",
+                               pageText: pageText)
+        case .surfaceRefused(let refusal):
+            return surface(refusal, actingOn: tab)
+        case .pageReloaded(let reloaded, .abandonedScriptCall(let seconds)):
+            let place = reloaded == tab ? "on this tab" : "on tab \(reloaded)"
+            return ReplyNotice(line: "The page \(place) was loaded again: a script call that had timed out was still running in it "
+                + "\(seconds) s after its timeout and kept its process awake, so Offstage replaced the tab's view and restored its "
+                + "history (the same address; the session's logins are kept). What the page held only in memory is gone, the "
+                + "globals your scripts set included, and refs from before are stale: read the page again.")
+        }
+    }
+
+    // MARK: Native UI surfaces (ofs-5uz.15)
+
+    /// The most accepted types one notice names; the rest are counted.
+    static let maximumAcceptedTypes = 8
+
+    /// Offstage's sentence for a native surface it answered by policy, and the page's words (origin, realm, host,
+    /// accepted types, domains) for the untrusted block.
+    static func surface(_ refusal: SurfaceRefusal, actingOn tab: TabID?) -> ReplyNotice {
+        let subject = refusal.tab == tab ? "The page" : "The page on tab \(refusal.tab)"
+        let server = refusal.tab == tab ? "A server this tab loaded from" : "A server tab \(refusal.tab) loaded from"
+        let frame = refusal.isMainFrame == false ? " (from a frame inside the page)" : ""
+        let times = refusal.count > 1 ? " (\(refusal.count) times)" : ""
+        let guess = refusal.attribution == .byTiming ? " WebKit did not say which page asked; this tab's page was the only one Offstage had just acted on." : ""
+        var heading: String
+        var details: [String] = []
+        let line: String
+        switch refusal.surface {
+        case .fileChooser(let request):
+            let what = request.allowsDirectories ? "a folder" : request.allowsMultipleSelection ? "files (several at once)" : "a file"
+            line = "\(subject) asked to choose \(what)\(frame)\(times) and Offstage cancelled the chooser, as Cancel would: uploading files is not supported yet, so the page got no file."
+            heading = "file chooser"
+            let shown = request.acceptedTypes.prefix(maximumAcceptedTypes).map { limited($0, to: 100) }
+            if !shown.isEmpty {
+                let more = request.acceptedTypes.count - shown.count
+                details.append("accepts " + shown.joined(separator: ", ") + (more > 0 ? " and \(more) more" : ""))
+            }
+        case .picker(let kind):
+            let place = refusal.tab == tab ? "" : " on tab \(refusal.tab)"
+            line = "The page's \(kind.rawValue)\(place) was not shown\(frame)\(times): pages in Offstage never open native pickers. \(pickerHint(kind))"
+            heading = kind.rawValue
+        case .contextMenu:
+            line = "\(subject) opened a context menu\(frame)\(times) and Offstage dismissed it unseen."
+            heading = "context menu"
+        case .validationMessage:
+            line = "\(subject) showed a form validation message\(frame)\(times) that Offstage kept off the screen: a field is empty or invalid. Read the page to find it."
+            heading = "validation message"
+        case .httpAuthentication(let scheme, let realm, let host):
+            // A challenge names no frame: it may come from the page's own load, a frame's or a resource's. The server's
+            // host is in the page block.
+            line = "\(server) asked for an HTTP sign-in (\(scheme.rawValue))\(times) and Offstage sent no credentials, so what asked for it (the page itself, a frame or a resource) got the server's own answer, often a 401 page. HTTP sign-in is not supported in v1."
+            heading = "HTTP sign-in"
+            if let host { details.append("host \(limited(host, to: 200))") }
+            if let realm { details.append("realm \(limited(realm, to: maximumClosedMessageLength))") }
+        case .clientCertificate(let host):
+            line = "\(server) asked for a client certificate\(times) and Offstage offered none: Offstage does not use client certificates."
+            heading = "client certificate request"
+            if let host { details.append("host \(limited(host, to: 200))") }
+        case .print:
+            line = "\(subject) asked to print\(frame)\(times) and Offstage printed nothing and showed no print panel."
+            heading = "print request"
+        case .storageAccess(let requesting, let current):
+            line = "\(subject) asked for storage access\(frame)\(times) and Offstage refused without asking, so the embedded page keeps no access to its own cookies here."
+            heading = "storage access request"
+            details.append("for \(limited(requesting, to: 200)) under \(limited(current, to: 200))")
+        }
+        if let origin = refusal.origin { heading += " from \(origin)" }
+        let pageText = refusal.origin == nil && details.isEmpty ? nil : ([heading] + details).joined(separator: ", ")
+        return ReplyNotice(line: line + guess, pageText: pageText)
+    }
+
+    /// What the agent can do instead of the picker.
+    static func pickerHint(_ kind: PickerKind) -> String {
+        switch kind {
+        case .selectMenu:
+            "Choose the option with fill, by its value or label."
+        case .dateTime:
+            "Set the value with fill in the field's own form: 2026-12-24 for a date, 13:45 for a time, 2026-12-24T13:45 for date and time, 2026-12 for a month, 2026-W52 for a week."
+        case .color:
+            "Set the value with fill as #rrggbb."
+        case .datalist:
+            "Type the value with fill; the suggestions stay hidden."
+        case .unknown:
+            "Set the field's value with fill instead."
+        }
+    }
+
+    // MARK: Pieces
+
+    private static func frameNote(_ dialog: PageDialog) -> String {
+        dialog.isMainFrame ? "" : " from a frame inside the page"
+    }
+
+    private static func messageNote(_ dialog: PageDialog) -> String {
+        dialog.message.isEmpty && dialog.defaultText == nil ? "" : " Its text is in the page block as dialog \(dialog.id)."
+    }
+
+    private static func button(_ answer: DialogAnswer) -> String {
+        answer.isAccept ? "OK" : "Cancel"
+    }
+
+    /// What an accepted prompt sent the page. The agent's text is given by its length only: a page
+    /// can prompt for anything, a password included (ofs-vhe.27).
+    private static func sentText(_ dialog: PageDialog, _ answer: DialogAnswer) -> String {
+        guard dialog.kind == .prompt, case .accept(let text) = answer else { return "" }
+        if let text {
+            return " with your text (\(text.count) character\(text.count == 1 ? "" : "s"))"
+        }
+        return dialog.defaultText?.isEmpty == false ? " with its default text" : " with empty text"
+    }
+
+    /// The dialog's page text: kind, origin, message and a prompt's default text.
+    private static func quote(_ dialog: PageDialog, limit: Int) -> String {
+        var heading = "dialog \(dialog.id) (\(dialog.kind.rawValue)"
+        if let origin = dialog.origin { heading += ", from \(origin)" }
+        heading += ")"
+        var text = "\(heading): \(limited(dialog.message, to: limit))"
+        if let defaultText = dialog.defaultText { text += " [default text: \(limited(defaultText, to: limit))]" }
+        return text
+    }
+
+    private static func limited(_ text: String, to limit: Int) -> String {
+        let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return flat.count > limit ? String(flat.prefix(limit)) + "…" : flat
+    }
+
+    private static func minutes(_ duration: Duration) -> String {
+        let minutes = Int(duration.components.seconds / 60)
+        return minutes == 1 ? "1 minute" : "\(minutes) minutes"
+    }
+}

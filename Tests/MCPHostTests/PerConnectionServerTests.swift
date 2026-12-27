@@ -1,0 +1,126 @@
+import Foundation
+import MCP
+import MCPTools
+import RelayWire
+import Testing
+@testable import MCPHost
+
+/// Answers with who is calling, after a pause that makes concurrent calls interleave.
+private struct WhoAmIHandler: ToolHandling {
+    func handle(_ call: ToolCall) async throws -> CallTool.Result {
+        try await Task.sleep(for: .milliseconds(Int.random(in: 1...15)))
+        let marker = call.arguments["marker"]?.stringValue ?? ""
+        return .text("\(call.caller.claudeSessionID ?? "none")|\(call.caller.connectionID)|\(call.tool.rawValue)|\(marker)")
+    }
+}
+
+@Suite("One server per connection")
+struct PerConnectionServerTests {
+    private let params = #"{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fake-claude","version":"1"}}"#
+
+    private func resultText(_ response: JSONFrame) -> String {
+        let result = response.object["result"] as? [String: Any]
+        return ((result?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? "no text: \(response.object)"
+    }
+
+    private func connect(_ fixture: HostFixture, session: String) async throws -> FakeHelper {
+        let helper = fixture.connectHelper()
+        _ = await helper.sayHello(.fake(session: session))
+        _ = try await helper.request(id: 0, method: "initialize", params: params)
+        helper.send(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+        return helper
+    }
+
+    @Test("two concurrent clients each get their own server and their calls never cross")
+    func callsNeverCross() async throws {
+        let fixture = HostFixture(handler: WhoAmIHandler())
+        let alpha = try await connect(fixture, session: "alpha")
+        let bravo = try await connect(fixture, session: "bravo")
+
+        async let alphaResults = calls(from: alpha, session: "alpha", tool: "navigate")
+        async let bravoResults = calls(from: bravo, session: "bravo", tool: "read")
+        let (fromAlpha, fromBravo) = try await (alphaResults, bravoResults)
+
+        #expect(fromAlpha.count == 25 && fromBravo.count == 25)
+        #expect(Set(fromAlpha.map { $0.split(separator: "|")[0] }) == ["alpha"])
+        #expect(Set(fromBravo.map { $0.split(separator: "|")[0] }) == ["bravo"])
+        #expect(Set(fromAlpha.map { $0.split(separator: "|")[2] }) == ["navigate"])
+        #expect(Set(fromBravo.map { $0.split(separator: "|")[2] }) == ["read"])
+        let connectionsSeen = Set((fromAlpha + fromBravo).map { $0.split(separator: "|")[1] })
+        #expect(connectionsSeen.count == 2)
+
+        let sessions = Dictionary(uniqueKeysWithValues: fixture.ledger.snapshot().sessions.map { ($0.claudeSessionID, $0.calls) })
+        #expect(sessions["alpha"] == ["navigate": 25])
+        #expect(sessions["bravo"] == ["read": 25])
+    }
+
+    /// Sends 25 calls at once and returns each result's text, checked against the marker it carried.
+    private func calls(from helper: FakeHelper, session: String, tool: String) async throws -> [String] {
+        try await withThrowingTaskGroup(of: String.self) { group in
+            for index in 1...25 {
+                group.addTask {
+                    let marker = "\(session)-\(index)"
+                    let response = try await helper.request(
+                        id: 100 + index, method: "tools/call",
+                        params: #"{"name":"\#(tool)","arguments":{"marker":"\#(marker)"}}"#)
+                    let text = resultText(response)
+                    #expect(text.hasSuffix("|" + marker))
+                    return text
+                }
+            }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+    }
+
+    @Test("the activity is held only while a call runs, once however many overlap")
+    func activityOnlyDuringCalls() async throws {
+        let counter = ActivityCounter()
+        let activity = ToolCallActivity(begin: { counter.begin($0) }, end: { counter.end($0) })
+        let fixture = HostFixture(handler: WhoAmIHandler(), activity: activity)
+        let helper = try await connect(fixture, session: "alpha")
+        #expect(counter.snapshot == (began: 0, ended: 0))
+
+        async let first = helper.request(id: 1, method: "tools/call", params: #"{"name":"read","arguments":{}}"#)
+        async let second = helper.request(id: 2, method: "tools/call", params: #"{"name":"read","arguments":{}}"#)
+        _ = try await (first, second)
+        #expect(await waitFor { counter.snapshot.ended == counter.snapshot.began && counter.snapshot.began >= 1 })
+        #expect(activity.callsInFlight == 0)
+        #expect(counter.reasons.allSatisfy { $0.hasPrefix("Offstage") })
+    }
+
+    private func waitFor(_ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return condition()
+    }
+}
+
+final class ActivityCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var began = 0
+    private var ended = 0
+    private(set) var reasons: [String] = []
+
+    func begin(_ reason: String) -> any NSObjectProtocol {
+        lock.lock()
+        defer { lock.unlock() }
+        began += 1
+        reasons.append(reason)
+        return NSObject()
+    }
+
+    func end(_ token: any NSObjectProtocol) {
+        lock.lock()
+        defer { lock.unlock() }
+        ended += 1
+    }
+
+    var snapshot: (began: Int, ended: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (began, ended)
+    }
+}

@@ -1,0 +1,24 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><title>Ref oracle safety</title>
+<style>body{font:16px -apple-system,sans-serif;margin:12px} input,select,button,a,summary,label{display:block;margin:6px 0}</style>
+</head><body>
+<!-- Everything a random ref on a real page could be that might open native UI, leave the page or change it
+     (Tests/RefOracleTests/RefOracleTests.swift, ofs-vhe.5): pickers, a file input, a new-window link, handlers that
+     open a window, an alert, a confirm and fullscreen, a toggle, a checkbox and a submit button. -->
+<select id="menu" aria-label="Menu"><option>One</option><option>Two</option></select>
+<input id="date" type="date" aria-label="Date">
+<input id="color" type="color" aria-label="Colour">
+<input id="listed" list="choices" aria-label="Listed"><datalist id="choices"><option value="Alpha"><option value="Beta"></datalist>
+<input id="file" type="file" aria-label="File">
+<a id="blank" href="nav-target.html" target="_blank">New window</a>
+<button id="opener" onclick="window.open('nav-target.html')">Open window</button>
+<button id="alerter" onclick="alert('hello')">Alert</button>
+<button id="confirmer" onclick="confirm('sure?')">Confirm</button>
+<button id="fullscreen" onclick="document.documentElement.requestFullscreen()">Fullscreen</button>
+<details id="details"><summary id="summary">More</summary><p>Inside</p></details>
+<label><input type="checkbox" id="check"> Check</label>
+<form action="nav-target.html"><button id="submit">Submit</button></form>
+<script>
+window.pageSaw = { click: 0, change: 0, input: 0, focus: 0 };
+for (const type of Object.keys(window.pageSaw)) document.addEventListener(type, () => { window.pageSaw[type] += 1; }, true);
+</script>
+</body></html>

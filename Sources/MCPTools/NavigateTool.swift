@@ -1,0 +1,180 @@
+import Foundation
+import OffstageEngine
+
+/// The `navigate` tool: opens a URL, goes back or forward, or reloads, and reports where the tab
+/// ended up (docs/feature-priorities.md section 6). It replaces browser_navigate, _navigate_back,
+/// _navigate_forward and _reload.
+///
+/// Redirects are followed; the reply carries the final URL. A network failure or an HTTP 4xx/5xx
+/// page is an error reply. Settling after the load (in-flight requests, DOM quiet) is M3.
+///
+/// `session_name` names the caller's browser session in the menubar (docs/decisions.md, "Session
+/// names"). It is applied before the page loads, so the menu shows it while a slow page is still
+/// loading, and its outcome ends the reply whatever the navigation did: a name already in use is
+/// refused but the page still loads, and the reply asks the agent to choose another.
+public struct NavigateTool: ToolRunning {
+    /// How long a navigation may take when the call gives no `timeoutMs`.
+    public static let defaultTimeout: Duration = .seconds(30)
+    /// The longest a call may ask for; a bigger `timeoutMs` is capped, not refused.
+    public static let maximumTimeout: Duration = .seconds(120)
+
+    /// The pages `navigate` opens by address. Local files and script URLs are not the web.
+    static let allowedSchemes: Set<String> = ["http", "https"]
+
+    private let engine: any BrowserEngine
+    private let tabs: any TabResolving & SessionNaming
+
+    public init(engine: any BrowserEngine, tabs: any TabResolving & SessionNaming) {
+        self.engine = engine
+        self.tabs = tabs
+    }
+
+    public func run(_ call: ToolCall) async throws -> ToolReply {
+        let arguments = ToolArguments(call.arguments)
+        let target = try Self.target(from: arguments)
+        let timeout = try Self.timeout(from: arguments)
+        let requestedTab = try arguments.string("tab")
+        let requestedName = try arguments.string("session_name")
+        let nameNote = await applySessionName(requestedName, for: call.caller)
+        let tab: TabTarget
+        do {
+            tab = try await tabs.resolveTab(for: call.caller, requested: requestedTab)
+        } catch where nameNote != nil {
+            // The name was settled before the page failed; the agent must still hear about it.
+            return .failure(Self.joined(EngineToolCall.message(for: error), nameNote))
+        }
+        let reply: ToolReply
+        do {
+            let before = try await fingerprintBefore(target, in: tab)
+            let outcome = try await engine.navigate(tab.tab, to: target, timeout: timeout)
+            let pageChanged = try await Self.pageChanged(after: outcome, since: before, in: tab, using: engine)
+            reply = .action(Self.joined(Self.sentence(for: target, outcome: outcome), nameNote), url: outcome.url?.absoluteString,
+                            title: outcome.title, pageChanged: pageChanged)
+        } catch {
+            reply = .failure(Self.joined(EngineToolCall.message(for: error), nameNote))
+        }
+        // Dialogs the page opened, alerts it showed and permissions it was refused (ofs-vhe.17).
+        return await reply.withPageNotices(from: engine, for: tab)
+    }
+
+    // MARK: Session name
+
+    /// Applies `session_name` when the call gives one and returns what the reply says about it;
+    /// nil when the call gives none. A name the registry cannot apply is a note, like a refused
+    /// one, not an error: the page still loads.
+    private func applySessionName(_ raw: String?, for caller: CallerIdentity) async -> String? {
+        guard let raw else { return nil }
+        guard let name = SessionName(sanitizing: raw) else { return SessionNameChange.ignoredSentence }
+        do {
+            return try await tabs.nameSession(name, for: caller).sentence
+        } catch {
+            return SessionNameChange.notAppliedSentence(for: error)
+        }
+    }
+
+    private static func joined(_ sentence: String, _ note: String?) -> String {
+        [sentence, note].compactMap { $0 }.joined(separator: " ")
+    }
+
+    // MARK: Change detection
+
+    /// The tab before the call. Its text is read only when the call can land on the same address
+    /// (a reload, or the current URL again), the one case where the text decides `pageChanged`.
+    private func fingerprintBefore(_ target: NavigationTarget, in tab: TabTarget) async throws(EngineError) -> PageFingerprint {
+        let summary = try await PageFingerprint.capture(of: tab, using: engine, includingText: false)
+        let staysOnAddress = target == .reload || target == summary.url.map(NavigationTarget.url)
+        guard staysOnAddress else { return summary }
+        return try await PageFingerprint.capture(of: tab, using: engine, includingText: true)
+    }
+
+    // MARK: Arguments
+
+    /// The request as an engine target. Exactly one of `url` and `action` must be given.
+    static func target(from arguments: ToolArguments) throws(EngineError) -> NavigationTarget {
+        let address = try arguments.string("url")
+        let action = try arguments.string("action")
+        switch (address, action) {
+        case (nil, nil): throw .invalidRequest("give a url to open, or an action: back, forward or reload")
+        case (.some, .some): throw .invalidRequest("give either a url or an action, not both")
+        case (let address?, nil): return .url(try url(from: address))
+        case (nil, let action?): return try historyTarget(named: action)
+        }
+    }
+
+    static func url(from address: String) throws(EngineError) -> URL {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() else {
+            throw .invalidRequest("\"\(trimmed)\" is not an address; include the scheme, for example https://example.com")
+        }
+        guard allowedSchemes.contains(scheme) else {
+            throw .invalidRequest("only http and https addresses can be opened, not \(scheme):")
+        }
+        guard url.host?.isEmpty == false else { throw .invalidRequest("\"\(trimmed)\" has no host name") }
+        return url
+    }
+
+    private static func historyTarget(named action: String) throws(EngineError) -> NavigationTarget {
+        switch action {
+        case "back": .back
+        case "forward": .forward
+        case "reload": .reload
+        default: throw .invalidRequest("action must be back, forward or reload, not \"\(action)\"")
+        }
+    }
+
+    private static func timeout(from arguments: ToolArguments) throws(EngineError) -> Duration {
+        guard let milliseconds = try arguments.milliseconds("timeoutMs") else { return defaultTimeout }
+        return min(.milliseconds(milliseconds), maximumTimeout)
+    }
+
+    // MARK: Reply
+
+    /// Whether the page now differs from the one before the call. A new address or title says so;
+    /// a load that ended where it began (a reload) is judged by the page's text.
+    private static func pageChanged(
+        after outcome: NavigationOutcome, since before: PageFingerprint, in tab: TabTarget, using engine: any BrowserEngine
+    ) async throws(EngineError) -> Bool {
+        if outcome.url != before.url || outcome.title != before.title { return true }
+        let after = try await PageFingerprint.capture(of: tab, using: engine, includingText: true)
+        return after.text != before.text
+    }
+
+    /// Offstage's own words about what happened. The final URL and title come from the page and
+    /// travel in the response's page block, not here.
+    private static func sentence(for target: NavigationTarget, outcome: NavigationOutcome) -> String {
+        var parts = [verb(for: target)]
+        if !outcome.redirectedFrom.isEmpty {
+            let count = outcome.redirectedFrom.count
+            parts.append("Followed \(count) redirect\(count == 1 ? "" : "s").")
+        }
+        if outcome.isStillLoading { parts.append("The page is usable but was still loading when the wait ended.") }
+        return parts.joined(separator: " ")
+    }
+
+    private static func verb(for target: NavigationTarget) -> String {
+        switch target {
+        case .url: "Opened the page."
+        case .back: "Went back."
+        case .forward: "Went forward."
+        case .reload: "Reloaded the page."
+        }
+    }
+}
+
+/// What a tab showed at one moment, enough to tell whether a navigation changed it.
+struct PageFingerprint: Equatable {
+    var url: URL?
+    var title: String?
+    /// The visible text, or nil when the page could not be read (a blank tab).
+    var text: String?
+
+    /// Reads the tab's summary and, when it has a page, its text.
+    static func capture(
+        of tab: TabTarget, using engine: any BrowserEngine, includingText: Bool
+    ) async throws(EngineError) -> PageFingerprint {
+        let summary = try await engine.tabs(in: tab.session).first { $0.tab == tab.tab }
+        guard includingText, let url = summary?.url else { return PageFingerprint(url: summary?.url, title: summary?.title, text: nil) }
+        let text = try? await engine.read(tab.tab, as: .text, timeout: .seconds(5)).body
+        return PageFingerprint(url: url, title: summary?.title, text: text)
+    }
+}

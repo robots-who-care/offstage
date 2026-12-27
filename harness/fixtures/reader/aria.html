@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reader ARIA fixture</title>
+<!-- Confirming bake-off (ofs-odm): what the corpus pages lack. Every element a reader should list
+     carries data-expect="<role>|<name>": the role and accessible name an agent should see, per
+     WAI-ARIA 1.2, HTML-AAM and accname 1.2 (the author's reading, not a browser's output), and
+     data-fx, a stable key. data-kind says why the element is here. The probe judges both readers
+     against these and against each other. Nothing here runs on a timer or loads from the network. -->
+<style>
+  body { font: 16px -apple-system, system-ui, sans-serif; margin: 20px; width: 1100px; }
+  section { margin: 10px 0; padding: 8px; border: 1px solid #ccc; }
+  h2 { font-size: 18px; margin: 4px 0; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+             clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .icon-search::before { content: "Search"; }
+  .arrow-after::after { content: " \2192"; }
+  [role=tablist] > * { display: inline-block; padding: 4px 10px; border: 1px solid #999; cursor: pointer; }
+  [role=tab][aria-selected=true] { font-weight: bold; }
+  [role=menu], [role=listbox] { list-style: none; padding: 0; margin: 4px 0; width: 260px; border: 1px solid #999; }
+  [role=menu] > li, [role=listbox] > * { padding: 3px 8px; }
+  [role=option][aria-selected=true] { background: #def; }
+  .toggle { display: inline-block; width: 40px; height: 20px; border-radius: 10px; background: #8c8; vertical-align: middle; }
+  .rail { display: inline-block; width: 200px; height: 16px; background: #ddd; vertical-align: middle; }
+  table[role=grid] td, table[role=grid] th { border: 1px solid #aaa; padding: 2px 8px; }
+  dialog { position: static; display: block; border: 1px solid #555; margin: 6px 0; }
+  .hover-reveal { opacity: 0; }
+  .hover-reveal:hover { opacity: 1; }
+  .card { display: inline-block; padding: 6px; border: 1px solid #aaa; cursor: pointer; }
+  iframe { border: 1px solid #888; }
+  .row > * { margin-right: 10px; }
+  fx-toggle, fx-check { display: inline-block; min-width: 40px; min-height: 20px; border: 1px solid #777; }
+</style>
+</head>
+<body>
+<h1>Reader ARIA fixture</h1>
+
+<section aria-label="Tabs">
+  <h2>Tabs</h2>
+  <div role="tablist" aria-label="Project sections" data-fx="tablist" data-expect="tablist|Project sections" data-kind="container">
+    <button role="tab" id="tab-1" aria-selected="true" aria-controls="panel-1" data-fx="tab-button" data-expect="tab|Overview" data-kind="widget">Overview</button>
+    <button role="tab" id="tab-2" aria-selected="false" aria-controls="panel-1" tabindex="-1" data-fx="tab-button-2" data-expect="tab|Settings" data-kind="widget">Settings</button>
+    <div role="tab" id="tab-3" aria-selected="false" aria-controls="panel-1" tabindex="-1" data-fx="tab-div" data-expect="tab|Activity" data-kind="widget">Activity</div>
+    <span role="tab" id="tab-4" aria-selected="false" aria-controls="panel-1" data-fx="tab-span-delegated" data-expect="tab|Members" data-kind="widget">Members</span>
+  </div>
+  <div role="tabpanel" id="panel-1" aria-labelledby="tab-1" data-fx="tabpanel" data-expect="tabpanel|Overview" data-kind="container">
+    Overview panel text. <a href="#notes" data-fx="panel-link" data-expect="link|Read the notes" data-kind="native">Read the notes</a>
+  </div>
+</section>
+
+<section aria-label="Menu">
+  <h2>Menu button</h2>
+  <button id="menu-btn" aria-haspopup="menu" aria-expanded="true" aria-controls="menu-1" data-fx="menu-button" data-expect="button|Actions" data-kind="native">Actions</button>
+  <ul role="menu" id="menu-1" aria-labelledby="menu-btn" data-fx="menu" data-expect="menu|Actions" data-kind="container">
+    <li role="menuitem" tabindex="-1" data-fx="menuitem" data-expect="menuitem|Copy link" data-kind="widget">Copy link</li>
+    <li role="menuitem" tabindex="-1" aria-disabled="true" data-fx="menuitem-disabled" data-expect="menuitem|Archive" data-kind="widget">Archive</li>
+    <li role="separator"></li>
+    <li role="menuitemcheckbox" tabindex="-1" aria-checked="true" data-fx="menuitemcheckbox" data-expect="menuitemcheckbox|Word wrap" data-kind="widget">Word wrap</li>
+    <li role="menuitemradio" tabindex="-1" aria-checked="false" data-fx="menuitemradio" data-expect="menuitemradio|Compact" data-kind="widget">Compact</li>
+  </ul>
+</section>
+
+<section aria-label="Combobox">
+  <h2>Combobox and listbox</h2>
+  <div class="row">
+    <label id="fruit-label" for="fruit">Fruit</label>
+    <input id="fruit" type="text" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="fruit-list" data-fx="combobox-input" data-expect="combobox|Fruit" data-kind="widget">
+  </div>
+  <ul role="listbox" id="fruit-list" aria-label="Fruits" data-fx="listbox-popup" data-expect="listbox|Fruits" data-kind="container">
+    <li role="option" id="opt-apple" aria-selected="true" data-fx="option-apple" data-expect="option|Apple" data-kind="widget">Apple</li>
+    <li role="option" id="opt-banana" aria-selected="false" data-fx="option-banana" data-expect="option|Banana" data-kind="widget">Banana</li>
+    <li role="option" id="opt-cherry" aria-selected="false" data-fx="option-cherry" data-expect="option|Cherry" data-kind="widget">Cherry</li>
+  </ul>
+  <div class="row">
+    <span id="colour-label">Favourite colour</span>
+    <div role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="colour-label" data-fx="combobox-select-only" data-expect="combobox|Favourite colour" data-kind="widget" style="display:inline-block;border:1px solid #999;padding:2px 8px">Green</div>
+  </div>
+  <div role="listbox" tabindex="0" aria-label="Sizes" aria-multiselectable="true" data-fx="listbox-standalone" data-expect="listbox|Sizes" data-kind="widget">
+    <div role="option" aria-selected="false" data-fx="option-small" data-expect="option|Small" data-kind="widget">Small</div>
+    <div role="option" aria-selected="true" data-fx="option-large" data-expect="option|Large" data-kind="widget">Large</div>
+  </div>
+</section>
+
+<section aria-label="Grid">
+  <h2>Grid</h2>
+  <table role="grid" aria-label="Release schedule" data-fx="grid" data-expect="grid|Release schedule" data-kind="container">
+    <tr><th role="columnheader">Version</th><th role="columnheader">Date</th><th role="columnheader">Action</th></tr>
+    <tr>
+      <td role="gridcell" tabindex="0" data-fx="gridcell-1" data-expect="gridcell|1.0" data-kind="widget">1.0</td>
+      <td role="gridcell" tabindex="-1" data-fx="gridcell-2" data-expect="gridcell|March 3" data-kind="widget">March 3</td>
+      <td role="gridcell"><button tabindex="-1" aria-label="Edit 1.0" data-fx="grid-button" data-expect="button|Edit 1.0" data-kind="native">Edit</button></td>
+    </tr>
+    <tr>
+      <td role="gridcell" tabindex="-1" data-fx="gridcell-3" data-expect="gridcell|2.0" data-kind="widget">2.0</td>
+      <td role="gridcell" tabindex="-1" data-fx="gridcell-4" data-expect="gridcell|June 9" data-kind="widget">June 9</td>
+      <td role="gridcell"><button tabindex="-1" aria-label="Edit 2.0" data-fx="grid-button-2" data-expect="button|Edit 2.0" data-kind="native">Edit</button></td>
+    </tr>
+  </table>
+</section>
+
+<section aria-label="Switches and sliders">
+  <h2>Switch, slider, spin button</h2>
+  <div class="row">
+    <button role="switch" aria-checked="false" data-fx="switch-button" data-expect="switch|Wi-Fi" data-kind="widget">Wi-Fi</button>
+    <div role="switch" tabindex="0" aria-checked="true" aria-label="Bluetooth" class="toggle" data-fx="switch-div" data-expect="switch|Bluetooth" data-kind="widget"></div>
+    <label><input type="checkbox" switch data-fx="switch-native" data-expect="switch|Airplane mode" data-kind="native"> Airplane mode</label>
+  </div>
+  <div class="row">
+    <span id="volume-label">Volume</span>
+    <div role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="30" aria-labelledby="volume-label" class="rail" data-fx="slider-div" data-expect="slider|Volume" data-kind="widget"></div>
+    <label for="brightness">Brightness</label>
+    <input id="brightness" type="range" min="0" max="10" value="5" data-fx="slider-native" data-expect="slider|Brightness" data-kind="native">
+    <input type="number" aria-label="Quantity" value="1" data-fx="spinbutton-native" data-expect="spinbutton|Quantity" data-kind="native">
+    <div role="spinbutton" tabindex="0" aria-valuenow="4" aria-valuemin="1" aria-valuemax="9" aria-label="Guests" style="display:inline-block;border:1px solid #999;padding:2px 8px" data-fx="spinbutton-div" data-expect="spinbutton|Guests" data-kind="widget">4</div>
+  </div>
+</section>
+
+<section aria-label="Dialogs">
+  <h2>Dialogs</h2>
+  <div role="dialog" aria-labelledby="dialog-title" aria-describedby="dialog-desc" data-fx="dialog-div" data-expect="dialog|Delete repository" data-kind="container" style="border:1px solid #555;padding:6px;width:420px">
+    <h3 id="dialog-title">Delete repository</h3>
+    <p id="dialog-desc">This cannot be undone.</p>
+    <button data-fx="dialog-cancel" data-expect="button|Cancel" data-kind="native">Cancel</button>
+    <button data-fx="dialog-delete" data-expect="button|Delete" data-kind="native">Delete</button>
+    <button aria-label="Close" data-fx="dialog-close" data-expect="button|Close" data-kind="native">&#x2715;</button>
+  </div>
+  <dialog open aria-label="Cookie notice" data-fx="dialog-element" data-expect="dialog|Cookie notice" data-kind="container">
+    <p>This fixture stores nothing.</p>
+    <button data-fx="dialog-accept" data-expect="button|Accept all" data-kind="native">Accept all</button>
+  </dialog>
+</section>
+
+<section aria-label="Disclosure">
+  <h2>Disclosure</h2>
+  <details data-fx="details-closed">
+    <summary data-fx="summary-closed" data-expect="button|More options" data-kind="native">More options</summary>
+    <a href="#hidden-option" data-fx="details-hidden-link" data-expect="hidden|Hidden option" data-kind="unrendered">Hidden option</a>
+  </details>
+  <details open>
+    <summary data-fx="summary-open" data-expect="button|Open section" data-kind="native">Open section</summary>
+    <a href="#open-option" data-fx="details-open-link" data-expect="link|Open option" data-kind="native">Open option</a>
+  </details>
+  <button aria-expanded="false" aria-controls="faq-1" data-fx="disclosure-button" data-expect="button|Shipping questions" data-kind="native">Shipping questions</button>
+  <div id="faq-1" hidden><a href="#faq" data-fx="hidden-attr-link" data-expect="hidden|FAQ" data-kind="unrendered">FAQ</a></div>
+  <div style="height:0;overflow:hidden"><a href="#clipped" data-fx="zero-height-link" data-expect="hidden|Clipped link" data-kind="unrendered">Clipped link</a></div>
+</section>
+
+<section aria-label="Names">
+  <h2>Names</h2>
+  <div class="row">
+    <span id="ll-1">Permanently delete the selected</span>
+    <span id="ll-2">repository and all of its issues</span>
+    <button aria-labelledby="ll-1 ll-2" data-fx="long-labelledby" data-expect="button|Permanently delete the selected repository and all of its issues" data-kind="name">Delete</button>
+  </div>
+  <div class="row">
+    <a href="/pricing" data-fx="sr-only-prefix" data-expect="link|Read more about pricing" data-kind="name"><span class="sr-only">Read more about </span>pricing</a>
+    <button data-fx="sr-only-only" data-expect="button|Close panel" data-kind="name"><svg aria-hidden="true" width="16" height="16"><path d="M2 2L14 14M14 2L2 14" stroke="black"/></svg><span class="sr-only">Close panel</span></button>
+    <a href="/cart" data-fx="sr-only-suffix" data-expect="link|Cart (3 items)" data-kind="name">Cart <span class="sr-only">(3 items)</span></a>
+  </div>
+  <div class="row">
+    <button class="icon-search" data-fx="css-content-only" data-expect="button|Search" data-kind="name"></button>
+    <a href="/next" class="arrow-after" data-fx="css-content-after" data-expect="link|Next &#x2192;" data-kind="name">Next</a>
+  </div>
+  <div class="row">
+    <button title="Settings" data-fx="title-button" data-expect="button|Settings" data-kind="name"><svg aria-hidden="true" width="16" height="16"><circle cx="8" cy="8" r="6" fill="gray"/></svg></button>
+    <a href="/help" title="Help center" data-fx="title-link-empty-alt" data-expect="link|Help center" data-kind="name"><img alt="" width="16" height="16" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' fill='teal'/%3E%3C/svg%3E"></a>
+    <input type="text" title="Search the docs" data-fx="title-input" data-expect="textbox|Search the docs" data-kind="name">
+    <input type="search" placeholder="Filter repositories" data-fx="placeholder-search" data-expect="searchbox|Filter repositories" data-kind="name">
+  </div>
+  <div class="row">
+    <a href="/" data-fx="img-alt-link" data-expect="link|Home" data-kind="name"><img alt="Home" width="24" height="24" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Crect width='24' height='24' fill='navy'/%3E%3C/svg%3E"></a>
+    <a href="/issues" aria-label="Issues, 20 open" data-fx="aria-label-override" data-expect="link|Issues, 20 open" data-kind="name">Issues <span>20</span></a>
+    <a href="/stars" data-fx="aria-hidden-part" data-expect="link|Star" data-kind="name">Star <span aria-hidden="true">&#x2605; 1.2k</span></a>
+    <a href="#notes" data-fx="same-page-link" data-expect="link|Jump to notes" data-kind="name">Jump to notes</a>
+    <sup><a href="#cite-1" data-fx="same-page-caret" data-expect="link|^" data-kind="name">^</a></sup>
+  </div>
+</section>
+
+<section aria-label="Opacity">
+  <h2 id="install">Install <a class="anchor" href="#install" aria-label="Permalink: Install" style="opacity:0" data-fx="opacity-permalink" data-expect="link|Permalink: Install" data-kind="opacity">#</a></h2>
+  <div class="row">
+    <a href="/ghost" style="opacity:0" data-fx="opacity-zero" data-expect="link|Ghost link" data-kind="opacity">Ghost link</a>
+    <a href="/faint" style="opacity:0.04" data-fx="opacity-faint" data-expect="link|Faint link" data-kind="opacity">Faint link</a>
+    <span class="hover-reveal"><a href="/edit" data-fx="opacity-hover-reveal" data-expect="link|Edit this page" data-kind="opacity">Edit this page</a></span>
+  </div>
+</section>
+
+<section aria-label="Role-only controls">
+  <h2>Role-only controls</h2>
+  <div class="row">
+    <div role="button" tabindex="0" style="display:inline-block;border:1px solid #999;padding:2px 8px" data-fx="role-button" data-expect="button|Save draft" data-kind="widget">Save draft</div>
+    <span role="link" tabindex="0" style="text-decoration:underline" data-fx="role-link" data-expect="link|Open profile" data-kind="widget">Open profile</span>
+    <div role="checkbox" aria-checked="false" tabindex="0" style="display:inline-block" data-fx="role-checkbox" data-expect="checkbox|Accept terms" data-kind="widget">Accept terms</div>
+  </div>
+  <div role="radiogroup" aria-label="Plan" data-fx="radiogroup" data-expect="radiogroup|Plan" data-kind="container">
+    <div role="radio" aria-checked="true" tabindex="0" style="display:inline-block" data-fx="role-radio-1" data-expect="radio|Free" data-kind="widget">Free</div>
+    <div role="radio" aria-checked="false" tabindex="-1" style="display:inline-block" data-fx="role-radio-2" data-expect="radio|Pro" data-kind="widget">Pro</div>
+  </div>
+  <div class="card" data-fx="clickable-card" data-expect="generic|Clickable card" data-kind="generic">Clickable card</div>
+</section>
+
+<section aria-label="Shadow DOM">
+  <h2>Shadow DOM</h2>
+  <fx-card data-fx="shadow-host"></fx-card>
+  <fx-button>Slotted label</fx-button>
+  <fx-closed></fx-closed>
+</section>
+
+<section aria-label="Element internals">
+  <h2>ElementInternals</h2>
+  <fx-toggle tabindex="0" data-fx="internals-switch" data-expect="switch|Dark mode" data-kind="internals"></fx-toggle>
+  <fx-check tabindex="0" data-fx="internals-checkbox" data-expect="checkbox|Subscribe" data-kind="internals">Subscribe</fx-check>
+</section>
+
+<section aria-label="Form">
+  <h2>Form controls</h2>
+  <form onsubmit="return false" class="row">
+    <label for="email">Email</label>
+    <input id="email" type="email" data-fx="text-email" data-expect="textbox|Email" data-kind="native">
+    <label for="size">Size</label>
+    <select id="size" data-fx="select-native" data-expect="combobox|Size" data-kind="native">
+      <option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option>
+    </select>
+    <label for="message">Message</label>
+    <textarea id="message" rows="1" data-fx="textarea" data-expect="textbox|Message" data-kind="native"></textarea>
+    <label><input type="checkbox" data-fx="checkbox-native" data-expect="checkbox|Remember me" data-kind="native"> Remember me</label>
+    <button type="submit" data-fx="submit" data-expect="button|Send" data-kind="native">Send</button>
+  </form>
+  <div contenteditable="true" aria-label="Notes" style="border:1px solid #999;min-height:20px;width:300px" data-fx="contenteditable" data-expect="textbox|Notes" data-kind="native"></div>
+</section>
+
+<section aria-label="Frames">
+  <h2>Frames</h2>
+  <iframe src="aria-frame.html?origin=same" title="Same-origin frame" width="520" height="90" data-fx="iframe-same" data-expect="iframe|Same-origin frame" data-kind="frame"></iframe>
+  <iframe id="cross-frame" title="Cross-origin frame" width="520" height="90" data-fx="iframe-cross" data-expect="iframe|Cross-origin frame" data-kind="frame"></iframe>
+</section>
+
+<p id="notes">Notes. <span id="cite-1">Citation one.</span> <span id="hidden-option"></span><span id="open-option"></span></p>
+
+<script>
+  // The cross-origin frame: the second fixture origin is this one's port + 1 on "localhost"
+  // (spikes/06-reader/native/confirm/run.zsh serves the same folder on both).
+  document.getElementById('cross-frame').src = 'http://localhost:' + (Number(location.port) + 1) + '/aria-frame.html?origin=cross';
+
+  // Event bookkeeping the probe reads back from the DOM (data attributes are visible from any world).
+  const bump = (el, key) => { el.dataset[key] = String((Number(el.dataset[key]) || 0) + 1); };
+  for (const type of ['input', 'change']) {
+    document.addEventListener(type, event => {
+      const el = event.composedPath()[0];
+      if (!(el instanceof Element)) return;
+      bump(el, type + 's');
+      if (event.isTrusted) bump(el, 'trusted' + type[0].toUpperCase() + type.slice(1) + 's');
+    }, true);
+  }
+
+  // Listeners as widget libraries attach them: per element for tabs 1-3, menu items and switches;
+  // delegated from the container for the span tab, the options and the grid (as React does at
+  // its root). Each handler only updates ARIA state.
+  const select = (list, el) => { for (const tab of list.querySelectorAll('[role=tab]')) tab.setAttribute('aria-selected', String(tab === el)); };
+  const tablist = document.querySelector('[role=tablist]');
+  for (const id of ['tab-1', 'tab-2', 'tab-3']) document.getElementById(id).addEventListener('click', event => select(tablist, event.currentTarget));
+  tablist.addEventListener('click', event => { if (event.target.id === 'tab-4') select(tablist, event.target); });
+  for (const item of document.querySelectorAll('[role=menu] > [role^=menuitem]')) {
+    item.addEventListener('click', () => { if (item.getAttribute('aria-checked')) item.setAttribute('aria-checked', String(item.getAttribute('aria-checked') !== 'true')); });
+  }
+  for (const list of document.querySelectorAll('[role=listbox]')) {
+    list.addEventListener('click', event => {
+      const option = event.target.closest('[role=option]');
+      if (option) option.setAttribute('aria-selected', 'true');
+    });
+  }
+  document.querySelector('[role=grid]').addEventListener('keydown', () => {});
+  for (const toggle of document.querySelectorAll('[role=switch], [role=checkbox], [role=radio]')) {
+    toggle.addEventListener('click', () => toggle.setAttribute('aria-checked', String(toggle.getAttribute('aria-checked') !== 'true')));
+  }
+  document.querySelector('[role=slider]').addEventListener('pointerdown', () => {});
+  document.querySelector('[data-fx=role-button]').addEventListener('click', () => {});
+  document.querySelector('[data-fx=role-link]').addEventListener('click', () => {});
+  document.querySelector('[data-fx=clickable-card]').addEventListener('click', () => {});
+  document.querySelector('[data-fx=combobox-select-only]').addEventListener('click', () => {});
+
+  customElements.define('fx-card', class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: 'open' }).innerHTML =
+        '<button data-fx="shadow-button" data-expect="button|Shadow action" data-kind="shadow">Shadow action</button> ' +
+        '<a href="/shadow" data-fx="shadow-link" data-expect="link|Shadow link" data-kind="shadow">Shadow link</a> ' +
+        '<label>Shadow field <input data-fx="shadow-input" data-expect="textbox|Shadow field" data-kind="shadow"></label> ' +
+        '<div role="tab" tabindex="0" aria-selected="false" data-fx="shadow-role-tab" data-expect="tab|Shadow tab" data-kind="shadow">Shadow tab</div>';
+    }
+  });
+  customElements.define('fx-button', class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: 'open' }).innerHTML =
+        '<button data-fx="shadow-slotted" data-expect="button|Slotted label" data-kind="shadow"><slot></slot></button>';
+    }
+  });
+  customElements.define('fx-closed', class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: 'closed' }).innerHTML =
+        '<button data-fx="shadow-closed-button" data-expect="button|Closed shadow action" data-kind="shadow">Closed shadow action</button>';
+    }
+  });
+  customElements.define('fx-toggle', class extends HTMLElement {
+    constructor() {
+      super();
+      const internals = this.attachInternals();
+      internals.role = 'switch';
+      internals.ariaLabel = 'Dark mode';
+      internals.ariaChecked = 'false';
+      this.addEventListener('click', () => { internals.ariaChecked = String(internals.ariaChecked !== 'true'); });
+    }
+  });
+  customElements.define('fx-check', class extends HTMLElement {
+    constructor() {
+      super();
+      const internals = this.attachInternals();
+      internals.role = 'checkbox';
+      internals.ariaChecked = 'false';
+      this.addEventListener('click', () => { internals.ariaChecked = String(internals.ariaChecked !== 'true'); });
+    }
+  });
+</script>
+</body>
+</html>

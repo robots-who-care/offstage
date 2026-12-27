@@ -1,0 +1,276 @@
+import Foundation
+import OffstageSPI
+import WebKit
+
+/// What a load fetches, as WebKit classifies it (`_WKResourceLoadInfoResourceType`). A main-frame or
+/// subframe document is `.document`; an `EventSource` stream is `.other` (tell it by
+/// `ResourceLoadEvent.isEventStream`). WebSocket connections never reach the resource-load delegate.
+public enum ResourceLoadKind: String, Sendable, Equatable, CaseIterable {
+    case applicationManifest, beacon, cspReport, document, image, fetch, font, media, object, ping, script, stylesheet
+    case xmlHTTPRequest = "xhr"
+    case xslt, other
+}
+
+/// One resource load, as `_resourceLoadDelegate` reports it: the main document, subframe documents and
+/// every subresource, XHR and fetch included. No bodies.
+public struct ResourceLoadEvent: Sendable, Equatable {
+    public enum Phase: Sendable, Equatable {
+        case sent
+        /// A server redirect (`network.resource-load-redirects`): `statusCode` is the redirect's, `method` the one the
+        /// next request is sent with (GET after a POST answered 301, 302 or 303; kept after 307 or 308). The event's own
+        /// `url` and `method` stay the load's original ones.
+        case redirected(statusCode: Int?, method: String)
+        /// Finished; `errorDescription` is set when it failed, `statusCode` when HTTP.
+        /// `wasCancelled` when the error is a cancellation (an abort, or the page leaving).
+        case completed(statusCode: Int?, errorDescription: String?, wasCancelled: Bool)
+    }
+
+    public let loadIdentifier: UInt64
+    public let url: URL
+    public let method: String
+    public let isFromCache: Bool
+    public let kind: ResourceLoadKind
+    /// The request asked for `text/event-stream` (its `Accept` header): an `EventSource`, which stays
+    /// open for as long as the page wants. Known only on `.sent`; false on `.completed`.
+    public let isEventStream: Bool
+    /// The document that issued the load: the same for every load one document makes, new for each
+    /// document. A document load carries the id of the document it becomes (measured on macOS 27.3). Nil
+    /// when WebKit gives none or `network.resource-load-documents` is unavailable.
+    public let documentID: UUID?
+    /// True when the main frame issued the load, false for a subframe; nil when
+    /// `network.resource-load-documents` is unavailable.
+    public let isMainFrame: Bool?
+    public let phase: Phase
+
+    public init(loadIdentifier: UInt64, url: URL, method: String, isFromCache: Bool, kind: ResourceLoadKind = .other,
+                isEventStream: Bool = false, documentID: UUID? = nil, isMainFrame: Bool? = nil, phase: Phase) {
+        self.loadIdentifier = loadIdentifier
+        self.url = url
+        self.method = method
+        self.isFromCache = isFromCache
+        self.kind = kind
+        self.isEventStream = isEventStream
+        self.documentID = documentID
+        self.isMainFrame = isMainFrame
+        self.phase = phase
+    }
+}
+
+/// Receives resource loads from one web view and forwards them as `ResourceLoadEvent`s.
+/// Install with `SPIWebView.setResourceLoadObserver(_:)`.
+@MainActor
+public final class ResourceLoadObserver: NSObject, @MainActor OffstageResourceLoadDelegate {
+    private let onEvent: @MainActor (ResourceLoadEvent) -> Void
+    /// Whether loads say which document and frame issued them (`network.resource-load-documents`),
+    /// as the registry stood when the observer was made.
+    public let readsDocuments: Bool
+    /// Whether server redirects are reported (`network.resource-load-redirects`), as the registry stood when the
+    /// observer was made. Without it the redirect callback is withheld from WebKit and no `.redirected` event comes.
+    public let readsRedirects: Bool
+    /// Private callbacks hidden from WebKit because their feature is unavailable. Fixed at creation.
+    nonisolated private let withheldCallbacks: Set<String>
+
+    public init(onEvent: @escaping @MainActor (ResourceLoadEvent) -> Void) {
+        self.onEvent = onEvent
+        readsDocuments = SPIRegistry.isUsable(.resourceLoadDocuments)
+        readsRedirects = SPIRegistry.isUsable(.resourceLoadRedirects)
+        withheldCallbacks = SPIDelegateCallbacks.withheldCallbacks(of: .resourceLoadRedirects)
+    }
+
+    public func webView(_ webView: WKWebView, resourceLoad: _WKResourceLoadInfo, didSend request: URLRequest) {
+        let accept = request.value(forHTTPHeaderField: "Accept") ?? ""
+        onEvent(event(for: resourceLoad, isEventStream: accept.localizedCaseInsensitiveContains("text/event-stream"), phase: .sent))
+    }
+
+    public func webView(_ webView: WKWebView, resourceLoad: _WKResourceLoadInfo, didPerformHTTPRedirection response: URLResponse,
+                        newRequest request: URLRequest) {
+        let statusCode = (response as? HTTPURLResponse)?.statusCode
+        onEvent(event(for: resourceLoad, isEventStream: false,
+                      phase: .redirected(statusCode: statusCode, method: request.httpMethod ?? "GET")))
+    }
+
+    /// WebKit asks with respondsToSelector: before calling a private callback, so a withheld redirect callback leaves the
+    /// tracker with each load's original method, as on a macOS without it.
+    override nonisolated public func responds(to selector: Selector!) -> Bool {
+        guard let selector, withheldCallbacks.contains(NSStringFromSelector(selector)) else {
+            return super.responds(to: selector)
+        }
+        return false
+    }
+
+    public func webView(_ webView: WKWebView, resourceLoad: _WKResourceLoadInfo,
+                        didCompleteWithError error: Error?, response: URLResponse?) {
+        let statusCode = (response as? HTTPURLResponse)?.statusCode
+        let nsError = error as NSError?
+        let wasCancelled = nsError.map { $0.domain == NSURLErrorDomain && $0.code == NSURLErrorCancelled } ?? false
+        onEvent(event(for: resourceLoad, isEventStream: false,
+                      phase: .completed(statusCode: statusCode, errorDescription: error?.localizedDescription, wasCancelled: wasCancelled)))
+    }
+
+    private func event(for load: _WKResourceLoadInfo, isEventStream: Bool, phase: ResourceLoadEvent.Phase) -> ResourceLoadEvent {
+        var documentID: UUID?
+        var isMainFrame: Bool?
+        if readsDocuments {
+            // WebKit's header types these as NSUUID and _WKFrameHandle; anything else is read as unknown.
+            let document: Any? = load.documentID
+            documentID = (document as? NSUUID).map { $0 as UUID } ?? (document as? String).flatMap(UUID.init(uuidString:))
+            isMainFrame = load.parentFrame == nil
+        }
+        return ResourceLoadEvent(loadIdentifier: load.resourceLoadID, url: load.originalURL, method: load.originalHTTPMethod,
+                                 isFromCache: load.loadedFromCache, kind: ResourceLoadKind(load.resourceType),
+                                 isEventStream: isEventStream, documentID: documentID, isMainFrame: isMainFrame, phase: phase)
+    }
+}
+
+private extension ResourceLoadKind {
+    init(_ type: _WKResourceLoadInfoResourceType) {
+        switch type {
+        case .applicationManifest: self = .applicationManifest
+        case .beacon: self = .beacon
+        case .cspReport: self = .cspReport
+        case .document: self = .document
+        case .image: self = .image
+        case .fetch: self = .fetch
+        case .font: self = .font
+        case .media: self = .media
+        case .object: self = .object
+        case .ping: self = .ping
+        case .script: self = .script
+        case .stylesheet: self = .stylesheet
+        case .xmlhttpRequest: self = .xmlHTTPRequest
+        case .XSLT: self = .xslt
+        case .other: self = .other
+        @unknown default: self = .other
+        }
+    }
+}
+
+/// A history change WebKit reports through `_historyDelegate`.
+public enum HistoryChange: Sendable, Equatable {
+    case clientRedirect(from: URL, to: URL)
+    case serverRedirect(from: URL, to: URL)
+    case titleUpdated(title: String, url: URL)
+}
+
+/// Receives redirects and title updates from one web view. Install with
+/// `SPIWebView.setHistoryObserver(_:)`.
+@MainActor
+public final class HistoryObserver: NSObject, @MainActor OffstageHistoryDelegate {
+    private let onChange: @MainActor (HistoryChange) -> Void
+
+    public init(onChange: @escaping @MainActor (HistoryChange) -> Void) {
+        self.onChange = onChange
+    }
+
+    public func _webView(_ webView: WKWebView, didPerformClientRedirectFrom sourceURL: URL, to destinationURL: URL) {
+        onChange(.clientRedirect(from: sourceURL, to: destinationURL))
+    }
+
+    public func _webView(_ webView: WKWebView, didPerformServerRedirectFrom sourceURL: URL, to destinationURL: URL) {
+        onChange(.serverRedirect(from: sourceURL, to: destinationURL))
+    }
+
+    public func _webView(_ webView: WKWebView, didUpdateHistoryTitle title: String, for url: URL) {
+        onChange(.titleUpdated(title: title, url: url))
+    }
+}
+
+/// The base class for Offstage's WKUIDelegate. It answers WebKit's private UI callbacks without showing anything:
+///
+/// - the beforeunload panel: WebKit only fires `beforeunload` when the delegate implements it
+///   (harness/fixtures/notes/beforeunload.md); subclasses decide with `shouldLeavePage(message:frame:)`;
+/// - `window.print()` (`dialogs.print`, ofs-5uz.15): completed at once with nothing printed; subclasses hear of it
+///   through `didRefusePrint(in:)`. Without the callback WebKit also completes at once, silently (measured:
+///   NativeSurfaceTests.printWithCallbackWithheld);
+/// - `document.requestStorageAccess()` (`permissions.storage-access-panel`, `permissions.storage-access-quirks`):
+///   refused at once; subclasses hear of it through `didRefuseStorageAccess(in:requestingDomain:currentDomain:)`.
+///   Without the callbacks WebKit would show its own prompt.
+///
+/// Subclasses add the public WKUIDelegate methods.
+@MainActor
+open class HiddenUIDelegate: NSObject, OffstageUIDelegate {
+    /// The features whose private callbacks this class implements.
+    public static let callbackFeatures: [SPIFeature] = [.beforeUnloadPanel, .printRequests, .storageAccessPanel, .storageAccessQuirks]
+
+    /// Private callbacks hidden from WebKit because their feature is unavailable. Fixed at
+    /// creation: no launch-probe step decides these features.
+    nonisolated private let withheldCallbacks: Set<String>
+
+    override public init() {
+        withheldCallbacks = Self.callbackFeatures.reduce(into: Set<String>()) { $0.formUnion(SPIDelegateCallbacks.withheldCallbacks(of: $1)) }
+        super.init()
+    }
+
+    /// Decides a beforeunload prompt. The default leaves, as a user pressing Leave would.
+    open func shouldLeavePage(message: String, frame: WKFrameInfo) -> Bool {
+        true
+    }
+
+    public func _webView(_ webView: WKWebView, runBeforeUnloadConfirmPanelWithMessage message: String,
+                         initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(shouldLeavePage(message: message, frame: frame))
+    }
+
+    // MARK: Print (ofs-5uz.15)
+
+    /// A page called `window.print()`: nothing was printed and no panel shown. The default does nothing more.
+    open func didRefusePrint(in webView: WKWebView) {}
+
+    /// The page's process waits for this answer (WebKit sends PrintFrame synchronously), so it comes at once. Printing
+    /// nothing is WebKit's own answer when the delegate has no print callback; this one only adds the report.
+    public func _webView(_ webView: WKWebView, printFrame frame: Any, pdfFirstPageSize size: CGSize,
+                         completionHandler: @escaping () -> Void) {
+        completionHandler()
+        didRefusePrint(in: webView)
+    }
+
+    // MARK: Storage access (ofs-5uz.15)
+
+    /// A cross-site frame asked for storage access and was refused. The default does nothing more. `quirkDomains` counts
+    /// the further domains of a several-domain (quirk) request.
+    open func didRefuseStorageAccess(in webView: WKWebView, requestingDomain: String, currentDomain: String, quirkDomains: Int) {}
+
+    public func _webView(_ webView: WKWebView, requestStorageAccessPanelForDomain requestingDomain: String,
+                         underCurrentDomain currentDomain: String, completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(false)
+        didRefuseStorageAccess(in: webView, requestingDomain: requestingDomain, currentDomain: currentDomain, quirkDomains: 0)
+    }
+
+    public func _webView(_ webView: WKWebView, requestStorageAccessPanelForDomain requestingDomain: String,
+                         underCurrentDomain currentDomain: String, forQuirkDomains quirkDomains: [AnyHashable: Any],
+                         completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(false)
+        didRefuseStorageAccess(in: webView, requestingDomain: requestingDomain, currentDomain: currentDomain,
+                               quirkDomains: quirkDomains.count)
+    }
+
+    /// WebKit asks with respondsToSelector: before calling a private callback, so a withheld
+    /// callback leaves WebKit's own behavior: pages navigate away without beforeunload, and print nothing, as on a macOS
+    /// without them; a withheld storage access callback brings back WebKit's prompt.
+    override nonisolated open func responds(to selector: Selector!) -> Bool {
+        guard let selector, withheldCallbacks.contains(NSStringFromSelector(selector)) else {
+            return super.responds(to: selector)
+        }
+        return false
+    }
+}
+
+/// Decides which private delegate callbacks are hidden from WebKit.
+@MainActor
+enum SPIDelegateCallbacks {
+    /// The feature's callback selectors when the feature is unavailable; empty otherwise.
+    static func withheldCallbacks(of feature: SPIFeature) -> Set<String> {
+        guard !SPIRegistry.isUsable(feature) else { return [] }
+        return Set(feature.delegateCallbacks)
+    }
+}
+
+extension SPIFeature {
+    /// The private delegate callbacks the feature names, as selector names: what a delegate answers for it. Tests check a
+    /// delegate's `responds(to:)` with these, so no private name is spelled outside the SPI targets.
+    public var delegateCallbacks: [String] {
+        requiredSymbols.compactMap { identifier in
+            SPISymbolTable.declaration(identifier).flatMap { $0.kind == .delegateCallback ? $0.name : nil }
+        }
+    }
+}

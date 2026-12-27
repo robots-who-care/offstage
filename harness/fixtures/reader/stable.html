@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stable check fixture</title>
+<style>
+  body { font: 16px -apple-system, system-ui, sans-serif; margin: 20px; }
+  .target { position: relative; display: block; margin: 12px 0; width: 160px; }
+  @keyframes slide { from { transform: translateX(0); } to { transform: translateX(300px); } }
+  #css { animation: slide 1s linear infinite alternate; }
+</style>
+</head>
+<body>
+<h1>Stable check fixture</h1>
+<!-- Four targets for a stable check on a hidden page: one still, one moved by a CSS animation
+     (always running), one moved by a 50 ms timer and one by requestAnimationFrame. The spike
+     starts the last two from its own world by firing an event; the motion itself runs here, as a
+     page's would, and stops after data-duration milliseconds. -->
+<button id="static" class="target">Static</button>
+<button id="css" class="target">CSS animated</button>
+<button id="timer" class="target">Timer moved</button>
+<button id="raf" class="target">rAF moved</button>
+<script>
+  // Each step is counted on the element, so the spike can tell how often the page really moved
+  // it while hidden.
+  function step(element) {
+    const x = (parseFloat(element.style.left || '0') + 10) % 400;
+    element.style.left = x + 'px';
+    element.dataset.steps = String(Number(element.dataset.steps || 0) + 1);
+    element.dataset.lastStep = String(Date.now());
+  }
+  function begin(element) {
+    element.dataset.steps = '0';
+    element.dataset.startedAt = String(Date.now());
+  }
+  document.addEventListener('fixture-timer', () => {
+    const element = document.getElementById('timer');
+    begin(element);
+    const stopAt = Date.now() + Number(document.body.dataset.duration || 1500);
+    const id = setInterval(() => {
+      if (Date.now() >= stopAt) { clearInterval(id); return; }
+      step(element);
+    }, 50);
+  });
+  document.addEventListener('fixture-raf', () => {
+    const element = document.getElementById('raf');
+    begin(element);
+    const stopAt = Date.now() + Number(document.body.dataset.duration || 1500);
+    const frame = () => {
+      if (Date.now() >= stopAt) return;
+      step(element);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+</script>
+</body>
+</html>

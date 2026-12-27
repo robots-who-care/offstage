@@ -1,0 +1,46 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><title>Ref oracle preparation</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+button{display:block;margin:12px 0;padding:10px 24px}
+.sp-message-open{height:100vh!important}
+.sp-message-open body{overflow:hidden!important}
+[id^="sp_message_container_"]{position:fixed;left:0;right:0;top:0;bottom:0;z-index:2147483647;background:rgba(0,0,0,.2)}
+[id^="sp_message_container_"] iframe{width:100%;height:100%;border:0}
+#tall{height:2400px}
+</style></head><body>
+<!-- The ref oracle's preparation step (Tests/RefOracleTests/RefOracleTests.swift, ofs-vhe.31): three targets under a
+     consent overlay shaped like BBC's Sourcepoint message (a container fixed over the whole viewport at the top z-index,
+     holding an iframe, and a scroll-lock class on <html>). The query string picks the case:
+       (none)   the overlay and the lock are there from the start;
+       ?late    they appear 300 ms after the load;
+       ?none    there is no overlay (a step's target is missing);
+       ?sticky  the page puts a new overlay back whenever one is removed (the overlay remains). -->
+<button id="first">First</button>
+<button id="second">Second</button>
+<a id="third" href="#third">Third</a>
+<div id="tall"></div>
+<script>
+const mode = location.search.slice(1);
+let shown = 0;
+function show() {
+  shown += 1;
+  const container = document.createElement('div');
+  container.id = 'sp_message_container_' + (1000 + shown);
+  container.setAttribute('role', 'dialog');
+  const frame = document.createElement('iframe');
+  frame.id = container.id.replace('container', 'iframe');
+  frame.title = 'SP Consent Message';
+  frame.srcdoc = '<button>Accept</button>';
+  container.appendChild(frame);
+  document.body.appendChild(container);
+  document.documentElement.classList.add('sp-message-open');
+}
+if (mode === 'late') setTimeout(show, 300);
+else if (mode !== 'none') show();
+if (mode === 'sticky') {
+  new MutationObserver(() => {
+    if (!document.querySelector('[id^="sp_message_container_"]')) show();
+  }).observe(document.body, { childList: true });
+}
+</script>
+</body></html>

@@ -1,0 +1,11 @@
+click-trusted-seq
+fill-5-fields
+press-chord
+wait-4-conditions
+dialog-confirm
+ambiguous-target
+dialog-tool-accept
+dialog-tool-dismiss
+dialog-tool-prompt
+dialog-tool-submit
+dialog-tool-nothing-held

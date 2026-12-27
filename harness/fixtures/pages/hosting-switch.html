@@ -1,0 +1,80 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><title>Hosting switch</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+button,input{display:block;margin:6px 0;padding:6px 12px;font:16px -apple-system,sans-serif}
+#spacer{height:6000px;border-left:4px solid #ccc}
+#bottom{margin:12px 0 400px}
+</style></head><body>
+<!-- The hosting switch's page (ofs-3jg.3; Tests/WebKitEngineTests/HostingSwitchTests.swift and the e2e case
+     idle-hosting-switch). Tall, so a scroll position can be restored; a page-world log of trusted clicks and key input;
+     a form that posts (the restore must never send it again); a popup and a confirm (policies after a replacement). The
+     page counts its own animation frames and visibility changes in window.__hs. Nothing here opens a picker, plays
+     sound or asks for a permission. With ?posted=1 it says it was posted; ?stamp shows the load's stamp. -->
+<h1 id="title">Hosting switch</h1>
+<p id="mode">Plain page</p>
+<p id="stamp"></p>
+<canvas id="spinner" width="64" height="16" aria-hidden="true"></canvas>
+<button id="button">Press</button>
+<input id="text" aria-label="Text field">
+<form id="post" method="post" action="/hosting-switch.html?posted=1">
+  <input type="hidden" name="q" value="hs-form">
+  <button id="send" type="submit">Send form</button>
+</form>
+<button id="popup">Open popup</button>
+<button id="confirm">Ask to confirm</button>
+<div id="spacer">Tall content</div>
+<p id="bottom">Bottom of page</p>
+<script>
+(() => {
+  const log = [];
+  const state = { frames: 0, visibility: [document.visibilityState], confirms: [], loadedAt: Date.now() };
+  window.__hs = {
+    log, state,
+    reset() { log.length = 0; },
+    // The animation-frame rate over `ms`, measured by the page's clock, and the visibility at the end.
+    fps(ms) {
+      return new Promise(resolve => {
+        const times = [];
+        const start = performance.now();
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          const span = times.length > 1 ? times[times.length - 1] - times[0] : 0;
+          resolve({ visibility: document.visibilityState, frames: times.length,
+                    fps: span > 0 ? (times.length - 1) * 1000 / span : 0 });
+        };
+        const frame = t => { times.push(t); if (performance.now() - start >= ms) return finish(); requestAnimationFrame(frame); };
+        requestAnimationFrame(frame);
+        setTimeout(finish, ms + 500);
+      });
+    },
+  };
+  // Each frame repaints a small canvas, as an animated page would (the spike's fixture did the same); ?paint=0 keeps the
+  // page still, its frame loop painting nothing.
+  const paints = new URLSearchParams(location.search).get('paint') !== '0';
+  const context = document.getElementById('spinner').getContext('2d');
+  const tick = () => {
+    state.frames++;
+    if (paints) {
+      context.fillStyle = `hsl(${(state.frames * 7) % 360} 70% 50%)`;
+      context.fillRect(0, 0, 64, 16);
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  document.addEventListener('visibilitychange', () => state.visibility.push(document.visibilityState));
+  const params = new URLSearchParams(location.search);
+  if (params.get('posted') === '1') document.getElementById('mode').textContent = 'Posted page';
+  if (params.get('popup') === '1') document.getElementById('mode').textContent = 'Popup page';
+  document.getElementById('stamp').textContent = 'Loaded ' + state.loadedAt;
+  for (const type of ['click', 'keydown', 'input']) {
+    document.addEventListener(type, event => {
+      log.push({ type, id: event.target && event.target.id || '', trusted: event.isTrusted });
+    }, true);
+  }
+  document.getElementById('popup').addEventListener('click', () => { window.open('/hosting-switch.html?popup=1'); });
+  document.getElementById('confirm').addEventListener('click', () => { state.confirms.push(confirm('hs-confirm')); });
+})();
+</script>
+</body></html>

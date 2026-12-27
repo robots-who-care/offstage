@@ -1,0 +1,200 @@
+{
+  "schema": 1,
+  "about": "Metric thresholds read by harness/check.zsh. See harness/bench.md (Thresholds and the repeatability rule). Ceilings: a result passes when value <= ceiling; ceiling null means tracked, never judged.",
+  "default_max_age_days": 7,
+  "memory_margin_floor": 0.05,
+  "jq_defs": "def median: sort as $s | ($s|length) as $n | if $n==0 then null elif $n%2==1 then $s[($n/2|floor)] else ($s[$n/2-1]+$s[$n/2])/2 end; def host(sc): .[]|select(.engine==\"app\" and .scenario==sc); def native(sc): .[]|select(.engine==\"native-suspend\" and .scenario==sc); def step(l): .steps[]|select(.label==l); def all_rusage: all(.[]; all(.steps[]?; .fpSource==\"rusage\"));",
+  "sources": {
+    "gate": {
+      "glob": "gate/2*.json",
+      "prelude": ".[0]",
+      "where": ".spi_disable == \"\" and .target == \"binary\"",
+      "reps": ".reps",
+      "sha": ".git_sha",
+      "sha_paths": ["harness/gate.zsh", "harness/gate", "harness/lib"]
+    },
+    "bench": {
+      "glob": "bench/*/native.jsonl",
+      "meta_file": "meta.json",
+      "prelude": ".",
+      "where": "$meta.corpus == \"local\"",
+      "sha": "$meta.git_sha",
+      "sha_paths": ["harness/bench.zsh", "harness/playwright", "harness/bench-native", "harness/bench-app", "harness/corpus"],
+      "product_sha": "$meta.product_sha",
+      "product_sha_paths": ["Sources", "Package.swift"]
+    },
+    "e2e": {
+      "glob": "e2e/*.json",
+      "prelude": ".[0]",
+      "where": "true",
+      "sha": "null",
+      "newer_than": ["build/Offstage.app/Contents/MacOS/offstage-mcp"]
+    },
+    "tokens": {
+      "glob": "tokens/*.json",
+      "prelude": ".[0]",
+      "where": "true",
+      "sha": ".git_sha",
+      "sha_paths": ["harness/tokens.zsh", "Sources"]
+    },
+    "refs": {
+      "glob": "refs/*.json",
+      "prelude": ".[0]",
+      "where": ".route_ran == \"spi\" and .corpus == \"local\" and .sample == 20 and .seed == 1",
+      "sha": ".git_sha",
+      "sha_paths": ["harness/refs.zsh", "harness/corpus/pages.json", "Sources"]
+    },
+    "idle": {
+      "glob": "idle/*.json",
+      "prelude": ".[0]",
+      "where": "true",
+      "reps": ".reps",
+      "sha": ".git_sha",
+      "sha_paths": ["Sources"]
+    },
+    "exit": {
+      "glob": "exit-M0.json",
+      "prelude": ".[0]",
+      "where": "true",
+      "sha": "null",
+      "max_age_days": null
+    }
+  },
+  "metrics": [
+    {
+      "id": "gate_failures", "enforce_from": "M0", "status": "measured", "source": "gate",
+      "describe": "input gate: 0 when ok, no failing, flaky or errored cells",
+      "value": "if .ok and (.failing_cells|length)==0 and (.flaky_cells|length)==0 and (.errored_cells|length)==0 then 0 else 1 end",
+      "unit": "count", "rule": "absolute", "baseline": 0, "ceiling": 0, "tighten_only": true
+    },
+    {
+      "id": "gate_focus_steals", "enforce_from": "M0", "status": "measured", "source": "gate",
+      "describe": "focus steals during the input gate",
+      "value": ".focus_steals", "unit": "count", "rule": "absolute", "baseline": 0, "ceiling": 0, "tighten_only": true
+    },
+    {
+      "id": "gate_visible_windows", "enforce_from": "M0", "status": "measured", "source": "gate",
+      "describe": "visible windows during the input gate",
+      "value": ".visible_windows", "unit": "count", "rule": "absolute", "baseline": 0, "ceiling": 0, "tighten_only": true
+    },
+    {
+      "id": "exit_m0_failures", "enforce_from": "M1", "status": "measured", "source": "exit",
+      "describe": "0 when harness/exit.zsh M0 last passed",
+      "value": "if .passed then 0 else 1 end", "unit": "count", "rule": "absolute", "baseline": 0, "ceiling": 0
+    },
+    {
+      "id": "launch_ms", "budget": 300, "enforce_from": "M1", "status": "measured", "source": "bench", "min_reps": 3,
+      "describe": "real host: process start to the XPC listener accepting (LaunchClock, os_signpost pair), cold_blank scenario, median over reps",
+      "where": "all_rusage",
+      "reps": "[host(\"cold_blank\")]|length",
+      "samples": "[host(\"cold_blank\")|.launchMs]",
+      "value": "[host(\"cold_blank\")|.launchMs]|median",
+      "unit": "ms", "rule": "median_plus_spread", "baseline": 140.5, "baseline_reps": 5, "spread_rel": 0.0389, "ceiling": 151.4, "measured_run": "20261218-025315"
+    },
+    {
+      "id": "first_blank_page_ms", "budget": 500, "enforce_from": "M1", "status": "measured", "source": "bench", "min_reps": 3,
+      "describe": "real host: first navigate to the corpus blank page in a fresh session on a launched app, ms, cold_blank scenario, median over reps",
+      "where": "all_rusage",
+      "reps": "[host(\"cold_blank\")]|length",
+      "samples": "[host(\"cold_blank\")|.firstBlankPageMs]",
+      "value": "[host(\"cold_blank\")|.firstBlankPageMs]|median",
+      "unit": "ms", "rule": "median_plus_spread", "baseline": 135.0, "baseline_reps": 5, "spread_rel": 0.041, "ceiling": 146.1, "measured_run": "20261218-025315"
+    },
+    {
+      "id": "inline_read_chars", "enforce_from": "M1", "status": "measured", "source": "tokens",
+      "describe": "largest inline read result in UTF-8 characters (contract: harness/tokens.zsh writes results/tokens/<ts>.json with git_sha and max_inline_chars)",
+      "value": ".max_inline_chars", "unit": "chars", "rule": "absolute", "baseline": 8000, "ceiling": 8000, "tighten_only": true
+    },
+    {
+      "id": "ref_hit_pages_below_95", "enforce_from": "M3", "status": "measured", "source": "refs",
+      "describe": "gated corpus pages whose trusted-click ref hit rate is below 95% or that could not be measured (contract: harness/refs.zsh --corpus local --sample 20 --seed 1 --route spi writes results/refs/<ts>.json, schema 2, with git_sha, route_ran, pages and overall). Clicks take the point route (ofs-vhe.8): each goes to a point of the ref's element that Offstage's private world hit-tested in the element's frame and in every frame above, and an element something else covers is refused, naming the cover, never clicked through. The rate is hits/sampled with refusals counted against it; rate_excluding_refusals, hits/(sampled - refused), is reported beside it and never gated. A page with a preparation step in harness/corpus/pages.json is gated on its prepared run (decision 2026-12-24, ofs-vhe.31): BBC's step removes the Sourcepoint cookie-consent overlay after each load and before the read, and checks that it is gone; a missing target or an overlay that remains fails the page as an error, which counts here. So BBC's 20 samples are real clicks and 95% keeps its meaning: refs that click the right element. The same page measured as-is, overlay left up, is reported under as_is for information and never counted; refusals of covered elements stay tested by the fixture pages (the covered button in RefOracleTests; a parent overlay over a frame and the dispatch guards in PointRouteTests). github and mdn sit at exactly 95% (19/20: a link under a text-overflow ellipsis refused as clipped; a skip link parked off screen, out of view), so one more non-hit on either fails it",
+      "value": "[.pages[] | select(.gated != false) | select(.status != \"measured\" or .sampled == 0 or .pass != true)] | length", "unit": "pages", "rule": "absolute", "baseline": 0, "ceiling": 0, "tighten_only": true
+    },
+    {
+      "id": "leaks", "enforce_from": "M4", "status": "measured", "source": "e2e",
+      "describe": "failed cases plus unattributed invariant violations in the e2e leaks suite (stored by harness/e2e.zsh --suite leaks --json)",
+      "where": ".suite == \"leaks\"",
+      "value": ".counts.fail + .counts.missing + .invariants.unattributed", "unit": "count", "rule": "absolute", "baseline": 0, "ceiling": 0, "tighten_only": true
+    },
+    {
+      "id": "five_idle_5tabs_fp_mb", "enforce_from": "M8", "status": "measured", "source": "bench", "min_reps": 3,
+      "describe": "real host: five_idle (1 session, 5 tabs) footprint of the app and its processes at 5tabs (proc_pid_rusage), median over reps",
+      "where": "all_rusage",
+      "reps": "[host(\"five_idle\")]|length",
+      "samples": "[host(\"five_idle\")|step(\"5tabs\")|.fpMB]",
+      "value": "[host(\"five_idle\")|step(\"5tabs\")|.fpMB]|median",
+      "unit": "MB", "rule": "median_plus_spread", "baseline": 572.8, "baseline_reps": 5, "spread_rel": 0.0313, "ceiling": 608.7, "measured_run": "20261218-025315"
+    },
+    {
+      "id": "five_idle_idle_end_fp_mb", "enforce_from": "M8", "status": "measured", "source": "bench", "min_reps": 3,
+      "describe": "real host: five_idle footprint after 120 s idle (proc_pid_rusage), median over reps",
+      "where": "all_rusage and ($meta.idle_ms >= 120000)",
+      "reps": "[host(\"five_idle\")]|length",
+      "samples": "[host(\"five_idle\")|step(\"idle_end\")|.fpMB]",
+      "value": "[host(\"five_idle\")|step(\"idle_end\")|.fpMB]|median",
+      "unit": "MB", "rule": "median_plus_spread", "baseline": 564.1, "baseline_reps": 5, "spread_rel": 0.0175, "ceiling": 592.3, "measured_run": "20261218-025315"
+    },
+    {
+      "id": "five_idle_cpu_sec", "enforce_from": "M8", "status": "measured", "source": "bench", "min_reps": 3,
+      "describe": "real host: CPU seconds of the app and its processes between idle_start and idle_end of five_idle, median over reps",
+      "where": "all_rusage and ($meta.idle_ms >= 120000)",
+      "reps": "[host(\"five_idle\")]|length",
+      "samples": "[host(\"five_idle\")|(step(\"idle_end\")|.cpuSec) - (step(\"idle_start\")|.cpuSec)]",
+      "value": "[host(\"five_idle\")|(step(\"idle_end\")|.cpuSec) - (step(\"idle_start\")|.cpuSec)]|median",
+      "unit": "s", "rule": "median_plus_spread", "baseline": 0.47, "baseline_reps": 5, "spread_rel": 0.0447, "ceiling": 0.512, "measured_run": "20261218-025315"
+    },
+    {
+      "id": "one_1page_fp_mb", "enforce_from": "M8", "status": "measured", "source": "bench", "min_reps": 3,
+      "describe": "real host: one session, one page, footprint of the app and its processes, median over reps",
+      "where": "all_rusage",
+      "reps": "[host(\"one\")]|length",
+      "samples": "[host(\"one\")|step(\"1page\")|.fpMB]",
+      "value": "[host(\"one\")|step(\"1page\")|.fpMB]|median",
+      "unit": "MB", "rule": "median_plus_spread", "baseline": 152.9, "baseline_reps": 5, "spread_rel": 0.0129, "ceiling": 160.5, "measured_run": "20261218-025315"
+    },
+    {
+      "id": "three_ctx_fp_mb", "enforce_from": "M8", "status": "measured", "source": "bench", "min_reps": 3,
+      "describe": "real host: three sessions of two pages each, footprint of the app and its processes, median over reps",
+      "where": "all_rusage",
+      "reps": "[host(\"three_ctx\")]|length",
+      "samples": "[host(\"three_ctx\")|step(\"3ctx_x2\")|.fpMB]",
+      "value": "[host(\"three_ctx\")|step(\"3ctx_x2\")|.fpMB]|median",
+      "unit": "MB", "rule": "median_plus_spread", "baseline": 653.6, "baseline_reps": 5, "spread_rel": 0.0058, "ceiling": 686.3, "measured_run": "20261218-025315"
+    },
+    {
+      "id": "five_sessions_fp_mb", "enforce_from": "M8", "status": "measured", "source": "bench", "min_reps": 3,
+      "describe": "real host: five sessions (5 stores) of one page each, footprint of the app and its processes, median over reps",
+      "where": "all_rusage",
+      "reps": "[host(\"five_sessions\")]|length",
+      "samples": "[host(\"five_sessions\")|step(\"5sessions\")|.fpMB]",
+      "value": "[host(\"five_sessions\")|step(\"5sessions\")|.fpMB]|median",
+      "unit": "MB", "rule": "median_plus_spread", "baseline": 573.7, "baseline_reps": 5, "spread_rel": 0.0024, "ceiling": 602.4, "measured_run": "20261218-025315"
+    },
+    {
+      "id": "live_page_ratio", "enforce_from": "M8", "status": "provisional", "source": "bench", "min_reps": 3,
+      "describe": "native-active 1page footprint over native-suspend 1page footprint (spike 2: 336 / 175 MB); needs both engines in one run",
+      "where": "all_rusage",
+      "reps": "[.[]|select(.engine==\"native-active\" and .scenario==\"one\")]|length",
+      "value": "([.[]|select(.engine==\"native-active\" and .scenario==\"one\")|step(\"1page\")|.fpMB]|median) / ([native(\"one\")|step(\"1page\")|.fpMB]|median)",
+      "unit": "ratio", "rule": "spike", "baseline": 1.92, "ceiling": 2.02
+    },
+    {
+      "id": "wake_p95_ms", "enforce_from": "M8", "status": "provisional", "source": "idle", "min_reps": 20,
+      "describe": "wake latency p95 (contract: results/idle/<ts>.json with git_sha, reps and wake_p95_ms)",
+      "where": "has(\"wake_p95_ms\")",
+      "value": ".wake_p95_ms", "unit": "ms", "rule": "absolute", "baseline": null, "ceiling": 1000, "tighten_only": true
+    },
+    {
+      "id": "restore_p95_ms", "enforce_from": "M8", "status": "provisional", "source": "idle", "min_reps": 20,
+      "describe": "restore latency p95 (contract: results/idle/<ts>.json with git_sha, reps and restore_p95_ms)",
+      "where": "has(\"restore_p95_ms\")",
+      "value": ".restore_p95_ms", "unit": "ms", "rule": "absolute", "baseline": null, "ceiling": 3000, "tighten_only": true
+    },
+    {
+      "id": "floor_total_footprint_mb", "enforce_from": "M8", "status": "measured", "source": "idle", "min_reps": 3,
+      "describe": "footprint of the app and every process macOS holds responsible to it, 5 min after every tab is closed and every helper has ended (harness/idle-probes/floor_probe.py, median over reps); ceiling is the M1 host cold footprint + 100 MB. Networking rule: the figure counts whatever the status ledger lists, so a Networking process Offstage started counts (about 11 MB, it stays) and one that macOS holds responsible to another app does not",
+      "where": "has(\"total_footprint_mb\")",
+      "value": ".total_footprint_mb", "unit": "MB", "rule": "host_cold_plus_100", "baseline": 34.77, "ceiling": 134.77, "measured_run": "20261218-025315 (cold) and the -floor run in results/idle"
+    }
+  ]
+}

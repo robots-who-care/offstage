@@ -1,0 +1,460 @@
+import Foundation
+import OffstageEngine
+import SPIGuard
+import WebKit
+
+/// One browser session: a data store, its tabs in opening order, and its event listeners.
+@MainActor
+final class WebKitSession: TabLifecycleHandling {
+    let id: SessionID
+    let dataStore: WKWebsiteDataStore
+    private(set) var tabs: [WebKitTab] = []
+    /// Every session starts muted and stays muted until `setAudioMuted(false)`; tabs opened
+    /// later take the current state, and revealing a session never changes it.
+    private(set) var isAudioMuted = true
+    /// Whether a tab opened by `openTabFollowingHosting` becomes the session's live tab: set by a session-level switch to
+    /// live, cleared by one to hidden (ofs-3jg.3, `HostingSwitch.swift`).
+    var opensTabsLive = false
+    /// `.live` while a tab is live or the next tab opens live; `.hidden` otherwise, and from creation.
+    var hostingMode: HostingMode { opensTabsLive || tabs.contains { $0.hostingMode == .live } ? .live : .hidden }
+    /// The hosting switch's state: one switch at a time, and the tabs page calls wait for while one runs.
+    let hostingSwitches = HostingSwitchState()
+    /// The session's one host window (ofs-ml8.2): it holds every live view of the session, and exists only while one does.
+    let sessionWindow = SessionWindow()
+    private var listeners: [UUID: AsyncStream<EngineEvent>.Continuation] = [:]
+    private var stopwatch = HostingStopwatch()
+    /// How long a confirm or prompt is held before it is dismissed; tests shorten it.
+    let dialogHoldLimit: Duration
+    /// How the session's tabs, popups included, route input (ofs-vhe.10). A dev pin replaces it (`setInputRouter`).
+    private(set) var inputRouter: InputRouter
+    /// The dev pin the router came from (ofs-5uz.3), or nil for the engine's own routing.
+    private(set) var inputPin: InputRoutePin?
+    /// How long the session's tabs wait for an element to become actionable (ofs-vhe.13); tests shorten it.
+    let actionabilityCap: Duration
+    /// The session's side of the clipboard capture (ofs-vhe.32): its page calls, whether it has pages, its policy.
+    let clipboard: ClipboardCapture.Sink
+    /// Whether the clipboard gate is in place. No page opens, and no call reaches one, unless it is (fail closed).
+    /// Tests report it failed for one engine (`WebKitEngine.clipboardGate`).
+    let clipboardGate: @MainActor () -> PasteboardGate.Status
+    /// The DOM paste gate's status, read by the factory before each of the session's web views, popups included
+    /// (ofs-vhe.34). Tests leave the request switch on, or report the gate failed, for one engine (`WebKitEngine.domPasteGate`).
+    let domPasteGate: WebViewFactory.DOMPasteGateStatus
+    /// How long after its timeout an agent script call the page did not end may keep a hidden page's process awake
+    /// before the view is replaced (ofs-zrb, `AbandonedCalls.swift`); tests shorten it.
+    let abandonedCallGrace: Duration
+    /// The hosting switches the session made on its own (the abandoned-call fallback), newest last, for `status`.
+    var automaticSwitches: [HostingSwitchReport] = []
+    /// Flushes the store's cookies shortly after each change while a page is open (ofs-9q7). Nil for a non-persistent
+    /// store, and when the engine's change flush is off.
+    private(set) var cookieChanges: CookieChangeFlush?
+
+    /// `redactor` is the engine's: the clipboard capture runs it over a write's whole text before cutting it.
+    init(id: SessionID, options: SessionOptions, dialogHoldLimit: Duration = TabDialogs.defaultHoldLimit,
+         inputRouter: InputRouter = .standard, actionabilityCap: Duration = ActionabilityLoop.defaultCap,
+         clipboardGate: @escaping @MainActor () -> PasteboardGate.Status = { ClipboardCapture.shared.ensureInstalled() },
+         domPasteGate: @escaping WebViewFactory.DOMPasteGateStatus = { DOMPasteRefusal.ensureInstalled() },
+         abandonedCallGrace: Duration = WebKitSession.defaultAbandonedCallGrace,
+         cookieChangeFlush: CookieFlushPlan.Schedule? = nil,
+         isCookieFlushUsable: @escaping @MainActor () -> Bool = { SPIRegistry.isUsable(.cookieFlush) },
+         redactor: @escaping @Sendable (String) -> String = { $0 }) {
+        self.id = id
+        self.abandonedCallGrace = abandonedCallGrace
+        self.dialogHoldLimit = dialogHoldLimit
+        self.inputRouter = inputRouter
+        self.actionabilityCap = actionabilityCap
+        self.clipboardGate = clipboardGate
+        self.domPasteGate = domPasteGate
+        clipboard = ClipboardCapture.shared.register(label: id.rawValue, redactingWith: redactor)
+        switch options.storage {
+        case .ephemeral: dataStore = .nonPersistent()
+        case .persistent(let profile): dataStore = WKWebsiteDataStore(forIdentifier: profile)
+        }
+        if let schedule = cookieChangeFlush, dataStore.isPersistent {
+            cookieChanges = CookieChangeFlush(dataStore: dataStore, schedule: schedule, isUsable: isCookieFlushUsable) { [weak self] askedAt in
+                self?.noteCookieFlush(askedAt: askedAt)
+            }
+        }
+    }
+
+    /// The store stops being observed before the change flush goes with the session.
+    isolated deinit {
+        cookieChanges?.stopObserving(flushingLast: false)
+    }
+
+    var hasLoadedPages: Bool { !tabs.isEmpty }
+
+    /// Routes the session's input by `router` from now on, in its open tabs and the tabs it opens later (ofs-5uz.3).
+    func setInputRouter(_ router: InputRouter, pin: InputRoutePin?) {
+        inputRouter = router
+        inputPin = pin
+        for tab in tabs { tab.inputRouter = router }
+    }
+
+    /// True when the session's cookies and site data outlive the app.
+    var isPersistent: Bool { dataStore.isPersistent }
+
+    /// The last moment something could have changed the store's cookies: now while a page is
+    /// open, otherwise when the last page closed or cookies were imported. Nil if neither ever
+    /// happened. A quit without the cookie flush waits until this is old enough for the network
+    /// process to have written it (`CookieWriteWindow`).
+    var lastCookieActivity: ContinuousClock.Instant? {
+        hasLoadedPages ? .now : lastCookieActivityMark
+    }
+    private var lastCookieActivityMark: ContinuousClock.Instant?
+
+    /// Records a cookie change made without a page, such as an import.
+    func noteCookieActivity() {
+        lastCookieActivityMark = .now
+    }
+
+    /// When the last flush of this store that WebKit confirmed was asked for. Nil if none was.
+    private(set) var lastConfirmedCookieFlush: ContinuousClock.Instant?
+
+    /// Records a flush WebKit confirmed, by the moment it was asked for: a change made while it
+    /// ran may have missed it, so only changes before that moment count as written.
+    func noteCookieFlush(askedAt instant: ContinuousClock.Instant) {
+        lastConfirmedCookieFlush = max(lastConfirmedCookieFlush ?? instant, instant)
+    }
+
+    /// True when something may have changed the store's cookies since the last confirmed flush:
+    /// a page is open, or the last cookie activity came after that flush was asked for. False for a
+    /// store nothing ever touched, and for one an unload flushed with nothing changing since.
+    var hasUnflushedCookieActivity: Bool {
+        guard let activity = lastCookieActivity else { return false }
+        guard let flushed = lastConfirmedCookieFlush else { return true }
+        return activity > flushed
+    }
+
+    /// Tabs one session may hold. A page that keeps calling `window.open` gets null past this.
+    static let maximumTabs = 24
+
+    /// A new tab hosted `hosting`. The hosting switch's rule (at most one live page) is the caller's: `openTabFollowingHosting`.
+    func openTab(hosting: HostingMode = .hidden) throws(EngineError) -> WebKitTab {
+        try requireClipboardGate()
+        let tab = try WebKitTab(id: Self.newTabID(), dataStore: dataStore, startsMuted: isAudioMuted,
+                                hosting: hosting, lifecycle: self, dialogHoldLimit: dialogHoldLimit, domPasteGate: domPasteGate,
+                                sessionWindow: sessionWindow, emit: eventSink)
+        tab.inputRouter = inputRouter
+        tab.actionabilityCap = actionabilityCap
+        register(tab)
+        return tab
+    }
+
+    private static func newTabID() -> TabID { TabID(UUID().uuidString.lowercased()) }
+
+    private var eventSink: EventSink { { [weak self] event in self?.broadcast(event) } }
+
+    private func register(_ tab: WebKitTab) {
+        tab.onScriptCallAbandoned = { [weak self] tab, call in
+            if let self { self.scriptCallAbandoned(call, on: tab) } else { tab.sendEnd(for: call) }
+        }
+        tabs.append(tab)
+        noteHostingState()
+        // The page can change cookies from now on (ofs-9q7).
+        cookieChanges?.startObserving()
+    }
+
+    // MARK: Popups
+
+    /// A page opened a window. It becomes a tab of this session, built by the factory like any other and hosted like its
+    /// opener (hidden, or live with a live opener: the two share a process and an opener link, and the opener's own input
+    /// may need its window), and the session's listeners hear `tabOpened` before its first navigation event. A live popup
+    /// enters the session window at the front, covering its opener (ofs-ml8.2).
+    func tab(_ opener: TabID, wantsPopupWith configuration: WKWebViewConfiguration) -> WKWebView? {
+        guard tabs.count < Self.maximumTabs, clipboardGate().isProtecting,
+              let webView = try? WebViewFactory.makePopupWebView(configuration: configuration, startsMuted: isAudioMuted,
+                                                                 domPasteGate: domPasteGate)
+        else { return nil }
+        let tab = WebKitTab(id: Self.newTabID(), webView: webView, hosting: self.tab(opener)?.hostingMode ?? .hidden, lifecycle: self,
+                            openedBy: opener, dialogHoldLimit: dialogHoldLimit, sessionWindow: sessionWindow, emit: eventSink)
+        tab.inputRouter = inputRouter
+        tab.actionabilityCap = actionabilityCap
+        register(tab)
+        broadcast(.tabOpened(tab.id, openedBy: opener))
+        return webView
+    }
+
+    func tabWindowDidClose(_ id: TabID) {
+        closeTab(id)
+    }
+
+    /// Mutes or unmutes every tab, and the ones opened afterwards.
+    func setAudioMuted(_ isMuted: Bool) throws(EngineError) {
+        for tab in tabs { try tab.setAudioMuted(isMuted) }
+        isAudioMuted = isMuted
+    }
+
+    /// Time spent hidden, live and with no page open, for the session diagnostics.
+    var hostingTimes: HostingTimes { stopwatch.times() }
+
+    func noteHostingState() {
+        stopwatch.enter(tabs.isEmpty ? .unloaded : .hosted(hostingMode))
+        clipboard.isLive = hostingMode == .live
+        clipboard.setHasPages(!tabs.isEmpty)
+    }
+
+    // MARK: Clipboard (ofs-vhe.32)
+
+    /// Refuses when the clipboard gate is not in place.
+    func requireClipboardGate() throws(EngineError) {
+        let status = clipboardGate()
+        guard status.isProtecting else { throw ClipboardCapture.refusal(status) }
+    }
+
+    func pageResumed() {
+        clipboard.noteActivity()
+    }
+
+    /// The session's silence state and the beeps its tabs swallowed.
+    var silenceDiagnostics: SilenceDiagnostics {
+        SilenceDiagnostics(isAudioMuted: isAudioMuted, audioMuteMethod: PageAudioMuting.method,
+                           beepsSuppressed: tabs.reduce(0) { $0 + $1.suppressedBeepCount })
+    }
+
+    func tab(_ id: TabID) -> WebKitTab? {
+        tabs.first { $0.id == id }
+    }
+
+    /// Closes the tab. A dialog it holds is dismissed and reported with `reason`.
+    func closeTab(_ id: TabID, because reason: DialogDismissal = .tabClosed) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs.remove(at: index).close(because: reason)
+        noteCookieActivity()  // the page could set cookies until now
+        // No page is left to change them: stop observing, and flush once more for a change still on its way (an unload
+        // flushes at once instead: `WebKitEngine.unload`).
+        if tabs.isEmpty { cookieChanges?.stopObserving(flushingLast: true) }
+        noteHostingState()
+        broadcast(.tabClosed(id))
+    }
+
+    /// A new stream of this session's events. Each caller gets its own stream.
+    func makeEventStream() -> AsyncStream<EngineEvent> {
+        let (stream, continuation) = AsyncStream<EngineEvent>.makeStream(bufferingPolicy: .bufferingNewest(256))
+        let key = UUID()
+        listeners[key] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.listeners[key] = nil }
+        }
+        return stream
+    }
+
+    /// Ends every event stream, as `unload` promises. Later `makeEventStream` calls start new ones.
+    func finishEventStreams() {
+        for continuation in listeners.values { continuation.finish() }
+        listeners.removeAll()
+    }
+
+    private func broadcast(_ event: EngineEvent) {
+        for continuation in listeners.values { continuation.yield(event) }
+    }
+
+    // MARK: Page policies (ofs-vhe.17)
+
+    /// The most notices one reply carries; later ones are counted, not kept.
+    static let maximumNotices = 20
+
+    private var notices: [PageNotice] = []
+    private var droppedNotices = 0
+    var dialogWatchers: [UUID: @MainActor (PageDialog) -> Void] = [:]
+
+    func record(_ notice: PageNotice) {
+        // The same native surface asked again before the reply is one notice with a count (ofs-5uz.15).
+        if case .surfaceRefused(let refusal) = notice,
+           let index = notices.lastIndex(where: { if case .surfaceRefused(let queued) = $0 { refusal.isRepeat(of: queued) } else { false } }),
+           case .surfaceRefused(var queued) = notices[index] {
+            queued.count += refusal.count
+            notices[index] = .surfaceRefused(queued)
+            return
+        }
+        guard notices.count < Self.maximumNotices else {
+            droppedNotices += 1
+            return
+        }
+        notices.append(notice)
+    }
+
+    func dialogHeld(_ dialog: PageDialog) {
+        for watcher in dialogWatchers.values { watcher(dialog) }
+    }
+
+    private var lastDialogID = 0
+
+    func newDialogID() -> Int {
+        lastDialogID += 1
+        return lastDialogID
+    }
+
+    /// The open dialogs of every tab and the notices since the last take, which it clears. Notices
+    /// outlive their tab and an unload: the next reply still reports a dialog dismissed by either.
+    func takeNotices() -> PageNotices {
+        defer {
+            notices.removeAll()
+            droppedNotices = 0
+        }
+        let open = tabs.flatMap(\.dialogs.openDialogs).sorted { $0.id < $1.id }
+        return PageNotices(openDialogs: open, events: notices, droppedEvents: droppedNotices)
+    }
+
+    /// The held dialog that pauses `tab`'s page: its own oldest, or one held by a tab whose page
+    /// shares its web content process. A page blocked in a dialog blocks every page of its process,
+    /// as a popup and its opener do. Process sharing is read from the pids when both are known, and
+    /// otherwise assumed between tabs related by opening (a popup, its opener, their other popups).
+    func blockingDialog(for tab: WebKitTab) -> PageDialog? {
+        if let own = tab.dialogs.openDialogs.first { return own }
+        return tabs.lazy.filter { $0 !== tab }.compactMap { other in
+            guard let held = other.dialogs.openDialogs.first, self.sharesProcess(other, tab) else { return nil }
+            return held
+        }.first
+    }
+
+    func dialog(_ dialog: PageDialog, pauses tab: WebKitTab) -> Bool {
+        if dialog.tab == tab.id { return true }
+        guard let owner = self.tab(dialog.tab) else { return false }
+        return sharesProcess(owner, tab)
+    }
+
+    private func sharesProcess(_ first: WebKitTab, _ second: WebKitTab) -> Bool {
+        if let one = first.webContentProcessIdentifier, let two = second.webContentProcessIdentifier { return one == two }
+        return rootOpener(of: first) == rootOpener(of: second)
+    }
+
+    // MARK: Fill locks (the seam, ofs-5uz.7)
+
+    /// What the fill locks of the tabs `tab`'s page can reach looked like at one moment: how many times each has engaged.
+    typealias FillLockMark = [TabID: Int]
+
+    /// The tabs whose pages `tab`'s page can reach by script, itself included: every tab with the same root opener (a
+    /// popup reaches its opener through `window.opener`, an opener its popups by name). Unlike `blockingDialog`, sharing
+    /// a process says nothing here: unrelated pages in one process cannot script each other.
+    private func scriptReachable(from tab: WebKitTab) -> [WebKitTab] {
+        let root = rootOpener(of: tab)
+        return tabs.filter { $0 === tab || rootOpener(of: $0) == root }
+    }
+
+    /// The fill lock that blocks `tab`: its own, or one held by a tab its page can reach.
+    func fillLock(blocking tab: WebKitTab) -> FillLock? {
+        if tab.fillLockState.isHeld { return FillLock(tab: tab.id) }
+        return scriptReachable(from: tab).first { $0.fillLockState.isHeld }.map { FillLock(tab: $0.id) }
+    }
+
+    /// The mark to compare against when a call that reads the page ends.
+    func fillLockMark(for tab: WebKitTab) -> FillLockMark {
+        Dictionary(scriptReachable(from: tab).map { ($0.id, $0.fillLockState.engagements) }, uniquingKeysWith: max)
+    }
+
+    /// The fill lock that blocks `tab` now, or one that engaged on a tab its page can reach since `mark` was taken and
+    /// has been released since: a call that ran meanwhile may have read the secret, so its result must not come back.
+    /// A tab that became reachable since (a new popup) counts from zero.
+    func fillLock(blocking tab: WebKitTab, engagedSince mark: FillLockMark) -> FillLock? {
+        if let held = fillLock(blocking: tab) { return held }
+        return scriptReachable(from: tab).first { $0.fillLockState.engagements > mark[$0.id, default: 0] }.map { FillLock(tab: $0.id) }
+    }
+
+    /// The tab at the root of `tab`'s opener chain: `tab` itself unless a page opened it.
+    func rootOpener(of tab: WebKitTab) -> TabID {
+        var current = tab
+        var seen: Set<TabID> = [tab.id]
+        while let opener = current.openedBy, let parent = self.tab(opener), seen.insert(opener).inserted { current = parent }
+        return current.id
+    }
+
+    /// Runs a call that needs `tab`'s page, so that it never waits on a page a dialog pauses
+    /// (docs/decisions.md, coordinator default "never hang"). A call made while such a dialog is
+    /// held fails at once with `blockedByDialog`. A call in flight when one is held ends at once with
+    /// `ifDialogOpens(dialog)`, by default the same error, and `operation` is cancelled: its sleeps
+    /// and polls end early, but a WebKit callback it waits on still runs until WebKit answers it or
+    /// its own timeout passes, and its result is dropped. Cancelling the caller cancels `operation`
+    /// too, as when it ran in the caller's own task.
+    ///
+    /// `kind` is what the clipboard capture counts the call as (ofs-vhe.35, `ClipboardCapture.CallKind`): `.read` only
+    /// for Offstage's own pure reads. A read counts as pure only if its operation returned a value before the call ended;
+    /// one that threw, or that a dialog cut off before it returned, ends as a `.mayAct` call (its operation may go on
+    /// sending scripts once the dialog is answered).
+    func whileUnblocked<Value: Sendable>(
+        _ tab: WebKitTab,
+        kind: ClipboardCapture.CallKind = .mayAct,
+        ifDialogOpens resolve: @escaping @MainActor (PageDialog) -> Result<Value, EngineError> = { .failure(.blockedByDialog($0)) },
+        _ operation: @escaping @MainActor () async throws(EngineError) -> Value
+    ) async throws(EngineError) -> Value {
+        // A hosting switch moving this tab finishes first (ofs-3jg.3); the call then runs on the tab's view as it is.
+        if await hostingSwitches.waitUntilSettled(tab.id), self.tab(tab.id) !== tab { throw .unknownTab(tab.id) }
+        if let dialog = blockingDialog(for: tab) { throw .blockedByDialog(dialog) }
+        try requireClipboardGate()
+        // A network process that ended since leaves the store unobserved until it is observed again (ofs-9q7).
+        cookieChanges?.resumeIfNetworkProcessEnded()
+        // Every call into a page may give it a gesture, and so the means to write the clipboard: the capture counts it. A
+        // WebKit callback a read stopped waiting for may run its script, with its gesture, after the read has ended: the
+        // capture hears of it (`CallbackTimeouts`), also from a read a dialog cut short. Only reads listen: every other
+        // call counts as one that may act anyway, and its operation may start tasks that outlive it (they would inherit
+        // the observer), so the observer is cleared for them.
+        let call = clipboard.beginCall(kind)
+        var failed = true
+        defer { clipboard.endCall(call, failed: failed) }
+        var leftCallPending: (@MainActor @Sendable (String) -> Void)?
+        if kind == .read {
+            let clipboard = clipboard
+            leftCallPending = { [weak clipboard] _ in clipboard?.leftCallPending(call) }
+        }
+        // A viewless native surface (a context menu) is tied to the one tab with a call open (ofs-5uz.15).
+        tab.surfaces.pageCallBegan()
+        defer { tab.surfaces.pageCallEnded() }
+        let race = FirstResult<Result<Value, EngineError>>()
+        let finished = OperationFinish()
+        let running = CallbackTimeouts.$observer.withValue(leftCallPending) {
+            Task { @MainActor in
+                do throws(EngineError) {
+                    let value = try await operation()
+                    finished.succeeded = true
+                    race.finish(.success(value))
+                } catch {
+                    race.finish(.failure(error))
+                }
+            }
+        }
+        let key = UUID()
+        dialogWatchers[key] = { [weak self, weak tab] dialog in
+            guard let self, let tab, self.dialog(dialog, pauses: tab) else { return }
+            race.finish(resolve(dialog))
+            running.cancel()
+        }
+        defer { dialogWatchers[key] = nil }
+        let result = await withTaskCancellationHandler {
+            await race.value()
+        } onCancel: {
+            running.cancel()
+        }
+        failed = !finished.succeeded
+        return try result.get()
+    }
+}
+
+/// Whether a call's operation returned a value by the time the call ended (`WebKitSession.whileUnblocked`): not when it
+/// threw, or when a dialog ended the call first.
+@MainActor
+private final class OperationFinish {
+    var succeeded = false
+}
+
+/// The first of several results, delivered once to one waiter; later ones are dropped.
+@MainActor
+final class FirstResult<Value: Sendable> {
+    private var result: Value?
+    private var waiter: CheckedContinuation<Value, Never>?
+    private var isFinished = false
+
+    func finish(_ value: Value) {
+        guard !isFinished else { return }
+        isFinished = true
+        if let waiter {
+            self.waiter = nil
+            waiter.resume(returning: value)
+        } else {
+            result = value
+        }
+    }
+
+    func value() async -> Value {
+        if let result { return result }
+        return await withCheckedContinuation { waiter = $0 }
+    }
+}

@@ -1,0 +1,88 @@
+import Foundation
+import RelayWire
+
+/// The human listing `offstage-mcp status` prints without `--json`.
+public enum StatusRenderer {
+    public static func render(_ report: StatusReport) -> String {
+        var lines = headerLines(of: report.app)
+        lines += memoryLines(of: report.app)
+        lines += report.app.windows.map(windowLines(of:)) ?? []
+        lines.append("")
+        lines.append("Sessions: \(report.sessions.count), connections: \(report.connections), refused peers: \(report.refusals)")
+        if let map = report.profileMap {
+            lines.append("Profile map: \(map.state)" + (map.state == ProfileMapStatus.loaded ? ", \(map.entries) usable entries" : ""))
+            lines += map.problems.map { "  map problem: \($0)" }
+        }
+        for session in report.sessions { lines += sessionLines(of: session) }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: Sections
+
+    private static func headerLines(of app: AppStatus) -> [String] {
+        var lines = ["Offstage \(app.version), pid \(app.pid), icon \(app.iconState)"]
+        lines += app.iconReasons.map { "  icon reason: \($0)" }
+        let active = app.counters.filter { $0.value != 0 }.sorted { $0.key < $1.key }
+        lines.append("Invisibility counters: " + (active.isEmpty ? "all zero" : active.map { "\($0.key) \($0.value)" }.joined(separator: ", ")))
+        let suppressed = app.suppression.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+        lines.append("Suppressed: " + suppressed.joined(separator: ", "))
+        return lines
+    }
+
+    private static func memoryLines(of app: AppStatus) -> [String] {
+        let footprint = app.footprint
+        var lines = ["Footprint: \(megabytes(footprint.totalFootprintMb)) total, host \(megabytes(footprint.hostMb)), \(footprint.responsibleProcesses.count) other process(es)"]
+        for process in footprint.responsibleProcesses {
+            lines.append("  pid \(process.pid) \(process.name) \(megabytes(process.footprintMb))")
+        }
+        for process in app.sharedProcesses { lines.append("  shared: " + processLine(process)) }
+        return lines
+    }
+
+    private static func windowLines(of windows: [WindowStatus]) -> [String] {
+        var lines = ["Windows: \(windows.count)"]
+        for window in windows {
+            let behavior = window.collectionBehavior.isEmpty ? "none" : window.collectionBehavior.joined(separator: "+")
+            let views = window.webViews.map { $0 > 0 ? ", web views \($0)" : "" } ?? ""
+            lines.append("  #\(window.number) \(window.windowClass) visible \(window.isVisible), sharing \(window.sharingType), collection \(behavior) (\(window.collectionBehaviorRaw)), level \(window.level)\(views)")
+        }
+        return lines
+    }
+
+    private static func sessionLines(of session: SessionStatus) -> [String] {
+        let helper = session.isHelperAlive ? "" : " (helper \(session.helperPid) is gone)"
+        var lines = ["", "\(session.claudeSessionId)  \(session.state)\(helper)  \(session.projectDirectory ?? "no project")"]
+        if let name = session.sessionName { lines.append("  name: \(name)") }
+        if let profile = session.profile {
+            lines.append("  profile: \(profile)" + (session.profileSource.map { " (from \($0))" } ?? ""))
+        } else if let problem = session.profileProblem {
+            lines.append("  profile refused" + (session.profileSource.map { " (\($0))" } ?? "") + ": \(problem)")
+        }
+        let calls = session.toolCalls.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+        lines.append("  tool calls: \(session.toolCallsTotal)" + (calls.isEmpty ? "" : " (\(calls))"))
+        let modes = Dictionary(session.toolCallsByMode.values.flatMap { $0 }, uniquingKeysWith: +)
+            .sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+        if !modes.isEmpty { lines.append("  by hosting mode: \(modes)") }
+        for tab in session.tabs { lines.append("  tab \(tab.id) \(tab.url ?? "blank")") }
+        if let problem = session.browserProblem { lines.append("  browser unreadable: \(problem)") }
+        guard let browser = session.browser else { return lines }
+        let times = browser.timeInState
+        lines.append("  hosting \(browser.hosting); time hidden \(seconds(times.hidden)), live \(seconds(times.live)), suspended \(seconds(times.suspended)), unloaded \(seconds(times.unloaded))")
+        for process in browser.processes { lines.append("  " + processLine(process)) }
+        lines.append("  session footprint \(megabytes(browser.footprintMb))")
+        for change in browser.automaticSwitches ?? [] {
+            lines.append("  automatic switch: tab \(change.tab) \(change.method)" + (change.reason.map { " (\($0))" } ?? ""))
+        }
+        return lines
+    }
+
+    // MARK: Formatting
+
+    private static func processLine(_ process: ProcessStatus) -> String {
+        "pid \(process.pid) \(process.role) \(process.state), cpu \(seconds(process.cpuSeconds)), footprint \(megabytes(process.footprintMb))"
+    }
+
+    private static func megabytes(_ value: Double) -> String { String(format: "%.1f MB", value) }
+
+    private static func seconds(_ value: Double) -> String { String(format: "%.1f s", value) }
+}

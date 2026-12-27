@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reader names fixture</title>
+<!-- The first-party reader script's names (ofs-vhe.1): one section per gap in spikes/06-reader/NATIVE.md, "What the
+     first-party name filler must close". Each element under test carries data-fx (a stable key), data-gap (1 to 5,
+     or 0 for a name the extraction already gets right), data-name (the expected accessible name, accname 1.2 as the
+     author reads it) and data-source (the step the script should report). data-flags lists the flags it should set:
+     css, visuallyHidden, ariaHidden, inAriaHidden. data-gap="extra" marks further accname cases that belong to no gap
+     (review of ofs-vhe.1). The "Orphans" section, below the fold, holds three options of the same text and size that
+     WebKit gives no uid, placed absolutely so removing one moves none of the others: the orphan matcher must tell
+     them apart by place alone, also after a scroll. The "Ids WebKit leaves unescaped" section holds ids whose
+     selector paths do not parse as WebKit writes them. Used by Tests/WebKitEngineTests/ReaderScriptTests.swift; not in
+     cases.json. -->
+<style>
+  body { font: 16px -apple-system, system-ui, sans-serif; margin: 20px; width: 1100px; }
+  section { margin: 8px 0; padding: 6px; border: 1px solid #ccc; }
+  .row > * { margin-right: 10px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+             clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .icon-search::before { content: "Search"; }
+  .arrow-after::after { content: " \2192"; }
+  .attr-label::before { content: attr(data-label); }
+  .alt-star::before { content: "\2605" / "Favourite"; }
+  .counter-only { counter-reset: fx 4; }
+  .counter-only::before { counter-increment: fx; content: counter(fx); }
+  .counter-only .hidden-number { display: none; }
+  a[rel="mw:referencedBy"]::before { font-weight: bold; content: "^"; }
+  span.linkback-text { display: none; }
+  .block-pseudo::before { content: "Step"; display: block; }
+  .clicky { display: inline-block; border: 1px solid #999; padding: 2px 8px; cursor: pointer; }
+  .pseudo-base::before { content: "Ignored "; }
+  .pseudo-base.pseudo-none::before { content: none; }
+  .quoted::before { content: open-quote; }
+  .quoted::after { content: close-quote; }
+  .twins { position: relative; width: 220px; height: 100px; border: 1px solid #999; }
+  .twins > [role=option] { position: absolute; left: 4px; width: 200px; height: 24px; }
+</style>
+</head>
+<body>
+<h1>Reader names fixture</h1>
+
+<section aria-label="Gap 1: CSS generated content">
+  <div class="row">
+    <button class="icon-search" data-fx="css-before-only" data-gap="1" data-name="Search" data-source="content" data-flags="css"></button>
+    <a href="#next" class="arrow-after" data-fx="css-after" data-gap="1" data-name="Next &#x2192;" data-source="content" data-flags="css">Next</a>
+    <button class="attr-label" data-label="Download" data-fx="css-attr" data-gap="1" data-name="Download" data-source="content" data-flags="css"></button>
+    <span class="cite"><a href="#cite_ref-1" rel="mw:referencedBy" data-fx="css-backlink" data-gap="1" data-name="^" data-source="content" data-flags="css"><span class="linkback-text">1</span></a></span>
+    <a href="#steps" class="block-pseudo" data-fx="css-block-before" data-gap="1" data-name="Step one" data-source="content" data-flags="css">one</a>
+    <button class="alt-star" data-fx="css-alt-text" data-gap="1" data-name="Favourite" data-source="content" data-flags="css"></button>
+    <a href="#counted" class="counter-only" data-fx="css-counter" data-gap="1" data-name="" data-source="none"><span class="hidden-number">5</span></a>
+  </div>
+</section>
+
+<section aria-label="Gap 2: aria-labelledby">
+  <div class="row">
+    <span id="ll-1">Permanently delete the selected</span>
+    <span id="ll-2">repository and all of its issues</span>
+    <button aria-labelledby="ll-1 ll-2" data-fx="labelledby-long" data-gap="2" data-name="Permanently delete the selected repository and all of its issues" data-source="labelledby">Delete</button>
+  </div>
+  <div class="row">
+    <span id="hidden-label" hidden>Archive this project</span>
+    <button aria-labelledby="hidden-label" data-fx="labelledby-hidden-target" data-gap="2" data-name="Archive this project" data-source="labelledby">X</button>
+    <span id="buy-1">Buy</span> <input id="qty-1" value="3" aria-label="Quantity" size="2"> <span id="buy-2">items</span>
+    <button aria-labelledby="buy-1 qty-1 buy-2" data-fx="labelledby-embedded" data-gap="2" data-name="Buy 3 items" data-source="labelledby">Go</button>
+    <span id="upload-label">Upload <span aria-hidden="true">&#x2b06;</span></span>
+    <button aria-labelledby="upload-label" data-fx="labelledby-aria-hidden" data-gap="2" data-name="Upload" data-source="labelledby" data-flags="ariaHidden">U</button>
+    <button aria-labelledby="missing-id" data-fx="labelledby-missing" data-gap="2" data-name="Fallback text" data-source="content">Fallback text</button>
+  </div>
+  <fx-labelled></fx-labelled>
+</section>
+
+<section aria-label="Gap 3: label elements">
+  <form class="row" onsubmit="return false">
+    <label for="size">Size</label>
+    <select id="size" data-fx="select-label-for" data-gap="3" data-name="Size" data-source="label">
+      <option>Small</option><option selected>Medium</option><option>Large</option>
+    </select>
+    <label>Country <select data-fx="select-label-wrapped" data-gap="3" data-name="Country" data-source="label"><option>Norway</option><option>Peru</option></select></label>
+    <label for="dual">First</label> <label for="dual">Second</label>
+    <input id="dual" data-fx="input-two-labels" data-gap="3" data-name="First Second" data-source="label">
+    <label for="disk">Disk usage</label>
+    <meter id="disk" value="0.6" data-fx="meter-label" data-gap="3" data-name="Disk usage" data-source="label">60%</meter>
+    <label><input type="checkbox" data-fx="checkbox-wrapped" data-gap="3" data-name="Remember me" data-source="label"> Remember me</label>
+  </form>
+</section>
+
+<section aria-label="Gap 4: visually hidden text">
+  <div class="row">
+    <a href="/pricing" data-fx="sr-prefix" data-gap="4" data-name="Read more about pricing" data-source="content" data-flags="visuallyHidden"><span class="sr-only">Read more about </span>pricing</a>
+    <button data-fx="sr-only-only" data-gap="4" data-name="Close panel" data-source="content" data-flags="visuallyHidden"><svg aria-hidden="true" width="16" height="16"><path d="M2 2L14 14M14 2L2 14" stroke="black"/></svg><span class="sr-only">Close panel</span></button>
+    <a href="/cart" data-fx="sr-suffix" data-gap="4" data-name="Cart (3 items)" data-source="content" data-flags="visuallyHidden">Cart <span class="sr-only">(3 items)</span></a>
+    <button data-fx="clip-path-hidden" data-gap="4" data-name="Open menu" data-source="content" data-flags="visuallyHidden"><span class="visually-hidden">Open menu</span><svg aria-hidden="true" width="16" height="16"><path d="M2 4H14M2 8H14M2 12H14" stroke="black"/></svg></button>
+  </div>
+</section>
+
+<section aria-label="Gap 5: aria-hidden subtrees">
+  <div class="row">
+    <a href="/stars" data-fx="aria-hidden-count" data-gap="5" data-name="Star" data-source="content" data-flags="ariaHidden">Star <span aria-hidden="true">&#x2605; 1.2k</span></a>
+    <button data-fx="aria-hidden-glyph" data-gap="5" data-name="Dismiss" data-source="content" data-flags="ariaHidden"><span aria-hidden="true">&#xd7;</span> Dismiss</button>
+    <a href="/settings" data-fx="aria-hidden-nested" data-gap="5" data-name="Settings" data-source="content" data-flags="ariaHidden"><span aria-hidden="true"><span>Gear icon</span></span>Settings</a>
+  </div>
+</section>
+
+<section aria-label="Names the extraction already gets">
+  <div class="row">
+    <a href="/issues" aria-label="Issues, 20 open" data-fx="aria-label-override" data-gap="0" data-name="Issues, 20 open" data-source="aria-label">Issues <span>20</span></a>
+    <button title="Settings" data-fx="title-only" data-gap="0" data-name="Settings" data-source="title"><svg aria-hidden="true" width="16" height="16"><circle cx="8" cy="8" r="6" fill="gray"/></svg></button>
+    <input type="search" placeholder="Filter repositories" data-fx="placeholder-only" data-gap="0" data-name="Filter repositories" data-source="placeholder">
+    <a href="/" data-fx="img-alt-in-link" data-gap="0" data-name="Home" data-source="content"><img alt="Home" width="16" height="16" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' fill='navy'/%3E%3C/svg%3E"></a>
+    <button data-fx="svg-title-in-button" data-gap="0" data-name="Refresh" data-source="content"><svg width="16" height="16"><title>Refresh</title><circle cx="8" cy="8" r="6" fill="teal"/></svg></button>
+    <input type="submit" value="Send now" data-fx="submit-value" data-gap="0" data-name="Send now" data-source="value">
+  </div>
+  <div class="clicky" data-fx="listener-only-card">Open the card</div>
+</section>
+
+<section aria-label="Further accname cases">
+  <div class="row">
+    <button data-fx="visibility-visible-child" data-gap="extra" data-name="Shown" data-source="content"><span style="visibility:hidden">Hidden <span style="visibility:visible">Shown</span></span></button>
+    <button class="pseudo-base pseudo-none" data-fx="css-content-none" data-gap="extra" data-name="Plain" data-source="content">Plain</button>
+    <a href="#quote" class="quoted" data-fx="css-quotes" data-gap="extra" data-name="Quote" data-source="content">Quote</a>
+    <span aria-hidden="true"><button data-fx="control-in-aria-hidden" data-gap="extra" data-name="Behind the curtain" data-source="content" data-flags="inAriaHidden">Behind the curtain</button></span>
+    <span aria-hidden="true"><span id="ah-label">Export <span aria-hidden="true">all</span></span></span>
+    <button aria-labelledby="ah-label" data-fx="labelledby-into-aria-hidden" data-gap="extra" data-name="Export all" data-source="labelledby">E</button>
+  </div>
+</section>
+
+<section aria-label="Ids WebKit leaves unescaped in selector paths">
+  <!-- Shapes measured on the corpus (spikes/06-reader/native/join, review): React's useId ids, and ids with an
+       apostrophe or a dot before a digit. WebKit's selector paths name them unescaped. -->
+  <div class="row">
+    <button id=":r1:" data-fx="id-colons">Colons</button>
+    <span id="note's"><a href="#odd-1" data-fx="id-apostrophe">Apostrophe</a></span>
+    <span id="note-1.2"><a href="#odd-2" data-fx="id-dot-digit">Dot and digit</a></span>
+  </div>
+</section>
+
+<section aria-label="Points">
+  <!-- For the point route: a link whose own box is empty (its child carries the box), a button under an overlay,
+       and a link far below the first viewport. -->
+  <div class="row" style="position: relative">
+    <a href="#zero" data-fx="zero-box-link" style="display:inline-block;width:0;height:0;overflow:visible;vertical-align:top"><span style="display:inline-block;width:60px;height:18px;background:#ddd">Zero box</span></a>
+    <span style="position:relative;display:inline-block;margin-left:80px">
+      <button data-fx="covered-button">Covered</button>
+      <span data-fx="overlay" style="position:absolute;left:-4px;top:-4px;right:-4px;bottom:-4px;background:rgba(255,255,255,0.01)"></span>
+    </span>
+  </div>
+  <div style="height:2400px"></div>
+  <a href="#far" data-fx="far-link">Far below</a>
+</section>
+
+<section aria-label="Orphans">
+  <div role="listbox" aria-label="Twins" class="twins" data-fx="twin-listbox">
+    <div role="option" aria-selected="false" data-fx="twin-1" style="top: 4px">Same</div>
+    <div role="option" aria-selected="false" data-fx="twin-2" style="top: 38px">Same</div>
+    <div role="option" aria-selected="false" data-fx="twin-3" style="top: 72px">Same</div>
+  </div>
+  <div style="height:1200px"></div>
+</section>
+
+<script>
+  // A clickable card whose only sign of interactivity is a listener: WebKit gives it a uid, but the reader script's
+  // candidates miss it, so the join falls back to the selector path.
+  document.querySelector('[data-fx=listener-only-card]').addEventListener('click', () => {});
+  // Options under a delegated listener, as React renders them: WebKit gives the options no uid of their own.
+  document.querySelector('[data-fx=twin-listbox]').addEventListener('click', event => {
+    const option = event.target.closest('[role=option]');
+    if (option) option.setAttribute('aria-selected', 'true');
+  });
+  customElements.define('fx-labelled', class extends HTMLElement {
+    constructor() {
+      super();
+      // aria-labelledby ids resolve inside the shadow root that holds the element.
+      this.attachShadow({ mode: 'open' }).innerHTML =
+        '<span id="shadow-label">Shadow label</span> ' +
+        '<button aria-labelledby="shadow-label" data-fx="labelledby-in-shadow" data-gap="2" data-name="Shadow label" data-source="labelledby">S</button>';
+    }
+  });
+</script>
+</body>
+</html>

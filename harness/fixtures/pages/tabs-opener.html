@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Fixture tabs opener</title></head><body>
+<p>Opens a popup when its button is clicked, as an OAuth sign-in button does. A page script that runs on its own gets null from window.open (ofs-deg), so the popup needs a user gesture: today the e2e case clicks the button from evaluate, whose call carries one; a trusted click works too. ?mode=stay keeps the popup open; ?mode=oauth makes it post back and close.</p>
+<button id="open" type="button">Sign in</button>
+<script>
+const mode = new URLSearchParams(location.search).get('mode') || 'stay';
+// The result goes in the title so a tab list shows it.
+addEventListener('message', event => { document.title = 'Fixture tabs opener got ' + event.data; });
+document.getElementById('open').addEventListener('click', () => { window.open('/tabs-popup.html?mode=' + mode, 'fx-popup'); });
+</script>
+</body></html>

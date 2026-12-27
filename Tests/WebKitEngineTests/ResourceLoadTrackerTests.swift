@@ -1,0 +1,265 @@
+import Foundation
+import OffstageEngine
+import SPIGuard
+import Testing
+@testable import WebKitEngine
+
+/// The tracker behind the network settle signal (ofs-vhe.14), fed events directly: what counts, what ends a request,
+/// and the bounds. No web view.
+@MainActor
+@Suite("Resource-load tracker", .registryIsolated, .timeLimit(.hangBackstop))
+struct ResourceLoadTrackerTests {
+    /// A clock the test moves by hand.
+    final class Clock {
+        var now = ContinuousClock.now
+        func advance(_ duration: Duration) { now += duration }
+    }
+
+    private let url = URL(string: "http://127.0.0.1:9/api/thing?token=secret#frag")!
+
+    private func sent(_ id: UInt64, _ kind: ResourceLoadKind = .xmlHTTPRequest, eventStream: Bool = false, document: UUID? = nil,
+                      mainFrame: Bool? = nil) -> ResourceLoadEvent {
+        ResourceLoadEvent(loadIdentifier: id, url: url, method: "GET", isFromCache: false, kind: kind, isEventStream: eventStream,
+                          documentID: document, isMainFrame: mainFrame, phase: .sent)
+    }
+
+    private func completed(_ id: UInt64, status: Int? = 200, error: String? = nil, cancelled: Bool = false, cache: Bool = false) -> ResourceLoadEvent {
+        ResourceLoadEvent(loadIdentifier: id, url: url, method: "GET", isFromCache: cache, kind: .xmlHTTPRequest,
+                          phase: .completed(statusCode: status, errorDescription: error, wasCancelled: cancelled))
+    }
+
+    @Test("a request counts from its start to its end; a repeated start (a redirect) counts once")
+    func countsOnce() {
+        let clock = Clock()
+        let tracker = ResourceLoadTracker(now: { clock.now })
+        var changes = 0
+        tracker.onChange = { changes += 1 }
+        tracker.handle(sent(1))
+        tracker.handle(sent(1))
+        #expect(tracker.inFlight == 1)
+        tracker.handle(sent(2, .fetch))
+        #expect(tracker.inFlight == 2)
+        clock.advance(.milliseconds(300))
+        tracker.handle(completed(1))
+        #expect(tracker.inFlight == 1 && tracker.lastCountedEnd == clock.now)
+        tracker.handle(completed(2, status: nil, error: "offline"))
+        #expect(tracker.inFlight == 0)
+        #expect(tracker.finished.map(\.ended) == [.finished, .failed])
+        #expect(tracker.finished.first?.statusCode == 200 && tracker.finished.first?.end == tracker.finished.first.map { $0.start + .milliseconds(300) })
+        #expect(tracker.countChanges.map(\.count) == [1, 2, 1, 0])
+        #expect(changes == 4, "a repeated start is not a change")
+    }
+
+    @Test("form POSTs for the hosting switch (ofs-3jg.3, ofs-3jg.21): a commit takes the method of the main-frame document's last request, after its redirects (GET after a 301, 302 or 303; POST kept after 307 or 308); a frame's document POST is remembered whatever its redirects, a frame's GET or a fetch POST is not")
+    func documentMethods() {
+        let tracker = ResourceLoadTracker()
+        func document(_ id: UInt64, _ method: String, mainFrame: Bool?, kind: ResourceLoadKind = .document) -> ResourceLoadEvent {
+            ResourceLoadEvent(loadIdentifier: id, url: url, method: method, isFromCache: false, kind: kind, documentID: UUID(),
+                              isMainFrame: mainFrame, phase: .sent)
+        }
+        func redirect(_ id: UInt64, _ status: Int, to method: String, kind: ResourceLoadKind = .document) -> ResourceLoadEvent {
+            ResourceLoadEvent(loadIdentifier: id, url: url, method: "POST", isFromCache: false, kind: kind,
+                              phase: .redirected(statusCode: status, method: method))
+        }
+        tracker.handle(document(1, "POST", mainFrame: true))
+        tracker.handle(document(1, "GET", mainFrame: true))  // a repeated start of the same load changes nothing
+        tracker.mainFrameCommitted()
+        #expect(tracker.lastCommittedDocumentMethod == "POST")
+        tracker.handle(document(2, "GET", mainFrame: true))
+        tracker.mainFrameCommitted()
+        #expect(tracker.lastCommittedDocumentMethod == "GET")
+
+        // Post, redirect, get: the page came from the GET.
+        tracker.handle(document(3, "POST", mainFrame: true))
+        let open = tracker.inFlight
+        let changes = tracker.countChanges.count
+        tracker.handle(redirect(3, 303, to: "GET"))
+        #expect(tracker.inFlight == open && tracker.countChanges.count == changes && tracker.open[3]?.method == "POST",
+                "a redirect is the same request, and its record keeps the original method")
+        tracker.mainFrameCommitted()
+        #expect(tracker.lastCommittedDocumentMethod == "GET")
+        // 307 and 308 keep the POST, and a later redirect's method is the one that counts.
+        for status in [307, 308] {
+            tracker.handle(document(UInt64(status), "POST", mainFrame: true))
+            tracker.handle(redirect(UInt64(status), status, to: "POST"))
+            tracker.mainFrameCommitted()
+            #expect(tracker.lastCommittedDocumentMethod == "POST", "\(status)")
+        }
+        tracker.handle(document(9, "POST", mainFrame: true))
+        tracker.handle(redirect(9, 302, to: "GET"))
+        tracker.handle(redirect(9, 307, to: "GET"))
+        tracker.mainFrameCommitted()
+        #expect(tracker.lastCommittedDocumentMethod == "GET")
+        // Another load's redirect (a subresource, or a load from before) leaves the pending document's method alone.
+        tracker.handle(document(10, "POST", mainFrame: true))
+        tracker.handle(redirect(11, 303, to: "GET", kind: .fetch))
+        tracker.handle(redirect(3, 303, to: "GET"))
+        tracker.mainFrameCommitted()
+        #expect(tracker.lastCommittedDocumentMethod == "POST")
+
+        tracker.handle(document(12, "GET", mainFrame: false))
+        tracker.handle(document(13, "POST", mainFrame: nil, kind: .fetch))
+        #expect(!tracker.sawFrameDocumentPost, "a frame's GET and a fetch POST are not form submissions")
+        tracker.handle(document(14, "post", mainFrame: false))
+        tracker.handle(redirect(14, 303, to: "GET"))
+        #expect(tracker.sawFrameDocumentPost, "a frame's POST counts, whatever its redirects")
+        #expect(tracker.lastCommittedDocumentMethod == "POST", "a frame's load is not the main frame's")
+    }
+
+    @Test("the redirect callback is offered to WebKit only with network.resource-load-redirects; without it the tracker keeps each load's original method", .stubsRegistry)
+    func redirectCallbackWithheld() throws {
+        let redirectCallback = NSSelectorFromString(try #require(SPIFeature.resourceLoadRedirects.delegateCallbacks.first))
+        let sendCallback = NSSelectorFromString(try #require(SPIFeature.resourceLoads.delegateCallbacks.first))
+        let usable = SPIRegistry.isUsable(.resourceLoadRedirects)
+        let observer = ResourceLoadObserver { _ in }
+        #expect(observer.readsRedirects == usable && observer.responds(to: redirectCallback) == usable)
+        print("RESOURCE-LOAD-RECORD network.resource-load-redirects usable=\(usable)")
+        RegistrySwap.stub(disabling: .resourceLoadRedirects)
+        defer { RegistrySwap.restore() }
+        let withheld = ResourceLoadObserver { _ in }
+        #expect(!withheld.readsRedirects && !withheld.responds(to: redirectCallback), "the redirect callback is withheld")
+        #expect(withheld.responds(to: sendCallback) && SPIRegistry.isUsable(.resourceLoads), "the other callbacks are still offered")
+    }
+
+    @Test("an event stream is kept but never counted")
+    func eventStreamExcluded() {
+        let tracker = ResourceLoadTracker()
+        tracker.handle(sent(7, .other, eventStream: true))
+        #expect(tracker.inFlight == 0 && tracker.open[7]?.counts == false)
+        #expect(tracker.countChanges.isEmpty)
+    }
+
+    @Test("a completion with no start (a disk-cache hit) is recorded and changes no count; a cancellation ends a request")
+    func cacheAndCancel() {
+        let tracker = ResourceLoadTracker()
+        tracker.handle(completed(3, cache: true))
+        #expect(tracker.inFlight == 0 && tracker.countChanges.isEmpty)
+        #expect(tracker.finished.last?.isFromCache == true && tracker.finished.last?.ended == .finished)
+        tracker.handle(sent(4))
+        tracker.handle(completed(4, status: nil, error: "cancelled", cancelled: true))
+        #expect(tracker.inFlight == 0 && tracker.finished.last?.ended == .cancelled)
+    }
+
+    @Test("a main-frame commit and a process end close every open request; a later completion fills in the record")
+    func resets() {
+        let tracker = ResourceLoadTracker()
+        tracker.handle(sent(1))
+        tracker.handle(sent(2, .other, eventStream: true))
+        tracker.mainFrameCommitted()
+        #expect(tracker.inFlight == 0 && tracker.open.isEmpty)
+        #expect(tracker.finished.map(\.ended) == [.mainFrameCommitted, .mainFrameCommitted])
+        let changesAfterReset = tracker.countChanges.count
+        tracker.handle(completed(1, status: 200))
+        #expect(tracker.finished.count == 2 && tracker.finished.first { $0.id == 1 }?.ended == .finished)
+        #expect(tracker.countChanges.count == changesAfterReset, "a late completion changed the count")
+        tracker.handle(sent(5))
+        tracker.processEnded()
+        #expect(tracker.inFlight == 0 && tracker.finished.last?.ended == .processEnded)
+    }
+
+    @Test("a commit ends the old page's requests and spares the committed document's: its own load and a load it sent before the commit arrived")
+    func commitSparesNewDocument() {
+        let clock = Clock()
+        let tracker = ResourceLoadTracker(now: { clock.now })
+        let old = UUID(), oldFrame = UUID(), new = UUID()
+        tracker.handle(sent(1, document: old, mainFrame: true))
+        tracker.handle(sent(2, document: oldFrame, mainFrame: false))
+        // The next page's document load carries the id of the document it becomes; then, before the commit reaches
+        // the app, that document's first fetch and one more from the old page.
+        tracker.handle(sent(3, .document, document: new, mainFrame: true))
+        tracker.handle(sent(4, .fetch, document: new, mainFrame: true))
+        tracker.handle(sent(5, .beacon, document: old, mainFrame: true))
+        #expect(tracker.inFlight == 5)
+        clock.advance(.milliseconds(10))
+        tracker.mainFrameCommitted()
+        #expect(Set(tracker.open.keys) == [3, 4] && tracker.open.values.allSatisfy(\.keptAcrossCommit))
+        #expect(tracker.inFlight == 2 && tracker.countChanges.last?.count == 2, "\(tracker.countChanges.map(\.count))")
+        #expect(Set(tracker.finished.map(\.id)) == [1, 2, 5] && tracker.finished.allSatisfy { $0.ended == .mainFrameCommitted })
+        #expect(tracker.lastCountedEnd == clock.now)
+        tracker.handle(completed(3))
+        tracker.handle(completed(4))
+        #expect(tracker.inFlight == 0 && tracker.finished.suffix(2).allSatisfy { $0.ended == .finished && $0.keptAcrossCommit })
+        // Ended: stopping the main frame's load changes nothing now.
+        let changes = tracker.countChanges.count
+        tracker.mainFrameStoppedLoading()
+        #expect(tracker.countChanges.count == changes)
+    }
+
+    @Test("the committed document's own load ends when the main frame stops loading, if WebKit never reports its end")
+    func committedDocumentEndsWithLoad() {
+        let tracker = ResourceLoadTracker()
+        let new = UUID()
+        tracker.handle(sent(1, document: UUID(), mainFrame: true))
+        tracker.handle(sent(2, .document, document: new, mainFrame: true))
+        tracker.mainFrameCommitted()
+        #expect(Set(tracker.open.keys) == [2] && tracker.inFlight == 1)
+        tracker.handle(sent(3, .script, document: new, mainFrame: true))
+        tracker.mainFrameStoppedLoading()
+        #expect(Set(tracker.open.keys) == [3] && tracker.finished.last?.id == 2 && tracker.finished.last?.ended == .mainFrameLoadEnded)
+        // A completion arriving after that fills in the record and changes no count.
+        tracker.handle(completed(2))
+        #expect(tracker.inFlight == 1 && tracker.finished.last?.ended == .finished)
+    }
+
+    @Test("with no document information, or no document load before the commit (a back-forward cache restore), a commit ends every open request")
+    func commitWithoutDocumentEndsAll() {
+        let unknown = ResourceLoadTracker()
+        unknown.handle(sent(1))
+        unknown.handle(sent(2, .document))
+        unknown.handle(sent(3, .fetch))
+        unknown.mainFrameCommitted()
+        #expect(unknown.inFlight == 0 && unknown.open.isEmpty)
+
+        let restored = ResourceLoadTracker()
+        let page = UUID()
+        restored.handle(sent(1, .document, document: page, mainFrame: true))
+        restored.mainFrameCommitted()
+        restored.handle(completed(1))
+        restored.handle(sent(2, .fetch, document: page, mainFrame: true))
+        // The back-forward restore commits with no document load: nothing is pending, so everything open ends.
+        restored.mainFrameCommitted()
+        #expect(restored.inFlight == 0 && restored.finished.last?.ended == .mainFrameCommitted)
+        // A process end forgets the pending document load too.
+        restored.handle(sent(3, .document, document: UUID(), mainFrame: true))
+        restored.processEnded()
+        restored.handle(sent(4, .fetch, document: UUID(), mainFrame: true))
+        restored.mainFrameCommitted()
+        #expect(restored.inFlight == 0)
+    }
+
+    @Test("history is bounded; requests past the record bound still count")
+    func bounds() {
+        let tracker = ResourceLoadTracker()
+        for id in 0..<UInt64(ResourceLoadTracker.maximumFinished + 10) {
+            tracker.handle(sent(id))
+            tracker.handle(completed(id))
+        }
+        #expect(tracker.finished.count == ResourceLoadTracker.maximumFinished && tracker.droppedFinished == 10)
+        #expect(tracker.countChanges.count == ResourceLoadTracker.maximumCountChanges)
+        let base: UInt64 = 10_000
+        for offset in 0..<UInt64(ResourceLoadTracker.maximumOpenRecords + 3) { tracker.handle(sent(base + offset)) }
+        #expect(tracker.open.count == ResourceLoadTracker.maximumOpenRecords)
+        #expect(tracker.inFlight == ResourceLoadTracker.maximumOpenRecords + 3)
+        tracker.handle(completed(base + UInt64(ResourceLoadTracker.maximumOpenRecords) + 1))
+        #expect(tracker.inFlight == ResourceLoadTracker.maximumOpenRecords + 2)
+        tracker.mainFrameCommitted()
+        #expect(tracker.inFlight == 0)
+    }
+
+    @Test("a record's loggable address has no query, fragment or credentials")
+    func loggableURL() {
+        let record = RequestRecord(id: 1, kind: .fetch, method: "GET", url: URL(string: "https://user:pw@example.test:8443/a/b?code=1#x")!,
+                                   start: .now, isFromCache: false, isEventStream: false)
+        #expect(record.loggableURL == "https://example.test:8443/a/b")
+    }
+
+    @Test("the provisional request: every signal, 500 ms of quiet, a 10 s cap, no long-request limit, timers unthrottled")
+    func provisionalDefaults() {
+        let request = SettleRequest.provisional
+        #expect(request.signals == Set(SettleSignal.allCases))
+        #expect(request.quietWindow == .milliseconds(500) && request.cap == .seconds(10))
+        #expect(request.longRequestLimit == nil && request.unthrottlesTimers && !request.countsQuietBeforeStart)
+        let snapshot = SettleRequest.snapshot()
+        #expect(snapshot.cap == .zero && snapshot.countsQuietBeforeStart && !snapshot.unthrottlesTimers)
+    }
+}

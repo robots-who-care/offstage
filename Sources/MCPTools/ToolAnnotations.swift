@@ -1,0 +1,24 @@
+import MCP
+
+/// The MCP behavior hints for each tool. They are hints for the client's permission prompts, not
+/// enforcement.
+enum ToolAnnotations {
+    static func annotations(for tool: V1Tool) -> Tool.Annotations {
+        switch tool {
+        case .read, .screenshot, .tabs:
+            Tool.Annotations(title: title(for: tool), readOnlyHint: true, openWorldHint: false)
+        case .close:
+            Tool.Annotations(title: title(for: tool), destructiveHint: false, idempotentHint: true, openWorldHint: false)
+        case .dialog:
+            // Accepting "Delete this?" deletes, and the page then acts on the web. Not idempotent (the
+            // default): a second identical call answers nothing, or the next dialog.
+            Tool.Annotations(title: title(for: tool), destructiveHint: true, openWorldHint: true)
+        default:
+            Tool.Annotations(title: title(for: tool), openWorldHint: true)
+        }
+    }
+
+    private static func title(for tool: V1Tool) -> String {
+        tool.rawValue.split(separator: "_").map { $0.capitalized }.joined(separator: " ")
+    }
+}

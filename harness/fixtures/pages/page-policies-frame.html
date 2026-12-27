@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Fixture page policies frame</title></head><body>
+<p>child frame</p>
+<script>
+// Opens the dialog the parent asks for, from this frame, and posts the answer back.
+addEventListener('message', e => {
+  if (!e.data || !e.data.raise) return;
+  setTimeout(() => {
+    const kind = e.data.raise;
+    const result = kind === 'alert' ? (alert(e.data.message), 'ok')
+      : kind === 'confirm' ? confirm(e.data.message) : prompt(e.data.message, 'fx-frame-default');
+    parent.postMessage({ childResult: result }, '*');
+  }, 0);
+});
+</script>
+</body></html>

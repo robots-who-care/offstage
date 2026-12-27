@@ -1,0 +1,12 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture popups</title></head><body>
+
+<button id="plain" aria-label="FxPopup">popup</button>
+<button id="oauth" aria-label="FxOauth">oauth</button>
+<script>
+plain.onclick = () => { const w = window.open('/popup-child.html', 'child'); __fixture.set('plain_opened', !!w); };
+oauth.onclick = () => { // authorize on the other origin, callback back on this one
+  const cb = encodeURIComponent(location.origin + '/oauth-callback.html');
+  const w = window.open(__fixture.otherOrigin() + '/oauth/authorize?state=s1&redirect_uri=' + cb, 'oauth'); __fixture.set('oauth_opened', !!w); };
+addEventListener('message', e => { if (e.data && e.data.fixturePopup) __fixture.set(e.data.kind + '_message', e.data); });
+</script>
+</body></html>

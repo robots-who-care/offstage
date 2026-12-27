@@ -1,0 +1,90 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Reader frames</title>
+<!--
+  Every frame kind the reader script must reach (ofs-vhe.2, Tests/WebKitEngineTests/ReaderFramesTests.swift). Serve it
+  with FixtureServer.startPair: the cross-origin frames use the second origin, http://localhost:<this port + 1>.
+  Each frame's window name says its kind:
+    same         parser-inserted, same origin
+    cross        parser-inserted (document.write while parsing), cross-origin; it holds cross-inner, which is back
+                 on this page's origin
+    blank        no src: the initial about:blank document
+    blank-src    src="about:blank"
+    srcdoc       srcdoc
+    sandboxed    sandbox="allow-scripts", same URL origin but an opaque origin
+    data-url     a data: URL (an opaque origin)
+    javascript-url  src="javascript:'...'": the document is the string the URL evaluates to
+    object       an <object> element holding a same-origin page
+    rewrite      a same-origin page whose document this page rewrites with document.open/write/close on load
+    shadow       inside a closed shadow root
+    dyn-src      inserted by script after load, with a src
+    dyn-blank    inserted by script after load, no src, body filled by script
+    dyn-written  inserted by script after load, no src, written with document.open/write/close
+  The title becomes "ready" once every frame has loaded and been written. The page world keeps window.__stamp, which
+  only a back-forward cache restore preserves, and window.__pageshows, the persisted flag of each pageshow.
+-->
+<style>
+  body { font: 14px -apple-system, sans-serif; margin: 0; padding: 72px 12px 12px; }
+  iframe { width: 220px; height: 48px; border: 1px solid #888; margin: 2px; }
+  #open-popup { position: fixed; left: 0; top: 0; width: 200px; height: 60px; }
+</style>
+</head>
+<body>
+<button id="open-popup" onclick="window.open('reader-frames.html?step=popup', 'reader-popup')">open popup</button>
+<p id="step"></p>
+<iframe name="same" src="reader-frames-child.html?kind=same"></iframe>
+<script>
+  // The second fixture origin is this one's port + 1 on "localhost" (FixtureServer.startPair).
+  const secondOrigin = 'http://localhost:' + (Number(location.port) + 1);
+  document.write('<iframe name="cross" src="' + secondOrigin + '/reader-frames-child.html?kind=cross&nest=1"></iframe>');
+</script>
+<iframe name="blank"></iframe>
+<iframe name="blank-src" src="about:blank"></iframe>
+<iframe name="srcdoc" srcdoc="<!doctype html><p>srcdoc frame</p>"></iframe>
+<iframe name="sandboxed" sandbox="allow-scripts" src="reader-frames-child.html?kind=sandboxed"></iframe>
+<iframe name="data-url" src="data:text/html,<!doctype html><p>data URL frame</p>"></iframe>
+<iframe name="javascript-url" src="javascript:'<!doctype html><p>javascript URL frame</p>'"></iframe>
+<object name="object" type="text/html" data="reader-frames-child.html?kind=object" width="220" height="48"></object>
+<iframe name="rewrite" src="reader-frames-child.html?kind=rewrite"></iframe>
+<div id="shadow-host"></div>
+<script>
+  window.__stamp = Math.random().toString(36).slice(2);
+  window.__pageshows = [];
+  addEventListener('pageshow', event => window.__pageshows.push(event.persisted));
+  document.getElementById('step').textContent = 'step ' + (new URLSearchParams(location.search).get('step') || '1');
+
+  document.querySelector('iframe[name="blank"]').contentDocument.body.innerHTML = '<p>blank frame</p>';
+  const shadow = document.getElementById('shadow-host').attachShadow({ mode: 'closed' });
+  shadow.innerHTML = '<iframe name="shadow" src="reader-frames-child.html?kind=shadow"></iframe>';
+
+  const writeFrame = (frame, html) => {
+    const doc = frame.contentDocument;
+    doc.open();
+    doc.write(html);
+    doc.close();
+  };
+
+  addEventListener('load', () => {
+    writeFrame(document.querySelector('iframe[name="rewrite"]'), '<!doctype html><p>rewritten frame</p>');
+
+    const blank = document.createElement('iframe');
+    blank.name = 'dyn-blank';
+    document.body.append(blank);
+    blank.contentDocument.body.innerHTML = '<p>script-inserted frame without src</p>';
+
+    const written = document.createElement('iframe');
+    written.name = 'dyn-written';
+    document.body.append(written);
+    writeFrame(written, '<!doctype html><p>script-inserted frame written by document.write</p>');
+
+    const withSource = document.createElement('iframe');
+    withSource.name = 'dyn-src';
+    withSource.onload = () => { document.title = 'ready'; };
+    withSource.src = 'reader-frames-child.html?kind=dyn-src';
+    document.body.append(withSource);
+  }, { once: true });
+</script>
+</body>
+</html>

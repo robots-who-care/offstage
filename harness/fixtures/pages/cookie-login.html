@@ -1,0 +1,48 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}#status{font-weight:600}</style><title>Fixture cookie login</title></head><body>
+<!-- Spike 7: a fake site login. Sign-in sets fx_session (session-only) and fx_persist (30 days),
+     both HttpOnly; "Write script storage" adds a script cookie, localStorage and IndexedDB.
+     Everything the page knows is mirrored into data- attributes, so an isolated world can read it.
+     Credentials: fixture-user / correct horse. -->
+<p id="status">checking...</p>
+<form id="f" onsubmit="return false">
+<input id="user" name="username" autocomplete="username" aria-label="Username" type="text">
+<input id="pass" name="password" autocomplete="current-password" aria-label="Password" type="password">
+<button id="signin" type="submit">Sign in</button></form>
+<button id="signout" type="button">Sign out</button>
+<button id="rotate" type="button">Rotate session</button>
+<button id="write" type="button">Write script storage</button>
+<button id="refresh" type="button">Refresh status</button>
+<script>
+const mirror = (key, value) => { document.body.dataset[key] = typeof value === 'string' ? value : JSON.stringify(value); };
+const post = path => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: path === '/auth/login' ? JSON.stringify({ username: user.value, password: pass.value }) : '{}' });
+async function refresh() {
+  const who = await (await fetch('/auth/whoami')).json();
+  document.getElementById('status').textContent = who.signedIn ? `Signed in as ${who.user} (generation ${who.generation})` : 'Signed out';
+  mirror('signedIn', String(who.signedIn)); mirror('generation', String(who.generation ?? ''));
+  mirror('valid', who.valid);
+  mirror('scriptCookie', document.cookie.includes('fx_js=') ? 'present' : 'absent');
+  mirror('localValue', localStorage.getItem('fx_local') || '');
+  return who;
+}
+async function writeScriptStorage() {
+  const stamp = String(Date.now());
+  document.cookie = `fx_js=${stamp}; Path=/; Max-Age=2592000; SameSite=Lax`;
+  localStorage.setItem('fx_local', stamp);
+  await new Promise((resolve, reject) => {
+    const open = indexedDB.open('fx', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('kv');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => { const tx = open.result.transaction('kv', 'readwrite'); tx.objectStore('kv').put(stamp, 'stamp'); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); };
+  });
+  mirror('written', stamp);
+  return refresh();
+}
+signin.addEventListener('click', async () => { const r = await post('/auth/login'); mirror('loginStatus', String(r.status)); refresh(); });
+signout.addEventListener('click', async () => { await post('/auth/logout'); refresh(); });
+rotate.addEventListener('click', async () => { const r = await post('/auth/rotate'); mirror('rotateStatus', String(r.status)); refresh(); });
+write.addEventListener('click', writeScriptStorage);
+document.getElementById('refresh').addEventListener('click', refresh);
+refresh();
+</script>
+</body></html>

@@ -1,0 +1,1513 @@
+{
+ "_comment": "Expect keys are dotted paths into {report, native}; scalars match exactly, objects are predicates (see README).",
+ "cases": [
+  {
+   "id": "inputs-text",
+   "url": "{o1}/inputs.html",
+   "actions": [
+    {
+     "click": "#text"
+    },
+    {
+     "type": {
+      "target": "#text",
+      "text": "hello"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.text": "hello",
+    "report.events.input.isTrusted": true,
+    "report.events.beforeinput.isTrusted": true,
+    "report.events.keydown": {
+     "absent": true
+    }
+   },
+   "limitation": "SPI text input is paste-style: beforeinput and input fire (trusted) but no keydown/keypress/keyup."
+  },
+  {
+   "id": "otp-six-box-keys",
+   "url": "{o1}/inputs.html",
+   "actions": [
+    {
+     "keys": {
+      "target": "#otp0",
+      "text": "123456"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.otp": "123456",
+    "report.events.keydown.count": 6,
+    "report.events.keydown.isTrusted": true,
+    "report.events.input.isTrusted": true
+   }
+  },
+  {
+   "id": "otp-six-box-text",
+   "url": "{o1}/inputs.html",
+   "actions": [
+    {
+     "type": {
+      "target": "#otp0",
+      "text": "123456"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.otp": "1",
+    "report.events.keydown": {
+     "absent": true
+    },
+    "report.events.input.count": 1
+   },
+   "limitation": "Text input into a six-box code field pastes all six digits into the first box (truncated by maxlength) and never advances; use the key-press action (otp-six-box-keys)."
+  },
+  {
+   "id": "otp-single-field",
+   "url": "{o1}/inputs.html",
+   "actions": [
+    {
+     "type": {
+      "target": "#single",
+      "text": "123456"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.single": "123456",
+    "report.events.input.isTrusted": true
+   }
+  },
+  {
+   "id": "keydown-validated-keys",
+   "url": "{o1}/inputs.html",
+   "actions": [
+    {
+     "keys": {
+      "target": "#validated",
+      "text": "12a3"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.validated": "123",
+    "report.state.rejected_keys": 1,
+    "report.events.keydown.count": 4,
+    "report.events.keydown.isTrusted": true
+   }
+  },
+  {
+   "id": "keydown-validated-text",
+   "url": "{o1}/inputs.html",
+   "actions": [
+    {
+     "type": {
+      "target": "#validated",
+      "text": "12a3"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.validated": "12a3",
+    "report.events.keydown": {
+     "absent": true
+    },
+    "report.state.rejected_keys": {
+     "absent": true
+    }
+   },
+   "limitation": "Paste-style text input bypasses keydown validation, so a field that filters by keydown accepts the disallowed character."
+  },
+  {
+   "id": "paste-blocked-text",
+   "url": "{o1}/inputs.html",
+   "actions": [
+    {
+     "type": {
+      "target": "#nopaste",
+      "text": "pasted"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.nopaste": "pasted",
+    "report.events.paste": {
+     "absent": true
+    },
+    "report.state.paste_blocked": {
+     "absent": true
+    }
+   },
+   "limitation": "SPI text input fires no paste event, so a paste-blocking handler never sees it and cannot block it."
+  },
+  {
+   "id": "select-option",
+   "url": "{o1}/inputs.html",
+   "actions": [
+    {
+     "select": {
+      "target": "#menu",
+      "option": "Bravo"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.menu": "Bravo",
+    "report.events.change": {
+     "absent": true
+    }
+   },
+   "limitation": "The select-menu action changes the value but the page saw no change event (events.change absent); pages that listen only for change would miss it."
+  },
+  {
+   "id": "targeting-click-one-of-ten",
+   "url": "{o1}/targeting.html",
+   "actions": [
+    {
+     "click": "#b7"
+    }
+   ],
+   "expect": {
+    "report.state.clicked": "b7",
+    "report.state.click_total": 1,
+    "report.events.click.isTrusted": true
+   }
+  },
+  {
+   "id": "targeting-ambiguous-name",
+   "url": "{o1}/targeting.html",
+   "actions": [
+    {
+     "find_name": "Save"
+    },
+    {
+     "find_name": "Golf"
+    },
+    {
+     "click_name": "Save"
+    }
+   ],
+   "expect": {
+    "native.driver.found.Save": 2,
+    "native.driver.found.Golf": 1,
+    "report.state.clicked": "b3",
+    "report.state.click_total": 1
+   },
+   "note": "Two controls share the accessible name Save; the extraction lists both, and click-by-name takes the first."
+  },
+  {
+   "id": "shadow-dom-click",
+   "url": "{o1}/targeting.html",
+   "actions": [
+    {
+     "click": "#host >>> #sbtn"
+    }
+   ],
+   "expect": {
+    "report.state.shadow_clicked": true,
+    "report.events.click.isTrusted": true
+   }
+  },
+  {
+   "id": "shadow-dom-type",
+   "url": "{o1}/targeting.html",
+   "actions": [
+    {
+     "type": {
+      "target": "#host >>> #sinput",
+      "text": "shadowed"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.shadow_value": "shadowed",
+    "report.events.input.isTrusted": true
+   }
+  },
+  {
+   "id": "iframe-same-origin-click",
+   "url": "{o1}/targeting.html",
+   "actions": [
+    {
+     "click": "#same"
+    }
+   ],
+   "expect": {
+    "report.frames.same.click.isTrusted": true,
+    "report.frames.same.frame-click-handler.count": 1
+   }
+  },
+  {
+   "id": "iframe-cross-origin-click",
+   "url": "{o1}/targeting.html",
+   "actions": [
+    {
+     "click": "#cross"
+    }
+   ],
+   "expect": {
+    "report.frames.cross.click.isTrusted": true,
+    "report.frames.cross.frame-click-handler.count": 1
+   }
+  },
+  {
+   "id": "dialog-alert",
+   "url": "{o1}/dialogs.html",
+   "actions": [
+    {
+     "click": "#alertBtn"
+    }
+   ],
+   "expect": {
+    "native.dialogs.0.type": "alert",
+    "native.dialogs.0.message": "fx-alert",
+    "report.state.alert_returned": true
+   }
+  },
+  {
+   "id": "dialog-confirm",
+   "url": "{o1}/dialogs.html",
+   "actions": [
+    {
+     "click": "#confirmBtn"
+    }
+   ],
+   "expect": {
+    "native.dialogs.0.type": "confirm",
+    "report.state.confirm_result": false
+   },
+   "note": "The driver's delegate dismisses confirm(). The product holds it until the agent answers, or answers it at once under the action's acceptDialogs (ofs-vhe.17, Tests/WebKitEngineTests/PagePolicyTests.swift)."
+  },
+  {
+   "id": "dialog-prompt",
+   "url": "{o1}/dialogs.html",
+   "actions": [
+    {
+     "click": "#promptBtn"
+    }
+   ],
+   "expect": {
+    "native.dialogs.0.type": "prompt",
+    "native.dialogs.0.defaultText": "default",
+    "report.state.prompt_result": null
+   },
+   "note": "The driver's delegate cancels prompt()."
+  },
+  {
+   "id": "beforeunload-navigate",
+   "url": "{o1}/beforeunload.html",
+   "actions": [
+    {
+     "click": "#leave"
+    },
+    {
+     "wait_ms": 600
+    }
+   ],
+   "expect": {
+    "report.state.arrived": true,
+    "native.mainFrameLoads": 2,
+    "native.beforeUnloadPanels.0.isMainFrame": true,
+    "report.state.bu_fired_session": "1",
+    "report.state.bu_fired_local": "1",
+    "report.state.bu_fired_name": "bu_fired"
+   },
+   "note": "Re-measured once the observer implemented the private beforeunload panel method; see notes/beforeunload.md."
+  },
+  {
+   "id": "overlay-covers-control",
+   "url": "{o1}/overlay.html",
+   "actions": [
+    {
+     "click": "#covered"
+    }
+   ],
+   "expect": {
+    "report.state.overlay_clicks": 1,
+    "report.state.covered_clicks": {
+     "absent": true
+    },
+    "report.events.click.isTrusted": true
+   },
+   "note": "Clicks are hit-tested like a user's: the overlay takes the click."
+  },
+  {
+   "id": "hidden-control",
+   "url": "{o1}/states.html",
+   "actions": [
+    {
+     "click": "#hiddenBtn"
+    }
+   ],
+   "expect": {
+    "native.driver.notes": {
+     "contains": "zero-size"
+    },
+    "report.state.hiddenBtn_clicks": {
+     "absent": true
+    },
+    "report.events.click": {
+     "absent": true
+    }
+   }
+  },
+  {
+   "id": "disabled-control",
+   "url": "{o1}/states.html",
+   "actions": [
+    {
+     "click": "#disabledBtn"
+    },
+    {
+     "click": "#okBtn"
+    }
+   ],
+   "expect": {
+    "report.state.okBtn_clicks": 1,
+    "report.state.disabledBtn_clicks": {
+     "absent": true
+    }
+   }
+  },
+  {
+   "id": "readonly-control",
+   "url": "{o1}/states.html",
+   "actions": [
+    {
+     "type": {
+      "target": "#readonlyIn",
+      "text": "changed"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.readonly_value": "fixed",
+    "native.driver.notes": {
+     "contains": "WKErrorDomain"
+    }
+   },
+   "note": "The text-input action refuses a readonly field with a WKErrorDomain error and the value is unchanged."
+  },
+  {
+   "id": "delayed-content-click",
+   "url": "{o1}/delayed.html",
+   "actions": [
+    {
+     "click": "#reveal"
+    },
+    {
+     "wait_ms": 1600
+    },
+    {
+     "click": "#late"
+    }
+   ],
+   "expect": {
+    "report.state.appeared": true,
+    "report.state.appeared_after_ms": {
+     "gte": 1500
+    },
+    "report.state.late_clicks": 1
+   }
+  },
+  {
+   "id": "delayed-xhr",
+   "url": "{o1}/xhr.html",
+   "actions": [
+    {
+     "click": "#go"
+    },
+    {
+     "wait_ms": 1600
+    }
+   ],
+   "expect": {
+    "report.state.xhr_done": 2,
+    "report.state.xhr_last": "x1000"
+   }
+  },
+  {
+   "id": "animation-css-js",
+   "url": "{o1}/animation.html",
+   "actions": [
+    {
+     "wait_ms": 800
+    }
+   ],
+   "expect": {
+    "report.state.css_animation_ended": true,
+    "report.state.raf_frames": {
+     "gte": 10
+    },
+    "report.state.interval_ticks": {
+     "gte": 5
+    }
+   },
+   "note": "Holds in offscreen-noocclusion. In a windowless view rAF does not run (spike 1: 0 fps), so raf_frames would be 0."
+  },
+  {
+   "id": "popup-plain",
+   "url": "{o1}/popups.html",
+   "actions": [
+    {
+     "click": "#plain"
+    },
+    {
+     "wait_ms": 800
+    }
+   ],
+   "expect": {
+    "native.popups.0.url": {
+     "contains": "/popup-child.html"
+    },
+    "report.state.plain_opened": true,
+    "report.state.plain_message.hasOpener": true
+   }
+  },
+  {
+   "id": "popup-oauth-redirect",
+   "url": "{o1}/popups.html",
+   "actions": [
+    {
+     "click": "#oauth"
+    },
+    {
+     "wait_ms": 1500
+    }
+   ],
+   "expect": {
+    "report.state.oauth_message.code": "authcode_fixture_1",
+    "report.state.oauth_message.state": "s1",
+    "native.popupsClosed": 1,
+    "native.popups.0.url": {
+     "contains": "/oauth/authorize"
+    }
+   },
+   "note": "Popup opens on the second origin, 302s back to the first, posts the code to window.opener and closes itself."
+  },
+  {
+   "id": "download-attachment",
+   "url": "{o1}/download.html",
+   "actions": [
+    {
+     "click": "#dl"
+    },
+    {
+     "wait_ms": 800
+    }
+   ],
+   "expect": {
+    "native.downloads.0.filename": "fixture-report.txt",
+    "native.downloads.0.finished": true
+   }
+  },
+  {
+   "id": "file-input",
+   "url": "{o1}/file.html",
+   "actions": [
+    {
+     "click": "#file"
+    },
+    {
+     "wait_ms": 500
+    }
+   ],
+   "expect": {
+    "native.openPanels": 1,
+    "report.state.file_count": 1,
+    "report.state.file_name": "upload-fixture.txt"
+   }
+  },
+  {
+   "id": "permission-geolocation",
+   "url": "{o1}/permissions.html",
+   "actions": [
+    {
+     "click": "#geo"
+    },
+    {
+     "wait_ms": 1500
+    }
+   ],
+   "expect": {
+    "report.state.geo_requested": true,
+    "report.state.geo_result": "error:1"
+   },
+   "note": "Denied (PERMISSION_DENIED) with no system UI; WKUIDelegate has no public geolocation hook, so native.permissions stays empty."
+  },
+  {
+   "id": "permission-notifications",
+   "url": "{o1}/permissions.html",
+   "actions": [
+    {
+     "click": "#notif"
+    },
+    {
+     "wait_ms": 800
+    }
+   ],
+   "expect": {
+    "report.state.notif_requested": true,
+    "report.state.notif_result": "denied"
+   }
+  },
+  {
+   "id": "audio-playback",
+   "url": "{o1}/audio.html",
+   "actions": [
+    {
+     "click": "#play"
+    },
+    {
+     "wait_ms": 1200
+    }
+   ],
+   "expect": {
+    "report.state.autoplay_result": "playing",
+    "report.state.gesture_result": "playing",
+    "report.state.audio_time": {
+     "gte": 0.5
+    }
+   },
+   "note": "Volume is 0. play() succeeds even before any gesture: WKWebView's default autoplay policy on macOS allows it."
+  },
+  {
+   "id": "login-1password-test",
+   "url": "{o1}/login.html",
+   "actions": [
+    {
+     "type": {
+      "target": "#user",
+      "text": "fixture-user"
+     }
+    },
+    {
+     "type": {
+      "target": "#pass",
+      "text": "correct horse"
+     }
+    },
+    {
+     "click": "#submit"
+    },
+    {
+     "wait_ms": 800
+    }
+   ],
+   "expect": {
+    "report.state.login_status": 200,
+    "report.state.whoami_status": 200,
+    "report.state.cookie": {
+     "contains": "logged_in=1"
+    },
+    "report.state.local_token": "tok_offstage_fixture_0001",
+    "report.events.click.isTrusted": true
+   },
+   "note": "The HttpOnly sid cookie is invisible to document.cookie; whoami_status 200 proves it was sent."
+  },
+  {
+   "id": "login-wrong-password",
+   "url": "{o1}/login.html",
+   "actions": [
+    {
+     "type": {
+      "target": "#user",
+      "text": "fixture-user"
+     }
+    },
+    {
+     "type": {
+      "target": "#pass",
+      "text": "nope"
+     }
+    },
+    {
+     "click": "#submit"
+    },
+    {
+     "wait_ms": 800
+    }
+   ],
+   "expect": {
+    "report.state.login_status": 401,
+    "report.state.whoami_status": 401,
+    "report.state.local_token": null,
+    "report.state.cookie": ""
+   }
+  },
+  {
+   "id": "token-endpoint",
+   "url": "{o1}/token.html",
+   "actions": [
+    {
+     "wait_ms": 800
+    }
+   ],
+   "expect": {
+    "report.state.token": "tok_offstage_fixture_0001",
+    "report.state.anon_status": 401,
+    "report.state.bearer_status": 200,
+    "report.state.bearer_user": "fixture-user"
+   }
+  },
+  {
+   "id": "reveal-counter-idle",
+   "url": "{o1}/reveal.html",
+   "actions": [
+    {
+     "wait_ms": 1200
+    }
+   ],
+   "expect": {
+    "report.state.visibilitychange_count": 0,
+    "report.state.focus_count": 0,
+    "report.state.blur_count": 0,
+    "report.state.visibility": "visible",
+    "report.state.has_focus": false
+   },
+   "limitation": "document.hasFocus() is false because the app is never active (spike 1). visibility is 'visible' only in offscreen-noocclusion; a windowless view reports hidden."
+  },
+  {
+   "id": "second-origin-page",
+   "url": "{o2}/inputs.html",
+   "actions": [
+    {
+     "type": {
+      "target": "#text",
+      "text": "other origin"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.text": "other origin",
+    "report.origin": {
+     "contains": "localhost"
+    }
+   }
+  },
+  {
+   "id": "select-spi-dispatch-page",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "select": {
+      "target": "#menu",
+      "option": "Bravo"
+     }
+    },
+    {
+     "dispatch": {
+      "target": "#menu",
+      "events": [
+       "input",
+       "change"
+      ],
+      "world": "page"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.menu": "Bravo",
+    "report.state.handler_menu_change": 1,
+    "report.state.handler_menu_input": 1,
+    "report.state.handler_menu_change_trusted": false,
+    "report.state.dependent_enabled": true,
+    "report.state.dependent_options": [
+     "Bat",
+     "Bee"
+    ],
+    "report.events.change.isTrusted": false
+   },
+   "note": "Recommended route for tool-fill today: SPI selectMenuItem, then untrusted input and change dispatched in the page. Nothing opens; the page's handlers and dependent dropdown react, but isTrusted is false."
+  },
+  {
+   "id": "select-spi-dispatch-isolated",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "select": {
+      "target": "#menu",
+      "option": "Bravo"
+     }
+    },
+    {
+     "dispatch": {
+      "target": "#menu",
+      "events": [
+       "input",
+       "change"
+      ],
+      "world": "isolated"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.menu": "Bravo",
+    "report.state.handler_menu_change": 1,
+    "report.state.handler_menu_change_trusted": false,
+    "report.state.dependent_enabled": true
+   },
+   "note": "Same, with the events dispatched from an isolated content world; page listeners still receive them."
+  },
+  {
+   "id": "select-spi-only-no-change",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "select": {
+      "target": "#menu",
+      "option": "Bravo"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.menu": "Bravo",
+    "report.state.handler_menu_change": {
+     "absent": true
+    },
+    "report.state.dependent_enabled": false
+   },
+   "limitation": "selectMenuItem alone changes the value without input or change; a dependent dropdown never enables."
+  },
+  {
+   "id": "beforeunload-link-click",
+   "url": "{o1}/beforeunload-probe.html?tag=bu-link",
+   "actions": [
+    {
+     "click": "#activate"
+    },
+    {
+     "click": "#leave"
+    },
+    {
+     "wait_ms": 600
+    }
+   ],
+   "expect": {
+    "native.serverMarkNames": [
+     "loaded",
+     "click",
+     "click",
+     "beforeunload",
+     "pagehide"
+    ],
+    "native.beforeUnloadPanels.0.isMainFrame": true,
+    "native.mainFrameLoads": 2
+   },
+   "note": "With the private panel method implemented, the handler runs, sees sticky activation, and the delegate gets the panel."
+  },
+  {
+   "id": "beforeunload-native-navigate-no-activation",
+   "url": "{o1}/beforeunload-probe.html?tag=bu-noact",
+   "actions": [
+    {
+     "navigate": "{o1}/nav-target.html"
+    },
+    {
+     "wait_ms": 300
+    }
+   ],
+   "expect": {
+    "native.serverMarkNames": [
+     "loaded",
+     "beforeunload",
+     "pagehide"
+    ],
+    "native.beforeUnloadPanels": [],
+    "native.mainFrameLoads": 2
+   },
+   "note": "Without user activation the handler still runs, but WebKit suppresses the confirm panel."
+  },
+  {
+   "id": "beforeunload-panel-absent",
+   "url": "{o1}/beforeunload-probe.html?tag=bu-absent",
+   "actions": [
+    {
+     "click": "#activate"
+    },
+    {
+     "navigate": "{o1}/nav-target.html"
+    },
+    {
+     "wait_ms": 300
+    }
+   ],
+   "expect": {
+    "native.serverMarkNames": [
+     "loaded",
+     "click",
+     "pagehide"
+    ],
+    "native.beforeUnloadPanels": [],
+    "native.mainFrameLoads": 2
+   },
+   "beforeunload_panel": "absent",
+   "limitation": "If the delegate does not implement the private beforeunload panel method, WebKit does not dispatch beforeunload at all. This is what hid the handler in the original beforeunload-navigate case."
+  },
+  {
+   "id": "beforeunload-panel-stay",
+   "url": "{o1}/beforeunload-probe.html?tag=bu-stay",
+   "actions": [
+    {
+     "click": "#activate"
+    },
+    {
+     "navigate": "{o1}/nav-target.html"
+    },
+    {
+     "wait_ms": 300
+    }
+   ],
+   "expect": {
+    "native.serverMarkNames": [
+     "loaded",
+     "click",
+     "beforeunload"
+    ],
+    "native.beforeUnloadPanels.0.isMainFrame": true,
+    "native.mainFrameLoads": 1,
+    "report.page": "/beforeunload-probe.html",
+    "native.driver.notes": [
+     "navigate {o1}/nav-target.html: did not finish"
+    ]
+   },
+   "beforeunload_panel": "stay"
+  },
+  {
+   "id": "select-typeahead-single-key",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "focus": "#menu"
+    },
+    {
+     "press": {
+      "text": "c"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.menu": "Charlie",
+    "report.state.handler_menu_change": 1,
+    "report.state.handler_menu_change_trusted": true,
+    "report.events.keydown.isTrusted": true,
+    "report.events.input.isTrusted": true,
+    "report.events.change.isTrusted": true,
+    "report.state.dependent_enabled": true
+   },
+   "note": "A script focus() then one SPI key press: the select does type-ahead with no popup, and the page sees real keydown, input and change, all trusted. This is the only trusted select route measured that opens no native menu. Never use ArrowDown, Space or Enter instead: they pop the menu (notes/select-change.md)."
+  },
+  {
+   "id": "select-typeahead-intermediate-changes",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "focus": "#animals"
+    },
+    {
+     "press": {
+      "text": "Beaver"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.animals": "Beaver",
+    "report.state.animals_values": [
+     "Bear",
+     "Beaver"
+    ],
+    "report.state.handler_animals_change": 2
+   },
+   "limitation": "Typing a label key by key fires a change for each intermediate match: the first B moves to the next B option (Bear), not Beaver. The page sees two changes and the first is wrong, so type-ahead needs a prediction check and a fallback."
+  },
+  {
+   "id": "select-typeahead-wrong-option",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "focus": "#pens"
+    },
+    {
+     "press": {
+      "text": "Pencil"
+     }
+    },
+    {
+     "wait_ms": 1300
+    },
+    {
+     "press": {
+      "text": "Pen"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.pens": "Pencil case",
+    "report.state.pens_values": [
+     "Pencil",
+     "Pencil case"
+    ]
+   },
+   "limitation": "Type-ahead starts after the current option for a single letter, so asking for Pen from Pencil lands on Pencil case: a label that is a prefix of another cannot be targeted by typing. Verify the value afterwards."
+  },
+  {
+   "id": "select-typeahead-skips-disabled",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "focus": "#gems"
+    },
+    {
+     "press": {
+      "text": "q"
+     }
+    }
+   ],
+   "expect": {
+    "report.state.gems": "Ruby",
+    "report.events.change": {
+     "absent": true
+    },
+    "report.events.keydown.isTrusted": true
+   },
+   "note": "A disabled option (Quartz) is skipped by type-ahead: key events arrive, the value does not change."
+  },
+  {
+   "id": "popup-select-click",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "click": "#menu"
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.menu": "Alpha",
+    "report.state.active": "menu",
+    "report.events.mousedown.isTrusted": true,
+    "report.state.handler_menu_change": {
+     "absent": true
+    },
+    "native.popupGuard.pageGuard.blocked": 1,
+    "native.popupGuard.appSideSuppressed": 0,
+    "native.popupGuard.popoversSuppressed": 0,
+    "native.popupGuard.childWindowsRefused": 0
+   },
+   "note": "SPI click on a <select> (ofs-vhe.24): the page guard cancels the trusted mousedown, so WebKit never asks for the native menu; the select still takes focus."
+  },
+  {
+   "id": "popup-select-click-name",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "click_name": "FxMenu"
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.menu": "Alpha",
+    "report.state.active": "menu",
+    "native.popupGuard.pageGuard.blocked": 1,
+    "native.popupGuard.appSideSuppressed": 0,
+    "native.popupGuard.popoversSuppressed": 0,
+    "native.popupGuard.childWindowsRefused": 0
+   },
+   "note": "Click by accessible name (node identifier), the route an agent uses after reading the page."
+  },
+  {
+   "id": "popup-select-arrowdown",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "focus": "#menu"
+    },
+    {
+     "press": {
+      "text": "ArrowDown"
+     }
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.menu": "Alpha",
+    "report.events.keydown.isTrusted": true,
+    "report.events.keydown.key": "ArrowDown",
+    "native.popupGuard.pageGuard.blocked": {
+     "gte": 1
+    },
+    "native.popupGuard.appSideSuppressed": 0,
+    "report.events.keypress": {
+     "absent": true
+    }
+   },
+   "note": "ArrowDown on a focused menu select opens the native menu on macOS; the guard cancels the keydown."
+  },
+  {
+   "id": "popup-select-arrowup",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "focus": "#menu"
+    },
+    {
+     "press": {
+      "text": "ArrowUp"
+     }
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.menu": "Alpha",
+    "native.popupGuard.pageGuard.blocked": {
+     "gte": 1
+    },
+    "native.popupGuard.appSideSuppressed": 0
+   },
+   "note": "ArrowUp, same path as ArrowDown."
+  },
+  {
+   "id": "popup-select-space",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "focus": "#menu"
+    },
+    {
+     "press": {
+      "text": " "
+     }
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.menu": "Alpha",
+    "report.events.keydown.key": " ",
+    "report.events.keypress": {
+     "absent": true
+    },
+    "native.popupGuard.pageGuard.blocked": {
+     "gte": 1
+    },
+    "native.popupGuard.appSideSuppressed": 0
+   },
+   "note": "Space opens the menu from keypress; cancelling the keydown means no keypress is sent."
+  },
+  {
+   "id": "popup-select-enter",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "focus": "#menu"
+    },
+    {
+     "press": {
+      "text": "Enter"
+     }
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.menu": "Alpha",
+    "report.events.keydown.key": "Enter",
+    "native.popupGuard.pageGuard.blocked": 0,
+    "native.popupGuard.appSideSuppressed": 0
+   },
+   "note": "Enter on a focused select does not open the menu on macOS (it submits the form), so the guard lets it through."
+  },
+  {
+   "id": "popup-listbox-click",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "click": "#listbox"
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.listbox": "Blue",
+    "report.state.handler_listbox_change": 1,
+    "report.state.handler_listbox_change_trusted": true,
+    "native.popupGuard.pageGuard.blocked": 0,
+    "native.popupGuard.appSideSuppressed": 0,
+    "report.state.active": "listbox"
+   },
+   "note": "A listbox (size=3) is drawn in the page and has no native menu; its trusted click still selects and fires change."
+  },
+  {
+   "id": "popup-select-gate-only-click",
+   "url": "{o1}/select.html",
+   "actions": [
+    {
+     "click": "#menu"
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.menu": "Alpha",
+    "native.popupGuard.pageGuard.enabled": false,
+    "native.popupGuard.pageGuard.blocked": 0,
+    "native.popupGuard.appSideSuppressed": 1
+   },
+   "note": "Page guard switched off in the main frame: WebKit asks the app for the menu and the app-side gate swallows it.",
+   "popup_guard": "page-off"
+  },
+  {
+   "id": "popup-select-showpicker",
+   "url": "{o1}/pickers.html",
+   "actions": [
+    {
+     "click": "#open-menu"
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.show_picker": "unsupported",
+    "report.state.menu": "Alpha",
+    "native.popupGuard.pageGuard.blocked": 0,
+    "native.popupGuard.appSideSuppressed": 0,
+    "report.state.open.date": false,
+    "report.state.open.time": false,
+    "report.state.open.color": false,
+    "report.state.open.fruit": false,
+    "report.state.open.menu": false,
+    "report.state.open.inner": false
+   },
+   "note": "A page button calls select.showPicker() on a trusted click. WebKit 22625.1.29.11.28 has no select showPicker() (the case records 'unsupported'); when it gains one, this case fails until it shows appSideSuppressed 1, which the app-side gate is there for. The closed-shadow case already proves the gate."
+  },
+  {
+   "id": "popup-select-closed-shadow",
+   "url": "{o1}/pickers.html",
+   "actions": [
+    {
+     "click": "#closed-host"
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.inner_mousedown_trusted": true,
+    "report.state.inner": "One",
+    "native.popupGuard.pageGuard.blocked": 0,
+    "native.popupGuard.appSideSuppressed": 1,
+    "report.state.inner_focused": true,
+    "report.state.open.date": false,
+    "report.state.open.time": false,
+    "report.state.open.color": false,
+    "report.state.open.fruit": false,
+    "report.state.open.menu": false,
+    "report.state.open.inner": false
+   },
+   "note": "A select inside a closed shadow root: the guard sees only the host, so the app-side gate swallows the menu."
+  },
+  {
+   "id": "popup-date-click",
+   "url": "{o1}/pickers.html",
+   "actions": [
+    {
+     "click": "#date"
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.events.mousedown.isTrusted": true,
+    "native.popupGuard.pageGuard.blocked": {
+     "gte": 1
+    },
+    "report.state.active": "date",
+    "report.state.open.date": false,
+    "report.state.open.time": false,
+    "report.state.open.color": false,
+    "report.state.open.fruit": false,
+    "report.state.open.menu": false,
+    "report.state.open.inner": false,
+    "native.popupGuard.popoversSuppressed": 0,
+    "native.popupGuard.childWindowsRefused": 0
+   },
+   "note": "Click on <input type=date>: the guard cancels its activation, so no date picker window is created."
+  },
+  {
+   "id": "popup-date-space",
+   "url": "{o1}/pickers.html",
+   "actions": [
+    {
+     "focus": "#date"
+    },
+    {
+     "press": {
+      "text": " "
+     }
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "native.popupGuard.pageGuard.blocked": {
+     "gte": 1
+    },
+    "report.state.active": "date",
+    "report.state.open.date": false,
+    "report.state.open.time": false,
+    "report.state.open.color": false,
+    "report.state.open.fruit": false,
+    "report.state.open.menu": false,
+    "report.state.open.inner": false,
+    "native.popupGuard.popoversSuppressed": 0,
+    "native.popupGuard.childWindowsRefused": 0
+   },
+   "note": "Space in a date field opens the picker directly (didReceiveSpaceKeyFromControl); the guard cancels the keydown."
+  },
+  {
+   "id": "popup-time-click",
+   "url": "{o1}/pickers.html",
+   "actions": [
+    {
+     "click": "#time"
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "native.popupGuard.pageGuard.blocked": {
+     "gte": 1
+    },
+    "report.state.active": "time",
+    "report.state.open.date": false,
+    "report.state.open.time": false,
+    "report.state.open.color": false,
+    "report.state.open.fruit": false,
+    "report.state.open.menu": false,
+    "report.state.open.inner": false,
+    "native.popupGuard.popoversSuppressed": 0,
+    "native.popupGuard.childWindowsRefused": 0
+   },
+   "note": "Click on <input type=time>, same path as date."
+  },
+  {
+   "id": "popup-color-click",
+   "url": "{o1}/pickers.html",
+   "actions": [
+    {
+     "click": "#color"
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.color": "#336699",
+    "native.popupGuard.pageGuard.blocked": 1,
+    "report.state.active": "color",
+    "report.state.open.date": false,
+    "report.state.open.time": false,
+    "report.state.open.color": false,
+    "report.state.open.fruit": false,
+    "report.state.open.menu": false,
+    "report.state.open.inner": false,
+    "native.popupGuard.popoversSuppressed": 0,
+    "native.popupGuard.childWindowsRefused": 0
+   },
+   "note": "Click on <input type=color>: the guard cancels its activation, so no color popover or panel."
+  },
+  {
+   "id": "popup-color-enter",
+   "url": "{o1}/pickers.html",
+   "actions": [
+    {
+     "focus": "#color"
+    },
+    {
+     "press": {
+      "text": "Enter"
+     }
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.color": "#336699",
+    "native.popupGuard.pageGuard.blocked": 1,
+    "report.state.open.date": false,
+    "report.state.open.time": false,
+    "report.state.open.color": false,
+    "report.state.open.fruit": false,
+    "report.state.open.menu": false,
+    "report.state.open.inner": false,
+    "native.popupGuard.popoversSuppressed": 0,
+    "native.popupGuard.childWindowsRefused": 0
+   },
+   "note": "Enter on a focused color input simulates a click; its activation is cancelled."
+  },
+  {
+   "id": "popup-datalist-click",
+   "url": "{o1}/pickers.html",
+   "actions": [
+    {
+     "click": "#fruit"
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.active": "fruit",
+    "native.popupGuard.pageGuard.blocked": 1,
+    "report.state.open.date": false,
+    "report.state.open.time": false,
+    "report.state.open.color": false,
+    "report.state.open.fruit": false,
+    "report.state.open.menu": false,
+    "report.state.open.inner": false,
+    "native.popupGuard.popoversSuppressed": 0,
+    "native.popupGuard.childWindowsRefused": 0
+   },
+   "note": "Click on a focused text field with a datalist asks for the suggestion list; the guard cancels the click's default action."
+  },
+  {
+   "id": "popup-color-space",
+   "url": "{o1}/pickers.html",
+   "actions": [
+    {
+     "focus": "#color"
+    },
+    {
+     "press": {
+      "text": " "
+     }
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.color": "#336699",
+    "report.state.open.color": false,
+    "native.popupGuard.pageGuard.blocked": 1,
+    "report.state.open.date": false,
+    "report.state.open.time": false,
+    "report.state.open.fruit": false,
+    "report.state.open.menu": false,
+    "report.state.open.inner": false,
+    "native.popupGuard.popoversSuppressed": 0,
+    "native.popupGuard.childWindowsRefused": 0
+   },
+   "note": "Space on a focused color input simulates a click on keyup; its activation is cancelled."
+  },
+  {
+   "id": "popup-datalist-fill",
+   "url": "{o1}/pickers.html",
+   "actions": [
+    {
+     "type": {
+      "target": "#fruit",
+      "text": "Ap"
+     }
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.fruit": "Ap",
+    "report.state.input_fruit": 1,
+    "report.state.open.fruit": true,
+    "report.state.open.date": false,
+    "report.state.open.time": false,
+    "report.state.open.color": false,
+    "report.state.open.menu": false,
+    "report.state.open.inner": false,
+    "native.popupGuard.childWindowsRefused": 1
+   },
+   "note": "Text typed into a focused field with a datalist asks the app for the suggestion list (TextChanged needs no gesture), which no page-level guard can cancel. The list is logically open (:open) but never shown: offscreen, NativePopupSuppression.HostWindow refuses its child window (without it, a 10x10 window landed just below the main display's bottom-left corner); windowless, there is no window to attach it to.",
+   "expect_by_mode": {
+    "windowless": {
+     "native.popupGuard.childWindowsRefused": 0
+    }
+   }
+  },
+  {
+   "id": "popup-date-showpicker",
+   "url": "{o1}/pickers.html",
+   "actions": [
+    {
+     "click": "#open-date"
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.show_picker": "called",
+    "report.state.open.date": true,
+    "report.state.open.time": false,
+    "report.state.open.color": false,
+    "report.state.open.fruit": false,
+    "report.state.open.menu": false,
+    "report.state.open.inner": false,
+    "native.popupGuard.childWindowsRefused": 1
+   },
+   "note": "A page button calls date.showPicker() on a trusted click, a page-world call the guard cannot cancel. The picker is logically open (:open) but its window is never attached (HostWindow refuses it; windowless has no window). Without HostWindow it was attached offscreen beside the host window.",
+   "expect_by_mode": {
+    "windowless": {
+     "native.popupGuard.childWindowsRefused": 0
+    }
+   }
+  },
+  {
+   "id": "popup-datalist-showpicker",
+   "url": "{o1}/pickers.html",
+   "actions": [
+    {
+     "click": "#open-fruit"
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.show_picker": "called",
+    "report.state.open.fruit": true,
+    "report.state.open.date": false,
+    "report.state.open.time": false,
+    "report.state.open.color": false,
+    "report.state.open.menu": false,
+    "report.state.open.inner": false,
+    "native.popupGuard.childWindowsRefused": 1
+   },
+   "note": "A page button focuses a datalist field and calls showPicker(): the list is logically open but never attached (HostWindow refuses it; windowless has no window).",
+   "expect_by_mode": {
+    "windowless": {
+     "native.popupGuard.childWindowsRefused": 0
+    }
+   }
+  },
+  {
+   "id": "popup-color-showpicker",
+   "url": "{o1}/pickers.html",
+   "actions": [
+    {
+     "click": "#open-color"
+    }
+   ],
+   "expect": {
+    "native.popupGuard.safetyNetMenus": [],
+    "native.popupGuard.menuRoute": "menu-gate",
+    "report.state.show_picker": "called",
+    "report.state.color": "#336699",
+    "report.state.open.date": false,
+    "report.state.open.time": false,
+    "report.state.open.color": false,
+    "report.state.open.fruit": false,
+    "report.state.open.menu": false,
+    "report.state.open.inner": false,
+    "native.popupGuard.popoversSuppressed": 1,
+    "native.popupGuard.childWindowsRefused": 0
+   },
+   "note": "A page button calls color.showPicker() on a trusted click. SPIGuard.PopoverGate swallows WebKit's color popover and reports it closed, so the picker ends (:open false). Before the gate, the safety net aborted this case with exit 5 at NSPopover willShow."
+  }
+ ]
+}

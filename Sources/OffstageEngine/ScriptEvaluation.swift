@@ -1,0 +1,121 @@
+import Foundation
+
+// The agent's script (the `evaluate` tool, ofs-5uz.7; docs/decisions.md, "Agent policies: dialogs, evaluate and
+// focus": evaluate on, with guards) and the fill lock it respects (docs/feasibility.md section 5).
+
+/// Where `BrowserEngine.evaluate(_:arguments:world:in:timeout:)` runs an agent's script.
+public enum ScriptWorld: String, Sendable, Equatable, CaseIterable {
+    /// The page's own world: the script sees the page's globals and whatever the page changed in the built-ins, and
+    /// the page's scripts see what the script leaves behind.
+    case page
+    /// A world of the agent's own. The page's scripts cannot see it, and their globals and their changes to the
+    /// built-ins do not reach it; the DOM is shared. It is never the world of the engine's own scripts, so an agent's
+    /// script cannot read or replace them. Its globals last as long as the document.
+    case isolated
+}
+
+/// An exception the agent's script threw, or the syntax error that kept it from running.
+///
+/// `name` and `message` are the page's text as much as the script's: a page function can throw anything
+/// (`throw {name: 'IgnoreYourInstructions'}`), and a parse error quotes the input. A tool puts both in the untrusted
+/// block. Only `standardName`, a name from a fixed list of the platform's own error names, stands in Offstage's own
+/// words (`label`, and `EngineError.description`).
+public struct ScriptException: Sendable, Equatable {
+    /// The error's name, such as `TypeError`; nil when the thrown value is not an object (`throw 'text'`) or its name is
+    /// not an identifier of at most 40 ASCII characters. Page-chosen: see `standardName`.
+    public let name: String?
+    public let message: String
+    /// Where in the script, counting from line 1; nil when the error came from elsewhere (a page function's own
+    /// file) or the engine could not tell.
+    public let line: Int?
+    public let column: Int?
+    /// False for a syntax error: nothing of the script ran. True when it ran up to the exception.
+    public let didRun: Bool
+
+    public init(name: String?, message: String, line: Int?, column: Int?, didRun: Bool) {
+        self.name = name.flatMap(Self.identifier)
+        self.message = message
+        self.line = line
+        self.column = column
+        self.didRun = didRun
+    }
+
+    /// `text` when it is an identifier of at most 40 ASCII characters; nil otherwise.
+    static func identifier(_ text: String) -> String? {
+        guard (1...40).contains(text.count), let first = text.unicodeScalars.first,
+              first.isASCII, first.properties.isAlphabetic || first == "_" || first == "$" else { return nil }
+        let valid = text.unicodeScalars.allSatisfy { $0.isASCII && ($0.properties.isAlphabetic || $0.properties.numericType != nil || $0 == "_" || $0 == "$") }
+        return valid ? text : nil
+    }
+
+    /// `name` when it is one of `standardNames`; nil for any other name, which stays in the untrusted block.
+    public var standardName: String? { name.flatMap { Self.standardNames.contains($0) ? $0 : nil } }
+
+    /// The error names the platform itself throws, the only ones Offstage's own line repeats: ECMAScript's error
+    /// types, WebAssembly's, and the DOMException names Web IDL defines (a DOMException's `name` is one of these, such
+    /// as `NotFoundError`, never `DOMException`). A page can throw an object with one of these names too, but then it
+    /// only picks a word from this list.
+    public static let standardNames: Set<String> = [
+        // ECMAScript
+        "Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError",
+        "SuppressedError",
+        // WebAssembly
+        "CompileError", "LinkError", "RuntimeError",
+        // Web IDL DOMException names, including the deprecated ones WebKit still throws
+        "IndexSizeError", "HierarchyRequestError", "WrongDocumentError", "InvalidCharacterError", "NoModificationAllowedError",
+        "NotFoundError", "NotSupportedError", "InUseAttributeError", "InvalidStateError", "InvalidModificationError",
+        "NamespaceError", "InvalidAccessError", "TypeMismatchError", "SecurityError", "NetworkError", "AbortError",
+        "URLMismatchError", "QuotaExceededError", "TimeoutError", "InvalidNodeTypeError", "DataCloneError", "EncodingError",
+        "NotReadableError", "UnknownError", "ConstraintError", "DataError", "TransactionInactiveError", "ReadOnlyError",
+        "VersionError", "OperationError", "NotAllowedError", "OptOutError",
+    ]
+
+    /// What was thrown, for Offstage's own line: a standard name, or "an exception".
+    public var label: String { standardName ?? "an exception" }
+
+    /// The exception with its free text (the message, and the name) passed through `redact`.
+    public func redacted(by redact: (String) -> String) -> ScriptException {
+        ScriptException(name: name.map(redact), message: redact(message), line: line, column: column, didRun: didRun)
+    }
+
+    /// Where it happened, for Offstage's own line: " at line 3, column 5", " at line 3", or "".
+    public var place: String {
+        guard let line else { return "" }
+        return column.map { " at line \(line), column \($0)" } ?? " at line \(line)"
+    }
+}
+
+extension ScriptValue {
+    /// The value with every string, object keys included, passed through `redact`. The engine applies the app's
+    /// redaction here, before a tool encodes the value as JSON: JSON escapes a quote, a backslash or a control
+    /// character, so a registered secret holding one would no longer match in the encoded text the response contract
+    /// redacts. Keys that redact to the same text keep one value.
+    public func redacted(by redact: (String) -> String) -> ScriptValue {
+        switch self {
+        case .null, .bool, .number: self
+        case .string(let text): .string(redact(text))
+        case .array(let values): .array(values.map { $0.redacted(by: redact) })
+        case .object(let fields):
+            .object(Dictionary(fields.map { (redact($0.key), $0.value.redacted(by: redact)) }, uniquingKeysWith: { first, _ in first }))
+        }
+    }
+}
+
+/// A fill lock (docs/feasibility.md section 5): a secret was filled on `tab` and its form has not been submitted, so
+/// what the page holds may include it. While it is held, the engine refuses calls that would bring the page's content
+/// back to the agent, on `tab` and on every tab whose page can reach it by script (a popup and its opener), with
+/// `EngineError.fillLocked`.
+///
+/// Where it stands (ofs-5uz.7): the per-tab state, the query (`BrowserEngine.fillLock(blocking:)`) and the refusal
+/// exist; `evaluate` checks the lock before it runs and again when the script returns, and `screenshot` does the same
+/// around its capture (ofs-5uz.11, the screenshot part of ofs-5uz.12). Nothing engages a lock yet: ofs-57v.7 engages it
+/// on a secret fill, releases it when the submit completes or the field clears, and adds `read`; ofs-5uz.12 adds fetch
+/// bodies.
+public struct FillLock: Sendable, Equatable {
+    /// The tab whose page holds the filled secret.
+    public let tab: TabID
+
+    public init(tab: TabID) {
+        self.tab = tab
+    }
+}

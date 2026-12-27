@@ -1,0 +1,17 @@
+# What goes into the public tree (docs/decisions.md, "Source repo: public under robots-who-care, MIT, a filtered
+# public tree"). Read by scripts/public-export.zsh. One repository-relative path per line: a file, or a folder
+# written with a trailing slash (everything under it). Nothing else is published: research/, spikes/, CLAUDE.md,
+# AGENTS.md and .claude/ stay out because they are not listed here. Subpaths of a listed folder that must stay out
+# are in `exclude`, next to this file.
+.gitignore
+LICENSE
+README.md
+Package.swift
+Package.resolved
+Plugins/
+Sources/
+Tests/
+assets/
+docs/
+harness/
+scripts/

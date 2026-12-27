@@ -1,0 +1,618 @@
+import Foundation
+import OffstageEngine
+import SPIGuard
+import WebKit
+
+/// Text entry's private-world half (`Reader/offstage-text-entry.js`, embedded by ReaderScriptPlugin as `TextEntrySource`).
+/// It runs in the agent world next to the reader script, whose refs and predicates it uses, and is installed lazily by the
+/// first call into a frame's world, like the script input dispatcher.
+@MainActor
+enum TextEntryScript {
+    /// The script's `VERSION`. A test checks that the two agree.
+    static let version = 2
+    static let globalName = "offstageTextEntry"
+    static var source: String { TextEntrySource.text }
+
+    /// An expression for `ReaderScript.body(returning:)` (which installs the reader first): installs the script in the
+    /// frame's world unless this version is there, then evaluates `call` on it (`judge(ref, length, replacing)`).
+    static func expression(_ call: String) -> String {
+        """
+        (() => {
+          if (!(globalThis.\(globalName) && globalThis.\(globalName).version === \(version))) {
+        \(source)
+          }
+          return \(globalName).\(call);
+        })()
+        """
+    }
+}
+
+/// What the private world judged a fill's target to be (`offstageTextEntry.judge`).
+struct TextEntryJudgement {
+    enum Kind: String {
+        case value, fixed, editable, file
+        case notText = "not-text"
+    }
+
+    let kind: Kind
+    let role: String
+    /// The maxlength the browser applies to typing, or nil.
+    let maxLength: Int?
+    /// The field's value before the fill. Page text: never logged, never in an outcome or an error.
+    let old: String
+    let oldLength: Int
+    let oneTimeCode: Bool
+    /// The one-time-code group's boxes, as script refs in document order, when the target is one of them.
+    let group: [String]?
+
+    init?(_ object: [String: Any]) {
+        guard object["status"] as? String == "ok", let kind = (object["kind"] as? String).flatMap(Kind.init(rawValue:)) else { return nil }
+        self.kind = kind
+        role = object["role"] as? String ?? ""
+        let max = (object["maxLength"] as? NSNumber)?.intValue ?? -1
+        maxLength = max >= 0 ? max : nil
+        old = object["old"] as? String ?? ""
+        oldLength = (object["oldLength"] as? NSNumber)?.intValue ?? 0
+        oneTimeCode = object["oneTimeCode"] as? Bool ?? false
+        group = ((object["group"] as? [String: Any])?["refs"] as? [Any])?.compactMap { $0 as? String }
+    }
+}
+
+/// Text entry (ofs-vhe.11; docs/architecture.md, "Text entry"): how a fill at a ref enters its text on each input route, and
+/// how its value is verified.
+///
+/// 1. **Judge**, in the element's frame, in Offstage's private world (`offstageTextEntry.judge`): what the element takes
+///    (a value, a fixed-form value, editable content), its maxlength, its value now, and whether it is a one-time-code field
+///    (`autocomplete="one-time-code"`) or one box of a one-time-code group (at least 4 adjacent single-character inputs).
+/// 2. **Choose** the entry (`TextEntryMode`): automatic types a one-time-code target per key and pastes the rest.
+/// 3. **Enter**: paste-style is one insertion (SPI text input by node id; on the script route WebKit's editing command
+///    `insertText`); per-key empties the field first when replacing (`offstageTextEntry.clear`: select, then the editing
+///    command `delete`, never a paste or the pasteboard; tried twice), focuses it from the private world, and sends one key
+///    press per character, checking before each key that the focus is still on the field (or on its group, where the page
+///    moves it from box to box; a box the page does not move on from is left for the next by the private world after a short
+///    wait). No key is sent once the focus has left: that ends the entry with `TextEntryMismatch.Cause.focusLeft`. The check
+///    and the key are two round trips, so the page could move the focus between them, or in its own keydown handler (WebKit
+///    then sends the character to the new focus: measured, `TextEntryTests.keyGuard`); for that, the private world's key
+///    guard (`begin` to `end`) cancels any key of the entry that reaches another element, and counts it. Per-key entry runs
+///    in the main frame only: WebKit's key press with no node id goes to the main frame's document even when a frame's
+///    field has the focus (measured), so a field inside a frame is never typed into per key, and every key of an entry
+///    passes the guard.
+/// 4. **Verify** (`offstageTextEntry.verify`): after the page's handlers have had two turns, the value read back must be the
+///    text (replacing) or the old value followed by the text (appending). For a secret the comparison runs in the private
+///    world and only "match" or "no match" comes back.
+/// 5. **Retry**: in automatic mode, a paste-style value that does not match is cleared and typed per key once, when the text
+///    can be typed per key, the key press is available, the fill replaces, and the field's maxlength does not already
+///    explain the difference; an explicit per-key fill is typed once more on a mismatch. An explicit paste-style fill never
+///    retries. A secret retries the same way: both entries go by the SPI route into the same field, so it still reaches the
+///    page by one route only (a paste-blocking password field takes it on the retry).
+/// 6. **Outcome**: `ActionOutcome.textEntry`. An ordinary fill that still does not match succeeds with the field's shown
+///    value as page text (`TextEntryMismatch`); a secret-carrying one fails with `SecretActionFailure.notAccepted`. One whose
+///    field cannot be read back (the page replaced it or navigated right after the input) succeeds unverified, with the
+///    reason (`TextEntryReport.Unreadable`); a secret's fixed summary is then `ActionOutcome.unverifiedFillSummary`.
+///
+/// Nothing here touches a pasteboard: WebKit's text input and editing commands insert the text directly, and `delete` on a
+/// selection removes it without copying it anywhere.
+extension ReaderBridge {
+    // MARK: The SPI route
+
+    /// A fill at a ref on the SPI route.
+    func enterText(_ ref: String, text: String, replacing: Bool, mode: TextEntryMode, sensitivity: ActionSensitivity,
+                   redact: @escaping @Sendable (String) -> String, timeout: Duration) async throws(EngineError) -> ActionOutcome {
+        let secret = sensitivity == .carriesSecret
+        let deadline = ScriptDeadline(timeout)
+        let target = try await resolve(ref, timeout: try deadline.remaining())
+        guard let scriptRef = target.scriptRef, let frame = target.frame else {
+            // A uid line the read's join did not reach: the private world cannot judge, focus or read the element back.
+            if mode == .perKey { throw .targetRefused(ref, reason: .unreachable) }
+            let outcome = try await pasteByNode(ref, uid: target.line.uid, text: text, replacing: replacing, sensitivity: sensitivity,
+                                                redact: redact, deadline: deadline)
+            return ActionOutcome(summary: secret ? ActionOutcome.unverifiedFillSummary : outcome.summary,
+                                 textEntry: TextEntryReport(entry: .pasteStyle, verified: false, unreadable: .unreachable))
+        }
+        let place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
+        let judgement = try await judge(place, text: text, replacing: replacing, deadline: deadline)
+        let plan = try Self.plan(judgement, text: text, replacing: replacing, mode: mode, keyPress: SPIRegistry.isUsable(.interactionKeyPress),
+                                 route: .spi, inFrame: !frame.isMainFrame)
+        // A group's boxes take one character each: the plan has already held the text to the group's size.
+        if plan.groupRefs == nil { try Self.refuseSecretTooLong(judgement, text: text, replacing: replacing, secret: secret) }
+        let lease = TimerThrottlingLeases.acquire(webView.configuration.preferences)
+        defer { if lease { TimerThrottlingLeases.release(webView.configuration.preferences) } }
+
+        var summary: String?
+        var entry: TextEntryReport.Entry
+        var attempts = 1
+        var check: Verification
+        switch plan.first {
+        case .pasteStyle:
+            if judgement.kind == .editable, !replacing {
+                throw InputAttempt.routeCannot(.targetUnaddressable, .capabilityUnavailable(Self.editableAppendDetail, gap: .notOnRoute(.spi)))
+            }
+            let pasted = try await pasteByNode(ref, uid: target.line.uid, text: replacing ? text : judgement.old + text, replacing: true,
+                                               sensitivity: sensitivity, redact: redact, deadline: deadline)
+            summary = pasted.summary
+            entry = .pasteStyle
+            check = try await verify(place, refs: [scriptRef], old: judgement.old, text: text, replacing: replacing, secret: secret,
+                                     deadline: deadline)
+            if !check.match, let reason = plan.noRetry ?? (check.unreadable != nil ? .unreadable : nil) {
+                return try finish(check, entry: entry, attempts: attempts, plan: plan, judgement: judgement, text: text, replacing: replacing,
+                                  secret: secret, summary: summary, noRetry: reason, redact: redact)
+            }
+            guard !check.match else { break }
+            // Automatic mode: clear and type it per key once.
+            attempts = 2
+            let typed = try await typePerKey(place, refs: [scriptRef], text: text, replacing: true, deadline: deadline)
+            entry = .pasteStyleThenPerKey
+            summary = (summary.map { $0 + " " } ?? "") + Self.retrySentence(typed)
+            check = try await afterPerKey(typed, place: place, refs: [scriptRef], judgement: judgement, text: text, replacing: replacing,
+                                          secret: secret, deadline: deadline)
+        case .perKey:
+            let refs = plan.groupRefs ?? [scriptRef]
+            let typed = try await typePerKey(place, refs: refs, text: text, replacing: replacing, deadline: deadline)
+            entry = .perKey
+            summary = Self.perKeySentence(typed, target: plan.target)
+            check = try await afterPerKey(typed, place: place, refs: refs, judgement: judgement, text: text, replacing: replacing,
+                                          secret: secret, deadline: deadline)
+            if !check.match, plan.retriesPerKey, typed.focusLeftAfter == nil, !typed.notCleared {
+                attempts = 2
+                let again = try await typePerKey(place, refs: refs, text: text, replacing: true, deadline: deadline)
+                summary = (summary.map { $0 + " " } ?? "") + Self.againSentence(again)
+                check = try await afterPerKey(again, place: place, refs: refs, judgement: judgement, text: text, replacing: replacing,
+                                              secret: secret, deadline: deadline)
+            }
+        }
+        return try finish(check, entry: entry, attempts: attempts, plan: plan, judgement: judgement, text: text, replacing: replacing,
+                          secret: secret, summary: summary, noRetry: nil, redact: redact)
+    }
+
+    // MARK: The script route
+
+    /// A fill at a ref on the script route (ofs-vhe.9, ofs-vhe.11): paste-style only. A text field, text area or editable
+    /// content takes WebKit's editing command `insertText` from the private world (`ActionRoute.scriptEditing`); a date,
+    /// time, colour or range field takes its value through the dispatcher's setter and untrusted events, as ofs-vhe.9 built
+    /// it (`ActionRoute.script`: those fields take a value whole, which the setter checks; the editing command was not
+    /// measured on them). A per-key fill, or a one-time-code group in automatic mode, has no input route here.
+    func enterTextByScript(_ target: ElementTarget, text: String, replacing: Bool, mode: TextEntryMode, sensitivity: ActionSensitivity,
+                           redact: @escaping @Sendable (String) -> String, timeout: Duration) async throws(EngineError) -> ActionOutcome {
+        let secret = sensitivity == .carriesSecret
+        let deadline = ScriptDeadline(timeout)
+        if mode == .perKey { throw .capabilityUnavailable(Self.perKeyDetail, gap: .notOnRoute(.script)) }
+        let (ref, scriptRef, frame) = try await scriptTarget(target, action: "fill", deadline: deadline)
+        let place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
+        let judgement = try await judge(place, text: text, replacing: replacing, deadline: deadline)
+        let plan = try Self.plan(judgement, text: text, replacing: replacing, mode: mode, keyPress: false, route: .script)
+        let lease = TimerThrottlingLeases.acquire(webView.configuration.preferences)
+        defer { if lease { TimerThrottlingLeases.release(webView.configuration.preferences) } }
+
+        let summary: String
+        let route: ActionRoute
+        if judgement.kind == .fixed {
+            InputAttempt.willSend()
+            let reply = try await callInFrame(ScriptInputScript.expression("fill(ref, text, replacing, secret)"),
+                                              ["ref": scriptRef, "text": text, "replacing": replacing, "secret": secret],
+                                              frame: frame, ref: ref, timeout: try deadline.remaining())
+            summary = try Self.fillSummary(reply, ref: ref, replacing: replacing)
+            route = .script
+        } else {
+            InputAttempt.willSend()
+            let reply = try await callInFrame(TextEntryScript.expression("paste(ref, text, replacing, secret)"),
+                                              ["ref": scriptRef, "text": text, "replacing": replacing, "secret": secret],
+                                              frame: frame, ref: ref, timeout: try deadline.remaining())
+            summary = try Self.pasteSummary(reply, ref: ref, cleared: text.isEmpty && replacing)
+            route = .scriptEditing
+        }
+        let check = try await verify(place, refs: [scriptRef], old: judgement.old, text: text, replacing: replacing, secret: secret,
+                                     deadline: deadline)
+        let outcome = try finish(check, entry: .pasteStyle, attempts: 1, plan: plan, judgement: judgement, text: text,
+                                 replacing: replacing, secret: secret, summary: summary, noRetry: plan.noRetry, redact: redact)
+        return outcome.delivered(by: route)
+    }
+
+    // MARK: The NSEvent route
+
+    /// A fill at a ref on the NSEvent route (ofs-5uz.3): per key only, with the per-key steps of the SPI route (clear when
+    /// replacing, focus from the private world, the key guard, one key per character with the focus checked before each,
+    /// the value read back), each key an NSEvent key down and up sent to the live host window (`NSEventSender.typeKey`).
+    /// Automatic mode types per key whatever the target, and types once more on a mismatch when replacing (unless the
+    /// field's maxlength explains it). What the route does not take is found before anything is typed and is a route gap,
+    /// so the script route's editing command takes it: a paste-style fill, a fixed-form value, a field inside a frame, an
+    /// element the private world cannot reach. An explicit per-key fill refuses those as the SPI route does.
+    func enterTextByNSEvent(_ ref: String, text: String, replacing: Bool, mode: TextEntryMode, sensitivity: ActionSensitivity,
+                            redact: @escaping @Sendable (String) -> String, timeout: Duration,
+                            sender: NSEventSender) async throws(EngineError) -> ActionOutcome {
+        let secret = sensitivity == .carriesSecret
+        let deadline = ScriptDeadline(timeout)
+        if mode == .pasteStyle { throw NSEventInput.gap(NSEventInput.pasteDetail) }
+        let target = try await resolve(ref, timeout: try deadline.remaining())
+        guard let scriptRef = target.scriptRef, let frame = target.frame else {
+            if mode == .perKey { throw .targetRefused(ref, reason: .unreachable) }
+            throw NSEventInput.gap(NSEventInput.unreachableReason)
+        }
+        let place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
+        let judgement = try await judge(place, text: text, replacing: replacing, deadline: deadline)
+        let plan = try Self.plan(judgement, text: text, replacing: replacing, mode: mode, keyPress: true, route: .nsevent,
+                                 inFrame: !frame.isMainFrame)
+        if plan.groupRefs == nil { try Self.refuseSecretTooLong(judgement, text: text, replacing: replacing, secret: secret) }
+        let lease = TimerThrottlingLeases.acquire(webView.configuration.preferences)
+        defer { if lease { TimerThrottlingLeases.release(webView.configuration.preferences) } }
+
+        let refs = plan.groupRefs ?? [scriptRef]
+        let typed = try await typePerKey(place, refs: refs, text: text, replacing: replacing, deadline: deadline, sender: sender)
+        var summary = Self.perKeySentence(typed, target: plan.target, route: .nsevent)
+        var attempts = 1
+        var check = try await afterPerKey(typed, place: place, refs: refs, judgement: judgement, text: text, replacing: replacing,
+                                          secret: secret, deadline: deadline)
+        if !check.match, check.unreadable == nil, plan.retriesPerKey, typed.focusLeftAfter == nil, !typed.notCleared {
+            attempts = 2
+            let again = try await typePerKey(place, refs: refs, text: text, replacing: true, deadline: deadline, sender: sender)
+            summary += " " + Self.againSentence(again)
+            check = try await afterPerKey(again, place: place, refs: refs, judgement: judgement, text: text, replacing: replacing,
+                                          secret: secret, deadline: deadline)
+        }
+        return try finish(check, entry: .perKey, attempts: attempts, plan: plan, judgement: judgement, text: text, replacing: replacing,
+                          secret: secret, summary: summary, noRetry: nil, redact: redact)
+    }
+
+    // MARK: Planning
+
+    /// Where an entry happens: the ref the agent gave, the script ref of its element and its frame.
+    struct EntryPlace {
+        let ref: String
+        let scriptRef: String
+        let frame: ReaderReadFrame
+    }
+
+    /// How a fill will enter its text, decided before anything is sent.
+    struct EntryPlan: Equatable {
+        enum First: Equatable { case pasteStyle, perKey }
+
+        let first: First
+        let target: TextEntryReport.Target
+        /// The one-time-code group's boxes, when the entry types into them.
+        let groupRefs: [String]?
+        /// Why a paste-style mismatch will not be typed again per key (nil: it will, in automatic mode).
+        let noRetry: TextEntryReport.NoRetry?
+        /// An explicit per-key fill: typed once more on a mismatch.
+        let retriesPerKey: Bool
+    }
+
+    /// The plan for a fill (`TextEntryMode`), or the refusal that ends it before anything is sent: per-key text the key press
+    /// cannot type (`TextEntryRules.perKeyRefusal`), a one-time-code group with no key press (`gap: .noInputRoute`), per-key
+    /// entry into a field inside a frame (`inFrame`, `gap: .noInputRoute`: measured, WebKit's key press with no node id goes
+    /// to the main frame's document even when a frame's field has the focus), a group shorter than the text, a field that
+    /// takes no text.
+    static func plan(_ judgement: TextEntryJudgement, text: String, replacing: Bool, mode: TextEntryMode, keyPress: Bool,
+                     route: ActionRoute, inFrame: Bool = false) throws(EngineError) -> EntryPlan {
+        switch judgement.kind {
+        case .file: throw untypeable(kind: "file", role: "")
+        case .notText: throw untypeable(kind: "none", role: judgement.role)
+        case .value, .fixed, .editable: break
+        }
+        let typeable = TextEntryRules.isTypeablePerKey(text)
+        let length = text.count
+        let group = judgement.group.flatMap { $0.count >= TextEntryRules.groupMinimum ? $0 : nil }
+        let oneTimeCodeField = group == nil && judgement.oneTimeCode && judgement.kind == .value && replacing
+            && (1...TextEntryRules.oneTimeCodeFieldLimit).contains(length)
+        let target: TextEntryReport.Target = group.map { .oneTimeCodeGroup(boxes: $0.count) } ?? (oneTimeCodeField ? .oneTimeCodeField : .field)
+
+        switch mode {
+        case .perKey:
+            guard typeable else { throw TextEntryRules.perKeyRefusal }
+            guard judgement.kind != .fixed else { throw fixedPerKeyRefusal }
+            if let group, length > group.count { throw groupTooShort(group.count) }
+            guard route == .spi || route == .nsevent else { throw .capabilityUnavailable(perKeyDetail, gap: .notOnRoute(.script)) }
+            guard !inFrame else {
+                throw .capabilityUnavailable(route == .nsevent ? NSEventInput.frameDetail : perKeyFrameDetail, gap: .noInputRoute)
+            }
+            return EntryPlan(first: .perKey, target: target, groupRefs: group, noRetry: nil, retriesPerKey: replacing)
+        case .pasteStyle:
+            if route == .nsevent { throw NSEventInput.gap(NSEventInput.pasteDetail) }
+            return EntryPlan(first: .pasteStyle, target: target, groupRefs: nil, noRetry: .pasteStyleAsked, retriesPerKey: false)
+        case .automatic:
+            if let group {
+                guard typeable else { throw TextEntryRules.perKeyRefusal }
+                if length > group.count { throw groupTooShort(group.count) }
+                guard route == .nsevent || (route == .spi && keyPress), !inFrame else {
+                    throw .capabilityUnavailable(groupNeedsKeysDetail(route, inFrame: inFrame), gap: .noInputRoute)
+                }
+                return EntryPlan(first: .perKey, target: target, groupRefs: group, noRetry: nil, retriesPerKey: false)
+            }
+            // The NSEvent route types everything per key; what it cannot type goes to the script route before any key.
+            if route == .nsevent {
+                if judgement.kind == .fixed { throw NSEventInput.gap(NSEventInput.fixedFormReason) }
+                if inFrame { throw NSEventInput.gap(NSEventInput.frameReason) }
+                guard typeable else { throw NSEventInput.gap(NSEventInput.untypeableDetail) }
+                let maxLengthExplains = judgement.maxLength.map { length > $0 } ?? false
+                return EntryPlan(first: .perKey, target: target, groupRefs: nil, noRetry: nil, retriesPerKey: replacing && !maxLengthExplains)
+            }
+            let noRetry: TextEntryReport.NoRetry? =
+                if route != .spi { .notOnRoute }
+                else if judgement.kind == .fixed { .fixedForm }
+                else if !replacing { .appending }
+                else if !typeable { .textNotTypeable }
+                else if !keyPress { .keyPressUnavailable }
+                else if inFrame { .inFrame }
+                else if let max = judgement.maxLength, length > max { .maxLength }
+                else { nil }
+            let keys = typeable && keyPress && route == .spi && !inFrame
+            if oneTimeCodeField, keys {
+                return EntryPlan(first: .perKey, target: target, groupRefs: nil, noRetry: nil, retriesPerKey: false)
+            }
+            // Appending to editable content on the SPI route: WebKit's text input would insert at its own click point, so the
+            // text is typed per key after the content when it can be.
+            if judgement.kind == .editable, !replacing, keys {
+                return EntryPlan(first: .perKey, target: target, groupRefs: nil, noRetry: nil, retriesPerKey: false)
+            }
+            return EntryPlan(first: .pasteStyle, target: target, groupRefs: nil, noRetry: noRetry, retriesPerKey: false)
+        }
+    }
+
+    // MARK: Steps
+
+    private func judge(_ place: EntryPlace, text: String, replacing: Bool, deadline: ScriptDeadline) async throws(EngineError) -> TextEntryJudgement {
+        let reply = try await callInFrame(TextEntryScript.expression("judge(ref, length, replacing)"),
+                                          ["ref": place.scriptRef, "length": text.count, "replacing": replacing],
+                                          frame: place.frame, ref: place.ref, timeout: try deadline.remaining())
+        guard let object = reply as? [String: Any] else { throw .scriptFailed("the text entry script returned nothing") }
+        try Self.throwIfStale(object, ref: place.ref)
+        guard let judgement = TextEntryJudgement(object) else { throw .scriptFailed("the text entry script could not judge the field") }
+        return judgement
+    }
+
+    /// SPI text input by node id, through the input actor's secret and redaction policy.
+    private func pasteByNode(_ ref: String, uid: String?, text: String, replacing: Bool, sensitivity: ActionSensitivity,
+                             redact: @escaping @Sendable (String) -> String, deadline: ScriptDeadline) async throws(EngineError) -> ActionOutcome {
+        guard let uid else {
+            throw InputAttempt.routeCannot(.targetUnaddressable, .capabilityUnavailable(
+                "fill on the SPI route needs an element with a WebKit node id; this widget has a script ref only", gap: .notOnRoute(.spi)))
+        }
+        return try await input.perform(.fill(.node(uid), text: text, replacing: replacing, entry: .pasteStyle), sensitivity: sensitivity,
+                                       redact: redact, timeout: try deadline.remaining())
+    }
+
+    /// What one per-key entry did.
+    struct PerKeyTyping {
+        /// Keys sent.
+        var keys = 0
+        /// Keys the private world's key guard cancelled because they reached another element (`offstageTextEntry.begin`).
+        var stopped = 0
+        /// The page moved the focus out of the field or group after this many keys had gone in, so no more were sent (keys
+        /// sent, less those the guard cancelled).
+        var focusLeftAfter: Int?
+        /// The field could not be emptied first, so nothing was typed.
+        var notCleared = false
+    }
+
+    /// Empties `refs` when `replacing` (or when they hold anything), focuses the first and turns the key guard on, then types
+    /// `text` one key press per character, checking the focus before each key, and turns the guard off. The keys go by the
+    /// SPI route's key press, or with `sender` as NSEvents (ofs-5uz.3).
+    private func typePerKey(_ place: EntryPlace, refs: [String], text: String, replacing: Bool,
+                            deadline: ScriptDeadline, sender: NSEventSender? = nil) async throws(EngineError) -> PerKeyTyping {
+        var typing = PerKeyTyping()
+        let group = refs.count > 1
+        InputAttempt.willSend()
+        if replacing {
+            var cleared = try await call(place, "clear(refs)", ["refs": refs], deadline: deadline)
+            // Once more: a page that moved the focus as a box emptied (some groups step back on a deletion) has settled.
+            if cleared["empty"] as? Bool != true { cleared = try await call(place, "clear(refs)", ["refs": refs], deadline: deadline) }
+            guard cleared["empty"] as? Bool == true else {
+                typing.notCleared = true
+                return typing
+            }
+        }
+        let begun = try await call(place, "begin(refs)", ["refs": refs], deadline: deadline)
+        guard begun["focused"] as? Bool == true else {
+            typing.focusLeftAfter = 0
+            return typing
+        }
+        do {
+            for (index, character) in text.enumerated() {
+                if index > 0 {
+                    guard try await focusReady(place, refs: refs, group: group, deadline: deadline) else {
+                        typing.focusLeftAfter = index
+                        break
+                    }
+                }
+                if let sender {
+                    try await sender.typeKey(String(character), deadline: deadline.instant)
+                } else {
+                    try await input.typeKey(String(character), deadline: deadline.instant)
+                }
+                typing.keys += 1
+            }
+        } catch {
+            _ = await endKeyGuard(place)
+            throw error
+        }
+        // The guard's count also covers the last key, after which there is no focus check.
+        typing.stopped = await endKeyGuard(place)
+        if typing.stopped > 0 || typing.focusLeftAfter != nil { typing.focusLeftAfter = max(0, typing.keys - typing.stopped) }
+        return typing
+    }
+
+    /// Turns the key guard off: the keys it cancelled. Never throws and never waits on the action's deadline (the guard
+    /// lapses by itself in the page soon after anyway); a frame whose document has gone took its guard with it (0).
+    private func endKeyGuard(_ place: EntryPlace) async -> Int {
+        let reply = try? await callInFrame(TextEntryScript.expression("end()"), [:], frame: place.frame, ref: place.ref, timeout: .seconds(2))
+        return ((reply as? [String: Any])?["stopped"] as? NSNumber)?.intValue ?? 0
+    }
+
+    /// Whether the next key may go: the focus is still on the field, or on a box of the group that can take a character. A
+    /// group's page usually moves the focus on in its input handler; when it leaves the focus on a full box for
+    /// `groupFocusWait`, the private world moves it to the next box. Never true once the focus has left the field or group.
+    private func focusReady(_ place: EntryPlace, refs: [String], group: Bool, deadline: ScriptDeadline) async throws(EngineError) -> Bool {
+        let waitUntil = ContinuousClock.now + Self.groupFocusWait
+        while true {
+            let state = try await call(place, "focusState(refs, group)", ["refs": refs, "group": group], deadline: deadline)
+            let index = (state["index"] as? NSNumber)?.intValue ?? -1
+            guard index >= 0 else { return false }
+            guard group else { return true }
+            if state["full"] as? Bool != true { return true }
+            if ContinuousClock.now >= waitUntil {
+                guard index + 1 < refs.count else { return false }
+                let moved = try await call(place, "moveTo(ref)", ["ref": refs[index + 1]], deadline: deadline)
+                return moved["focused"] as? Bool == true
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// The longest a group's page may take to move the focus to the next box before the private world moves it.
+    static let groupFocusWait = Duration.milliseconds(400)
+
+    /// The verification after a per-key entry; nothing to compare when nothing was typed because the field could not be
+    /// emptied, or the focus left before the first key.
+    private func afterPerKey(_ typing: PerKeyTyping, place: EntryPlace, refs: [String], judgement: TextEntryJudgement, text: String,
+                             replacing: Bool, secret: Bool, deadline: ScriptDeadline) async throws(EngineError) -> Verification {
+        var check = try await verify(place, refs: refs, old: judgement.old, text: text, replacing: replacing, secret: secret, deadline: deadline)
+        check.typing = typing
+        return check
+    }
+
+    private func call(_ place: EntryPlace, _ expression: String, _ arguments: [String: Any],
+                      deadline: ScriptDeadline) async throws(EngineError) -> [String: Any] {
+        let reply = try await callInFrame(TextEntryScript.expression(expression), arguments, frame: place.frame, ref: place.ref,
+                                          timeout: try deadline.remaining())
+        guard let object = reply as? [String: Any] else { throw .scriptFailed("the text entry script returned nothing") }
+        try Self.throwIfStale(object, ref: place.ref)
+        return object
+    }
+
+    /// The value read back and compared (`offstageTextEntry.verify`). For a secret only `match` is filled in.
+    struct Verification {
+        var match: Bool
+        var shown: String?
+        var shownLength = 0
+        var expectedLength = 0
+        var typing: PerKeyTyping?
+        /// Why the field could not be read back, when it could not: the element was gone (a page that re-renders the field),
+        /// or its document had changed (a page that navigates on input). The text went in, but nothing can be compared.
+        var unreadable: TextEntryReport.Unreadable?
+    }
+
+    private func verify(_ place: EntryPlace, refs: [String], old: String, text: String, replacing: Bool, secret: Bool,
+                        deadline: ScriptDeadline) async throws(EngineError) -> Verification {
+        let object: [String: Any]
+        do {
+            object = try await call(place, "verify(refs, old, text, replacing, secret)",
+                                    ["refs": refs, "old": old, "text": text, "replacing": replacing, "secret": secret], deadline: deadline)
+        } catch {
+            // The input was sent; an element the page replaced or a document it left cannot be read back, which is no failure of
+            // the fill. Any other error (a timeout) is the action's answer.
+            guard case .staleRef(_, let reason) = error else { throw error }
+            return Verification(match: false, unreadable: reason == .documentChanged ? .pageLeft : .replaced)
+        }
+        let match = object["match"] as? Bool ?? false
+        if secret { return Verification(match: match) }
+        return Verification(match: match, shown: object["shown"] as? String, shownLength: (object["shownLength"] as? NSNumber)?.intValue ?? 0,
+                            expectedLength: (object["expectedLength"] as? NSNumber)?.intValue ?? text.count)
+    }
+
+    /// The outcome of a verified entry, or for a secret that does not match, its failure.
+    private func finish(_ check: Verification, entry: TextEntryReport.Entry, attempts: Int, plan: EntryPlan, judgement: TextEntryJudgement,
+                        text: String, replacing: Bool, secret: Bool, summary: String?, noRetry: TextEntryReport.NoRetry?,
+                        redact: @Sendable (String) -> String) throws(EngineError) -> ActionOutcome {
+        if check.match {
+            let report = TextEntryReport(entry: entry, target: plan.target, attempts: attempts, verified: true)
+            return ActionOutcome(summary: secret ? ActionOutcome.filledSummary : summary.map(redact), textEntry: report)
+        }
+        if let unreadable = check.unreadable {
+            // Not an error: the text went in and nothing contradicts it. A secret's fixed summary says it is not verified.
+            let report = TextEntryReport(entry: entry, target: plan.target, attempts: attempts, verified: false, unreadable: unreadable)
+            return ActionOutcome(summary: secret ? ActionOutcome.unverifiedFillSummary : summary.map(redact), textEntry: report)
+        }
+        if secret { throw .actionFailed(SecretActionFailure.notAccepted.message) }
+        let cause: TextEntryMismatch.Cause =
+            if let keys = check.typing?.focusLeftAfter { .focusLeft(afterKeys: keys) }
+            else if check.typing?.notCleared == true { .notCleared }
+            else if let max = judgement.maxLength, check.expectedLength > max, check.shownLength == max { .maxLength(kept: max) }
+            else { .pageChanged }
+        let mismatch = TextEntryMismatch(shownValue: check.shown ?? "", shownLength: check.shownLength, expectedLength: check.expectedLength,
+                                         cause: cause).redacted(by: redact)
+        let report = TextEntryReport(entry: entry, target: plan.target, attempts: attempts, verified: false, mismatch: mismatch,
+                                     noRetry: noRetry)
+        return ActionOutcome(summary: summary.map(redact), textEntry: report)
+    }
+
+    // MARK: Refusals and sentences
+
+    /// A secret that the field's maxlength would cut is refused before anything is typed (ofs-vhe.9's rule, on both routes).
+    private static func refuseSecretTooLong(_ judgement: TextEntryJudgement, text: String, replacing: Bool, secret: Bool) throws(EngineError) {
+        guard secret, let max = judgement.maxLength else { return }
+        let room = max - (replacing ? 0 : judgement.oldLength)
+        if text.count > room { throw .actionFailed("the field's maxlength is shorter than the text, so nothing was typed") }
+    }
+
+    static func pasteSummary(_ reply: Any?, ref: String, cleared: Bool) throws(EngineError) -> String {
+        guard let object = reply as? [String: Any] else { throw .scriptFailed("the text entry script returned nothing") }
+        try throwIfStale(object, ref: ref)
+        switch object["status"] as? String {
+        case "ok": break
+        case "disabled": throw .targetRefused(ref, reason: .disabled)
+        case "read-only": throw .targetRefused(ref, reason: .notEditable)
+        case "file": throw untypeable(kind: "file", role: "")
+        case "not-text": throw untypeable(kind: "none", role: "")
+        case "too-long": throw .actionFailed("the field's maxlength is shorter than the text, so nothing was typed")
+        case "focus-moved": throw .actionFailed("the field did not keep the focus (a page handler moved it), so nothing was typed")
+        default: throw .scriptFailed("the text entry script's reply had no status")
+        }
+        var text = cleared ? "Cleared the field with \(ActionRoute.scriptEditing.summary)."
+            : "Entered the text paste-style with \(ActionRoute.scriptEditing.summary)."
+        if object["cancelled"] as? Bool == true { text += " The page cancelled the beforeinput event and handled the input itself." }
+        return text
+    }
+
+    static func perKeySentence(_ typing: PerKeyTyping, target: TextEntryReport.Target, route: ActionRoute = .spi) -> String {
+        let into = switch target {
+        case .oneTimeCodeGroup(let boxes): "the one-time-code group's \(boxes) boxes, from the first, the page moving the focus"
+        case .oneTimeCodeField: "the one-time-code field"
+        case .field: "the field"
+        }
+        if typing.notCleared { return "Could not empty the field, so nothing was typed per key." }
+        let keys = "\(typing.keys) key\(typing.keys == 1 ? "" : "s")"
+        return "Typed \(keys) into \(into), one trusted key event sequence each, with \(route.summary)." + guardSentence(typing)
+    }
+
+    /// What the key guard did, when it cancelled anything.
+    static func guardSentence(_ typing: PerKeyTyping) -> String {
+        guard typing.stopped > 0 else { return "" }
+        return " The page moved the focus away as \(typing.stopped == 1 ? "a key was" : "keys were") sent, so Offstage cancelled "
+            + "\(typing.stopped) key\(typing.stopped == 1 ? "" : "s") that reached another element."
+    }
+
+    static func retrySentence(_ typing: PerKeyTyping) -> String {
+        if typing.notCleared { return "The value did not match, and the field could not be emptied, so nothing was typed per key." }
+        return "The value did not match, so Offstage emptied the field and typed the text again per key (\(typing.keys) key\(typing.keys == 1 ? "" : "s"))."
+            + guardSentence(typing)
+    }
+
+    static func againSentence(_ typing: PerKeyTyping) -> String {
+        if typing.notCleared { return "The value did not match, and the field could not be emptied, so it was not typed again." }
+        return "The value did not match, so Offstage emptied the field and typed it again per key (\(typing.keys) key\(typing.keys == 1 ? "" : "s"))."
+            + guardSentence(typing)
+    }
+
+    static let perKeyDetail = "the script route (untrusted script events) cannot type per key: synthetic key events type nothing; "
+        + "per-key entry needs \(SPIFeature.interactionKeyPress.rawValue). Fill it paste-style instead"
+
+    static let editableAppendDetail = "WebKit's text input inserts at its own click point in editable content, so appending paste-style "
+        + "on the SPI route would put the text mid-content; the script route appends after the content with WebKit's editing command"
+
+    static func groupNeedsKeysDetail(_ route: ActionRoute, inFrame: Bool = false) -> String {
+        let why = if route != .spi && route != .nsevent { "the script route cannot type per key" }
+            else if inFrame && route == .nsevent { "the group is inside a frame, where the NSEvent route's per-key entry does not type" }
+            else if inFrame { "the group is inside a frame, where WebKit's key press does not reach (it goes to the main frame's document)" }
+            else { "\(SPIFeature.interactionKeyPress.rawValue) is unavailable" }
+        return "the target is a box of a one-time-code group, which is typed per key from its first box, and \(why)"
+            + "; a paste-style fill would put only the first character in the first box. Fill each box by its own ref instead"
+    }
+
+    static let perKeyFrameDetail = "per-key entry cannot type into a field inside a frame: WebKit's key press goes to the main frame's "
+        + "document, not the frame's focused field, so nothing was typed. Fill it paste-style instead"
+
+    static let fixedPerKeyRefusal = EngineError.invalidRequest(
+        "per-key entry does not apply to a date, time, colour or range field, which takes its value whole; fill it paste-style")
+
+    static func groupTooShort(_ boxes: Int) -> EngineError {
+        .invalidRequest("the text has more characters than the one-time-code group has boxes (\(boxes)), so nothing was typed")
+    }
+}

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Markdown fixture</title>
+<style>
+  .gone { display: none; }
+  .invisible { visibility: hidden; }
+  .shown { visibility: visible; }
+  .skipped { content-visibility: hidden; }
+  .upper { text-transform: uppercase; }
+  .menu { visibility: hidden; }
+</style>
+</head>
+<!-- The read tool's markdown mode (ofs-5uz.5, MarkdownReadTests): every construct the converter writes, the content it
+     leaves out as innerText does, link targets in each form, a closed shadow root, and a same- and a cross-origin frame
+     (the second origin is http://localhost:<this port + 1>, FixtureServer.startPair). Links are written root-relative here
+     so they name the same addresses wherever the page is served; the test also serves it under /docs/guide/. Nothing on
+     the page loads anything but the two frames, and no link is followed. -->
+<body>
+<h1>Markdown fixture</h1>
+<p>A paragraph with <strong>strong text</strong>, <em>emphasis</em> and <code>inline code</code>.</p>
+<div role="heading" aria-level="4">A role heading</div>
+<h5>Level five</h5>
+
+<h2 id="links">Links</h2>
+<ul id="link-list">
+  <li><a href="#links">Fragment</a></li>
+  <li><a href="?page=2">Query</a></li>
+  <li><a href="">This page</a></li>
+  <li><a href="/docs/guide/other.html">Sibling</a></li>
+  <li><a href="/docs/api/ref.html">Cousin</a></li>
+  <li><a href="/index.html?x=1">Root</a></li>
+  <li><a href="/docs/guide/Help:Contents">Colon</a></li>
+  <li><a href="/docs/guide/Apple_(fruit)">Balanced</a></li>
+  <li><a href="/docs/guide/a)b">Unbalanced</a></li>
+  <li><a href="/docs/guide/q?a=1&amp;amp;b=2">Entity</a></li>
+  <li><a id="cross-link" href="/cross-set-by-script">Cross origin</a></li>
+  <li><a href="https://127.0.0.1:9/secure">Other scheme</a></li>
+  <li><a href="mailto:someone@localhost">Mail</a></li>
+  <li><a href="javascript:void(0)">Script link</a></li>
+  <li><a href="/docs/guide/icon.html" aria-label="Icon only"><svg width="10" height="10"><rect width="10" height="10"/></svg></a></li>
+  <li>Text then <a href="/docs/guide/other.html">a repeat</a> of a target</li>
+</ul>
+<div class="menu"><a href="/docs/guide/hidden-menu.html">Hidden menu item</a></div>
+<a href="/docs/guide/card.html"><img alt="Card image" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><h3>Card title</h3><p>Card summary</p></a>
+
+<h2>Lists</h2>
+<ul id="nested">
+  <li>First item
+    <ol start="3">
+      <li>Third</li>
+      <li>Fourth
+        <ul><li>Deep</li></ul>
+      </li>
+    </ol>
+  </li>
+  <li>Second item</li>
+</ul>
+<p>After the list.</p>
+
+<h2>Quote and code</h2>
+<blockquote><p>A quoted paragraph.</p><p>Its second paragraph.</p></blockquote>
+<pre><code class="language-js">const a = 1;
+if (a) {
+  console.log(`a is ${a}`);
+}</code></pre>
+<p>Fence inside: <code>a `tick` here</code>.</p>
+
+<h2>Tables</h2>
+<table id="simple">
+  <thead><tr><th>Name</th><th>Value</th></tr></thead>
+  <tbody>
+    <tr><td>alpha</td><td><a href="/docs/guide/alpha.html">one</a></td></tr>
+    <tr><td>beta | pipe</td><td><code>two</code></td></tr>
+  </tbody>
+</table>
+<table id="irregular">
+  <tr><th colspan="2">Spanning header</th></tr>
+  <tr><td>left cell</td><td>right cell</td></tr>
+  <tr><td>lower left</td><td><ul><li>a list</li><li>in a cell</li></ul></td></tr>
+</table>
+
+<h2>Images and rules</h2>
+<p>Before <img alt="An inline picture" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="> after.</p>
+<hr>
+<p class="upper">shouted text</p>
+
+<h2>Hidden content</h2>
+<p>Visible start.</p>
+<p class="gone">Display none text.</p>
+<p hidden>Hidden attribute text.</p>
+<p class="invisible">Invisible text <span class="shown">but this child shows</span>.</p>
+<div class="skipped"><p>Content visibility hidden text.</p></div>
+<input type="hidden" value="hidden input value">
+<input type="text" value="text field value">
+<textarea>text area value</textarea>
+<script>/* script text */ var notShown = 'script text';</script>
+<style>.not-shown::after { content: 'style text'; }</style>
+<template><p>Template text.</p></template>
+<noscript>Noscript text.</noscript>
+<details><summary>Closed summary</summary><p>Closed details body.</p></details>
+<details open><summary>Open summary</summary><p>Open details body.</p></details>
+<p>Visible end.</p>
+
+<h2>Shadow roots</h2>
+<div id="closed-host"></div>
+<div id="open-host"><span slot="label">Slotted light text</span></div>
+
+<h2>Escapes</h2>
+<div id="escapes">
+  <div># not a heading</div>
+  <div>1. not a list</div>
+  <div>- not an item</div>
+  <div>&gt; not a quote</div>
+  <div>*not emphasis* and 2 * 3 * 4</div>
+  <div>snake_case_name and _underscored_</div>
+  <div>[square](brackets) text</div>
+  <div>&lt;b&gt;not html&lt;/b&gt; and a &lt; b</div>
+  <div>&amp;amp; stays text</div>
+  <div>back\slash and \*star</div>
+  <div>===</div>
+  <!-- Text split across nodes must not join into syntax: a link, a tag, an entity; nor a GFM table, nor link text with
+       a backtick and an unpaired bracket; a code span's bracket stays unescaped. -->
+  <div><span>[x]</span><span>(/docs/guide/forged.html)</span> across nodes</div>
+  <div>a <span>&lt;</span><span>b&gt;</span> across nodes</div>
+  <div><span>&amp;amp</span><span>;</span> across nodes</div>
+  <div>Wow!<a href="/docs/guide/bang.html" aria-label="Bang"><svg width="10" height="10"><rect width="10" height="10"/></svg></a></div>
+  <div>a | b</div>
+  <div>--- | ---</div>
+  <div><a href="/docs/guide/tick.html">a ` ]</a> and <a href="/docs/guide/code.html"><code>x]</code> y</a></div>
+</div>
+
+<h2>Frames</h2>
+<iframe id="same" src="/markdown-frame.html"></iframe>
+<iframe id="cross"></iframe>
+<script>
+  // The second fixture origin is this one's port + 1 on "localhost" (FixtureServer.startPair).
+  const secondOrigin = 'http://localhost:' + (Number(location.port) + 1);
+  document.getElementById('cross-link').href = secondOrigin + '/markdown-frame.html';
+  document.getElementById('cross').src = secondOrigin + '/markdown-frame.html';
+  document.getElementById('closed-host').attachShadow({ mode: 'closed' }).innerHTML = '<p>Closed shadow text with <a href="/docs/guide/shadow.html">a shadow link</a></p>';
+  document.getElementById('open-host').attachShadow({ mode: 'open' }).innerHTML = '<p>Open shadow text: <slot name="label"></slot></p>';
+</script>
+</body>
+</html>

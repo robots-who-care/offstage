@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stable check fixture</title>
+<style>
+  body { margin: 0; font: 16px -apple-system, system-ui, sans-serif; }
+  .target { position: absolute; left: 20px; width: 160px; height: 32px; margin: 0; }
+  #still { top: 20px; }
+  #interval { top: 70px; }
+  #transition { top: 120px; transition: left 20s linear; }
+  #keyframes { top: 170px; }
+  #keyframes.run { animation: slide 1s linear infinite alternate; }
+  #replaceable { top: 220px; }
+  #vanishing { top: 270px; }
+  @keyframes slide { from { transform: translateX(0); } to { transform: translateX(300px); } }
+</style>
+</head>
+<body>
+<!-- The stable check (ofs-vhe.4): a still button and three movers, each moved by the page's own means, as a real page
+     would: a setInterval that changes `left`, a CSS transition of `left` and a CSS keyframe animation of `transform`.
+     A test starts and stops them from the page world through `window.fixture`; `?run=interval,transition,keyframes`
+     starts them as the page loads. Two more buttons creep a pixel at a time on demand and are replaced or removed from the
+     page world while a check runs. The page counts the interval's steps (with their times), records the trusted
+     clicks each button gets (`window.fixtureHits`), and never asks for an animation frame. -->
+<button id="still" class="target" aria-label="Still">Still</button>
+<button id="interval" class="target" aria-label="Interval mover">Interval</button>
+<button id="transition" class="target" aria-label="Transition mover">Transition</button>
+<button id="keyframes" class="target" aria-label="Keyframe mover">Keyframes</button>
+<button id="replaceable" class="target" aria-label="Replaceable">Replaceable</button>
+<button id="vanishing" class="target" aria-label="Vanishing">Vanishing</button>
+<script>
+  (() => {
+    const byId = id => document.getElementById(id);
+    let timer = null;
+    let stepsLeft = Infinity;
+    const state = { steps: 0, lastStepAt: 0, stepTimes: [] };
+    const step = px => {
+      const el = byId('interval');
+      el.style.left = (20 + ((parseFloat(el.style.left || '20') - 20 + px) % 360)) + 'px';
+      state.steps += 1;
+      state.lastStepAt = Date.now();
+      state.stepTimes.push(state.lastStepAt);
+      if (state.stepTimes.length > 400) state.stepTimes.shift();
+      stepsLeft -= 1;
+      if (stepsLeft <= 0) stop();
+    };
+    const stop = () => { if (timer !== null) clearInterval(timer); timer = null; };
+    window.fixture = Object.freeze({
+      state,
+      /** Moves #interval by `px` every `ms` until stopped, or for `steps` steps. */
+      startInterval({ ms = 50, px = 6, steps = Infinity } = {}) {
+        stop();
+        stepsLeft = steps;
+        timer = setInterval(() => step(px), ms);
+        return true;
+      },
+      stopInterval() { stop(); return state.steps; },
+      /** Starts a `ms` long transition of #transition's `left` to `to`. */
+      startTransition({ ms = 20000, to = 420 } = {}) {
+        const el = byId('transition');
+        el.style.transition = `left ${ms}ms linear`;
+        el.getBoundingClientRect();
+        el.style.left = to + 'px';
+        return true;
+      },
+      stopTransition() {
+        const el = byId('transition');
+        const left = getComputedStyle(el).left;
+        el.style.transition = 'none';
+        el.style.left = left;
+        return left;
+      },
+      startKeyframes() { byId('keyframes').classList.add('run'); return true; },
+      stopKeyframes() { byId('keyframes').classList.remove('run'); return true; },
+      /** Moves the button `id` one pixel further every 50 ms (back after 100), so a stable check on it keeps running. */
+      creep(id) {
+        const el = byId(id);
+        let n = 0;
+        setInterval(() => { n += 1; el.style.left = (20 + (n % 100)) + 'px'; }, 50);
+        return true;
+      },
+      /** Replaces #replaceable with an identical new button (which does not creep). */
+      replaceNow() { const old = byId('replaceable'); old.replaceWith(old.cloneNode(true)); return true; },
+      /** Removes #vanishing. */
+      removeNow() { byId('vanishing').remove(); return true; },
+      /** Hides #still (display: none), so it keeps its ref but has no box. */
+      hideStill() { byId('still').style.display = 'none'; return true; },
+    });
+    window.fixtureHits = [];
+    for (const button of document.querySelectorAll('button')) {
+      button.addEventListener('click', event => window.fixtureHits.push({ id: button.id, trusted: event.isTrusted }));
+    }
+    const run = new URLSearchParams(location.search).get('run');
+    for (const name of (run || '').split(',')) {
+      if (name === 'interval') window.fixture.startInterval();
+      if (name === 'transition') addEventListener('load', () => window.fixture.startTransition());
+      if (name === 'keyframes') window.fixture.startKeyframes();
+    }
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}iframe{width:400px;height:120px;border:1px solid #ccc}</style><title>Fixture page policies</title></head><body>
+
+<!--
+  Page policies (ofs-vhe.17, Tests/WebKitEngineTests/PagePolicyTests.swift):
+  - raise(kind, message, defaultText) opens alert, confirm or prompt on the next turn, so the script
+    that asks returns first; the result lands in __fixture state as result_<kind> and in
+    document.body.dataset.result<Kind> (readable from an isolated world).
+  - ?onload=confirm|prompt opens the dialog while the page is still parsing, so the load cannot finish
+    until it is answered.
+  - ?frame=same|cross adds a child frame (page-policies-frame.html), on this origin or on
+    localhost:<port + 1>. Post {raise: kind, message} to it; its answer comes back as child_result.
+-->
+<p id="status">page policies</p>
+<script>
+const record = (key, value) => {
+  __fixture.set(key, value);
+  document.body.dataset[key.replace(/_(\w)/g, (_, c) => c.toUpperCase())] = JSON.stringify(value);
+};
+window.raise = (kind, message, defaultText) => setTimeout(() => {
+  const result = kind === 'alert' ? (alert(message), 'ok')
+    : kind === 'confirm' ? confirm(message) : prompt(message, defaultText);
+  record('result_' + kind, result);
+}, 0);
+window.addEventListener('message', e => {
+  if (e.data && 'childResult' in e.data) record('child_result', e.data.childResult);
+});
+const params = new URLSearchParams(location.search);
+const onload = params.get('onload');
+if (onload === 'confirm') record('onload_result', confirm('fx-onload-confirm'));
+if (onload === 'prompt') record('onload_result', prompt('fx-onload-prompt', 'fx-default'));
+const frame = params.get('frame');
+if (frame) {
+  const origin = frame === 'cross' ? `http://localhost:${Number(location.port) + 1}` : location.origin;
+  const child = document.createElement('iframe');
+  child.name = 'child';
+  child.src = `${origin}/page-policies-frame.html`;
+  child.onload = () => record('child_loaded', true);
+  document.body.appendChild(child);
+}
+</script>
+</body></html>

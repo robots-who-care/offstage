@@ -1,0 +1,65 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,textarea{display:block;margin:6px 0;font-size:16px;min-width:320px}button,input{height:34px}textarea{height:90px}#tall{height:4000px;overflow:hidden;background:repeating-linear-gradient(#fff 0 100px,#cde 100px 200px)}#tall div{height:100px;line-height:100px;padding-left:12px;font-size:22px}</style><title>Fixture handoff</title></head><body>
+<!-- Spike 10: reveal and hide without losing state, then human and agent input.
+     The page mirrors its JavaScript state into data- attributes on <html> so an isolated world
+     can read it: data-boot-id (a new id on every document load), data-loads (loads in this tab),
+     data-count (counter clicks), data-visibility-changes, and data-input-log (the last 200 input
+     events on #notes and #sentinel, with isTrusted and composition state). -->
+<h1>Handoff fixture</h1>
+<input id="sentinel" aria-label="Sentinel" placeholder="Sentinel value">
+<textarea id="notes" aria-label="Notes" placeholder="Type, paste and compose here"></textarea>
+<button id="counter" type="button" aria-label="Count">Count: 0</button>
+<button id="webauthn-get" type="button">WebAuthn get</button>
+<button id="webauthn-create" type="button">WebAuthn create</button>
+<p id="webauthn-result">no WebAuthn request yet</p>
+<div id="tall"></div>
+<script>/* Numbered rows: a person judging a reveal at any scroll offset sees text, not a blank band (M2 sitting, 2026-12-22). */for (let i = 1; i <= 40; i++) { const row = document.createElement('div'); row.textContent = `row ${i} of 40 · if you can read this, the page is drawn`; document.getElementById('tall').append(row); }</script>
+<p id="bottom">bottom of the page</p>
+<script>
+const root = document.documentElement;
+const state = { bootId: crypto.randomUUID(), count: 0, visibilityChanges: 0, log: [] };
+window.handoffState = state;
+const loads = Number(sessionStorage.getItem('handoffLoads') || 0) + 1;
+sessionStorage.setItem('handoffLoads', String(loads));
+const mirror = () => {
+  root.dataset.bootId = state.bootId; root.dataset.loads = String(loads); root.dataset.count = String(state.count);
+  root.dataset.visibilityChanges = String(state.visibilityChanges); root.dataset.inputLog = JSON.stringify(state.log.slice(-200));
+};
+counter.addEventListener('click', event => {
+  state.count += 1; counter.textContent = `Count: ${state.count}`;
+  root.dataset.lastCountTrusted = String(event.isTrusted); mirror();
+});
+document.addEventListener('visibilitychange', () => { state.visibilityChanges += 1; mirror(); });
+const logged = ['keydown', 'keyup', 'beforeinput', 'input', 'paste', 'compositionstart', 'compositionupdate', 'compositionend'];
+for (const field of [notes, sentinel]) {
+  for (const type of logged) {
+    field.addEventListener(type, event => {
+      state.log.push({ field: field.id, type, isTrusted: event.isTrusted, key: event.key ?? null,
+        inputType: event.inputType ?? null, isComposing: event.isComposing ?? null, t: Math.round(performance.now()) });
+      mirror();
+    });
+  }
+}
+const recordWebAuthn = (kind, outcome) => {
+  root.dataset.webauthn = JSON.stringify({ kind, ...outcome, at: new Date().toISOString() });
+  document.getElementById('webauthn-result').textContent = `${kind}: ${outcome.result || outcome.error}`;
+};
+const challenge = () => crypto.getRandomValues(new Uint8Array(32));
+async function webauthn(kind) {
+  const options = kind === 'get'
+    ? { publicKey: { challenge: challenge(), timeout: 60000, rpId: location.hostname, userVerification: 'preferred' } }
+    : { publicKey: { challenge: challenge(), timeout: 60000, rp: { name: 'Offstage fixture', id: location.hostname },
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'fixture-user', displayName: 'Fixture User' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }], authenticatorSelection: { userVerification: 'preferred' } } };
+  const context = { secureContext: isSecureContext, api: typeof PublicKeyCredential };
+  try {
+    const credential = await navigator.credentials[kind](options);
+    recordWebAuthn(kind, { ...context, result: credential ? credential.type : 'null' });
+  } catch (error) {
+    recordWebAuthn(kind, { ...context, error: `${error.name}: ${error.message}` });
+  }
+}
+document.getElementById('webauthn-get').addEventListener('click', () => webauthn('get'));
+document.getElementById('webauthn-create').addEventListener('click', () => webauthn('create'));
+mirror();
+</script>
+</body></html>

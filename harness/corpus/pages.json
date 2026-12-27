@@ -1,0 +1,43 @@
+{
+  "comment": "The five baseline pages of spike 2 and harness/playwright/bench.js, in that order. Ids are stable names the harness uses. A page's optional prepare list holds steps a harness applies after each load of the replayed page; only the harnesses a step names in harnesses apply it (README.md, Preparation steps).",
+  "pages": [
+    {
+      "id": "bbc",
+      "url": "https://www.bbc.com/news",
+      "prepare": [
+        {
+          "kind": "remove-overlay",
+          "harnesses": ["refs", "reader-bar"],
+          "what": "Sourcepoint cookie-consent message: a div fixed over the whole viewport (z-index 2147483647, inset 0) holding the cross-origin consent iframe",
+          "why": "docs/decisions.md 2026-12-24, \"Ref-click oracle: BBC's consent overlay is cleared before sampling\" (ofs-vhe.31) and \"Reader bar: BBC's consent banner is cleared there too, and the census hit test sees into shadow roots\" (ofs-vhe.6). The same two changes Sourcepoint's own hide makes (its container away; its scroll-lock class sp-message-open off <html>, which this recording's message never sets, so it is a guard), without answering the message",
+          "overlay": "[id^=\"sp_message_container_\"]",
+          "parts": ["iframe[id^=\"sp_message_iframe_\"]"],
+          "scrollLock": { "element": "html", "class": "sp-message-open" },
+          "timeoutMs": 15000,
+          "settleMs": 500
+        }
+      ]
+    },
+    {
+      "id": "github",
+      "url": "https://github.com/microsoft/playwright"
+    },
+    {
+      "id": "wikipedia",
+      "url": "https://en.wikipedia.org/wiki/Apple_Inc."
+    },
+    {
+      "id": "react",
+      "url": "https://react.dev/learn"
+    },
+    {
+      "id": "mdn",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript"
+    }
+  ],
+  "beaconHosts": [
+    "www.google.com",
+    "google.com"
+  ],
+  "beaconHostsComment": "Hosts the pages only talk to by analytics fallback beacons. Replay treats them like recorded beacon hosts (answered locally, never reaching the real host); see serve.py."
+}

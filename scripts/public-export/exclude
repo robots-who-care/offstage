@@ -1,0 +1,17 @@
+# Subpaths of the allowlisted folders that stay out of the public tree. Read by scripts/public-export.zsh.
+# One entry per line: a folder with a trailing slash (everything under it), or a zsh pattern matched against the
+# whole repository-relative path, where * also matches across slashes.
+#
+# Raw results of harness runs (docs/decisions.md, "Source repo"); the scripts recreate the folder when they run.
+harness/results/
+# Third-party pages recorded from the live web (BBC and others; bead ofs-0ry.15). harness/corpus/record.zsh
+# records them again; the tests that replay them are skipped without them.
+harness/corpus/data/
+# The scrub check's private literals: they are what must not be published.
+scripts/public-export/private-patterns.txt
+# Python bytecode that was committed by accident: it embeds absolute source paths.
+*/__pycache__/*
+*.pyc
+# Personal raw test data, git-ignored already; listed so a forced add never publishes it.
+*/results/private/*
+*.DS_Store

@@ -1,0 +1,71 @@
+M1 exit criterion 3, the human half: with a live-mode session open on the marker page, Mission
+Control and App Expose show no Offstage window, and no other process can capture the hidden page
+(offstage-capture-check). Procedure: docs/m2-sitting.md, section G. Decision: docs/decisions.md,
+2026-12-22, "Invisibility check". ScreenCaptureKit lists every window an app creates, shown or not,
+so its window list is printed for information only (spikes/capture-exclusion/RESULTS.md).
+Do this after the app is bundled for the exit run; a rebuild afterwards makes this result STALE.
+  1. Coordinator: scripts/hold-live.zsh --seconds 600 (or python3 scripts/e2e/mcp_relay_scenarios.py
+     hold-live --seconds 600) in the background. It switches a session to live hosting, opens
+     harness/fixtures/pages/marker.html (the whole page one colour, no text) and checks that it
+     loaded: navigate answered with no error, with the marker page's url and the title "Fixture
+     marker", the status report shows the session hosted live, and the app lists an ordered-in live
+     host window. Only then does it print "hold-live: page loaded: Fixture marker", "hold-live: live
+     host window <id>", the marker colour (rgb(255, 0, 200)), the app pid and the listed windows;
+     otherwise it prints why and exits 1, and nothing may be checked. It switches back to hidden
+     when the time is up.
+  2. User: open Mission Control (F3, or three or four fingers up) and look at every Space and every
+     display: no Offstage window or thumbnail may appear, in any Space or in the window row. Then open
+     App Expose (swipe down with three or four fingers) with the terminal frontmost: Offstage has no
+     Dock icon and is never frontmost, so it is not reachable this way; confirm only that no extra
+     window shows up beside the terminal's. The menubar status icon is not a window of concern.
+  3. Coordinator, or the user with '! <command>' in Claude Code: run the capture check while the
+     session is still held, with the screen unlocked and the displays awake:
+       build/swiftpm/release/offstage-capture-check
+     If Offstage is not running it exits 4 and touches nothing. Without Screen Recording access it
+     exits 3 and touches nothing (no prompt). With access already granted, macOS may still show its
+     periodic re-approval prompt for the terminal; the user is present for this step, so that is
+     expected and theirs to answer. To go on, the USER grants access in System Settings > Privacy &
+     Security > Screen Recording to the terminal or Claude Code, or runs it once with --request (the
+     only way it can show the system prompt). The user may decline: then the check stays unrecorded
+     and the criterion stays MISSING. Revoke the access afterwards in the same pane.
+     What it does, in about 10 to 90 seconds:
+       - checks that this login session is on the console and the screen is not locked, and that
+         every active display is awake (otherwise a capture shows the lock screen, or fails, which
+         would look like protection); then lists ScreenCaptureKit's windows and prints Offstage's,
+         for information only, and stops as invalid if a screen saver or lock shield (a window at the
+         screen saver layer or above) covers half a display or more;
+       - captures each whole display, then one window of another app by id (the window positive
+         control: the largest normal window on a display, such as the terminal; up to three are
+         tried until one comes back as an image that is not blank; only its id, its owner's bundle id
+         and pixel counts are printed, never its title), then each Offstage window by id as another
+         process would. All in memory only: each image is reduced to pixel counts and dropped,
+         nothing is written to disk, and only counts and fractions are printed. Each capture briefly
+         shows the system screen-capture indicator in the menu bar; tell the user before running it;
+       - (b) passes when every Offstage window capture fails with -3811 (the error measured for
+         parked windows; any other error proves nothing) or holds no marker pixel at all, and every
+         display capture holds fewer than 100 marker pixels (desktop look-alikes), with the positive
+         controls: every active display captured and not blank, and the control window captured.
+         A pixel is the marker within 16 levels per channel, at alpha 16 or more after undoing
+         premultiplied alpha, so a faint copy of the page still counts;
+       - (c) passes when no Offstage window that ScreenCaptureKit lists as on screen has a frame on a
+         display (the parked live host is on screen at (-30000, -30000)); a status item at the status
+         bar layer that lies inside a display's top 40-point menu bar strip is left out, and nothing
+         else is.
+     Exit codes: 0 pass, prints "OK: no capture holds the marker, captures work, and no on-screen
+     Offstage window has a frame on a display"; 1 fail, prints a "FAIL:" line per finding (a capture
+     holds the marker, or a window is on a display); 4 Offstage was not running; 5 ScreenCaptureKit
+     could not list windows; 6 INVALID RUN, which proves nothing and is never a pass: the screen
+     locked or another user on the console, a shield over a display, a display asleep, a display
+     capture failed or blank, the window control failed, an Offstage window capture failed with an
+     error other than -3811, a capture timed out, or no live session held. Unlock, wake the displays,
+     confirm the hold is live, and run it again; if the window control fails or every capture times
+     out, try once more with --accessory (the process shape the capture spike measured capturing;
+     still no window and never activated).
+  4. Record pass only if Mission Control and App Expose showed nothing AND the capture check exited 0
+     AND each live host window id the hold printed appears in one of the check's "capture window"
+     lines (if one does not, the check did not test the live page: record nothing and find out why).
+     The note must say what was looked at (displays, Spaces), the hold's "hold-live: page loaded:
+     Fixture marker" and "hold-live: live host window" lines, the marker colour it printed, and the
+     capture check's per-capture lines (display, control window and window ids with their outcome or
+     marker count) and its final line. Exit 1 is a fail; exit 6 is not a result: record nothing and
+     run it again.

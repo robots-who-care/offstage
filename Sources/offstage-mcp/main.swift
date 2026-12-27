@@ -1,0 +1,132 @@
+// offstage-mcp: the stdio relay Claude Code starts. It links neither WebKit nor the MCP SDK and
+// parses none of the protocol: it passes newline-delimited JSON-RPC between Claude Code's stdio
+// and the Offstage app's Mach service (HelperRelay), and survives the app restarting.
+//
+// Usage: offstage-mcp [--profile <name>]   relay (what Claude Code runs; stdin must be a pipe); --profile names
+//                                          the session's browser profile (else OFFSTAGE_PROFILE, the profile map,
+//                                          or the project folder's own profile)
+//        offstage-mcp session-event the Claude Code SessionStart hook: tell the app the session id on stdin
+//        offstage-mcp status [--json] [--windows]   per-session processes, footprint, state, counters and icon
+//        offstage-mcp profile [--profile <name>] [--json]   which profile a relay started here would get, and why
+//        offstage-mcp --status      print the app's session listing as JSON
+//        offstage-mcp --identifiers print every Offstage identifier as JSON
+//        offstage-mcp --counters    print the app's invisibility counters as JSON
+//        offstage-mcp --dev-gate <dev-gate-status|dev-gate-run=json>   run the input gate inside the app (dev builds only)
+//        offstage-mcp --dev-force-activation   test hook: count one activation (dev-signed apps only)
+//        offstage-mcp --dev-silent-sound       test hook: one inaudible sound-server request from the app (dev-signed apps only)
+//        offstage-mcp --dev-hosting live|hidden  test hook: host this CLAUDE_CODE_SESSION_ID's tabs live or hidden (dev-signed apps only)
+//        offstage-mcp --dev-spi-disable <name>[,<name>...]  test hook: treat those private symbols as missing in the running app (dev-signed apps only)
+//        offstage-mcp --dev-quit               test hook: quit the app like the menubar item (dev-signed apps only)
+//        offstage-mcp --dev-quit-reason <reason>  test hook: the app sends itself a logout/restart/shutdown quit event (dev-signed apps only)
+//        offstage-mcp --dev-store <uuid>       test hook: this CLAUDE_CODE_SESSION_ID's browser uses that persistent store (dev-signed apps only)
+//        offstage-mcp --dev-end-session        test hook: end this CLAUDE_CODE_SESSION_ID with a hard unload (dev-signed apps only)
+//        offstage-mcp --dev-input-route <auto|spi|nsevent|script> [--missing sym,...]  test hook: pin this
+//                                              CLAUDE_CODE_SESSION_ID's input route (dev-signed apps only; ofs-5uz.3)
+//
+// Debug environment: OFFSTAGE_MCP_HELPER_LOG=<path> (event log) and OFFSTAGE_MCP_TRACE=<path>
+// (every frame, verbatim).
+
+import Darwin
+import Foundation
+import HelperRelay
+import OffstageIdentity
+
+/// Prints `OffstageIdentity.all` as a JSON object with sorted keys.
+func printIdentifiers() throws {
+    let names = Dictionary(uniqueKeysWithValues: OffstageIdentity.all.map { ($0.key, $0.value) })
+    let data = try JSONSerialization.data(withJSONObject: names, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    FileHandle.standardOutput.write(data + Data("\n".utf8))
+}
+
+func printUsage() -> Never {
+    FileHandle.standardError.write(Data("""
+    usage: offstage-mcp [--profile <name>]  relay MCP over stdio to the Offstage app (Claude Code runs this)
+           offstage-mcp session-event  Claude Code SessionStart hook: reads the hook JSON on stdin
+           offstage-mcp status [--json] [--windows]  per-session processes, footprint and counters; --windows adds the window list
+           offstage-mcp profile [--profile <name>] [--json]  which browser profile a relay started here would get, and from
+                                       which step (read-only; exit 1 when Offstage would refuse the session)
+
+    Browser profile of a session, first match wins:
+      1. --profile <name> in the claude mcp add arguments   (claude mcp add offstage -- <path>/offstage-mcp --profile work)
+      2. the OFFSTAGE_PROFILE environment variable
+      3. the longest entry covering the project folder in ~/Library/Application Support/Offstage/profiles.json:
+         {"version": 1, "folders": {"~/clients/acme": "acme"}}
+      4. the project folder's own profile (CLAUDE_PROJECT_DIR, else the working folder), named <folder>~<hash>
+    A name is 1-64 ASCII letters, digits, '-', '_' or '.', starting with a letter or digit, compared ignoring case.
+    An empty value counts as unset. An invalid value is never skipped: the session's tool calls fail until it is fixed.
+           offstage-mcp --status       print the app's session listing as JSON
+           offstage-mcp --identifiers  print every Offstage identifier as JSON
+           offstage-mcp --counters     print the app's invisibility counters as JSON
+           offstage-mcp --dev-icon-state <state|auto>  force the menubar icon (dev builds only)
+           offstage-mcp --dev-gate <command>  dev-gate-status or dev-gate-run=<json>: the input gate inside the app (dev builds only)
+           offstage-mcp --dev-force-activation  count one activation without activating (dev builds only)
+           offstage-mcp --dev-silent-sound      the app asks the sound server for a sound of all-zero samples, which
+                                                nobody hears (dev builds only)
+           offstage-mcp --dev-hosting <live|hidden>  host the tabs of $CLAUDE_CODE_SESSION_ID live or hidden (dev builds only)
+           offstage-mcp --dev-spi-disable <name>[,<name>...]
+                                                treat those private symbols as missing in the running app, as
+                                                OFFSTAGE_SPI_DISABLE would at launch, until it quits (dev builds only)
+           offstage-mcp --dev-quit              quit the app as the menubar's Quit does (dev builds only)
+           offstage-mcp --dev-quit-reason <reason>  the app sends itself the quit event of a logout (logout, really-logout),
+                                                restart or shutdown (restart, shutdown, ...), or none; then :parameter, :run-loop (dev builds only)
+           offstage-mcp --dev-store <uuid>      give the browser of $CLAUDE_CODE_SESSION_ID that persistent store (dev builds only)
+           offstage-mcp --dev-end-session       end $CLAUDE_CODE_SESSION_ID with a hard unload, as close will (dev builds only)
+           offstage-mcp --dev-input-route <auto|spi|nsevent|script> [--missing <symbol>[,<symbol>...]]
+                                                pin the input route of $CLAUDE_CODE_SESSION_ID, with those private symbols
+                                                treated as missing; auto clears it (dev builds only)
+
+    """.utf8))
+    exit(64)  // EX_USAGE
+}
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+switch arguments {
+case _ where RelayArguments.parse(arguments) != nil:
+    // Run from a terminal, the relay would wait for typing and look hung.
+    if isatty(STDIN_FILENO) != 0 { printUsage() }
+    StdioRelay.run(profileFlag: RelayArguments.parse(arguments)?.profile)
+case _ where arguments.first == "profile":
+    guard let options = ProfileCommand.parse(Array(arguments.dropFirst())) else { printUsage() }
+    exit(ProfileCommand.run(options))
+case ["session-event"]:
+    // Never fails the hook: the command always exits 0 and prints nothing.
+    exit(SessionEventCommand.run())
+case _ where arguments.first == "status":
+    guard let options = StatusCommand.parse(Array(arguments.dropFirst())) else { printUsage() }
+    exit(StatusCommand.run(options))
+case _ where arguments.count == 2 && arguments[0] == "--dev-icon-state":
+    exit(HelperCommands.setIconStateForTests(arguments[1]))
+case _ where arguments.count == 2 && arguments[0] == "--dev-gate":
+    exit(HelperCommands.gateCommandForTests(arguments[1]))
+case ["--status"]:
+    exit(HelperCommands.printStatus())
+case ["--counters"]:
+    exit(HelperCommands.printCounters())
+case ["--dev-force-activation"]:
+    exit(HelperCommands.forceActivationForTests())
+case ["--dev-silent-sound"]:
+    exit(HelperCommands.silentSoundForTests())
+case _ where arguments.count == 2 && arguments[0] == "--dev-hosting":
+    exit(HelperCommands.hostingForTests(arguments[1]))
+case _ where arguments.count == 2 && arguments[0] == "--dev-spi-disable":
+    exit(HelperCommands.spiDisableForTests(arguments[1]))
+case ["--dev-quit"]:
+    exit(HelperCommands.quitForTests())
+case _ where arguments.count == 2 && arguments[0] == "--dev-quit-reason":
+    exit(HelperCommands.quitWithReasonForTests(arguments[1]))
+case _ where arguments.count == 2 && arguments[0] == "--dev-store":
+    exit(HelperCommands.storeForTests(arguments[1]))
+case ["--dev-end-session"]:
+    exit(HelperCommands.endSessionForTests())
+case _ where arguments.first == "--dev-input-route" && (arguments.count == 2 || arguments.count == 4):
+    exit(HelperCommands.inputRouteForTests(Array(arguments.dropFirst())))
+case ["--identifiers"]:
+    do {
+        try printIdentifiers()
+    } catch {
+        FileHandle.standardError.write(Data("offstage-mcp: \(error)\n".utf8))
+        exit(1)
+    }
+default:
+    printUsage()
+}

@@ -1,0 +1,7 @@
+ofs-faf.25: /clear in interactive Claude Code gives the conversation a fresh browser session.
+Procedure: docs/m2-sitting.md, section E. With the SessionStart hook from a temporary settings file:
+  1. A tool call creates session A (attached, one tab).
+  2. After /clear, the next tool call runs in a new session B; A shows as detached; the helper pid is unchanged.
+Without the hook (a plain `claude --mcp-config ...` session):
+  3. /clear keeps the same session id, and the app logs "no SessionStart hook seen" within about 10 s.
+Record pass only if 1, 2 and 3 all happened. The note must give the session ids before and after /clear.

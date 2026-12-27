@@ -1,0 +1,75 @@
+import Foundation
+import MCP
+import MCPTools
+import OffstageIdentity
+import RelayWire
+import os
+@preconcurrency import XPC
+
+/// The app's MCP front door: listens on the Mach service and runs one MCP server per helper.
+///
+/// ```
+/// helper (offstage-mcp) --XPC--> HelperListener --> HelperConnection --> XPCTransport --> Server
+/// ```
+///
+/// Peers must satisfy `peerRequirement` (the helper's identifier plus the app's team, from
+/// decisions.md). Each accepted helper gets its own `Server` with the frozen v1 tools; a helper
+/// that goes away is recorded as a detach in the `AttachmentLedger`.
+public final class MCPHostService: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "offstage.mcp.host")
+    let ledger: AttachmentLedger
+    let callActivity: ToolCallActivity
+    private let listener: HelperListener
+
+    /// - Parameters:
+    ///   - peerRequirement: The code-signing requirement every connecting process must meet. Nil
+    ///     accepts anyone and exists for tests; the app always passes one.
+    ///   - fullAccessRequirement: The narrower requirement for hello, MCP frames, status and session
+    ///     events. A peer admitted by `peerRequirement` that fails it may only ping. Nil gives every
+    ///     admitted peer full access.
+    ///   - handler: Runs the tool calls. The default answers "not implemented yet".
+    ///   - registry: The session registry whose ledger records attaches and detaches. Without one the
+    ///     service keeps a ledger of its own, and no engine sessions exist.
+    ///   - commands: Answers helper commands that need app state (the counters, dev hooks).
+    public init(
+        peerRequirement: PeerRequirement?,
+        fullAccessRequirement: PeerRequirement? = nil,
+        handler: any ToolHandling = NotImplementedToolHandler(),
+        registry: SessionRegistry? = nil,
+        commands: (any HostCommandAnswering)? = nil
+    ) {
+        let ledger = registry?.ledger ?? AttachmentLedger()
+        let logger = Logger(subsystem: OffstageIdentity.logSubsystem, category: "mcp")
+        var hostingMode: (@Sendable (String?) async -> String)?
+        if let registry { hostingMode = { claudeSessionID in await registry.hostingModeLabel(ofClaudeSession: claudeSessionID) } }
+        let servers = ConnectionServerFactory(handler: handler, ledger: ledger, hostingMode: hostingMode)
+        var context = HostContext(
+            ledger: ledger, servers: servers, logger: logger, commands: commands,
+            statusReporter: StatusReporter(ledger: ledger, registry: registry, commands: commands))
+        if let registry {
+            context.closeBrowsers = { switches in
+                for closed in switches { Task { await registry.retireBrowser(closed) } }
+            }
+        }
+        self.ledger = ledger
+        self.callActivity = servers.activity
+        let classify: PeerClassifier = { pid in
+            guard let fullAccessRequirement else { return .full }
+            return fullAccessRequirement.isSatisfied(byProcess: pid) ? .full : .pingOnly
+        }
+        self.listener = HelperListener(
+            requirement: peerRequirement, classify: classify, context: context, queue: queue)
+    }
+
+    /// Starts accepting helpers on the app's Mach service. Only the process launchd started for
+    /// the launch agent may call this; any other process is refused the service name.
+    public func start() {
+        listener.start(on: .machService(OffstageIdentity.machServiceName))
+    }
+
+    /// Tells every attached helper that the user quit the app, so they stand down instead of
+    /// relaunching it, and calls `completion` once the messages have left (or after one second).
+    public func announceQuit(completion: @escaping @Sendable () -> Void) {
+        listener.announceQuit(completion: completion)
+    }
+}

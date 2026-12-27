@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reader lifetime fixture, second document</title>
+<style>
+  body { font: 16px -apple-system, system-ui, sans-serif; margin: 20px; }
+  button, input, a { display: block; margin: 8px 0; }
+</style>
+</head>
+<body>
+<!-- A different document with different elements, so an id that outlives the navigation shows
+     which element it names now. -->
+<h2>Other document</h2>
+<a id="other-link" href="#nowhere">Other link</a>
+<button id="one">One</button>
+<button id="two">Two</button>
+<button id="three">Three</button>
+<input id="four" aria-label="Four field">
+<button id="five">Five</button>
+<button id="six">Six</button>
+<button id="seven">Seven</button>
+<button id="eight">Eight</button>
+</body>
+</html>

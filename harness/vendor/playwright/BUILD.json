@@ -1,0 +1,15 @@
+{
+  "playwright_tag": "v1.66.0",
+  "playwright_commit": "3c14ce782706e0a5c474a7034e5eafbd4fe0b7a4",
+  "entry": "packages/injected/src/injectedScript.ts",
+  "esbuild": "0.28.1",
+  "esbuild_options": {"bundle": true, "format": "cjs", "platform": "browser", "target": "ES2019", "css": "inlined as minified text"},
+  "node": "v26.15.0",
+  "command": "harness/vendor/playwright/build.zsh",
+  "output": "harness/vendor/playwright/injectedScript.js",
+  "bytes": 333862,
+  "sha256": "c4a5431a065449d30ad2c2cfa4e886cdeb9911671f945463c77a917f2588adbe",
+  "npm_release_source_sha256": "c4a5431a065449d30ad2c2cfa4e886cdeb9911671f945463c77a917f2588adbe",
+  "identical_to_npm_release": true,
+  "built_at": "2026-12-18T00:15:13-0800"
+}

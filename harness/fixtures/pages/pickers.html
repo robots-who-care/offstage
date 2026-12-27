@@ -1,0 +1,40 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}#closed-host{display:inline-block}</style><title>Fixture pickers</title></head><body>
+
+<input id="date" type="date" aria-label="FxDate">
+<input id="time" type="time" aria-label="FxTime">
+<input id="color" type="color" value="#336699" aria-label="FxColor">
+<input id="fruit" list="fruits" aria-label="FxFruit">
+<datalist id="fruits"><option value="Apple"><option value="Apricot"><option value="Banana"></datalist>
+<select id="menu" aria-label="FxPickMenu"><option>Alpha</option><option>Bravo</option><option>Charlie</option></select>
+<button id="open-menu" aria-label="FxOpenMenu">Open the menu with showPicker()</button>
+<button id="open-date" aria-label="FxOpenDate">Open the date picker with showPicker()</button>
+<button id="open-color" aria-label="FxOpenColor">Open the color picker with showPicker()</button>
+<button id="open-fruit" aria-label="FxOpenFruit">Open the suggestions with showPicker()</button>
+<div id="closed-host" aria-label="FxClosedHost"></div>
+<span id="status" aria-label="FxStatus">idle</span>
+<script>
+// Controls whose activation asks the app for a native picker (date, time, color, datalist,
+// select). A select inside a closed shadow root and a button that calls showPicker() reach
+// the picker by routes a page-level guard cannot see; only the app-side gate stops those.
+const shadow = document.getElementById('closed-host').attachShadow({ mode: 'closed' });
+shadow.innerHTML = '<select id="inner" aria-label="FxInnerMenu" style="display:block;margin:0;height:34px;min-width:200px;font-size:16px"><option>One</option><option>Two</option></select>';
+const inner = shadow.getElementById('inner');
+for (const [button, control] of [['open-menu', menu], ['open-date', date], ['open-color', color], ['open-fruit', fruit]]) {
+  document.getElementById(button).addEventListener('click', () => {
+    if (typeof control.showPicker !== 'function') return __fixture.set('show_picker', 'unsupported');
+    if (control === fruit) fruit.focus();
+    try { control.showPicker(); __fixture.set('show_picker', 'called'); } catch (e) { __fixture.set('show_picker', e.name); }
+  });
+}
+for (const el of [date, time, color, fruit, menu, inner]) {
+  el.addEventListener('input', () => __fixture.count('input_' + el.id));
+  el.addEventListener('change', () => __fixture.count('change_' + el.id));
+}
+inner.addEventListener('mousedown', e => __fixture.set('inner_mousedown_trusted', e.isTrusted));
+const isOpen = el => { try { return el.matches(':open'); } catch (e) { return 'unsupported'; } };
+__fixture.liveState = () => ({ date: date.value, time: time.value, color: color.value, fruit: fruit.value,
+  menu: menu.value, inner: inner.value, active: document.activeElement && document.activeElement.id,
+  inner_focused: shadow.activeElement === inner,
+  open: { date: isOpen(date), time: isOpen(time), color: isOpen(color), fruit: isOpen(fruit), menu: isOpen(menu), inner: isOpen(inner) } });
+</script>
+</body></html>

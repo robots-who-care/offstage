@@ -1,0 +1,7 @@
+{
+  "extends": "harness/thresholds.json",
+  "about": "Deliberately violated: the input gate allows -1 focus steals, so any real result fails. Proves check.zsh exits 1 on a FAIL.",
+  "overrides": {
+    "gate_focus_steals": { "ceiling": -1 }
+  }
+}

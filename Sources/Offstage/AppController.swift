@@ -1,0 +1,422 @@
+import AppKit
+import HostShell
+import LaunchAgent
+import MCPHost
+import MCPTools
+import OffstageEngine
+import SPIGuard
+import WebKitEngine
+import os
+import Synchronization
+
+/// Runs the launch sequence shared by the app, `--shell-report` and `--capabilities`, so each
+/// report describes a real launch: beep suppression, the host shell (state folder, counters,
+/// status item), the SPI availability snapshot (which honors `OFFSTAGE_SPI_DISABLE`), then the
+/// launch probe. `--capabilities` skips the shell: it never shows anything.
+@MainActor
+final class AppController: NSObject, NSApplicationDelegate {
+    private let options: LaunchOptions
+    private let logger = HostLog.host
+    private let serviceListener: ServiceListener
+    private let shell: HostShell?
+    private let engine: WebKitEngine
+    private var quit = QuitState()
+    private var terminateRequests = 0
+    /// When NSWorkspace last announced a logout, restart or shutdown (`followPowerOff`).
+    private var powerOffAnnouncedAt: ContinuousClock.Instant?
+    private var quitPreparation: QuitPreparation?
+    /// Set on the listener's queue once the helpers' goodbye has gone out, by whichever path sent it.
+    private let goodbyeSent = Signal()
+    /// Writes the stores and exits on SIGTERM (ofs-285.10); set by `handleSIGTERM()`, for the app itself only.
+    private var sigtermHandler: SIGTERMHandler?
+    /// True once the SIGTERM path has written the stores and asks AppKit to terminate, for the terminate line.
+    private var terminateAskedBySIGTERM = false
+
+    /// How long a quit waits for the persistent stores to reach disk. The cookie flush takes about
+    /// a millisecond (26 ms with 250 cookies), so the limit matters only when WebKit does not
+    /// answer, or on a macOS without the flush, where the engine waits for the network process's
+    /// own write instead: measured 1.97-2.09 s after a change, so 2.5 s (ofs-1t4.22).
+    static let storeFlushBudget: Duration = .milliseconds(2500)
+
+    /// The backstop for the whole quit preparation: the goodbye (at most a second) and the store
+    /// flush run side by side, so this is the flush budget plus margin.
+    static let quitPreparationDeadline: Duration = .seconds(4)
+
+    /// The bound on the wait inside `applicationShouldTerminate` for a logout, restart or shutdown
+    /// (ofs-285.11): the goodbye and the flush side by side, normally a few milliseconds. It equals
+    /// `storeFlushBudget`, so that on a macOS without the flush the fallback can still outlast the
+    /// network process's 2 s write delay. How long loginwindow waits for an app before it gives up
+    /// is not measured; the sitting step logs this wait at a real logout (docs/m2-sitting.md, H).
+    static let sessionEndBudget: Duration = storeFlushBudget
+
+    /// How long after a SIGTERM the process exits whatever it is doing (ofs-285.10, `SIGTERMHandler`): the store flush's
+    /// budget plus margin for AppKit's terminate, as `quitPreparationDeadline`. Well inside the 10 s that
+    /// scripts/lib/app-process.zsh waits for the pid to go. launchd's exit timeout, after which a bootout sends SIGKILL, is
+    /// system-defined (the agent's plist sets none) and not measured.
+    static let sigtermBackstop: Duration = quitPreparationDeadline
+
+    init(options: LaunchOptions) {
+        self.options = options
+        let shell = options.showsStatusItem ? HostShell(version: Self.bundleVersion) : nil
+        self.shell = shell
+        let engine = WebKitEngine(redactingWith: { RedactionSet.shared.redact($0) })
+        self.engine = engine
+        // A new session name reaches the menu at once, not at the shell's next once-a-second refresh.
+        let toolHost = ToolHost(engine: engine, stateDirectory: shell?.stateDirectory ?? .standard()) { [weak shell] in
+            Task { @MainActor in shell?.refreshStatusIcon() }
+        }
+        serviceListener = ServiceListener(toolHost: toolHost, commands: shell.map { shell in
+            let registry = toolHost.registry
+            return AppHostCommands(
+                shell: shell, version: Self.bundleVersion,
+                switchHosting: { mode, claudeSessionID in try await registry.setHostingMode(mode, ofClaudeSession: claudeSessionID) },
+                sessionHooks: AppHostCommands.SessionHooks(
+                    useStore: { store, claudeSessionID in try await registry.useDevStore(store, forClaudeSession: claudeSessionID) },
+                    endSession: { claudeSessionID in try await registry.endKnownSession(claudeSessionID) },
+                    pinInputRoute: { pin, claudeSessionID in try await registry.pinDevInputRoute(pin, forClaudeSession: claudeSessionID) }))
+        })
+    }
+
+    private static var bundleVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        followPowerOff()
+        shell?.start()
+        followRegistryWithIcon()
+        // Listening comes first so that the message that woke the app is consumed at once. The
+        // report runs and manual launches are not the agent's process and never listen.
+        if options == .app, AgentRegistrar.isLaunchedByAgent {
+            serviceListener.start()
+            LaunchClock.markListening()
+        }
+        Task { await finishLaunching() }
+    }
+
+    /// Points the menubar at the registry: the icon follows the sessions, the calls in flight and
+    /// the helpers' health, and the menu lists the sessions with their badges.
+    private func followRegistryWithIcon() {
+        let listener = serviceListener
+        shell?.setIconInputs {
+            let activity = listener.activity()
+            return StatusIconInputs(
+                sessionCount: activity.sessionCount, callsInFlight: activity.callsInFlight,
+                sessionsNeedingYou: activity.sessionsWaitingForHuman, deadHelperPIDs: activity.deadHelperPIDs)
+        }
+        shell?.setSessionRows {
+            let now = Date()
+            return listener.activity().sessions.map { SessionMenuRow(SessionMenuFacts($0), now: now) }
+        }
+    }
+
+    /// Answers every terminate request. Who asks decides how (ofs-285.11; the full table is on
+    /// `QuitDecision`):
+    ///
+    /// - **A quit from the menubar** (or `dev-quit`, or a quit event with no reason) first tells
+    ///   the attached helpers goodbye, so they stand down instead of relaunching the app the moment
+    ///   its connections drop, and writes the persistent stores to disk, so a cookie set in the last
+    ///   2 s is not lost (ofs-1t4.22). Both run side by side. The first request is cancelled while
+    ///   they run (at most `storeFlushBudget`, normally a few milliseconds past the goodbye); when
+    ///   both are done the app asks to terminate again, and that second request goes through.
+    ///   `.terminateLater` is not used: the nested run loop AppKit enters for it did not service the
+    ///   main queue in the live check (ofs-gck), so the reply never came and the app stayed up.
+    ///   Most likely because that request came from a main-queue block (`dev-quit`), inside which
+    ///   Core Foundation does not drain the main queue again (shown in `MainRunLoopWaitTests`).
+    /// - **A logout, restart or shutdown** (a quit Apple Event carrying `kAEQuitReason`, or a
+    ///   request within `QuitOrigin.powerOffWindow` of `willPowerOffNotification`) must not be
+    ///   cancelled: loginwindow would most likely stop the logout and report that Offstage
+    ///   cancelled it. So the goodbye and the flush run inside this call and it returns
+    ///   `.terminateNow` on the first request. The wait runs the main run loop (`MainRunLoopWait`)
+    ///   and depends on nothing that needs the main queue: WebKit's flush completions come through
+    ///   the run loop and the goodbye's on the listener's queue, so it finishes even when this
+    ///   request runs inside a main-queue block (measured:
+    ///   `CookieDurabilityTests`, and the `quit-reason` end-to-end check). It is bounded by
+    ///   `sessionEndBudget`. The goodbye is kept: helpers can outlive the app by a moment at a
+    ///   logout, and one that reconnected would make launchd start the app again in the middle of it.
+    ///   What else may run during the wait, and why none of it can end the app early, is on
+    ///   `QuitDecision`.
+    /// - **The SIGTERM path** (ofs-285.10, `handleSIGTERM()`) writes the stores first and then asks
+    ///   to terminate with the phase `prepared`, so its request is answered at once and no goodbye
+    ///   goes out. A request that arrives while it writes is cancelled.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        terminateRequests += 1
+        let facts = QuitEventFacts(NSAppleEventManager.shared().currentAppleEvent)
+        let powerOffAge = powerOffAnnouncedAt.map { ContinuousClock.now - $0 }
+        let origin = QuitOrigin.classify(facts, powerOffAge: powerOffAge)
+        let phase = quit.phase
+        let decision = quit.request(from: origin)
+        let placement = facts.placement.map { " (\($0.rawValue))" } ?? ""
+        let announcement = powerOffAge.map(Self.describePowerOffAge) ?? ""
+        let delivery = QuitEventSender.isSending ? "; delivered inside the dev hook's send" : ""
+        let asker = terminateAskedBySIGTERM ? "; asked by the SIGTERM handler" : ""
+        logger.notice("terminate request \(self.terminateRequests, privacy: .public): origin \(origin.description, privacy: .public)\(placement, privacy: .public), phase \(phase.rawValue, privacy: .public): \(decision.description, privacy: .public)\(announcement, privacy: .public)\(delivery, privacy: .public)\(asker, privacy: .public)")
+        switch decision {
+        case .prepareThenAskAgain:
+            prepareToQuit()
+            return .terminateCancel
+        case .cancel:
+            return .terminateCancel
+        case .answerNow(let sayGoodbye):
+            answerNow(sayingGoodbye: sayGoodbye)
+            return .terminateNow
+        case .terminate:
+            return .terminateNow
+        }
+    }
+
+    private func prepareToQuit() {
+        logger.notice("quit requested: telling attached helpers goodbye and writing the stores")
+        let goodbye = "goodbye", stores = "stores"
+        let preparation = QuitPreparation(steps: [goodbye, stores], deadline: Self.quitPreparationDeadline) { [logger] unfinished in
+            if unfinished.isEmpty {
+                logger.notice("quit prepared: terminating")
+            } else {
+                logger.error("quit preparation ran out of time (\(unfinished.joined(separator: ", "), privacy: .public)): terminating")
+            }
+            // A system request that took over meanwhile keeps its phase (`afterPreparation`), so
+            // the request below is then cancelled and that request terminates.
+            self.quit.preparationFinished()
+            // Out of the step's callback, as before: terminating ends the process.
+            DispatchQueue.main.async { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        }
+        quitPreparation = preparation
+        // The signal is raised on the listener's queue before the hop to the main actor, so that a
+        // logout arriving meanwhile can wait for this goodbye without the main queue.
+        serviceListener.announceQuit { [goodbyeSent, logger] in
+            goodbyeSent.raise()
+            Task { @MainActor in
+                logger.notice("goodbye sent")
+                preparation.finish(goodbye)
+            }
+        }
+        let engine = engine
+        Task { [logger] in
+            let flush = await engine.flushPersistentState(timeout: Self.storeFlushBudget)
+            Self.logStores(flush, logger: logger)
+            preparation.finish(stores)
+        }
+    }
+
+    /// The system path: the goodbye and the store flush, side by side, finished or timed out
+    /// before this returns. When the menubar preparation already started the goodbye
+    /// (`sayGoodbye` false), this waits for that one instead of sending a second. Nothing here
+    /// waits for the main queue: the goodbye's completion raises `goodbyeSent` on the listener's
+    /// queue, and the flush waits on the run loop for WebKit (`flushPersistentStateNow`). A block
+    /// queued on the main queue at the start records whether the main queue drained during the
+    /// wait: it does when the quit event was dispatched from the event loop or a run-loop callout,
+    /// and not inside a main-queue block.
+    private func answerNow(sayingGoodbye sayGoodbye: Bool) {
+        let clock = ContinuousClock()
+        let started = clock.now
+        if sayGoodbye {
+            serviceListener.announceQuit { [goodbyeSent] in goodbyeSent.raise() }
+        }
+        let mainQueue = MainQueueProbe()
+        DispatchQueue.main.async { MainActor.assumeIsolated { mainQueue.ran = true } }
+
+        let flush = engine.flushPersistentStateNow(timeout: Self.sessionEndBudget)
+        Self.logStores(flush, logger: logger)
+        let goodbyeSent = goodbyeSent
+        let sent = MainRunLoopWait.run(until: started + Self.sessionEndBudget) { goodbyeSent.isRaised }
+        let elapsed = Int(((clock.now - started) / .milliseconds(1)).rounded())
+        let goodbyeText = sent ? (sayGoodbye ? "goodbye sent" : "goodbye sent by the menubar preparation") : "goodbye not confirmed in time"
+        let queueText = mainQueue.ran ? "drained" : "not drained"
+        logger.notice("quit answered on the first request in \(elapsed, privacy: .public) ms (\(goodbyeText, privacy: .public); main queue \(queueText, privacy: .public) during the wait): terminating")
+        quit.answeredNow()
+    }
+
+    /// From now on a SIGTERM writes the persistent stores and exits, within `sigtermBackstop`, with no goodbye (ofs-285.10;
+    /// the whole behaviour is on `SIGTERMHandler`). main.swift calls this for the app itself before the run loop starts;
+    /// the report runs keep SIGTERM's default action.
+    ///
+    /// The stores are written with `flushPersistentStateNow` inside the main-queue block, as a logout's quit writes them,
+    /// so no main-actor work (a `dev-quit`, the menubar preparation) runs in between, and the terminate request that
+    /// follows comes with the phase `prepared` and is answered at once (`QuitDecision`). No path here calls
+    /// `serviceListener.announceQuit`: attached helpers see the link drop and reconnect, as they did before.
+    func handleSIGTERM() {
+        guard sigtermHandler == nil else { return }
+        let logger = logger
+        let steps = SIGTERMHandler.Steps(
+            onMain: { body in DispatchQueue.main.async(execute: body) },
+            begin: { MainActor.assumeIsolated { self.quit.signalReceived() } },
+            writeStores: { budget in
+                MainActor.assumeIsolated { Self.logStores(self.engine.flushPersistentStateNow(timeout: budget), logger: logger) }
+            },
+            terminate: {
+                MainActor.assumeIsolated {
+                    self.quit.signalStoresWritten()
+                    self.terminateAskedBySIGTERM = true
+                    NSApp.terminate(nil)
+                }
+            },
+            exitNow: { status in _exit(status) },
+            after: SIGTERMHandler.afterOnGlobalQueue,
+            log: { line, isError in
+                if isError {
+                    logger.error("\(line, privacy: .public)")
+                } else {
+                    logger.notice("\(line, privacy: .public)")
+                }
+            })
+        let handler = SIGTERMHandler(budget: Self.storeFlushBudget, backstop: Self.sigtermBackstop, steps: steps)
+        handler.install()
+        sigtermHandler = handler
+    }
+
+    private static func logStores(_ flush: PersistentStateFlush, logger: Logger) {
+        if flush.failures.isEmpty {
+            logger.notice("stores written before quit: \(flush.description, privacy: .public)")
+        } else {
+            logger.error("stores written before quit: \(flush.description, privacy: .public)")
+        }
+    }
+
+    /// Notes when NSWorkspace announces a logout, restart or shutdown, so a terminate request
+    /// without a readable quit reason within `QuitOrigin.powerOffWindow` is still answered at once
+    /// (`QuitOrigin.system(nil)`). AppKit posts it while handling a quit event with the reason as an
+    /// attribute, just before `applicationShouldTerminate` (measured with the dev hook). It starts
+    /// no flush: the flush takes milliseconds, and a cookie can still change between the
+    /// announcement and the quit, so the quit must flush anyway.
+    private func followPowerOff() {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
+        ) { [weak self, logger] _ in
+            let window = Int(QuitOrigin.powerOffWindow / .seconds(1))
+            logger.notice("NSWorkspace announced a logout, restart or shutdown: a terminate request in the next \(window, privacy: .public) s is answered at once")
+            MainActor.assumeIsolated { self?.powerOffAnnouncedAt = .now }
+        }
+    }
+
+    /// The terminate line's note of the announcement, for example `; power-off announced 0 ms before`.
+    /// The sitting step reads the gap a real logout leaves between the two from it.
+    private static func describePowerOffAge(_ age: Duration) -> String {
+        let milliseconds = Int((age / .milliseconds(1)).rounded())
+        let stale = age > QuitOrigin.powerOffWindow ? ", too long ago to count" : ""
+        return "; power-off announced \(milliseconds) ms before\(stale)"
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        logger.info("terminating")
+        // Every session window closes before the process ends (ofs-ml8.2): the live pages leave their windows in place.
+        engine.closeSessionWindows()
+        shell?.stop()
+    }
+
+    private func finishLaunching() async {
+        // Before the launch probe's web view or any session's: no page may reach the system clipboard (ofs-vhe.32).
+        // The factory installs it too; here a failure is logged at launch, and the menubar shows it.
+        let clipboardGate = PasteboardGate.install()
+        if !clipboardGate.isProtecting {
+            logger.error("clipboard gate not in place: \(clipboardGate.detail, privacy: .public); no page will open")
+        }
+        // Likewise before any web view: no page's clipboard read may open WebKit's native Paste menu (ofs-vhe.34).
+        let domPasteGate = DOMPasteRefusal.ensureInstalled()
+        if domPasteGate.isProtecting {
+            logger.info("DOM paste gate: \(domPasteGate.layers.map(\.rawValue).joined(separator: ", "), privacy: .public)")
+        } else {
+            logger.error("DOM paste gate not in place: \(domPasteGate.detail, privacy: .public); no page will open")
+        }
+        let forcedFailures = LaunchProbe.forcedFailures()
+        let runsProbe = options != .capabilities(runsProbe: false)
+        if runsProbe {
+            await LaunchProbe.run(forcing: forcedFailures)
+            // The probe's web view makes AppKit create a text-input window (ofs-iz7); it gets the
+            // same policy as every other window of the app.
+            HostWindowPolicy.adoptStrayWindows()
+        }
+        let report = CapabilityReport.current(forcedProbeFailures: forcedFailures, didRunProbe: runsProbe)
+        shell?.showCapabilities(report)
+        switch options {
+        case .app:
+            log(report)
+            registerLaunchAgentIfNeeded()
+        case .shellReport(let seconds, let forcesActivation):
+            await printShellReportAndExit(afterSeconds: seconds, forcingActivation: forcesActivation)
+        case .capabilities: printAndExit(report)
+        case .agent: preconditionFailure("agent commands run in main.swift, before the application starts")
+        }
+    }
+
+    /// Registers the launch agent when someone other than launchd started the app, so the next
+    /// helper connection can start it from here. A launch through the agent proves it works, so
+    /// that case does nothing. The launch check is left to `--register`: it would start a second
+    /// copy of the app.
+    private func registerLaunchAgentIfNeeded() {
+        guard !AgentRegistrar.isLaunchedByAgent else { return }
+        let logger = self.logger
+        Task.detached {
+            do {
+                let report = try AgentRegistrar.forRunningApp().ensureRegistered(verifyLaunch: false)
+                logger.info("launch agent: \(report.statusAfter.rawValue, privacy: .public)")
+            } catch AgentRegistrationError.notInAppBundle(let path) {
+                logger.info("launch agent not registered: \(path, privacy: .public) is not in an app bundle")
+            } catch {
+                logger.error("launch agent registration failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
+    /// Logs each unavailable feature, so a degraded launch is visible in Console.
+    private func log(_ report: CapabilityReport) {
+        let unavailable = report.features.filter { $0.state == .unavailable }
+        logger.info("SPI: \(report.features.count - unavailable.count, privacy: .public) of \(report.features.count, privacy: .public) features usable")
+        for feature in unavailable {
+            logger.error("SPI feature \(feature.identifier, privacy: .public) unavailable: \(feature.reasons.joined(separator: "; "), privacy: .public)")
+        }
+    }
+
+    private func printAndExit(_ report: CapabilityReport) -> Never {
+        do {
+            FileHandle.standardOutput.write(try report.jsonData() + Data("\n".utf8))
+            exit(0)
+        } catch {
+            FileHandle.standardError.write(Data("Offstage: cannot encode the capability report: \(error)\n".utf8))
+            exit(1)
+        }
+    }
+
+    /// Lets the shell run and prints what it saw. `forcingActivation` posts the notification the
+    /// system sends when the app becomes active, once, so the counting path can be tested where a
+    /// real activation is impossible: macOS refuses to activate a background app on a locked screen,
+    /// and a real one would steal the user's focus.
+    private func printShellReportAndExit(afterSeconds seconds: Double, forcingActivation: Bool) async -> Never {
+        if forcingActivation { NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp) }
+        await Wait.observing(for: .seconds(seconds))
+        guard let shell else { preconditionFailure("--shell-report starts the shell") }
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            FileHandle.standardOutput.write(try encoder.encode(shell.report()) + Data("\n".utf8))
+            exit(0)
+        } catch {
+            FileHandle.standardError.write(Data("Offstage: cannot encode the shell report: \(error)\n".utf8))
+            exit(1)
+        }
+    }
+}
+
+extension SessionMenuFacts {
+    /// The host's summary of a session, as the menu row wants it.
+    init(_ summary: HostSessionSummary) {
+        self.init(
+            claudeSessionID: summary.claudeSessionID, sessionName: summary.sessionName, projectFolder: summary.projectFolder,
+            profile: summary.profile,
+            tabTitle: summary.tabTitle, isDetached: summary.isDetached, keepUntil: summary.keepUntil,
+            callsWorking: summary.callsWorking, callsWaitingForHuman: summary.callsWaitingForHuman)
+    }
+}
+
+/// A flag raised once from any thread and read on the main thread: the goodbye has gone out.
+private final class Signal: Sendable {
+    private let state = Mutex(false)
+
+    func raise() { state.withLock { $0 = true } }
+    var isRaised: Bool { state.withLock { $0 } }
+}
+
+/// Whether a block queued on the main queue ran during the logout quit's wait (`answerNow`).
+@MainActor
+private final class MainQueueProbe: Sendable {
+    var ran = false
+}

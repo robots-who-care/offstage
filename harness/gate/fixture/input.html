@@ -1,0 +1,144 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Offstage hidden-input fixture</title>
+<style>
+  body { font: 16px -apple-system, sans-serif; margin: 0; padding: 16px; }
+  .target { display: block; width: 260px; height: 44px; margin: 10px 0; font-size: 16px; }
+  #hoverTarget { background: #ddd; line-height: 44px; padding-left: 8px; }
+  #hoverTarget:hover { background: #8c8; }
+</style>
+</head>
+<body>
+<button id="clickTarget" class="target">SpikeClickTarget</button>
+<input id="textField" class="target" type="text" aria-label="SpikeTextField" placeholder="SpikeTextField">
+<button id="popupTarget" class="target">SpikePopupTarget</button>
+<input id="fileInput" class="target" type="file" aria-label="SpikeFileInput">
+<div id="hoverTarget" class="target">SpikeHoverTarget</div>
+<!-- Extended fixture: a one-time-code field that advances one box per
+     keystroke and has no paste handler (the strict case), a select menu,
+     a confirm() dialog, and an alert() (the product cells only). -->
+<div id="otp" role="group" aria-label="SpikeOtp">
+  <input id="otp0" class="digit" maxlength="1" inputmode="numeric" aria-label="SpikeOtpDigit1">
+  <input id="otp1" class="digit" maxlength="1" inputmode="numeric" aria-label="SpikeOtpDigit2">
+  <input id="otp2" class="digit" maxlength="1" inputmode="numeric" aria-label="SpikeOtpDigit3">
+  <input id="otp3" class="digit" maxlength="1" inputmode="numeric" aria-label="SpikeOtpDigit4">
+  <input id="otp4" class="digit" maxlength="1" inputmode="numeric" aria-label="SpikeOtpDigit5">
+  <input id="otp5" class="digit" maxlength="1" inputmode="numeric" aria-label="SpikeOtpDigit6">
+</div>
+<select id="menu" class="target" aria-label="SpikeMenu">
+  <option>Alpha</option>
+  <option>Bravo</option>
+  <option>Charlie</option>
+</select>
+<button id="confirmTarget" class="target">SpikeConfirmTarget</button>
+<button id="alertTarget" class="target">SpikeAlertTarget</button>
+<script>
+// Records every input-related event the page sees, so the native harness can
+// tell whether synthesized input arrived, whether WebKit marked it trusted,
+// and what focus and visibility looked like at that moment.
+(() => {
+  const log = [];
+  let clicks = 0;
+  let popupResult = null;
+  let fileResult = null;
+
+  const targetName = node => (node && (node.id || node.nodeName)) || null;
+  const describe = event => ({
+    type: event.type,
+    trusted: event.isTrusted,
+    target: targetName(event.target),
+    key: event.key ?? null,
+    meta: event.metaKey ?? null,
+    hasFocus: document.hasFocus(),
+    active: targetName(document.activeElement),
+    visibility: document.visibilityState,
+    activation: navigator.userActivation ? navigator.userActivation.isActive : null,
+  });
+
+  const loggedTypes = [
+    'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'focus', 'blur',
+    'keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'mouseover',
+    'pointermove', 'mousemove', 'change', 'wheel',
+  ];
+  for (const type of loggedTypes) {
+    document.addEventListener(type, event => log.push(describe(event)), true);
+  }
+  // mouseenter does not propagate, so it must be watched on the element itself.
+  hoverTarget.addEventListener('mouseenter', event => log.push(describe(event)));
+
+  clickTarget.addEventListener('click', () => { clicks += 1; });
+  popupTarget.addEventListener('click', () => {
+    const opened = window.open('about:blank', '_blank');
+    popupResult = { opened: !!opened };
+  });
+  fileInput.addEventListener('change', () => {
+    fileResult = { count: fileInput.files.length, name: fileInput.files[0]?.name ?? null };
+  });
+
+  let confirmResult = null;
+  confirmTarget.addEventListener('click', () => { confirmResult = confirm('SpikeConfirmQuestion'); });
+  // Set only once alert() has returned, which is when the page was let go on.
+  let alertResult = null;
+  alertTarget.addEventListener('click', () => { alert('SpikeAlertMessage'); alertResult = 'returned'; });
+
+  const digits = Array.from(document.querySelectorAll('.digit'));
+  digits.forEach((digit, index) => {
+    digit.addEventListener('input', () => {
+      if (digit.value.length >= 1 && index + 1 < digits.length) digits[index + 1].focus();
+    });
+  });
+
+  window.__spike = {
+    // Center of an element in CSS pixels relative to the viewport.
+    center(id) {
+      const rect = document.getElementById(id).getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    },
+    reset() {
+      log.length = 0;
+      clicks = 0;
+      popupResult = null;
+      fileResult = null;
+      confirmResult = null;
+      alertResult = null;
+    },
+    // Counts animation frames and 10 ms timer ticks over `ms` of wall time,
+    // to show whether the page is rendering and how hard timers are throttled.
+    async cadence(ms) {
+      let frames = 0;
+      let ticks = 0;
+      let live = true;
+      const onFrame = () => { if (!live) return; frames += 1; requestAnimationFrame(onFrame); };
+      requestAnimationFrame(onFrame);
+      const interval = setInterval(() => { ticks += 1; }, 10);
+      const started = performance.now();
+      await new Promise(resolve => setTimeout(resolve, ms));
+      live = false;
+      clearInterval(interval);
+      return { frames, ticks, elapsedMs: Math.round(performance.now() - started) };
+    },
+    report() {
+      return {
+        log: log.slice(),
+        clicks,
+        popup: popupResult,
+        file: fileResult,
+        value: textField.value,
+        caret: textField.selectionStart,
+        hasFocus: document.hasFocus(),
+        active: targetName(document.activeElement),
+        visibility: document.visibilityState,
+        hoverMatches: hoverTarget.matches(':hover'),
+        otp: digits.map(digit => digit.value).join(''),
+        menu: menu.value,
+        confirm: confirmResult,
+        alert: alertResult,
+      };
+    },
+  };
+})();
+</script>
+</body>
+</html>

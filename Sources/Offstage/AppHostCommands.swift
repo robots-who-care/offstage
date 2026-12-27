@@ -1,0 +1,421 @@
+import AppKit
+import Foundation
+import HostShell
+import MCPHost
+import OffstageEngine
+import RelayWire
+import SPIGuard
+import WebKitEngine
+
+/// The helper commands that need the running app's state:
+///
+/// | Command | Answer |
+/// |---|---|
+/// | `counters` | the invisibility counters (`CounterSnapshot`, snake_case keys) |
+/// | `app-status`, `app-status:windows` | `AppStatus` for `offstage-mcp status`, with or without the window listing |
+/// | `dev-icon-state=<state>` | forces the menubar icon to a `StatusIconState`, or `auto` to follow the registry (dev builds only) |
+/// | `dev-gate-run=<json>`, `dev-gate-status` | start the input gate's cases inside this app, and read its state (dev builds only; `DevGateHook`) |
+/// | `dev-quit` | `{"quitting":true}`, then quits the app as the menubar's Quit item does, through `NSApp.terminate` (dev builds only; ofs-gck) |
+/// | `dev-quit-reason=<reason>[:parameter][:run-loop]` | `{"quitting":true,"reason":"rlgo","from":"main-queue"}`, then sends this process the quit Apple Event a logout, restart or shutdown sends, with that `kAEQuitReason` (an attribute, or a parameter with `:parameter`), from a main-queue block or, with `:run-loop`, from a run-loop block; `none` sends it with no reason (dev builds only; ofs-285.11, `QuitEventSender`) |
+/// | `dev-hosting=<live\|hidden>:<claude session id>` | `{"hosting":"live","switches":[...]}` after the hosting switch (ofs-3jg.3): live moves the session's current tab live, hidden every tab hidden; `switches` holds each tab's `HostingSwitchReport` (dev builds only) |
+/// | `dev-store=<store uuid>:<claude session id>` | `{"store":"<uuid>"}`: the session's browser, once created, uses that persistent store (dev builds only; ofs-1t4.22) |
+/// | `dev-end-session=<claude session id>` | `{"ended":true}` after the session was ended as `close` will end it: hard unload, record forgotten (dev builds only) |
+/// | `dev-input-route=<json>` | `{"session":"<claude session id>","route":"auto\|spi\|nsevent\|script","missing":["sym"]}` pins the session's input route; answers `{"route":"nsevent","missing":[...],"applied":"now"}` or `"at browser creation"` (dev builds only; ofs-5uz.3) |
+/// | `dev-spi-disable=<name>[,<name>...]` | `{"entries":[...],"unusable":["persistence.cookie-flush",...]}`: adds the names to this process's SPI disable list, as `OFFSTAGE_SPI_DISABLE` would at launch, until the app quits; `entries` is the list now in effect, `unusable` every `SPIFeature` raw value not usable afterwards. A name that matches no header symbol is an error and changes nothing (dev builds only; the e2e harness's cookie-quit stub) |
+/// | `dev-force-activation` | `{"posted":true}` after posting the did-become-active notification once |
+/// | `dev-silent-sound` | `{"played":true,"sound_id":4097}` after asking the system sound server to play a sound of all-zero samples, which it logs as a request from the app (dev builds only; ofs-285.15, `SilentSystemSound`) |
+///
+/// `dev-force-activation` is the e2e runner's `OFFSTAGE_TEST_ACTIVATE=1` hook (harness/e2e.zsh). It
+/// takes the same counting path as `Offstage --shell-report --force-activation`: the notification
+/// is posted and the app is never really activated, so nothing takes the user's focus. `DevHooks`
+/// refuses it in builds signed for release.
+///
+/// `dev-silent-sound` is `OFFSTAGE_TEST_SILENT_SOUND=1` in harness/gate.zsh and harness/e2e.zsh: it shows their
+/// sound-server invariant failing with a request nobody can hear. It never plays an alert.
+final class AppHostCommands: HostCommandAnswering {
+    private static let iconStatePrefix = "dev-icon-state="
+    private static let gateRunPrefix = "dev-gate-run="
+    private static let hostingPrefix = "dev-hosting="
+    private static let storePrefix = "dev-store="
+    private static let endSessionPrefix = "dev-end-session="
+    private static let quitReasonPrefix = "dev-quit-reason="
+    private static let inputRoutePrefix = "dev-input-route="
+    private static let spiDisablePrefix = "dev-spi-disable="
+
+    /// Switches a Claude session's hosting and returns what each tab's switch did; throws what went wrong. Runs off the
+    /// main actor.
+    typealias HostingSwitch = @Sendable (_ mode: HostingMode, _ claudeSessionID: String) async throws -> [HostingSwitchReport]
+
+    /// The registry calls behind the session dev hooks. Each throws what went wrong.
+    struct SessionHooks: Sendable {
+        /// Gives a Claude session's browser, once created, the persistent store with this identifier.
+        var useStore: @Sendable (_ store: UUID, _ claudeSessionID: String) async throws -> Void
+        /// Ends a Claude session with a hard unload.
+        var endSession: @Sendable (_ claudeSessionID: String) async throws -> Void
+        /// Pins a Claude session's input route (ofs-5uz.3); returns whether it is in effect now (false: at browser
+        /// creation).
+        var pinInputRoute: @Sendable (_ pin: InputRoutePin, _ claudeSessionID: String) async throws -> Bool =
+            { _, _ in throw HostingSwitchError.unavailable }
+
+        static let unavailable = SessionHooks(
+            useStore: { _, _ in throw HostingSwitchError.unavailable },
+            endSession: { _ in throw HostingSwitchError.unavailable })
+    }
+
+    private let shell: HostShell
+    private let version: String
+    private let hooksAreEnabled: @Sendable () -> Bool
+    private let switchHosting: HostingSwitch
+    private let sessionHooks: SessionHooks
+    /// Plays the dev hook's silent system sound and returns its id (`SilentSystemSound.play`; a stub in tests, which
+    /// must make no sound-server request).
+    private let playSilentSound: @Sendable () throws -> UInt32
+    /// Adds names to the SPI disable list (`SPIRegistry.disable(adding:)`, which runs on the main actor; a stub in tests,
+    /// which must not change the process's registry).
+    private let disableSPI: @Sendable (_ names: [String]) -> SPIRegistry.DisableOutcome
+    /// One gate run at a time, for the life of the app.
+    @MainActor private static let gate = DevGateHook()
+
+    init(
+        shell: HostShell, version: String, hooksAreEnabled: @escaping @Sendable () -> Bool = { DevHooks.isEnabled },
+        switchHosting: @escaping HostingSwitch = { _, _ in throw HostingSwitchError.unavailable },
+        sessionHooks: SessionHooks = .unavailable,
+        playSilentSound: @escaping @Sendable () throws -> UInt32 = { try SilentSystemSound.play() },
+        disableSPI: @escaping @Sendable (_ names: [String]) -> SPIRegistry.DisableOutcome = { names in
+            DispatchQueue.main.sync { MainActor.assumeIsolated { SPIRegistry.disable(adding: names) } }
+        }
+    ) {
+        self.shell = shell
+        self.version = version
+        self.hooksAreEnabled = hooksAreEnabled
+        self.switchHosting = switchHosting
+        self.sessionHooks = sessionHooks
+        self.playSilentSound = playSilentSound
+        self.disableSPI = disableSPI
+    }
+
+    func answer(command: String) -> String? {
+        switch command {
+        case "counters": countersJSON()
+        case "app-status": appStatusJSON(includeWindows: false)
+        case "app-status:windows": appStatusJSON(includeWindows: true)
+        case "dev-force-activation": forceActivation()
+        case "dev-silent-sound": silentSound()
+        case "dev-quit": quit()
+        case _ where command.hasPrefix(Self.quitReasonPrefix): quit(reason: String(command.dropFirst(Self.quitReasonPrefix.count)))
+        case _ where command.hasPrefix(Self.hostingPrefix): setHosting(String(command.dropFirst(Self.hostingPrefix.count)))
+        case _ where command.hasPrefix(Self.storePrefix): useStore(String(command.dropFirst(Self.storePrefix.count)))
+        case _ where command.hasPrefix(Self.endSessionPrefix): endSession(String(command.dropFirst(Self.endSessionPrefix.count)))
+        case _ where command.hasPrefix(Self.spiDisablePrefix): disableSPI(String(command.dropFirst(Self.spiDisablePrefix.count)))
+        case _ where command.hasPrefix(Self.inputRoutePrefix): pinInputRoute(String(command.dropFirst(Self.inputRoutePrefix.count)))
+        case "dev-gate-status": gateHook { $0.statusJSON() }
+        case _ where command.hasPrefix(Self.gateRunPrefix):
+            gateHook { [shell] in $0.start(requestJSON: String(command.dropFirst(Self.gateRunPrefix.count)), scopes: shell.counters.scopes) }
+        case _ where command.hasPrefix(Self.iconStatePrefix): forceIconState(String(command.dropFirst(Self.iconStatePrefix.count)))
+        default: nil
+        }
+    }
+
+    // MARK: Commands
+
+    /// Called on the listener's queue, so it waits for the main actor, which owns the counters.
+    private func countersJSON() -> String {
+        let snapshot = DispatchQueue.main.sync { MainActor.assumeIsolated { shell.counters.snapshot() } }
+        return Self.encode(snapshot)
+    }
+
+    private func appStatusJSON(includeWindows: Bool) -> String {
+        let status = DispatchQueue.main.sync {
+            MainActor.assumeIsolated { AppStatusBuilder(shell: shell, version: version).build(includeWindows: includeWindows) }
+        }
+        return StatusJSON.string(from: status)
+    }
+
+    /// `auto` hands the icon back to the registry; any other value must name a state.
+    private func forceIconState(_ name: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        let forced = StatusIconState(rawValue: name)
+        guard forced != nil || name == "auto" else {
+            return Self.encode(["error": "unknown icon state \(name); use one of \(StatusIconState.allCases.map(\.rawValue).joined(separator: ", ")) or auto"])
+        }
+        let state = DispatchQueue.main.sync {
+            MainActor.assumeIsolated {
+                shell.overrideIconState(forced)
+                return shell.iconAssessment().state.rawValue
+            }
+        }
+        return Self.encode(["icon_state": state])
+    }
+
+    /// The gate runs on the main actor, so the listener's queue waits for it, as for the counters.
+    private func gateHook(_ body: @escaping @MainActor (DevGateHook) -> String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        return DispatchQueue.main.sync { MainActor.assumeIsolated { body(Self.gate) } }
+    }
+
+    /// Quits through the same path as the menubar item (goodbye to the helpers, then exit), without
+    /// AppleScript, which would raise an Automation prompt. The termination starts 100 ms after
+    /// this answer is returned, so the reply leaves first: with no helper to tell and no store to
+    /// write the quit takes about a millisecond, and an immediate one beat the reply (the caller
+    /// saw "Peer Forbidden", in the cookie-quit check).
+    private func quit() -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        return Self.encode(["quitting": true])
+    }
+
+    /// Sends this process the quit Apple Event of a logout, restart or shutdown, 100 ms after the
+    /// answer for the same reason as `dev-quit`. `argument` is a `QuitReason` name (`logout`,
+    /// `really-logout`, `restart`, `shutdown`, `restart-dialog`, `shutdown-dialog`, `quit-all`) or
+    /// `none`, then optionally `:parameter` (carry the reason as a parameter rather than an
+    /// attribute) and `:run-loop` (send from a run-loop block rather than a main-queue block).
+    ///
+    /// The Apple Event Manager hands an event a process sends itself to AppKit's quit handler inside
+    /// the send (measured: the terminate log says "delivered inside the dev hook's send"), so where
+    /// the send runs decides what the logout quit's wait can use. From a main-queue block the main
+    /// queue cannot drain during the wait, the hardest case; from a run-loop block it can, as when
+    /// AppKit dispatches loginwindow's event from its event loop. A failed send is logged: the
+    /// answer has already gone.
+    private func quit(reason argument: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        guard let request = DevQuitReason(argument) else {
+            let names = (QuitReason.known.map(\.name) + ["none"]).joined(separator: ", ")
+            return Self.encode(["error": "dev-quit-reason needs one of \(names), then optionally :parameter and :run-loop"])
+        }
+        let send: @Sendable @MainActor () -> Void = {
+            let event = QuitEventSender.quitEvent(reason: request.reason, placement: request.placement)
+            HostLog.host.info("dev-quit-reason: sending this process a quit event with reason \(request.reason?.description ?? "none", privacy: .public) as \(request.placement.rawValue, privacy: .public) from a \(request.context.rawValue, privacy: .public) block")
+            do {
+                try QuitEventSender.send(event)
+                HostLog.host.info("dev-quit-reason: sent")
+            } catch {
+                HostLog.host.error("dev-quit-reason: the send failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            switch request.context {
+            case .mainQueue: MainActor.assumeIsolated(send)
+            case .runLoop: MainRunLoopWait.perform(send)
+            }
+        }
+        let reason = request.reason.map { QuitReason.fourCharacters($0.code) } ?? "none"
+        return Self.encode(DevQuitAnswer(quitting: true, reason: reason, from: request.context.rawValue))
+    }
+
+    /// `argument` is `<live|hidden>:<claude session id>`. The switch is async, so the listener's
+    /// queue waits for it; the engine hops to the main actor itself.
+    private func setHosting(_ argument: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        let parts = argument.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let mode = HostingMode(rawValue: parts[0]), !parts[1].isEmpty else {
+            return Self.encode(["error": "dev-hosting needs <live|hidden>:<claude session id>"])
+        }
+        let switchHosting = switchHosting
+        return waitForHook("the hosting switch") {
+            let reports = try await switchHosting(mode, parts[1])
+            return Self.encode(DevHostingAnswer(hosting: mode.rawValue, switches: reports))
+        }
+    }
+
+    /// `argument` is `<store uuid>:<claude session id>`.
+    private func useStore(_ argument: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        let parts = argument.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let store = UUID(uuidString: parts[0]), !parts[1].isEmpty else {
+            return Self.encode(["error": "dev-store needs <store uuid>:<claude session id>"])
+        }
+        let useStore = sessionHooks.useStore
+        return waitForHook("the store switch") {
+            try await useStore(store, parts[1])
+            return Self.encode(["store": store.uuidString])
+        }
+    }
+
+    private func endSession(_ claudeSessionID: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        guard !claudeSessionID.isEmpty else { return Self.encode(["error": "dev-end-session needs a claude session id"]) }
+        let endSession = sessionHooks.endSession
+        return waitForHook("ending the session") {
+            try await endSession(claudeSessionID)
+            return Self.encode(["ended": true])
+        }
+    }
+
+    /// `argument` is `{"session": "<claude session id>", "route": "auto|spi|nsevent|script", "missing": ["<symbol>", ...]}`
+    /// (`missing` optional): the session's actions take that route alone, with those interaction symbols treated as
+    /// missing (ofs-5uz.3). `auto` with no symbols clears the pin.
+    private func pinInputRoute(_ argument: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        guard let request = DevInputRouteRequest(argument) else {
+            return Self.encode(["error": "dev-input-route needs {\"session\": \"<claude session id>\", \"route\": \"auto|spi|nsevent|script\", \"missing\": [\"<symbol>\"]}"])
+        }
+        let pinInputRoute = sessionHooks.pinInputRoute
+        return waitForHook("the input route pin") {
+            let now = try await pinInputRoute(request.pin, request.claudeSessionID)
+            return Self.encode(DevInputRouteAnswer(route: request.pin.route?.rawValue ?? "auto", missing: request.pin.missing,
+                                                   applied: now ? "now" : "at browser creation"))
+        }
+    }
+
+    /// `argument` is the names, separated by commas (each an entry `SPIDisableList` accepts). Applies them to the running
+    /// process only; a name that matches no header symbol is an error and nothing changes.
+    private func disableSPI(_ argument: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        let names = argument.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !names.isEmpty, names.allSatisfy({ !$0.isEmpty }) else {
+            return Self.encode(["error": "dev-spi-disable needs one or more symbol names separated by commas"])
+        }
+        let outcome = disableSPI(names)
+        guard outcome.unmatched.isEmpty else {
+            return Self.encode(["error": "dev-spi-disable: no header symbol matches \(outcome.unmatched.joined(separator: ", ")); nothing was changed"])
+        }
+        return Self.encode(DevSPIDisableAnswer(entries: outcome.entries, unusable: outcome.unusable))
+    }
+
+    /// Runs an async hook while the listener's queue waits for its answer; the engine and the
+    /// registry hop to their own actors. A thrown error becomes `{"error": ...}`.
+    private func waitForHook(_ name: String, _ body: @escaping @Sendable () async throws -> String) -> String {
+        let outcome = HookOutcome()
+        Task {
+            do {
+                outcome.finish(try await body())
+            } catch {
+                outcome.finish(Self.encode(["error": "\(error)"]))
+            }
+        }
+        return outcome.wait() ?? Self.encode(["error": "\(name) did not finish in time"])
+    }
+
+    private func forceActivation() -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        DispatchQueue.main.sync {
+            MainActor.assumeIsolated {
+                NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            }
+        }
+        return Self.encode(["posted": true])
+    }
+
+    /// One inaudible request to the sound server (`SilentSystemSound`). A failure plays nothing.
+    private func silentSound() -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        do {
+            let sound = try playSilentSound()
+            return #"{"played":true,"sound_id":\#(sound)}"#
+        } catch {
+            return Self.encode(["error": "\(error)"])
+        }
+    }
+
+    private static func encode(_ value: some Encodable) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+}
+
+/// What `dev-quit-reason=` asks for: a reason (or none), where the event carries it, and where
+/// the send runs.
+struct DevQuitReason: Equatable {
+    /// Where the dev hook sends the event from.
+    enum Context: String, Equatable {
+        case mainQueue = "main-queue"
+        case runLoop = "run-loop"
+    }
+
+    var reason: QuitReason?
+    var placement: QuitEventFacts.Placement
+    var context: Context
+
+    init(reason: QuitReason?, placement: QuitEventFacts.Placement = .attribute, context: Context = .mainQueue) {
+        self.reason = reason
+        self.placement = placement
+        self.context = context
+    }
+
+    /// `<reason|none>[:parameter][:run-loop]`, each option at most once; `none` has no placement.
+    init?(_ argument: String) {
+        let parts = argument.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        let options = Array(parts.dropFirst())
+        let allowed: Set<String> = [QuitEventFacts.Placement.parameter.rawValue, Context.runLoop.rawValue]
+        guard let name = parts.first, Set(options).count == options.count, options.allSatisfy(allowed.contains) else { return nil }
+        let placement: QuitEventFacts.Placement = options.contains(QuitEventFacts.Placement.parameter.rawValue) ? .parameter : .attribute
+        let context: Context = options.contains(Context.runLoop.rawValue) ? .runLoop : .mainQueue
+        if name == "none" {
+            guard placement == .attribute else { return nil }
+            self.init(reason: nil, context: context)
+        } else if let known = QuitReason(name: name) {
+            self.init(reason: known, placement: placement, context: context)
+        } else {
+            return nil
+        }
+    }
+}
+
+/// What `dev-input-route=` carries (ofs-5uz.3): a Claude session and the pin for its input route.
+struct DevInputRouteRequest: Equatable {
+    /// The routes a pin may name: the router's drivers, or `auto` for the automatic order.
+    static let routes: [String: ActionRoute?] = ["auto": nil, "spi": .spi, "nsevent": .nsevent, "script": .script]
+
+    var claudeSessionID: String
+    var pin: InputRoutePin
+
+    /// Nil for anything but a JSON object with a non-empty session, a known route and an optional list of symbols (each
+    /// non-empty, with no comma).
+    init?(_ json: String) {
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+              let session = object["session"] as? String, !session.isEmpty,
+              let name = object["route"] as? String, let route = Self.routes[name] else { return nil }
+        let missing: [String]
+        switch object["missing"] {
+        case nil, is NSNull: missing = []
+        case let list as [String] where list.allSatisfy({ !$0.isEmpty && !$0.contains(",") }): missing = list
+        default: return nil
+        }
+        claudeSessionID = session
+        pin = InputRoutePin(route: route, missing: missing)
+    }
+}
+
+/// What `dev-hosting=` answers (ofs-3jg.3).
+private struct DevHostingAnswer: Encodable {
+    var hosting: String
+    var switches: [HostingSwitchReport]
+}
+
+private struct DevSPIDisableAnswer: Encodable {
+    var entries: [String]
+    var unusable: [String]
+}
+
+private struct DevInputRouteAnswer: Encodable {
+    var route: String
+    var missing: [String]
+    var applied: String
+}
+
+private struct DevQuitAnswer: Encodable {
+    var quitting: Bool
+    var reason: String
+    var from: String
+}
+
+enum HostingSwitchError: Error, CustomStringConvertible {
+    case unavailable
+    var description: String { "this app has no session registry to switch" }
+}
+
+/// The answer of an async hook, handed back to the listener queue that waits for it.
+private final class HookOutcome: @unchecked Sendable {
+    private let done = DispatchSemaphore(value: 0)
+    private var answer: String?
+
+    func finish(_ json: String) {
+        answer = json
+        done.signal()
+    }
+
+    func wait(seconds: Double = 30) -> String? {
+        done.wait(timeout: .now() + seconds) == .success ? answer : nil
+    }
+}

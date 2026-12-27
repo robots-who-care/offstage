@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Reader frames child</title>
+<!-- A frame of reader-frames.html. ?kind= names it; ?nest=1 adds a frame back on the first fixture origin
+     (http://127.0.0.1:<this port - 1>), named cross-inner, for a cross-origin frame inside a cross-origin frame. -->
+<style>body { font: 13px -apple-system, sans-serif; margin: 4px; } iframe { width: 160px; height: 30px; }</style>
+</head>
+<body>
+<p id="kind"></p>
+<script>
+  const params = new URLSearchParams(location.search);
+  document.getElementById('kind').textContent = 'frame ' + (params.get('kind') || '?');
+  if (params.get('nest')) {
+    const firstOrigin = 'http://127.0.0.1:' + (Number(location.port) - 1);
+    document.write('<iframe name="cross-inner" src="' + firstOrigin + '/reader-frames-child.html?kind=cross-inner"></iframe>');
+  }
+</script>
+</body>
+</html>

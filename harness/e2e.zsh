@@ -1,0 +1,102 @@
+#!/bin/zsh
+# End-to-end runner: plays Claude Code's side of MCP against the real, signed app and checks that
+# Offstage stayed invisible while it did (ofs-faf.15).
+#
+#   harness/e2e.zsh --suite <name|all> [--route spi|nsevent|js] [--provider fixture|1password] [--json]
+#                   [--only <case-id>[,<case-id>]] [--suites-dir <dir>]
+#
+# A suite is harness/suites/<name>.required (one case id per line; '#' starts a comment) plus an
+# optional harness/suites/<name>.py defining CASES = {id: function(ctx)}. The runner starts the
+# real helper (build/Offstage.app/Contents/MacOS/offstage-mcp) through the client code in
+# scripts/e2e/mcp_relay_scenarios.py; launchd starts the app on demand. Suites: smoke skeleton
+# act credentials tools-power invisibility persistence handoff idle release.
+#
+# --route pins each case's sessions to one input route, right after each helper's handshake, through the app's dev
+# hook (`offstage-mcp --dev-input-route`, dev-signed apps only; ofs-5uz.3): actions take that route alone, with no
+# fallthrough, and nsevent also treats the interaction SPI as missing. js is the app's script route. Each case's
+# results carry the app's answers (route_pins). No case sends input yet (the input tools' cases are ofs-vhe.18-20), so
+# for now a run with --route proves the pin, not the route.
+#
+# --only runs just the named required cases; the rest of the suite is not run or reported. An id
+# that no selected suite requires is a usage error (exit 2), so a typo cannot pass vacuously.
+#
+# Output: per-case lines, then   cases=N required=M skipped=S passed=.. failed=.. unimplemented=..
+#   missing=.. invariants_unattributed=.. invariants_attributed=.. invariants_logged=..   (--json prints one document
+#   with the same fields and every case's invariant findings, for harness/check.zsh).
+#   cases     cases that ran          required   ids in the .required files
+#   skipped   cases that skipped themselves; a required one fails the run
+#   unimplemented   required ids of a suite with no scenario file yet: reported, never passing
+#   missing   required ids absent from an existing scenario file: fails the run
+#
+# Exit 0 only if every required case passed and no invariant was violated without attribution.
+# Exit 1 otherwise. Exit 2: usage, the bundle or probe could not be set up, or the running app is
+# older than the bundle's executable (ofs-ueh).
+#
+# Invariants, checked around every case (harness/e2e/invariants.py): Offstage never becomes
+# active, no Offstage window is on a display, and Offstage does not take the front. They are
+# read from the app's own counters (offstage-mcp --counters, as deltas, so earlier runs never
+# leak into this one) and from the window server (build/harness/e2e-probe, 50 ms samples). A
+# frontmost change to Offstage fails the case; one to a 1Password or permission prompt is
+# reported as attributed, and one to any other app as logged (you switching apps while it runs;
+# Offstage opens no other app), and neither fails it (ofs-jx1).
+#
+# OFFSTAGE_TEST_ACTIVATE=1 proves the activation invariant can fail without taking your focus:
+# before each case the runner sends `offstage-mcp --dev-force-activation`, which makes the app
+# post the did-become-active notification once, the counting path of
+# `Offstage --shell-report --force-activation`. The app is never activated. The flag lives only
+# in this process's environment and the command is one XPC message, so nothing sticks in the
+# launchd job or the app: the next run reads fresh counters and sees only its own deltas. A build
+# signed for release refuses the command (Sources/Offstage/DevHooks.swift).
+#
+# The sound invariant (ofs-285.15): after the run the runner reads the system sound server's log since the run started
+# (harness/lib/python/sound_requests.py) and fails the case in whose window an Offstage process (the app, offstage-mcp,
+# any offstage-* tool, by name or by the app's launchd pid) asked for any sound, naming the time, pid, name and actionID;
+# a request between cases fails the run. The summary prints the count ("sound-server requests from Offstage processes
+# over the run: 0"). launchd starts the app, so no sound interposer can guard it; the server's log is the evidence.
+#
+# OFFSTAGE_TEST_SILENT_SOUND=1 proves that invariant can fail without a sound: before each case the runner sends
+# `offstage-mcp --dev-silent-sound`, and the app plays a system sound made from a WAV of all-zero samples (never an
+# alert), one sound-server request nobody hears. A build signed for release refuses it, which fails the case. A case
+# whose window then holds no request from an Offstage process fails too (`silent-sound-logged`): it showed nothing.
+#
+# A case that quits the app (persistence/cookie-quit) announces each quit with ctx.app_will_quit, and the counters are
+# summed over the app's processes (harness/e2e/invariants.py, CounterSegments, ofs-5mq.15): the app restarting inside a case
+# that announced no quit fails the case.
+#
+# OFFSTAGE_SPI_DISABLE=<entry>[,<entry>] is read by persistence/cookie-quit alone: it sends the entries to the app that writes
+# each variant's cookie (`offstage-mcp --dev-spi-disable`, dev-signed apps only), never through the app's environment, so
+#   OFFSTAGE_SPI_DISABLE='-[WKHTTPCookieStore _flushCookiesToDiskWithCompletionHandler:]' harness/e2e.zsh --suite persistence --only cookie-quit
+# must FAIL (the summary prints spi_disable=). OFFSTAGE_COOKIE_QUIT_VARIANTS=<variant>[,...] picks cookie-quit's variants
+# (default: all but the by-name-only sigterm).
+#
+# Environment: OFFSTAGE_BUNDLE (default build/Offstage.app), OFFSTAGE_SPI_DISABLE and OFFSTAGE_COOKIE_QUIT_VARIANTS (above).
+#
+# The app is shared with other work on this Mac: the script takes build/offstage-app.lock itself
+# (scripts/lib/app-lock.zsh), waiting for another run to finish; wrapping it in lockf is harmless.
+set -uo pipefail
+
+root=${0:A:h:h}
+source $root/scripts/lib/app-lock.zsh
+source $root/scripts/lib/app-process.zsh
+hold_app_lock ${0:A} "$@"
+export OFFSTAGE_BUNDLE=${OFFSTAGE_BUNDLE:-$root/build/Offstage.app}
+probe=$root/build/harness/e2e-probe
+probe_source=$root/harness/lib/swift/E2EProbe.swift
+
+[[ -x $OFFSTAGE_BUNDLE/Contents/MacOS/offstage-mcp ]] || { print -u2 "e2e.zsh: missing $OFFSTAGE_BUNDLE; run scripts/bundle.zsh dev"; exit 2 }
+
+# A running app that started before the bundle was last written would answer the suite with old code
+# (ofs-ueh). scripts/bundle.zsh stops the app; this catches any other way the two got out of step.
+agent_label=$($OFFSTAGE_BUNDLE/Contents/MacOS/offstage-mcp --identifiers | jq -r .launchAgentLabel)
+if stale_detail=$(running_app_is_stale $agent_label $OFFSTAGE_BUNDLE/Contents/MacOS/Offstage); then
+  print -u2 "e2e.zsh: the running app is older than the bundle ($stale_detail); stop it with: launchctl kill SIGTERM gui/$(id -u)/$agent_label"
+  exit 2
+fi
+
+# The probe is a tiny AppKit-free Swift tool; rebuild it when its source is newer.
+if [[ ! -x $probe || $probe_source -nt $probe ]]; then
+  mkdir -p ${probe:h}
+  nice -n 15 swiftc -O $probe_source -o $probe || { print -u2 "e2e.zsh: could not build the window probe"; exit 2 }
+fi
+
+exec python3 -B -I $root/harness/e2e/runner.py "$@"

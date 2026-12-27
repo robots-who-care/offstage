@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture inputs</title></head><body>
+
+<input id="text" aria-label="FxText" placeholder="text">
+<div id="otp"><input id="otp0" class="d" maxlength="1" aria-label="FxOtp1" style="min-width:40px;width:40px;display:inline-block"><input id="otp1" class="d" maxlength="1" aria-label="FxOtp2" style="min-width:40px;width:40px;display:inline-block"><input id="otp2" class="d" maxlength="1" aria-label="FxOtp3" style="min-width:40px;width:40px;display:inline-block"><input id="otp3" class="d" maxlength="1" aria-label="FxOtp4" style="min-width:40px;width:40px;display:inline-block"><input id="otp4" class="d" maxlength="1" aria-label="FxOtp5" style="min-width:40px;width:40px;display:inline-block"><input id="otp5" class="d" maxlength="1" aria-label="FxOtp6" style="min-width:40px;width:40px;display:inline-block"></div>
+<input id="single" aria-label="FxSingleOtp" maxlength="6" inputmode="numeric">
+<input id="validated" aria-label="FxValidated">
+<input id="nopaste" aria-label="FxNoPaste">
+<select id="menu" aria-label="FxMenu"><option>Alpha</option><option>Bravo</option><option>Charlie</option></select>
+<script>
+const digits = [...document.querySelectorAll('.d')];
+digits.forEach((d, i) => d.addEventListener('input', () => { if (d.value && digits[i + 1]) digits[i + 1].focus(); }));
+validated.addEventListener('keydown', e => { if (e.key.length === 1 && !/\d/.test(e.key)) { e.preventDefault(); __fixture.count('rejected_keys'); } });
+nopaste.addEventListener('paste', e => { e.preventDefault(); __fixture.count('paste_blocked'); });
+__fixture.liveState = () => ({ text: text.value, otp: digits.map(d => d.value).join(''), single: single.value,
+  validated: validated.value, nopaste: nopaste.value, menu: menu.value, active: document.activeElement.id });
+</script>
+</body></html>

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reader lifetime fixture</title>
+<style>
+  body { font: 16px -apple-system, system-ui, sans-serif; margin: 20px; }
+  button, input, a { display: block; margin: 8px 0; }
+  .spacer { height: 1600px; }
+</style>
+</head>
+<body>
+<h1>Lifetime fixture</h1>
+<!-- Targets for ref and uid lifetime: re-read, mutation, same-document and full navigation.
+     The spike mutates this page from its own content world; nothing here runs on its own. -->
+<div id="top"></div>
+<button id="alpha">Alpha</button>
+<a id="bravo" href="#bravo-target">Bravo link</a>
+<input id="charlie" aria-label="Charlie field">
+<button id="delta">Delta</button>
+<button id="echo">Echo</button>
+<button id="foxtrot">Foxtrot</button>
+<div class="spacer"></div>
+<button id="below">Below the fold</button>
+<p id="bravo-target">End of page.</p>
+</body>
+</html>

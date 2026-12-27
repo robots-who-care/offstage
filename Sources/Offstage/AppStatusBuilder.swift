@@ -1,0 +1,101 @@
+import Foundation
+import HostShell
+import RelayWire
+import SPIGuard
+import WebKitEngine
+
+/// Gathers the app's own facts for `offstage-mcp status`: the icon state, the invisibility and
+/// suppression counters, the memory the app answers for, and its windows.
+///
+/// Everything here reads main-actor state, so callers on other queues go through
+/// `AppHostCommands`, which hops to the main thread.
+@MainActor
+struct AppStatusBuilder {
+    let shell: HostShell
+    let version: String
+
+    func build(includeWindows: Bool) -> AppStatus {
+        let assessment = shell.iconAssessment()
+        let counters = shell.counters.snapshot()
+        return AppStatus(
+            pid: Int(getpid()), version: version, iconState: assessment.state.rawValue, iconReasons: assessment.reasons,
+            counters: Self.dictionary(of: counters), suppression: Self.suppression(counters: counters),
+            footprint: Self.footprint(), sharedProcesses: Self.sharedProcesses(),
+            windows: includeWindows ? WindowInventory.windows().map(Self.windowStatus(from:)) : nil,
+            launchMs: LaunchClock.launchMilliseconds,
+            menuSessions: shell.shownSessionRows()?.map(Self.menuSessionStatus(from:)))
+    }
+
+    // MARK: Pieces
+
+    private static func menuSessionStatus(from row: SessionMenuRow) -> MenuSessionStatus {
+        MenuSessionStatus(title: row.title, subtitle: row.subtitle, badge: row.badge.rawValue, toolTip: row.toolTip)
+    }
+
+    /// The counters by their snake_case keys, so the report and `--counters` agree.
+    private static func dictionary(of counters: CounterSnapshot) -> [String: Int] {
+        let encoder = JSONEncoder()
+        guard let data = try? encoder.encode(counters),
+              let values = try? JSONDecoder().decode([String: Int].self, from: data) else { return [:] }
+        return values
+    }
+
+    /// The popup counts of `NativePopupSuppression`, the DOM paste gate's refused context menus (ofs-vhe.34), the print
+    /// backstop's refused operations and panels (ofs-5uz.15, 0 in a correct run) and the beeps the counters already hold.
+    private static func suppression(counters: CounterSnapshot) -> [String: Int] {
+        [
+            "menus": NativePopupSuppression.suppressedMenuCount,
+            "popovers": NativePopupSuppression.suppressedPopoverCount,
+            "refused_child_windows": NativePopupSuppression.refusedChildWindows,
+            "dom_paste_menus": DOMPasteGate.refusedMenuCount,
+            "print_operations": PrintGate.refusedCount,
+            "alert_beeps": counters.alertBeepsSuppressed,
+        ]
+    }
+
+    private static func footprint() -> FootprintStatus {
+        let summary = ProcessFootprint.summary()
+        let megabytes = { (bytes: UInt64) in Double(bytes) / FootprintStatus.bytesPerMegabyte }
+        return FootprintStatus(
+            hostMb: megabytes(summary.hostBytes), totalFootprintMb: megabytes(summary.totalBytes),
+            responsibleProcesses: summary.members.map {
+                ResponsibleProcess(pid: $0.pid, name: $0.name, footprintMb: megabytes($0.footprintBytes))
+            })
+    }
+
+    /// WebKit's networking and GPU processes: they serve every session and belong to none.
+    private static func sharedProcesses() -> [ProcessStatus] {
+        var processes: [ProcessStatus] = []
+        if let networking = try? SPIProcesses.networkingProcesses() {
+            processes += networking.map { processStatus(from: $0, role: "networking") }
+        }
+        if let gpu = try? SPIProcesses.gpuProcess() {
+            processes.append(processStatus(from: gpu, role: "gpu"))
+        }
+        return processes
+    }
+
+    private static func processStatus(from snapshot: WebKitProcessSnapshot, role: String) -> ProcessStatus {
+        ProcessStatus(
+            pid: Int(snapshot.pid), role: role, state: stateName(of: snapshot.state),
+            cpuSeconds: snapshot.userCPUSeconds + snapshot.systemCPUSeconds,
+            footprintMb: Double(snapshot.physicalFootprintBytes) / FootprintStatus.bytesPerMegabyte,
+            responsiblePid: (try? SPIProcesses.responsibleProcess(for: snapshot.pid)).map(Int.init))
+    }
+
+    private static func stateName(of state: WebKitProcessSnapshot.State) -> String {
+        switch state {
+        case .foreground: "foreground"
+        case .background: "background"
+        case .suspended: "suspended"
+        case .unknown: "unknown"
+        }
+    }
+
+    private static func windowStatus(from window: OwnedWindow) -> WindowStatus {
+        WindowStatus(
+            number: window.number, windowClass: window.windowClass, isVisible: window.isVisible,
+            sharingType: window.sharingType, collectionBehaviorRaw: window.collectionBehaviorRaw,
+            collectionBehavior: window.collectionBehavior, level: window.level, frame: window.frame, webViews: window.webViews)
+    }
+}

@@ -1,0 +1,370 @@
+// offstage-text-entry.js: text entry's private-world half (ofs-vhe.11; docs/architecture.md, "Text entry").
+//
+// It runs only in Offstage's agent world, next to the reader script (offstage-reader.js), whose refs and predicates it uses
+// (typingKind, editingHostOf, isDisabled, isReadOnly). Page script cannot see it or reach the constructors, prototypes and
+// value getters it calls (each world has its own), so a page that replaces `value`, `focus`, `execCommand` or
+// `querySelectorAll` in its own world changes nothing here. Both input routes call it:
+//   - judge: what the target is (a field that takes text, a one-time-code field, one box of a one-time-code group), its
+//     maxlength and its value now;
+//   - begin, focusState, end: the focus and caret for typing per key, where the focus is before each key (no key is sent
+//     once it has left the target field or its group), and the key guard, which cancels any of Offstage's keys that reaches
+//     another element anyway (the page moved the focus between the check and the key, or in its keydown handler);
+//   - clear: empties fields with WebKit's editing command `delete` after selecting their contents (trusted beforeinput and
+//     input of type deleteContentBackward; no paste and no pasteboard);
+//   - paste: the script route's paste-style entry, WebKit's editing command `insertText` at the focused field (trusted
+//     beforeinput and input of type insertText);
+//   - verify: reads the value back after the page's own handlers have had two turns, and compares it with what the fill
+//     should have produced.
+//
+// The text of a fill arrives as a call argument only. For a secret, nothing here returns, logs or stores it, or any value
+// read back: `verify` answers only whether the value matches.
+(() => {
+  'use strict';
+  const VERSION = 2;
+  const installed = globalThis.offstageTextEntry;
+  if (installed && installed.version === VERSION) return VERSION;
+  const reader = globalThis.offstageReader;
+  if (!reader || typeof reader.typingKind !== 'function' || typeof reader.editingHostOf !== 'function') {
+    throw new Error('offstage-text-entry: the reader script is missing');
+  }
+
+  /** Input types a one-time-code box can be. */
+  const BOX_TYPES = new Set(['text', 'tel', 'number', 'password', 'search']);
+  /** The inputmode values that make a size-1 input a box (with no maxlength 1). */
+  const BOX_INPUTMODES = new Set(['numeric', 'text']);
+  /** The fewest adjacent boxes that make a group, and how far up the tree to look for them. */
+  const GROUP_MINIMUM = 4;
+  const GROUP_LEVELS = 4;
+  /** Inputs that take a value in a fixed form: never typed as keys, never a box. */
+  const FIXED_TYPES = new Set(['date', 'datetime-local', 'month', 'week', 'time', 'color', 'range']);
+  /** Inputs whose maxlength the browser applies to typing (and a text area). */
+  const MAXLENGTH_TYPES = new Set(['text', 'search', 'email', 'url', 'tel', 'password']);
+  /** The most characters of a value read back that a reply carries. */
+  const SHOWN_LIMIT = 1000;
+
+  const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+  const graphemes = text => (segmenter ? Array.from(segmenter.segment(text), part => part.segment) : Array.from(text));
+  const viewOf = el => (el.ownerDocument && el.ownerDocument.defaultView) || window;
+
+  /** The ref's element, or its stale state. */
+  const lookup = ref => {
+    const found = reader.resolve([ref])[0];
+    if (found.status !== 'ok') return { found };
+    return { element: reader.element({ ref }) };
+  };
+
+  /** The focused element of `doc`, through shadow roots. */
+  const deepActive = doc => {
+    let active = doc.activeElement;
+    while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+    return active;
+  };
+
+  /** 'value' (an input or text area that takes typed text), 'fixed' (a date, time, colour or range input), 'editable'
+   *  (editable content), 'file', or 'not-text'. */
+  const kindOf = el => {
+    const kind = reader.typingKind(el);
+    if (kind === 'value') return el.localName === 'input' && FIXED_TYPES.has(el.type) ? 'fixed' : 'value';
+    if (kind === 'editable' || kind === 'file') return kind;
+    return 'not-text';
+  };
+
+  /** The text of editable content as a person reads it: no-break spaces as spaces, line breaks as \n, no final break. */
+  const normalizeText = text => String(text).replace(/\u00A0/g, ' ').replace(/\r\n?/g, '\n').replace(/\n$/, '');
+
+  /** The field's value now: an input's or text area's value, editable content's text. */
+  const valueOf = el => {
+    const kind = kindOf(el);
+    if (kind === 'editable') return normalizeText(el.innerText);
+    return typeof el.value === 'string' ? el.value : '';
+  };
+
+  /** The maxlength the browser applies to typing into `el`, or -1. */
+  const maxLengthOf = el => {
+    const applies = el.localName === 'textarea' || (el.localName === 'input' && MAXLENGTH_TYPES.has(el.type));
+    return applies && el.maxLength >= 0 ? el.maxLength : -1;
+  };
+
+  const rendered = el => el.getClientRects().length > 0 && viewOf(el).getComputedStyle(el).visibility !== 'hidden';
+
+  /** A one-time-code box: a rendered input of a text type that takes one character (maxlength 1, or size 1 with a numeric
+   *  or text inputmode). */
+  const isBox = el => {
+    if (!el || el.localName !== 'input' || !BOX_TYPES.has(el.type)) return false;
+    const inputmode = (el.getAttribute('inputmode') || '').trim().toLowerCase();
+    const single = el.maxLength === 1 || (el.getAttribute('size') === '1' && BOX_INPUTMODES.has(inputmode));
+    return single && rendered(el);
+  };
+
+  /** Whether `el` takes text at all, for the list of fields around a box. */
+  const takesText = el => {
+    const kind = kindOf(el);
+    return (kind === 'value' || kind === 'fixed' || kind === 'editable') && (kind !== 'editable' || reader.editingHostOf(el) === el);
+  };
+
+  /**
+   * The one-time-code group `target` is a box of, in document order, or null. Adjacency: the fields that take text inside a
+   * container (an input, a text area, a fixed-form input or an editing host, rendered), in document order, and the run of
+   * consecutive boxes around the target among them, all owned by the target's form (or none). Other elements between boxes
+   * (a dash, a wrapper) do not break a run; another field does. The container starts at the target's parent and climbs at
+   * most GROUP_LEVELS levels, stopping at a form or the body, until the run has GROUP_MINIMUM boxes: so boxes each wrapped
+   * in their own element are found together, and a lone box, or three, is no group.
+   */
+  const groupOf = target => {
+    if (!isBox(target)) return null;
+    const form = target.form;
+    const sameGroup = el => isBox(el) && el.form === form;
+    let container = target.parentElement;
+    for (let level = 0; container && level < GROUP_LEVELS; level++, container = container.parentElement) {
+      const fields = Array.from(container.querySelectorAll('input, textarea, [contenteditable]')).filter(el => takesText(el) && rendered(el));
+      const at = fields.indexOf(target);
+      if (at >= 0) {
+        let start = at;
+        let end = at;
+        while (start > 0 && sameGroup(fields[start - 1])) start -= 1;
+        while (end < fields.length - 1 && sameGroup(fields[end + 1])) end += 1;
+        if (end - start + 1 >= GROUP_MINIMUM) return fields.slice(start, end + 1);
+      }
+      if (container.localName === 'form' || container === container.ownerDocument.body) break;
+    }
+    return null;
+  };
+
+  const tokens = value => String(value || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+
+  /**
+   * What the ref's element is, for the fill: `{status: 'ok', kind, tag, maxLength, old, oldLength, oneTimeCode, group?}` or
+   * its stale state. `old` is the value now (page text); `group` (`{refs, index, count}`, the boxes' script refs in order)
+   * only when replacing with a text of at least two characters.
+   */
+  const judge = (ref, length, replacing) => {
+    const target = lookup(ref);
+    if (!target.element) return target.found;
+    const el = target.element;
+    const kind = kindOf(el);
+    const old = kind === 'value' || kind === 'fixed' || kind === 'editable' ? valueOf(el) : '';
+    const out = {
+      status: 'ok', kind, tag: el.localName, role: reader.roleOf(el), maxLength: maxLengthOf(el), old, oldLength: graphemes(old).length,
+      oneTimeCode: el.localName === 'input' && tokens(el.getAttribute('autocomplete')).includes('one-time-code'),
+      disabled: reader.isDisabled(el), readOnly: reader.isReadOnly(el),
+    };
+    if (replacing && length >= 2) {
+      const group = groupOf(el);
+      if (group) out.group = { refs: group.map(box => reader.refFor(box)), index: group.indexOf(el), count: group.length };
+    }
+    return out;
+  };
+
+  /** Focuses `el` (its editing host for editable content) from this world, with no click, and places the caret: 'end' after
+   *  its contents, 'all' selecting them. False when the focus did not land on it (a page handler moved it). */
+  const focusField = (el, caret) => {
+    const host = reader.editingHostOf(el) || el;
+    const doc = el.ownerDocument;
+    if (deepActive(doc) !== host) host.focus({ preventScroll: true });
+    if (deepActive(doc) !== host) return false;
+    if (el.localName === 'input' || el.localName === 'textarea') {
+      try {
+        if (caret === 'all') el.select();
+        else if (caret === 'end') el.setSelectionRange(el.value.length, el.value.length);
+      } catch (error) { /* number and email fields have no caret */ }
+    } else if (caret === 'all' || caret === 'end') {
+      const range = doc.createRange();
+      range.selectNodeContents(el);
+      if (caret === 'end') range.collapse(false);
+      const selection = viewOf(el).getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    return true;
+  };
+
+  /** `{status: 'ok', focused}` after focusing the ref's element with the caret at `caret`, or its stale state. */
+  const focus = (ref, caret) => {
+    const target = lookup(ref);
+    if (!target.element) return target.found;
+    return { status: 'ok', focused: focusField(target.element, caret) };
+  };
+
+  /**
+   * The key guard, on while Offstage types per key into a field or group (`begin` to `end`). In this frame, a trusted
+   * keydown, keypress, keyup or beforeinput whose target is not the field (a box of the group, their editing host, or a
+   * shadow host holding them) is cancelled and stopped: a key the page takes the focus from as it is sent types nothing in
+   * another element, whether the page moved the focus between Offstage's focus check and the key, or in its own keydown
+   * handler (WebKit then sends the character to the new focus). Its listeners are on the window, in the capture phase, so they
+   * run before the page's listeners on the document and the elements; page listeners added to the window earlier still see
+   * the event first (and only a page that stops it there, on purpose, could keep the guard from seeing it). Per-key entry
+   * runs only in the main frame, and WebKit's key press goes to the main frame's document whatever has the focus (measured),
+   * so every key of the entry passes here: a focus moved into a frame leaves the main document's focus on the frame or the
+   * body, which the guard cancels, and a keydown handler that moves the focus into a frame makes WebKit send that key no
+   * further. Only trusted events are touched, and the hidden view gets no trusted input but Offstage's own. The guard lapses
+   * by itself GUARD_TTL ms after the last focus check, so an entry that never ends it cannot leave it behind.
+   */
+  const GUARD_TTL = 3000;
+  const GUARD_TYPES = ['keydown', 'keypress', 'keyup', 'beforeinput'];
+  let keyGuard = null;
+
+  /** Ends the key guard; the number of keys it cancelled. */
+  const stopGuard = () => {
+    const guard = keyGuard;
+    if (!guard) return 0;
+    keyGuard = null;
+    for (const type of GUARD_TYPES) guard.view.removeEventListener(type, guard.handler, true);
+    return guard.stopped;
+  };
+
+  const startGuard = elements => {
+    stopGuard();
+    const allowed = [];
+    for (const el of elements) {
+      allowed.push(el);
+      const host = reader.editingHostOf(el);
+      if (host) allowed.push(host);
+      for (let root = el.getRootNode(); root && root.host; root = root.host.getRootNode()) allowed.push(root.host);
+    }
+    const guard = { view: viewOf(elements[0]), stopped: 0, keyStopped: false, until: performance.now() + GUARD_TTL };
+    guard.handler = event => {
+      if (keyGuard !== guard) return;
+      if (performance.now() > guard.until) { stopGuard(); return; }
+      if (!event.isTrusted) return;
+      const ok = allowed.includes(event.composedPath()[0] || event.target);
+      // One key is a keydown, then keypress and beforeinput at the focus as it is after the keydown, then keyup: count each
+      // key once, at the first of its events that is cancelled.
+      if (event.type === 'keydown') guard.keyStopped = false;
+      if (ok) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.type !== 'keyup' && !guard.keyStopped) {
+        guard.keyStopped = true;
+        guard.stopped += 1;
+      }
+    };
+    for (const type of GUARD_TYPES) guard.view.addEventListener(type, guard.handler, true);
+    keyGuard = guard;
+  };
+
+  /** Starts a per-key entry into `refs` (a field, or a group's boxes in order): focuses the first with the caret after its
+   *  contents and, when the focus lands there, turns the key guard on for them. `{status: 'ok', focused}` or a stale state. */
+  const begin = refs => {
+    const elements = [];
+    for (const ref of refs) {
+      const target = lookup(ref);
+      if (!target.element) return target.found;
+      elements.push(target.element);
+    }
+    if (!focusField(elements[0], 'end')) return { status: 'ok', focused: false };
+    startGuard(elements);
+    return { status: 'ok', focused: true };
+  };
+
+  /** Ends a per-key entry: the key guard off. `{status: 'ok', stopped}`, the keys it cancelled. */
+  const end = () => ({ status: 'ok', stopped: stopGuard() });
+
+  /** Where the focus is among `refs` (a field, or a group's boxes in order): `{status: 'ok', index, full}`, index -1 when it is
+   *  on none of them (or in another frame), `full` when that element holds as many characters as its maxlength allows (for a
+   *  group's box, one character when it has no maxlength). */
+  const focusState = (refs, group) => {
+    if (keyGuard) keyGuard.until = performance.now() + GUARD_TTL;
+    const active = deepActive(document);
+    for (let index = 0; index < refs.length; index++) {
+      const target = lookup(refs[index]);
+      if (!target.element) continue;
+      const host = reader.editingHostOf(target.element) || target.element;
+      if (active === host) {
+        const max = maxLengthOf(target.element);
+        const limit = group ? Math.max(1, max) : max;
+        return { status: 'ok', index, full: limit >= 0 && graphemes(valueOf(target.element)).length >= limit };
+      }
+    }
+    return { status: 'ok', index: -1, full: false };
+  };
+
+  /** Empties each of `refs` that holds anything: focus, select its contents, WebKit's editing command `delete`. Then
+   *  `{status: 'ok', empty}` (every one reads empty), or a stale state. Never a paste, never the pasteboard. */
+  const clear = refs => {
+    const elements = [];
+    for (const ref of refs) {
+      const target = lookup(ref);
+      if (!target.element) return target.found;
+      elements.push(target.element);
+    }
+    for (const el of elements) {
+      if (valueOf(el) === '') continue;
+      if (!focusField(el, 'all')) return { status: 'ok', empty: false };
+      el.ownerDocument.execCommand('delete');
+    }
+    return { status: 'ok', empty: elements.every(el => valueOf(el) === '') };
+  };
+
+  /**
+   * The script route's paste-style entry: the field focused from this world (its editing host for editable content), its
+   * contents selected (replacing) or the caret after them (appending), then WebKit's editing command `insertText` with the
+   * whole text (`delete` for an empty replacement). WebKit fires trusted beforeinput and input of type insertText and applies
+   * maxlength itself. `{status: 'ok', kind, cancelled}` (`cancelled`: the page cancelled the beforeinput, so any change is
+   * the page's own), `{status: 'focus-moved'}` (nothing typed), a refusal before anything is typed (`not-text`, `file`,
+   * `fixed`, `disabled`, `read-only`, `too-long` for a secret maxlength would cut), or a stale state.
+   */
+  const paste = (ref, text, replacing, secret) => {
+    const target = lookup(ref);
+    if (!target.element) return target.found;
+    const el = target.element;
+    const kind = kindOf(el);
+    if (kind !== 'value' && kind !== 'editable') return { status: kind };
+    if (reader.isDisabled(el)) return { status: 'disabled' };
+    if (reader.isReadOnly(el)) return { status: 'read-only' };
+    const wanted = String(text);
+    const max = maxLengthOf(el);
+    if (secret && max >= 0 && graphemes(wanted).length > Math.max(0, max - (replacing ? 0 : graphemes(el.value).length))) {
+      return { status: 'too-long' };
+    }
+    if (!focusField(el, replacing ? 'all' : 'end')) return { status: 'focus-moved' };
+    const view = viewOf(el);
+    let cancelled = false;
+    // On the window, bubbling: after the page's own listeners on the field have run.
+    const watch = event => { if (event.defaultPrevented) cancelled = true; };
+    view.addEventListener('beforeinput', watch);
+    try {
+      if (wanted !== '') el.ownerDocument.execCommand('insertText', false, wanted);
+      else if (replacing && valueOf(el) !== '') el.ownerDocument.execCommand('delete');
+    } finally {
+      view.removeEventListener('beforeinput', watch);
+    }
+    return { status: 'ok', kind, cancelled };
+  };
+
+  const turn = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  /**
+   * The value read back after the page's handlers have had two turns (a mask or a framework's re-render), compared with what
+   * the fill should have produced: `text` when replacing, `old` followed by `text` when appending; editable content compared
+   * as a person reads it, a text area with its line breaks as \n. A group's value is its boxes' values joined. A promise of
+   * `{status: 'ok', match}`, plus for an ordinary fill (`secret` false) `shown` (cut to SHOWN_LIMIT characters), `shownLength`
+   * and `expectedLength`; or a stale state. For a secret only `match` leaves this function.
+   */
+  const verify = async (refs, old, text, replacing, secret) => {
+    await turn();
+    await turn();
+    const elements = [];
+    for (const ref of refs) {
+      const target = lookup(ref);
+      if (!target.element) return target.found;
+      elements.push(target.element);
+    }
+    const first = elements[0];
+    const editable = kindOf(first) === 'editable';
+    const normalize = value => (editable ? normalizeText(value) : first.localName === 'textarea' ? String(value).replace(/\r\n?/g, '\n') : String(value));
+    const shown = elements.length > 1 ? elements.map(el => (typeof el.value === 'string' ? el.value : '')).join('') : valueOf(first);
+    const expected = replacing ? String(text) : String(old) + String(text);
+    const match = normalize(shown) === normalize(expected);
+    if (secret) return { status: 'ok', match };
+    const parts = graphemes(shown);
+    return { status: 'ok', match, shown: parts.length > SHOWN_LIMIT ? parts.slice(0, SHOWN_LIMIT).join('') : shown,
+             shownLength: parts.length, expectedLength: graphemes(normalize(expected)).length };
+  };
+
+  /** Focuses the ref's element from this world, for a group whose page did not move the focus on: `{status: 'ok', focused}`. */
+  const moveTo = ref => focus(ref, 'end');
+
+  const api = { version: VERSION, judge, focus, begin, focusState, end, clear, paste, verify, moveTo };
+  Object.defineProperty(globalThis, 'offstageTextEntry', { value: Object.freeze(api), configurable: true, enumerable: false, writable: false });
+  return VERSION;
+})();

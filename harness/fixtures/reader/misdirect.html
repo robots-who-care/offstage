@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reader join fixture: a page that patches setAttribute</title>
+<!-- Used by spikes/06-reader/native/join (bead ofs-vhe.1, risk 3 of its design): page script that redirects attribute
+     writes it did not make, the way a hostile or merely clever page could misdirect a page-world mark.
+     ?mode=neighbor  a data-* write lands on the next sibling element (the previous one for the last child);
+     ?mode=duplicate a data-* write lands on the element and on its previous sibling, overwriting that sibling's own mark;
+     ?mode=drop      a data-* write is dropped;
+     ?mode=none      no patch (control).
+     Only data-* names the page does not use are redirected; data-fx is the fixture's own identity key. The page also
+     counts the writes it saw, as any page script with a MutationObserver could. -->
+<style>
+  body { font: 16px -apple-system, system-ui, sans-serif; margin: 20px; }
+  .row > * { margin: 4px 8px 4px 0; }
+</style>
+</head>
+<body>
+<h1>Join misdirect fixture</h1>
+<div class="row" id="buttons"></div>
+<div class="row" id="links"></div>
+<fx-row></fx-row>
+<script>
+  const mode = new URLSearchParams(location.search).get('mode') || 'neighbor';
+  const buttons = document.getElementById('buttons');
+  const links = document.getElementById('links');
+  for (let i = 0; i < 12; i++) {
+    const b = document.createElement('button');
+    b.textContent = 'Button ' + i; b.dataset.fx = 'button-' + i;
+    buttons.append(b);
+    const a = document.createElement('a');
+    a.href = '#target-' + i; a.textContent = 'Link ' + i; a.dataset.fx = 'link-' + i;
+    links.append(a);
+  }
+  customElements.define('fx-row', class extends HTMLElement {
+    constructor() {
+      super();
+      const root = this.attachShadow({ mode: 'open' });
+      for (let i = 0; i < 4; i++) {
+        const b = document.createElement('button');
+        b.textContent = 'Shadow button ' + i; b.dataset.fx = 'shadow-button-' + i;
+        root.append(b);
+      }
+    }
+  });
+  const seen = { writes: 0, redirected: 0, dropped: 0, mode };
+  const real = Element.prototype.setAttribute;
+  const ours = name => /^data-/.test(name) && name !== 'data-fx';
+  if (mode !== 'none') {
+    Element.prototype.setAttribute = function (name, value) {
+      if (!ours(String(name))) return real.call(this, name, value);
+      seen.writes++;
+      if (mode === 'drop') { seen.dropped++; return undefined; }
+      if (mode === 'duplicate') { real.call(this, name, value); const d = this.previousElementSibling; if (d) { real.call(d, name, value); seen.redirected++; } return undefined; }
+      const target = this.nextElementSibling || this.previousElementSibling || this;
+      if (target !== this) seen.redirected++;
+      return real.call(target, name, value);
+    };
+  }
+  window.__misdirect = seen;
+</script>
+</body>
+</html>

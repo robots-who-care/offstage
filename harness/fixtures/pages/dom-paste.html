@@ -1,0 +1,35 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><title>DOM paste requests</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+button{display:block;margin:8px 0}
+</style></head><body>
+<!-- DOM paste requests for the DOM paste gate (Tests/ClipboardTests, ofs-vhe.34). The button's click handler calls
+     navigator.clipboard.readText() and navigator.clipboard.read(), both started inside the click's transient activation,
+     as a paste button on a real site would; readBoth(source) does the same from a script (the agent's evaluate). Each
+     outcome goes into window.__paste.log (page world) as { call, source, outcome: 'resolved' | 'rejected', name }:
+     a rejection's error name, never what a read returned, so the page keeps no clipboard contents even if a read were
+     ever granted. The page never writes the clipboard. -->
+<button id="readButton">Read the clipboard</button>
+<script>
+window.__paste = { log: [] };
+function attempt(call, source) {
+  let promise;
+  try { promise = navigator.clipboard[call](); } catch (error) { promise = Promise.reject(error); }
+  return promise.then(
+    () => { const entry = { call, source, outcome: 'resolved', name: null }; window.__paste.log.push(entry); return entry; },
+    error => {
+      const entry = { call, source, outcome: 'rejected', name: (error && error.name) || String(error) };
+      window.__paste.log.push(entry);
+      return entry;
+    });
+}
+function readBoth(source) {
+  // Both start before either settles, inside the same activation.
+  return Promise.all([attempt('readText', source), attempt('read', source)]);
+}
+window.readBoth = readBoth;
+document.getElementById('readButton').addEventListener('click', e => {
+  readBoth(e.isTrusted ? 'trustedClick' : 'untrustedClick');
+});
+</script>
+</body></html>
