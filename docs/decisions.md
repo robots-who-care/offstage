@@ -2,6 +2,20 @@
 
 A running log of direction-setting decisions, newest first. Each entry gives the decision, who made it, and the evidence it rests on.
 
+## 2026-12-27
+
+### First push of the public repos: copyright line and commit identity (`ofs-7cz.2`, `ofs-7cz.3`)
+- **Decided by the user** (interview, 2026-12-27), as the source-repo decision below asked at the first push:
+  - The LICENSE copyright line names the user, not the org account, which is not a legal entity.
+  - Public commits are authored and committed under the user's name with GitHub's no-reply address for the user's account, never the local git email. The exact identity is in bead `ofs-7cz.2`.
+- **Done 2026-12-27, with the user's approval to create and push both:**
+  - github.com/robots-who-care/offstage: the first filtered export (`scripts/public-export.zsh`), one commit with no private history.
+  - github.com/robots-who-care/homebrew-offstage: a README and the LICENSE only; the formula follows with `ofs-7cz.4`.
+- **Coordinator defaults, which the user may change:**
+  - `CLAUDE.md`, `AGENTS.md` and `.claude/` stay out: they hold this workspace's agent workflow.
+  - Fixtures that lived under `spikes/` moved into `harness/`, so the public tests run.
+  - An unconfirmed third-party security finding stays out of the public docs until `ofs-0y0.29` decides on private disclosure.
+
 ## 2026-12-26
 
 ### Logout and restart: look for an earlier cookie save rather than accept the crash window (`ofs-9q7`)
