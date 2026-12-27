@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The app's entitlements, for dev (Apple Development) and formula (ad hoc) bundles alike: hardened runtime with
+  library validation turned off, so the app can load 1Password's IPC library (signed by 1Password's team; spike 4,
+  ofs-1t4.23) and the dev gate dylib. Nothing else: no App Sandbox, no JIT, no DYLD environment variables.
+  The helper (offstage-mcp) is signed with hardened runtime and no entitlements. scripts/bundle.zsh applies both.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

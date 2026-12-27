@@ -25,8 +25,9 @@
 #
 # A running app is stopped after a successful bundle so the next call runs the new build (ofs-ueh).
 # Every name comes from `offstage-mcp --identifiers`, which prints Sources/OffstageIdentity, the
-# one place they are defined. Signing runs inside out (helper, then app) without hardened runtime
-# and without App Sandbox (docs/decisions.md, "Dev-build signing").
+# one place they are defined. Signing runs inside out (helper, then app), both with hardened runtime and
+# without App Sandbox. Only the app gets an entitlement, scripts/signing/Offstage.entitlements (library
+# validation off, for 1Password's library and the dev gate dylib); the helper gets none (ofs-1t4.24).
 set -euo pipefail
 
 root=${0:A:h:h}
@@ -190,9 +191,9 @@ plutil -lint $contents/Info.plist $contents/Library/LaunchAgents/$agent_plist_na
 # Inside out: the helper first, with the identifier the app's peer check names, then the app
 # (whose identifier is the bundle id from Info.plist). The helper's cdhash is recorded between
 # the two so that the file sits inside the app's seal.
-codesign --force --sign $identity --timestamp=none --identifier $helper_id $contents/MacOS/$helper_executable
+codesign --force --sign $identity --timestamp=none --options runtime --identifier $helper_id $contents/MacOS/$helper_executable
 write_helper_signature
-codesign --force --sign $identity --timestamp=none $app
+codesign --force --sign $identity --timestamp=none --options runtime --entitlements $root/scripts/signing/Offstage.entitlements $app
 codesign --verify --deep --strict $app
 
 # A running app still has the old binary mapped and keeps answering with it. Stop the job inside the

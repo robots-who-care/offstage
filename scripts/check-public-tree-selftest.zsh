@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Self-test of scripts/check-public-tree.zsh: a clean tree passes, and a copy of it with one violation per rule fails
-# naming that rule, without printing the planted literal. It plants made-up values only (a canary literal and a
+# naming that rule, without printing the planted literal. The planning-path rule gets a case per family of names, and
+# real code with names close to them (InteractionPlan.swift, ScriptEvaluation.swift, ...) must pass. It plants made-up values only (a canary literal and a
 # canary copyright holder in a patterns file of its own), and spells the planted addresses and home path in pieces,
 # so this file passes the check itself. Runs in a temporary folder; touches nothing else.
 #
@@ -26,7 +27,8 @@ email="alice@corp-mail"; email+=".io"
 ips=("10.1.2""3.4" "172.20"".5.1" "192.168"".1.20" "100.100"".1.1" "169.254"".10.10")
 
 clean=$work/clean
-mkdir -p $clean/docs $clean/Sources $clean/harness/corpus
+mkdir -p $clean/docs $clean/assets $clean/Sources $clean/harness/corpus
+print -r -- "# Architecture" > $clean/docs/architecture.md
 print -r -- "# Example
 Contact: someone@example.com, dev@lists.example.org, ci@build.test, x@host.example, user@localhost.
 Servers: http://127.0.0.1:8080, http://localhost:18461, 172.15.0.1 and 100.63.0.1 are public ranges.
@@ -38,8 +40,8 @@ Copyright (c) 2026 $holder
 Permission is hereby granted, free of charge, to any person obtaining a copy" > $clean/LICENSE
 print -r -- 'let url = "https://example.com/a"' > $clean/Sources/main.swift
 print -r -- '{"pages": []}' > $clean/harness/corpus/pages.json
-printf 'PNG\0\1\2binary\0data' > $clean/docs/image.bin
-ln -s ../README.md $clean/docs/README.md
+printf 'PNG\0\1\2binary\0data' > $clean/assets/image.bin
+ln -s ../README.md $clean/assets/link.md.bin
 
 passed=0 failed=0
 pass() { (( passed += 1 )) }
@@ -68,19 +70,19 @@ expect clean 0 "" $clean
 
 for p in research/notes.md spikes/01/README.md harness/results/gate/r.json harness/corpus/data/manifest.json \
          CLAUDE.md AGENTS.md .claude/settings.json .beads/issues.jsonl scripts/public-export/private-patterns.txt \
-         scripts/__pycache__/x.pyc; do
+         scripts/public-export/identity scripts/__pycache__/x.pyc; do
   variant excluded; mkdir -p $REPLY/${p:h}; print x > $REPLY/$p
   expect "excluded $p" 1 excluded-path $REPLY
 done
 
-variant home; print -r -- "see $home/notes" > $REPLY/docs/a.md
+variant home; print -r -- "see $home/notes" > $REPLY/assets/a.md
 expect "home path in text" 1 home-path $REPLY "someone"
-variant home-binary; printf 'BIN\0%s\0' $home > $REPLY/docs/b.bin
+variant home-binary; printf 'BIN\0%s\0' $home > $REPLY/assets/b.bin
 expect "home path in a binary" 1 home-path $REPLY "someone"
 
-variant email; print -r -- "mail $email" > $REPLY/docs/a.md
+variant email; print -r -- "mail $email" > $REPLY/assets/a.md
 expect "email" 1 email $REPLY $email
-variant email-path; print x > "$REPLY/docs/$email.txt"
+variant email-path; print x > "$REPLY/assets/$email.dat"
 expect "email in a file name" 1 "email (in the path)" $REPLY $email
 
 for ip in $ips; do
@@ -88,28 +90,57 @@ for ip in $ips; do
   expect "private ipv4 $ip" 1 private-ipv4 $REPLY $ip
 done
 
-variant literal; print -r -- "built by ${(U)canary} here" > $REPLY/docs/a.md
+variant literal; print -r -- "built by ${(U)canary} here" > $REPLY/assets/a.md
 expect "literal in text, other case" 1 private-literal $REPLY $canary
-variant literal-binary; printf 'BIN\0%s\0' $canary > $REPLY/docs/b.bin
+variant literal-binary; printf 'BIN\0%s\0' $canary > $REPLY/assets/b.bin
 expect "literal in a binary" 1 private-literal $REPLY $canary
-variant literal-path; mkdir -p $REPLY/docs/$canary; print x > $REPLY/docs/$canary/notes.md
+variant literal-path; mkdir -p $REPLY/assets/$canary; print x > $REPLY/assets/$canary/notes.md
 expect "literal in a path" 1 "private-literal (in the path)" $REPLY $canary
 variant holder-elsewhere; print -r -- "Maintained by $holder" >> $REPLY/README.md
 expect "holder outside LICENSE" 1 private-literal $REPLY $holder
 variant holder-other-line; print -r -- "Copyright (c) 2025 $holder" >> $REPLY/LICENSE
 expect "holder on another LICENSE line" 1 private-literal $REPLY $holder
 
-variant link-absolute; ln -s /etc/hosts $REPLY/docs/hosts
+variant link-absolute; ln -s /etc/hosts $REPLY/assets/hosts
 expect "link to an absolute path" 1 link-outside-tree $REPLY
-variant link-escape; ln -s ../../elsewhere $REPLY/docs/up
+variant link-escape; ln -s ../../elsewhere $REPLY/assets/up
 expect "link out of the tree" 1 link-outside-tree $REPLY
-variant link-literal; ln -s ../$canary/notes.md $REPLY/docs/notes.md
+variant link-literal; ln -s ../$canary/notes.md $REPLY/assets/notes.md
 expect "literal in a link target" 1 "private-literal (in the link target)" $REPLY $canary
-variant link-home; ln -s ..$home $REPLY/docs/proj
+variant link-home; ln -s ..$home $REPLY/assets/proj
 expect "home path in a link target" 1 "home-path (in the link target)" $REPLY "someone"
 
-variant large; mkfile -n 51m $REPLY/docs/big.bin
+variant large; mkfile -n 51m $REPLY/assets/big.bin
 expect "file over 50 MB" 1 large-file $REPLY
+
+# Planning and process material: one case per family of names, then real code whose names come close.
+for p in docs/notes.md docs/guides/setup.md \
+         harness/roadmap.md assets/Roadmap-labels.json Sources/decisions.md harness/pending-decisions.md \
+         Tests/Feasibility.md scripts/progress-log.md harness/plan-line.json docs/feature-priorities.md \
+         harness/m3-sitting.md harness/dogfood/README.md harness/dogfood.zsh Sources/DogfoodRun.swift \
+         research/notes.md harness/research/notes.md Sources/.beads/issues.jsonl \
+         harness/exit/M1.json harness/exit.zsh harness/manual.zsh scripts/bead_id.zsh scripts/progress.py \
+         scripts/render_roadmap.py scripts/roadmap_to_beads.py \
+         harness/exit2/a.md harness/brainstorm/x.dat scripts/ideas/b.dat "scripts/my plan notes.md" scripts/TODO.md \
+         scripts/milestone-exit.md newdir/NOTES.txt harness/notes.rst harness/fixtures/notes/other.md Sources/Todo/x.swift; do
+  variant planning; mkdir -p $REPLY/${p:h}; print x > $REPLY/$p
+  expect "planning $p" 1 planning-path $REPLY
+done
+variant prose-listed; print x > $REPLY/harness/bench.md
+expect "a listed prose file passes" 0 "" $REPLY
+variant link-planning; mkdir -p $REPLY/harness $REPLY/scripts; print x > $REPLY/harness/exit.zsh; ln -s ../harness/exit.zsh $REPLY/scripts/lnk
+expect "link to a planning path" 1 planning-path-link $REPLY
+variant link-dangling; ln -s ../docs/missing.md $REPLY/assets/gone
+expect "dangling link" 1 link-dangling $REPLY
+variant research-code; mkdir -p $REPLY/Sources/Research; print x > $REPLY/Sources/Research/a.swift
+expect "a code folder named Research passes" 0 "" $REPLY
+variant real-names
+for p in Sources/OffstageEngine/ScriptEvaluation.swift Sources/WebKitEngine/InteractionPlan.swift \
+         Tests/WebKitEngineTests/InteractionPlanTests.swift Sources/HostShell/ExitStatus.swift harness/manual-notes/x.dat \
+         scripts/progress-bar.zsh Tests/ResearchTests/x.swift; do
+  mkdir -p $REPLY/${p:h}; print x > $REPLY/$p
+done
+expect "real code with names close to planning ones" 0 "" $REPLY
 
 out=$($check --patterns $work/missing.txt $clean 2>&1); (( $? == 2 )) && pass || fail "a missing --patterns file is not a usage error"
 

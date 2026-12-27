@@ -9,10 +9,11 @@
 #   --from-worktree  the source is the working tree: tracked files plus untracked files git does not ignore, as they
 #                    are on disk (to check a change before committing it)
 #
-# What goes out: the paths in scripts/public-export/allowlist, minus scripts/public-export/exclude (the harness's
-# raw results, the recorded third-party corpus, the private patterns file, committed bytecode). Every plain file the
-# allowlist names (LICENSE, README.md, ...) must be in the source. The public .gitignore gets
-# scripts/public-export/gitignore-public appended.
+# What goes out: the paths in scripts/public-export/allowlist (docs/ file by file: docs/architecture.md), minus
+# scripts/public-export/exclude (the harness's raw results, the recorded third-party corpus, the private patterns and
+# identity files, planning and process material, committed bytecode); scripts/public-export/selection.zsh applies
+# both. Every plain file the allowlist names (LICENSE, README.md, ...) must be in the source. The public .gitignore
+# gets scripts/public-export/gitignore-public appended. To publish, use scripts/public-sync.zsh, which runs this.
 #
 # <dest-dir> must be missing, empty, or the top of a git work tree; in a work tree everything except .git is
 # replaced, so deletions propagate. It may not be this repository, a folder inside it or above it, / or $HOME.
@@ -41,7 +42,7 @@ for arg in "$@"; do
   esac
 done
 [[ -n $dest ]] || die "usage: scripts/public-export.zsh <dest-dir> [--from-worktree]"
-for f in $config/allowlist $config/exclude $config/gitignore-public $patterns $check; do
+for f in $config/allowlist $config/exclude $config/selection.zsh $config/gitignore-public $patterns $check; do
   [[ -f $f ]] || die "missing $f"
 done
 
@@ -61,34 +62,11 @@ if [[ -e $dest ]]; then
   fi
 fi
 
-# The lists: non-blank lines that are not comments.
-read_list() {
-  local line
-  reply=()
-  while IFS= read -r line || [[ -n $line ]]; do
-    [[ -z ${line//[[:space:]]/} || $line == \#* ]] && continue
-    reply+=($line)
-  done < $1
-}
-read_list $config/allowlist; allow=($reply)
-read_list $config/exclude; exclude=($reply)
-
-# Whether a repository-relative path goes public: under an allowlist entry and under no exclude entry.
-selected() {
-  local p=$1 entry listed=0
-  for entry in $allow; do
-    if [[ $entry == */ ]]; then [[ $p == ${entry}* ]] && { listed=1; break }
-    else [[ $p == $entry ]] && { listed=1; break }
-    fi
-  done
-  (( listed )) || return 1
-  for entry in $exclude; do
-    if [[ $entry == */ ]]; then [[ $p == ${entry}* ]] && return 1
-    else [[ $p == ${~entry} ]] && return 1
-    fi
-  done
-  return 0
-}
+# The lists, and whether a repository-relative path goes public (public_selected): under an allowlist entry and
+# under no exclude entry. scripts/public-sync.zsh sources the same file.
+source $config/selection.zsh
+public_lists $config
+allow=($public_allow)
 
 cd $root
 if (( from_worktree )); then
@@ -100,7 +78,7 @@ else
 fi
 chosen=()
 for f in ${(u)candidates:#}; do
-  selected $f || continue
+  public_selected $f || continue
   if (( from_worktree )) && [[ ! -f $f && ! -L $f ]]; then continue; fi
   chosen+=($f)
 done

@@ -1,1 +1,0 @@
-Test-only check. Nothing to do; record any result.

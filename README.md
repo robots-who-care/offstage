@@ -9,7 +9,7 @@ Offstage is a native macOS browser for agents: it gives Claude Code sessions, ov
 - **Idle unload:** hidden pages are suspended and then dropped when no agent is using them.
 - **History** of visits and tool calls.
 
-The design, the decisions behind it and the plan are in [`docs/`](docs/): start with [`docs/architecture.md`](docs/architecture.md), [`docs/roadmap.md`](docs/roadmap.md) and [`docs/decisions.md`](docs/decisions.md).
+How the code fits together is in [`docs/architecture.md`](docs/architecture.md).
 
 ## Status
 
@@ -36,7 +36,7 @@ Offstage is distributed outside the Mac App Store, so it uses private WebKit API
 
 ## What this repository leaves out
 
-This is a filtered export of the development repository, not its history. The development repository's `research/` (raw evidence) and `spikes/` (prototypes) folders, raw harness results (`harness/results/`) and the recorded corpus (`harness/corpus/data/`) are not published. The docs still cite them as evidence, so some paths in `docs/` point to files that are not here.
+This is a filtered export of the development repository, not its history. Planning and process documents (the roadmap, the decision log, research and evaluation notes, milestone checklists) are kept in the development repository, as are its `research/` (raw evidence) and `spikes/` (prototypes) folders, raw harness results (`harness/results/`) and the recorded corpus (`harness/corpus/data/`). Code comments and `docs/architecture.md` still cite some of them, so those references point to files that are not here.
 
 ## Third-party notices
 

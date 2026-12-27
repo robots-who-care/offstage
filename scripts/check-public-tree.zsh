@@ -7,13 +7,23 @@
 # Exit 0 when the tree is clean, 1 on any finding, 2 on a usage error. Each finding is one line,
 # `<path>[:<line>]: <rule>`, and never shows the matched text, so the report leaks nothing itself:
 #   excluded-path    a path the export leaves out exists: research/, spikes/, harness/results/, harness/corpus/data/,
-#                    CLAUDE.md, AGENTS.md, .claude/, .beads/, the private patterns file, or a __pycache__ folder
+#                    CLAUDE.md, AGENTS.md, .claude/, .beads/, the private patterns or identity file
+#                    (scripts/public-export/), or a __pycache__ folder
+#   planning-path    (also: a prose file .md/.txt/.rst/.org/.adoc/.rtf not named in public_prose; parts starting
+#                    brainstorm, ideas, todo, milestone, exit-)  planning and process material (user decision 2026-12-27: code, tests and how the code works
+#                    only): a file under docs/ other than docs/architecture.md; a path with a part (case ignored)
+#                    starting with roadmap, decisions, pending-decisions, feasibility, progress-log, plan-line or
+#                    feature-priorities, containing -sitting or dogfood, or named research or .beads; or
+#                    harness/exit/, harness/exit.zsh, harness/manual.zsh, scripts/bead_id.zsh, scripts/progress.py,
+#                    scripts/render_roadmap.py, scripts/roadmap_to_beads.py
 #   home-path        a macOS home-folder path (one under the Users folder), in a file or a file path
 #   email            an email address other than a placeholder at example.com, example.org or example.net (or a
 #                    subdomain of one) or at a reserved name: .test, .example, .invalid, .localhost
 #   private-ipv4     an IPv4 address in 10/8, 172.16/12, 192.168/16, 100.64/10 or 169.254/16 (loopback is fine)
 #   private-literal  a literal from the private patterns file, case-insensitive, in a file or a file path
 #   large-file       a file over 50 MB
+#   link-dangling    a symbolic link whose target does not exist in the tree
+#   planning-path-link  a symbolic link whose target is a planning path
 #   link-outside-tree  a symbolic link whose target is absolute or outside the tree (targets are also searched by
 #                    the rules above, since git publishes a link's target as its content)
 # File paths are printed with any private literal or matched address masked as ***. Contents are searched as text,
@@ -96,11 +106,44 @@ files=(${${files:#}#./})
 
 # Excluded paths.
 for p in research spikes harness/results harness/corpus/data CLAUDE.md AGENTS.md .claude .beads \
-         scripts/public-export/private-patterns.txt; do
+         scripts/public-export/private-patterns.txt scripts/public-export/identity; do
   [[ -e $p || -L $p ]] && report $p excluded-path
 done
 for p in "${(@0)$(find . -path ./.git -prune -o -type d -name __pycache__ -print0)}"; do
   [[ -n $p ]] && report "$(masked ${p#./})" excluded-path
+done
+
+# Planning and process material. docs/ holds only the files in public_docs (adding one means listing it here and in
+# scripts/public-export/allowlist). The name rules match one path part at a time, from its start (only -sitting and
+# dogfood may sit anywhere in it), and use no broad words, so code such as InteractionPlan.swift or
+# ScriptEvaluation.swift passes.
+public_docs=(docs/architecture.md)
+planning_paths=(harness/exit harness/exit.zsh harness/manual.zsh scripts/bead_id.zsh scripts/progress.py
+                scripts/render_roadmap.py scripts/roadmap_to_beads.py)
+planning_part() {
+  local part=${(L)1}
+  [[ $part == (roadmap|decisions|pending-decisions|feasibility|progress-log|plan-line|feature-priorities)* ||
+     $part == (brainstorm|ideas|todo|milestone|exit-)* ||
+     $part == *(-sitting|dogfood)* || $part == .beads ]]
+}
+# Prose files (notes, write-ups) are named one by one: a new one anywhere in the tree is a planning-path finding until
+# it is listed here (and it is public). Code and fixtures are not prose files.
+public_prose=(README.md LICENSE docs/architecture.md harness/bench.md harness/corpus/README.md
+              harness/bench-native/README.md harness/gate/README.md harness/fixtures/README.md
+              assets/menubar/LICENSE-lucide.txt assets/menubar/LICENSE-lucide-extended.txt assets/menubar/README.md
+              assets/appicon/README.md harness/vendor/playwright/README.md harness/fixtures/notes/beforeunload.md
+              harness/fixtures/notes/native-popups.md harness/fixtures/notes/select-change.md)
+is_prose() {
+  [[ ${(L)1} == *.(md|markdown|txt|rst|org|adoc|rtf|text) ]]
+}
+for p in $files; do
+  hit=0
+  [[ $p == docs/* ]] && (( ! ${public_docs[(Ie)$p]} )) && hit=1
+  is_prose $p && (( ! ${public_prose[(Ie)$p]} )) && hit=1
+  for q in $planning_paths; do [[ $p == $q || $p == $q/* ]] && hit=1; done
+  for part in ${(s:/:)p}; do planning_part $part && hit=1; done
+  [[ $p == (#i)research || $p == (#i)research/* ]] && hit=1
+  (( hit )) && report "$(masked $p)" planning-path
 done
 
 # Large files.
@@ -118,6 +161,17 @@ for p in $files; do
   resolved=$dir/${p:h}/$target
   if [[ $target == /* || ${resolved:a} != $dir/* ]]; then
     report "$(masked $p)" link-outside-tree
+  elif [[ ! -e ${resolved:a} ]]; then
+    report "$(masked $p)" link-dangling
+  else
+    rel=${${resolved:a}#$dir/}
+    hit=0
+    (( ! ${public_prose[(Ie)$rel]} )) && is_prose $rel && hit=1
+    [[ $rel == docs/* ]] && (( ! ${public_docs[(Ie)$rel]} )) && hit=1
+    for q in $planning_paths; do [[ $rel == $q || $rel == $q/* ]] && hit=1; done
+    for part in ${(s:/:)rel}; do planning_part $part && hit=1; done
+    [[ $rel == (#i)research || $rel == (#i)research/* ]] && hit=1
+    (( hit )) && report "$(masked $p)" planning-path-link
   fi
 done
 
