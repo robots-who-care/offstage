@@ -6,7 +6,8 @@
 #
 # It also compiles the product's native popup suppression unchanged, so the suite proves the
 # shipped code (harness/fixtures/notes/native-popups.md). Those files `import SPIGuard`; here
-# that is an empty module, and driver/SPIGuardShim.swift supplies the names they use.
+# that is an empty module: the SPIGuard files those need (the gates and InjectionScope) are compiled
+# in too, and driver/SPIGuardShim.swift supplies the remaining names they use.
 set -euo pipefail
 
 fixtures_dir=${0:A:h}
@@ -20,6 +21,7 @@ product_sources=(
   $root/Sources/WebKitEngine/NativePopupSuppression.swift
   $root/Sources/SPIGuard/PopupMenuGate.swift
   $root/Sources/SPIGuard/PopoverGate.swift
+  $root/Sources/SPIGuard/InjectionScope.swift
 )
 
 print -r -- '// Empty: lets the product files compiled into the driver import SPIGuard.' > $module_dir/SPIGuard.swift

@@ -91,9 +91,19 @@ final class HelperListener: @unchecked Sendable {
     /// Runs on `queue`: the listener's event handler fires there.
     private func accept(_ peer: xpc_connection_t) {
         if let requirement {
-            if requirement.isWeak { context.logger.warning("peer check is weak: this build has no team identifier") }
+            if requirement.isWeak {
+                context.logger.warning("peer check is weak: \(requirement.weakness ?? "no team identifier", privacy: .public)")
+            }
             let status = xpc_connection_set_peer_code_signing_requirement(peer, requirement.text)
-            if status != 0 { context.logger.error("cannot set the peer requirement (status \(status, privacy: .public))") }
+            if status != 0 {
+                // Fail closed: a peer we cannot check is not served.
+                context.logger.error("cannot set the peer requirement (status \(status, privacy: .public)); refusing the peer")
+                xpc_connection_set_event_handler(peer) { _ in }
+                xpc_connection_set_target_queue(peer, queue)
+                xpc_connection_activate(peer)
+                xpc_connection_cancel(peer)
+                return
+            }
         }
         // A peer connection does not inherit the listener's queue.
         xpc_connection_set_target_queue(peer, queue)

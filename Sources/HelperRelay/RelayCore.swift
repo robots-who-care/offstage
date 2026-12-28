@@ -17,6 +17,9 @@ struct RelayTiming: Sendable {
     /// Frames held, and bytes, while the app starts for the first time.
     var heldFrameLimit = 256
     var heldByteLimit = 8 * 1024 * 1024
+    /// Attempts in a row the app closes without answering before the helper says the two are probably from
+    /// different builds (`AppRefusal.droppedWithoutAnswer`). One could be an app that stopped mid-hello.
+    var droppedAttemptsBeforeRefusal = 3
 }
 
 /// The helper's brain: relays frames between Claude Code and the app, and keeps Claude's pipe
@@ -50,6 +53,7 @@ final class RelayCore: @unchecked Sendable {
     private let timing: RelayTiming
     private let makeHello: @Sendable (_ isReconnect: Bool) -> HelperHello
     private let terminate: @Sendable (Int32, String) -> Void
+    private let warn: @Sendable (String) -> Void
 
     private var state: State = .connecting
     private var link: (any AppLink)?
@@ -65,6 +69,13 @@ final class RelayCore: @unchecked Sendable {
     /// True from the tool call that starts the app after a quit until the app answers; frames wait
     /// meanwhile, as they do before the first connection.
     private var isRestartingAfterQuit = false
+    /// Attempts in a row that the app closed before acknowledging, without an answer.
+    private var droppedAttempts = 0
+    /// Set while the app and this helper refuse each other's signature (different builds), with the message
+    /// that says so: requests are answered with it instead of waiting or being told to retry. Attempts go on
+    /// meanwhile, so quitting the app is enough to recover; an acknowledged attempt clears it, and so does an
+    /// attempt that ends some other way (the app gone, a timeout), which is newer evidence.
+    private var refusal: (kind: AppRefusal, message: String)?
 
     init(
         queue: DispatchQueue,
@@ -73,7 +84,8 @@ final class RelayCore: @unchecked Sendable {
         log: any RelayLog,
         timing: RelayTiming = RelayTiming(),
         makeHello: @escaping @Sendable (_ isReconnect: Bool) -> HelperHello,
-        terminate: @escaping @Sendable (Int32, String) -> Void
+        terminate: @escaping @Sendable (Int32, String) -> Void,
+        warn: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.queue = queue
         self.links = links
@@ -82,6 +94,7 @@ final class RelayCore: @unchecked Sendable {
         self.timing = timing
         self.makeHello = makeHello
         self.terminate = terminate
+        self.warn = warn
     }
 
     // MARK: Entry points
@@ -131,6 +144,8 @@ final class RelayCore: @unchecked Sendable {
             handleLinkEnded(failure.reason, attempt: attempt)
         case .success(let acknowledgement):
             failedAttempts = 0
+            droppedAttempts = 0
+            endRefusal(because: "acknowledged")
             log.event("hello-acknowledged", [
                 "app_pid": String(acknowledgement.appProcessID), "attach": acknowledgement.attach.rawValue,
             ])
@@ -150,8 +165,46 @@ final class RelayCore: @unchecked Sendable {
         link?.close()
         link = nil
         log.event("link-lost", ["reason": reason, "was_connected": String(wasConnected)])
-        if wasConnected { failInFlightRequests() }
+        if wasConnected { failInFlightRequests() } else { noteUnacknowledgedEnd(reason) }
         if wasConnected { beginAttempt() } else { scheduleRetry() }
+    }
+
+    /// An attempt ended before the app acknowledged it. A peer-check refusal there means the app and this
+    /// helper are from different builds: definitely when this helper refused the app, probably when the app
+    /// closed the connection unanswered several times in a row.
+    private func noteUnacknowledgedEnd(_ reason: String) {
+        switch AppRefusal(errorDescription: reason) {
+        case .appFailedHelperCheck?:
+            droppedAttempts = 0
+            establishRefusal(.appFailedHelperCheck)
+        case .droppedWithoutAnswer?:
+            droppedAttempts += 1
+            if droppedAttempts >= timing.droppedAttemptsBeforeRefusal { establishRefusal(.droppedWithoutAnswer) }
+        case nil:
+            droppedAttempts = 0
+            endRefusal(because: reason)
+        }
+    }
+
+    /// Says what to do once, on stderr (Claude Code's MCP log) and in the event log, and answers the requests
+    /// held for the first connection with it: they would otherwise wait for a user action.
+    private func establishRefusal(_ kind: AppRefusal) {
+        if refusal?.kind != kind {
+            let message = kind.message(attempts: max(droppedAttempts, 1))
+            log.event("app-refused", ["refusal": kind.name])
+            warn(message)
+            refusal = (kind, message)
+        }
+        let held = heldFrames
+        heldFrames = []
+        heldBytes = 0
+        for frame in held { answerRefused(FrameInspector.inspect(frame)) }
+    }
+
+    private func endRefusal(because reason: String) {
+        guard let refusal else { return }
+        log.event("app-refusal-ended", ["refusal": refusal.kind.name, "reason": reason])
+        self.refusal = nil
     }
 
     /// The user quit the app from its menubar. Stop talking to it, fail what was waiting on it, and
@@ -222,7 +275,13 @@ final class RelayCore: @unchecked Sendable {
         case .connected:
             forwardToApp(frame, infos)
         case .connecting, .waitingToRetry:
-            if hasConnected && !isRestartingAfterQuit { answerWhileAway(infos) } else { holdUntilFirstConnection(frame, infos) }
+            if refusal != nil {
+                answerRefused(infos)
+            } else if hasConnected && !isRestartingAfterQuit {
+                answerWhileAway(infos)
+            } else {
+                holdUntilFirstConnection(frame, infos)
+            }
         case .standingDown:
             answerWhileQuit(frame, infos)
         case .replaying:
@@ -253,6 +312,16 @@ final class RelayCore: @unchecked Sendable {
         for info in infos {
             guard case .request = info.kind, let id = info.id else { continue }
             replyToClaude(retryableError(for: id))
+        }
+    }
+
+    /// The app and this helper refuse each other: tell the agent what the user has to do. Notifications and
+    /// responses are dropped, because nothing is waiting on them.
+    private func answerRefused(_ infos: [FrameInfo]) {
+        guard let refusal else { return }
+        for info in infos {
+            guard case .request = info.kind, let id = info.id else { continue }
+            replyToClaude(RelayError.appRefused(for: id, message: refusal.message, refusal: refusal.kind))
         }
     }
 

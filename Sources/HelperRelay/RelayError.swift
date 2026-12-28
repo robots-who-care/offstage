@@ -32,13 +32,23 @@ enum RelayError {
         return encode(id: id, message: message, retryAfterSeconds: retryAfterSeconds, reason: "quit_by_user", mayHaveRun: wasRunning)
     }
 
+    /// A response to request `id` while the app and this helper refuse each other's code signature
+    /// (`AppRefusal`). Not retryable as it stands: retrying works only after the user quits Offstage.
+    static func appRefused(for id: RequestID, message: String, refusal: AppRefusal) -> Data {
+        encode(id: id, message: message, retryAfterSeconds: nil, reason: "app_refused", retryable: false,
+               extra: ["refusal": refusal.name])
+    }
+
     private static let mayHaveRunAdvice =
         "Read the page to see what happened before repeating anything that changes it, such as a click, a fill or a form submission."
 
-    private static func encode(id: RequestID, message: String, retryAfterSeconds: Int, reason: String?, mayHaveRun: Bool = false) -> Data {
-        var details: [String: Any] = ["retryable": true, "retryAfterSeconds": retryAfterSeconds]
+    private static func encode(id: RequestID, message: String, retryAfterSeconds: Int?, reason: String?, mayHaveRun: Bool = false,
+                               retryable: Bool = true, extra: [String: String] = [:]) -> Data {
+        var details: [String: Any] = ["retryable": retryable]
+        if let retryAfterSeconds { details["retryAfterSeconds"] = retryAfterSeconds }
         if let reason { details["reason"] = reason }
         if mayHaveRun { details["mayHaveRun"] = true }
+        for (key, value) in extra { details[key] = value }
         let response: [String: Any] = [
             "jsonrpc": "2.0",
             "id": id.jsonValue,

@@ -48,7 +48,9 @@ enum AppStatusQuery {
             if let json = WireMessage.json(inReply: reply) {
                 result = .success(json)
             } else {
-                result = .failure(LinkFailure(reason: "the app refused or dropped the connection: \(WireMessage.errorDescription(of: reply))"))
+                let description = WireMessage.errorDescription(of: reply)
+                result = .failure(LinkFailure(reason: AppRefusal(errorDescription: description)?.message()
+                    ?? "the app refused or dropped the connection: \(description)"))
             }
             done.signal()
         }

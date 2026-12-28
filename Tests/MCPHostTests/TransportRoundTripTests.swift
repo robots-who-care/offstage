@@ -92,6 +92,28 @@ struct TransportRoundTripTests {
         #expect(fixture.ledger.snapshot().sessions.isEmpty)
     }
 
+    @Test("a requirement pinning this process's identifier and cdhash admits it over real XPC; another cdhash refuses it")
+    func cdhashPin() async throws {
+        let own = try CodeSignature.ownIdentity().get()
+        let pinned = PeerRequirement(team: nil, peers: [.init(identifier: own.identifier, cdhash: own.cdhash)])
+        #expect(!pinned.isWeak)
+        let admitted = HostFixture(requirement: pinned)
+        let helper = admitted.connectHelper()
+        #expect(await helper.sayHello(.fake(session: "pinned"))?.attach == .new)
+        #expect(admitted.ledger.snapshot().refusals == 0)
+
+        // The same identifier with a different, well-formed hash: what a re-signed stand-in binary looks like.
+        let flipped = String(own.cdhash.dropLast()) + (own.cdhash.hasSuffix("0") ? "1" : "0")
+        let other = PeerRequirement(team: nil, peers: [.init(identifier: own.identifier, cdhash: flipped)])
+        #expect(!other.isWeak)
+        let refusing = HostFixture(requirement: other)
+        let intruder = refusing.connectHelper()
+        #expect(await intruder.sayHello(.fake(session: "stand-in")) == nil)
+        #expect(await intruder.ask("status") == nil)
+        #expect(await refusing.waitForLedger { $0.snapshot().refusals > 0 })
+        #expect(refusing.ledger.snapshot().sessions.isEmpty)
+    }
+
     @Test("a ping-only peer (the app's own identity) gets ping answered and everything else refused")
     func pingOnlyPeer() async throws {
         let fixture = HostFixture(access: .pingOnly)

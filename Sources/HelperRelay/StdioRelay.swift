@@ -24,7 +24,8 @@ public enum StdioRelay {
             output: FileDescriptorSink(),
             log: log,
             makeHello: { HelperHello.forCurrentProcess(profileFlag: profileFlag, isReconnect: $0) },
-            terminate: terminate
+            terminate: terminate,
+            warn: { FileHandle.standardError.write(Data("offstage-mcp: \($0)\n".utf8)) }
         )
         log.event("start", ["ppid": String(getppid()), "session": ProcessInfo.processInfo.environment["CLAUDE_CODE_SESSION_ID"] ?? ""])
         // The lifetime watchers are Dispatch sources, which stop when released: keep them for the

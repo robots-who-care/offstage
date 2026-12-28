@@ -106,6 +106,24 @@ final class ExitRecorder: @unchecked Sendable {
     }
 }
 
+/// Keeps the warnings the relay writes to stderr.
+final class WarningRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [String] = []
+
+    func record(_ warning: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        recorded.append(warning)
+    }
+
+    var warnings: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded
+    }
+}
+
 struct SilentLog: RelayLog {
     func event(_ name: String, _ fields: [String: String]) {}
     func trace(_ direction: String, _ frame: Data) {}
@@ -138,12 +156,14 @@ final class Harness: @unchecked Sendable {
     let links = FakeLinkFactory()
     let sink = RecordingSink()
     let exits = ExitRecorder()
+    let warnings = WarningRecorder()
     let core: RelayCore
 
     init(timing: RelayTiming = RelayTiming(connectTimeout: .seconds(5), retryDelays: [.milliseconds(20)],
                                           flushTimeout: .milliseconds(30), replayTimeout: .milliseconds(200)),
          log: RelayLog = SilentLog()) {
         let exits = self.exits
+        let warnings = self.warnings
         core = RelayCore(
             queue: queue, links: links, output: sink, log: log, timing: timing,
             makeHello: { isReconnect in
@@ -151,7 +171,8 @@ final class Harness: @unchecked Sendable {
                             currentDirectory: "/work/project", parentProcessID: 100, helperProcessID: 200,
                             isReconnect: isReconnect)
             },
-            terminate: { exits.record($0, $1) })
+            terminate: { exits.record($0, $1) },
+            warn: { warnings.record($0) })
         core.start()
         settle()
     }

@@ -12,9 +12,10 @@ import os
 /// helper (offstage-mcp) --XPC--> HelperListener --> HelperConnection --> XPCTransport --> Server
 /// ```
 ///
-/// Peers must satisfy `peerRequirement` (the helper's identifier plus the app's team, from
-/// decisions.md). Each accepted helper gets its own `Server` with the frozen v1 tools; a helper
-/// that goes away is recorded as a detach in the `AttachmentLedger`.
+/// Peers must satisfy `peerRequirement`: the helper's identifier plus the app's team, or on a build
+/// without a team the helper's identifier and recorded code hash (`AppPeerRequirements`). Each
+/// accepted helper gets its own `Server` with the frozen v1 tools; a helper that goes away is
+/// recorded as a detach in the `AttachmentLedger`.
 public final class MCPHostService: @unchecked Sendable {
     private let queue = DispatchQueue(label: "offstage.mcp.host")
     let ledger: AttachmentLedger

@@ -5,36 +5,102 @@ import Security
 /// (spike 5b, `Shared/PeerRequirement.swift`, productionized).
 ///
 /// With a team, the requirement is "Apple-issued certificate, this team, one of these
-/// identifiers", which refused ad-hoc, unsigned and wrong-identifier helpers in spike 5b. An
-/// ad-hoc build has no team and can only pin identifiers, which anyone can claim; `isWeak`
-/// says so, and callers log it.
+/// identifiers", which refused ad-hoc, unsigned and wrong-identifier helpers in spike 5b. A build
+/// with no team (ad hoc) pins each peer by identifier and code directory hash:
+/// `identifier "<id>" and cdhash H"<40 hex digits>"`, so only that exact binary passes. A peer whose
+/// hash is unknown or malformed is pinned by identifier alone, which any same-user process can
+/// claim; `isWeak` says so, `weakness` says why, and callers log it.
 public struct PeerRequirement: Equatable, Sendable {
-    /// The requirement text for `xpc_connection_set_peer_code_signing_requirement`.
-    public let text: String
-    /// True when no team could be pinned.
-    public let isWeak: Bool
+    /// One kind of peer: its signing identifier and, on a build without a team, the cdhash it must have.
+    public struct Peer: Equatable, Sendable {
+        public var identifier: String
+        /// Normalised by `CodeSignature.normalizedCDHash`; a malformed value pins nothing.
+        public var cdhash: String?
 
-    /// Builds the requirement for peers signed as one of `identifiers` by `team`.
-    public init(team: String?, identifiers: [String]) {
-        let identifierClause = identifiers.map { "identifier \"\($0)\"" }.joined(separator: " or ")
-        if let team {
-            text = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and (\(identifierClause))"
-            isWeak = false
-        } else {
-            text = "(\(identifierClause))"
-            isWeak = true
+        public init(identifier: String, cdhash: String? = nil) {
+            self.identifier = identifier
+            self.cdhash = cdhash
         }
     }
 
-    /// The requirement the app sets on each helper connection: the helper's identifier, signed
-    /// by the app's own team.
-    public static func forHelperPeers() -> PeerRequirement {
-        PeerRequirement(team: ownTeamIdentifier(), identifiers: [OffstageIdentity.helperIdentifier])
+    /// The requirement text for `xpc_connection_set_peer_code_signing_requirement`.
+    public let text: String
+    /// True when neither a team nor a code hash could be pinned for some allowed peer.
+    public let isWeak: Bool
+    /// Why the requirement is weak, for the log; nil when it is not.
+    public let weakness: String?
+
+    /// Builds the requirement for peers signed as one of `identifiers` by `team`; with no team, by identifier only.
+    public init(team: String?, identifiers: [String]) {
+        self.init(team: team, peers: identifiers.map { Peer(identifier: $0) })
+    }
+
+    /// Builds the requirement for `peers`. With a team the hashes are not used: the text is the team
+    /// requirement over the peers' identifiers. With none, each peer with a well-formed hash is pinned to
+    /// it, and the rest by identifier only. `reason` explains a weakness the caller already knows of (a
+    /// missing or mismatched hash); it is kept only when the result is weak.
+    public init(team: String?, peers: [Peer], reason: String? = nil) {
+        let identifierClause = peers.map { "identifier \"\($0.identifier)\"" }.joined(separator: " or ")
+        if let team {
+            text = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and (\(identifierClause))"
+            isWeak = false
+            weakness = nil
+            return
+        }
+        var clauses: [String] = []
+        var malformed: [String] = []
+        var unpinned: [String] = []
+        for peer in peers {
+            if let given = peer.cdhash, let cdhash = CodeSignature.normalizedCDHash(given) {
+                clauses.append("(identifier \"\(peer.identifier)\" and cdhash H\"\(cdhash)\")")
+            } else {
+                clauses.append("identifier \"\(peer.identifier)\"")
+                if peer.cdhash != nil { malformed.append(peer.identifier) } else { unpinned.append(peer.identifier) }
+            }
+        }
+        text = "(\(clauses.joined(separator: " or ")))"
+        isWeak = !malformed.isEmpty || !unpinned.isEmpty
+        guard isWeak else {
+            weakness = nil
+            return
+        }
+        var parts: [String] = []
+        if let reason { parts.append(reason) }
+        if !malformed.isEmpty { parts.append("malformed code hash for \(malformed.joined(separator: ", ")), pinned by identifier only") }
+        if parts.isEmpty { parts.append("no team and no code hash to pin for \(unpinned.joined(separator: ", "))") }
+        weakness = parts.joined(separator: "; ")
     }
 
     /// The requirement the helper sets on its connection to the app.
-    public static func forAppPeer() -> PeerRequirement {
-        PeerRequirement(team: ownTeamIdentifier(), identifiers: [OffstageIdentity.bundleIdentifier])
+    ///
+    /// With a team: the app's identifier signed by that team. Without one: the app's identifier and the
+    /// cdhash of the `.app` bundle that contains this helper, read at run time (the helper is signed before
+    /// the app, so it cannot carry the app's hash). The bundle is found from the helper's real executable
+    /// path and must pass a basic signature check naming the app's identifier; otherwise the requirement
+    /// is weak, with the reason in `weakness`.
+    public static func forAppPeer(
+        team: String? = ownTeamIdentifier(),
+        executablePath: String? = CodeSignature.ownExecutablePath(),
+        appIdentity: (URL) -> Result<CodeSignature.Identity, CodeSignature.Failure> = {
+            CodeSignature.identity(ofCodeAt: $0, requiring: "identifier \"\(OffstageIdentity.bundleIdentifier)\"")
+        }
+    ) -> PeerRequirement {
+        let app = OffstageIdentity.bundleIdentifier
+        if let team { return PeerRequirement(team: team, identifiers: [app]) }
+        guard let executablePath, let bundle = CodeSignature.enclosingAppBundle(ofExecutable: executablePath) else {
+            return PeerRequirement(team: nil, peers: [Peer(identifier: app)],
+                                   reason: "this helper is not inside an app bundle, so it has no app code hash to pin")
+        }
+        switch appIdentity(bundle) {
+        case .failure(let failure):
+            return PeerRequirement(team: nil, peers: [Peer(identifier: app)],
+                                   reason: "the app bundle around this helper failed its signature check (\(failure))")
+        case .success(let identity) where identity.identifier != app:
+            return PeerRequirement(team: nil, peers: [Peer(identifier: app)],
+                                   reason: "the app bundle around this helper is signed as \(identity.identifier), not \(app)")
+        case .success(let identity):
+            return PeerRequirement(team: nil, peers: [Peer(identifier: app, cdhash: identity.cdhash)])
+        }
     }
 
     /// The Team ID of the running executable's signature, or nil when it is ad-hoc or unsigned.
@@ -65,6 +131,16 @@ public struct PeerRequirement: Equatable, Sendable {
             return false
         }
         return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }
+
+    /// True when the code on disk at `url` passes a full static check against this requirement.
+    public func isSatisfied(byCodeAt url: URL) -> Bool {
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess,
+              let requirement else { return false }
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { return false }
+        return SecStaticCodeCheckValidity(code, [], requirement) == errSecSuccess
     }
 
     /// Nil when the text parses as a requirement, otherwise the Security framework's message.

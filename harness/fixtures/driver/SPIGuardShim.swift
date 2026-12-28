@@ -3,13 +3,19 @@ import ObjectiveC
 
 // The driver compiles the product's popup suppression unchanged:
 // Sources/WebKitEngine/NativePopupSuppression.swift and Sources/SPIGuard/PopupMenuGate.swift
-// (build-driver.zsh gives `import SPIGuard` an empty module). These are the three SPIGuard
-// names those files use. The product's SPIRegistry checks the header symbols at launch; this
-// one checks the same three symbols by runtime lookup.
+// (build-driver.zsh gives `import SPIGuard` an empty module, and compiles the product's
+// Sources/SPIGuard/InjectionScope.swift unchanged). These are the other SPIGuard names those files
+// use. The product's SPIRegistry checks the header symbols at launch; this one checks the same three
+// symbols by runtime lookup.
 //
 // FIXTURE_DISABLE_MENU_GATE=1 makes the gate unavailable: the product then has no menu route
 // (clicks on a <select> are refused in the engine) and only its safety net remains, which the
 // driver's own net (PopupSafetyNet) turns into an abort at the first menu sighting.
+
+/// The product's marker for windows whose stray keys are swallowed silently
+/// (Sources/SPIGuard/BeepReplacements.swift). The driver installs the harness's own beep
+/// suppression (harness/lib/swift/AlertBeepSuppression.swift) instead, so here it is only a name.
+public protocol SilentKeyWindow: NSWindow {}
 
 public enum SPIFeature: String {
     case popupMenuGate = "popups.menu-gate"
