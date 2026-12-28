@@ -13,6 +13,8 @@
 #   4. The engine protocol, the MCP tools and history import neither WebKit nor the SPI.
 #   5. The relay helper (HelperRelay, RelayWire, offstage-mcp) imports neither WebKit nor the MCP
 #      SDK, and the app's MCP host (MCPHost) imports no WebKit, AppKit or SPI.
+#   7. The 1Password bridge's C API (COnePasswordBridge, the opbridge_ functions) is used only by
+#      the OnePasswordBridge module and its tests, and OnePasswordBridge does not re-export it.
 #
 # Needs a release build first: scripts/swiftpm.zsh build
 set -uo pipefail
@@ -109,6 +111,14 @@ hits=$(rg -n '^\s*import\s+(WebKit|AppKit|OffstageSPI|SPIGuard|WebKitEngine)\b' 
 #    and the capture check (which marks each display active or asleep) may read the active display list.
 hits=$(rg -n 'CGGetActiveDisplayList' Sources --glob '*.swift' --glob '!Sources/SPIGuard/DisplayGeometry.swift' --glob '!Sources/offstage-capture-check/CaptureRun.swift' | rg -v '^\S+:\d+:\s*//')
 [[ -n $hits ]] && report_violation "CGGetActiveDisplayList outside DisplayGeometry and the capture check (use DisplayGeometry.frames())" "$hits"
+
+# 7. The 1Password bridge's C API stays inside its Swift module (ofs-57v.1; the provider design keeps 1Password names
+#    in one module, ofs-57v.2).
+hits=$(rg -n '^\s*(@_exported\s+)?import\s+COnePasswordBridge\b|\bc?opbridge_\w+\s*\(' Sources Tests Plugins --glob '*.swift' \
+  --glob '!Sources/OnePasswordBridge/**' --glob '!Tests/OnePasswordBridgeTests/**')
+[[ -n $hits ]] && report_violation "the 1Password bridge's C API used outside OnePasswordBridge" "$hits"
+hits=$(rg -n '^\s*@_exported\s+import\s+COnePasswordBridge\b' Sources/OnePasswordBridge)
+[[ -n $hits ]] && report_violation "OnePasswordBridge re-exports the bridge's C API" "$hits"
 
 if (( failures == 0 )); then
   print "boundaries ok: ${#unique_names} private names checked"

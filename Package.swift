@@ -8,6 +8,10 @@
 // docs/architecture.md describes the targets and the module boundaries this manifest enforces.
 import PackageDescription
 
+/// Where scripts/build-opbridge.zsh writes the 1Password bridge's c-archive, libopbridge.a. Absolute, because the
+/// linker flag that finds it is passed as is (unsafeFlags are allowed in a root package).
+let opbridgeArchiveDirectory = Context.packageDirectory + "/build/opbridge"
+
 let package = Package(
     name: "offstage",
     platforms: [.macOS("27.0")],
@@ -118,6 +122,32 @@ let package = Package(
             name: "SPISymbolTablePlugin",
             capability: .buildTool(),
             dependencies: ["spi-symbol-table"]
+        ),
+
+        // MARK: 1Password bridge (ofs-57v.1)
+
+        /// The C API of the Go bridge over the 1Password SDK (`include/opbridge.h`) and the link to its c-archive,
+        /// which scripts/build-opbridge.zsh builds offline into build/opbridge (scripts/swiftpm.zsh runs it first).
+        /// Only what depends on this target links the archive, and with it a Go runtime. No product does yet: whether
+        /// the SDK runs in the app or in a helper with its own entitlements waits on ofs-1t4.25 (its WebAssembly core
+        /// is killed under the app's hardened runtime today), so neither Offstage nor offstage-mcp depends on it.
+        .target(
+            name: "COnePasswordBridge",
+            linkerSettings: [
+                .unsafeFlags(["-L", opbridgeArchiveDirectory]),
+                .linkedLibrary("opbridge"),
+                // What the Go runtime and standard library link on macOS (as spike 4 linked its archive).
+                .linkedFramework("CoreFoundation"),
+                .linkedFramework("Security"),
+                .linkedLibrary("resolv"),
+            ]
+        ),
+        /// The Swift side of the bridge: build information and the WebAssembly self-test, internal only. The one
+        /// module that imports COnePasswordBridge (scripts/check-boundaries.zsh); `go/` is the bridge's Go module.
+        .target(
+            name: "OnePasswordBridge",
+            dependencies: ["COnePasswordBridge"],
+            exclude: ["go"]
         ),
 
         // MARK: Engine seam
@@ -271,6 +301,11 @@ let package = Package(
         .testTarget(
             name: "OffstageCaptureCheckTests",
             dependencies: ["offstage-capture-check"]
+        ),
+        // Links the bridge's c-archive, so its process (each test target runs in its own) starts a Go runtime.
+        .testTarget(
+            name: "OnePasswordBridgeTests",
+            dependencies: ["OnePasswordBridge", "COnePasswordBridge"]
         ),
     ]
 )

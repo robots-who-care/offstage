@@ -28,6 +28,13 @@ spikes/05-launch/results/5b-manual/
 # Python bytecode from harness and e2e scripts
 __pycache__/
 
+# The 1Password bridge's Go module (ofs-57v.1): scripts/build-opbridge.zsh vendors and builds under build/opbridge
+# only. These catch a hand-run `go mod vendor` or `go build -buildmode=c-archive` in the module folder: about 27 MB
+# of third-party code that must never be committed or published.
+Sources/OnePasswordBridge/go/vendor/
+Sources/OnePasswordBridge/go/go.a
+Sources/OnePasswordBridge/go/go.h
+
 # Public tree only (appended by scripts/public-export.zsh): folders the development repository keeps and this one
 # never publishes. Harness runs write results/, and harness/corpus/record.zsh records third-party pages into data/.
 harness/results/

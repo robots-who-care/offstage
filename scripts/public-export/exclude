@@ -23,6 +23,9 @@ scripts/bead_id.zsh
 scripts/progress.py
 scripts/render_roadmap.py
 scripts/roadmap_to_beads.py
+# Vendored Go modules of the 1Password bridge, git-ignored already (scripts/build-opbridge.zsh vendors into build/
+# only); listed so a forced add never publishes third-party code.
+Sources/OnePasswordBridge/go/vendor/
 # Python bytecode that was committed by accident: it embeds absolute source paths.
 */__pycache__/*
 *.pyc

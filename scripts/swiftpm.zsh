@@ -20,6 +20,10 @@
 # unnoticed). DYLD_INSERT_LIBRARIES does not survive a SIP-protected binary (/usr/bin/swift, nice,
 # caffeinate), so swift-test is run from the toolchain directly and the priority is lowered with
 # renice; wrapping this script in caffeinate stays fine. OFFSTAGE_SOUND_GUARD=0 turns it off.
+#
+# The 1Password bridge (ofs-57v.1): both commands first run scripts/build-opbridge.zsh build, which compiles the Go
+# c-archive build/opbridge/libopbridge.a that the COnePasswordBridge target links. It is offline, takes well under a
+# second when nothing changed, prints to stderr only, and fails with a clear message when Go is missing.
 set -euo pipefail
 
 root=${0:A:h:h}
@@ -62,6 +66,18 @@ run_tests() {
   fi
   exit $rc
 }
+
+# Before SwiftPM, so a target that links the bridge never links a stale or missing archive.
+build_opbridge() {
+  $root/scripts/build-opbridge.zsh build >&2 \
+    || { print -u2 "swiftpm.zsh: the 1Password bridge archive did not build (scripts/build-opbridge.zsh, above)"; exit 1 }
+}
+
+# No product links the archive yet, so a plain build only warns when the bridge cannot be built; tests need it.
+case $command in
+  build) $root/scripts/build-opbridge.zsh build >&2 || print -u2 "swiftpm.zsh: WARNING: the 1Password bridge archive did not build; no product links it yet, continuing" ;;
+  test) build_opbridge ;;
+esac
 
 case $command in
   build) exec nice -n 15 swift build -c release --disable-sandbox $common "$@" ;;
