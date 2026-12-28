@@ -134,10 +134,12 @@ extension AttachmentLedger {
 
     /// Forgets a session for good and returns what it was.
     func remove(_ claudeSessionID: String) -> SessionRecord? {
-        state.withLock { state in
+        let removed = state.withLock { state in
             state.sessionByConnection = state.sessionByConnection.filter { $0.value != claudeSessionID }
             return state.sessions.removeValue(forKey: claudeSessionID)
         }
+        changes.fire()
+        return removed
     }
 
     private func updateRecord(_ claudeSessionID: String, _ change: (inout SessionRecord) -> Void) -> Bool {

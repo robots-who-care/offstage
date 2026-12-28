@@ -22,7 +22,7 @@ extension AttachmentLedger {
     /// the moving helper's (ofs-5mq.1).
     func applySessionStartClosingBrowsers(_ event: SessionStartEvent)
         -> (acknowledgement: SessionEventAcknowledgement, switches: [ProfileSwitch]) {
-        state.withLock { state in
+        let result: (acknowledgement: SessionEventAcknowledgement, switches: [ProfileSwitch]) = state.withLock { state in
             let connections = matchingConnections(for: event.ancestorPIDs, in: state)
             guard let first = connections.first else {
                 return (SessionEventAcknowledgement(outcome: .unmatched, previousSessionID: nil, sessionID: event.sessionID), [])
@@ -38,6 +38,8 @@ extension AttachmentLedger {
             return (SessionEventAcknowledgement(
                 outcome: moved ? .rebound : .unchanged, previousSessionID: previous, sessionID: event.sessionID), switches)
         }
+        if result.acknowledgement.outcome == .rebound { changes.fire() }
+        return result
     }
 
     /// Whether a helper that has been up long enough should have had a hook event and has not.

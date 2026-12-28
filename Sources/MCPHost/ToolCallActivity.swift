@@ -74,6 +74,8 @@ final class ToolCallActivity: Sendable {
     }
 
     private let state = Mutex(State())
+    /// Fired after every call start, end and phase change, with no lock held (ofs-ml8.1).
+    let changes = ActivityChangeSignal()
     private let begin: BeginKind
     private let end: End
 
@@ -121,7 +123,8 @@ final class ToolCallActivity: Sendable {
         for reason: String, session: String?, _ body: (Call) async throws -> Result
     ) async rethrows -> Result {
         let call = enter(reason: reason, session: session)
-        defer { leave(call) }
+        changes.fire()
+        defer { leave(call); changes.fire() }
         return try await body(call)
     }
 
@@ -136,11 +139,13 @@ final class ToolCallActivity: Sendable {
     }
 
     fileprivate func setPhase(_ phase: Phase, ofCall id: Int) {
-        state.withLock { state in
-            guard state.calls[id] != nil else { return }
+        let changed: Bool = state.withLock { state in
+            guard state.calls[id] != nil else { return false }
             state.calls[id]?.phase = phase
             reconcileToken(in: &state, reason: "request_human wait")
+            return true
         }
+        if changed { changes.fire() }
     }
 
     private func leave(_ call: Call) {

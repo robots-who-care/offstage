@@ -101,6 +101,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         followPowerOff()
         shell?.start()
         followRegistryWithIcon()
+        refreshOnActivityChanges()
         prepareFirstRun()
         // Listening comes first so that the message that woke the app is consumed at once. The
         // report runs and manual launches are not the agent's process and never listen.
@@ -148,6 +149,18 @@ final class AppController: NSObject, NSApplicationDelegate {
             let now = Date()
             return listener.activity().sessions.map { SessionMenuRow(SessionMenuFacts($0), now: now) }
         }
+    }
+
+    /// Makes the icon and the menu's session rows follow a call starting, ending or changing phase, a helper
+    /// attaching or detaching and a session ending as it happens, not at the shell's next once-a-second tick,
+    /// which stays as the backstop (ofs-ml8.1). The signal arrives on any thread; `CoalescedRefresh` turns a burst into
+    /// one refresh on the main queue, and that refresh only updates the status item (no window, no activation).
+    private func refreshOnActivityChanges() {
+        guard let shell else { return }
+        let refresh = CoalescedRefresh { [weak shell] in
+            MainActor.assumeIsolated { shell?.refreshStatusIcon() }
+        }
+        serviceListener.setActivityChangeHandler { refresh.request() }
     }
 
     /// Answers every terminate request. Who asks decides how (ofs-285.11; the full table is on

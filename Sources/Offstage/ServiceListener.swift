@@ -31,6 +31,12 @@ final class ServiceListener {
         service.activity()
     }
 
+    /// Calls `handler` on every change to the calls in flight or the attached sessions; see
+    /// `MCPHostService.setActivityChangeHandler`. Set it before `start()`.
+    func setActivityChangeHandler(_ handler: (@Sendable () -> Void)?) {
+        service.setActivityChangeHandler(handler)
+    }
+
     /// Starts accepting connections. Only the process launchd started for the agent may call this;
     /// any other process is refused the service name.
     func start() {

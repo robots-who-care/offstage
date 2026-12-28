@@ -62,6 +62,14 @@ public final class MCPHostService: @unchecked Sendable {
             requirement: peerRequirement, classify: classify, context: context, queue: queue)
     }
 
+    /// Sets the one handler called whenever a call starts, ends or changes phase, a helper attaches or
+    /// detaches, or a session moves or ends. It runs on whatever thread the change happened on, with no
+    /// lock held, and must only enqueue work (ofs-ml8.1).
+    public func setActivityChangeHandler(_ handler: (@Sendable () -> Void)?) {
+        ledger.changes.setHandler(handler)
+        callActivity.changes.setHandler(handler)
+    }
+
     /// Starts accepting helpers on the app's Mach service. Only the process launchd started for
     /// the launch agent may call this; any other process is refused the service name.
     public func start() {

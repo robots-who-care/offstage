@@ -48,6 +48,8 @@ final class AttachmentLedger: Sendable {
     }
 
     let state = Mutex(State())
+    /// Fired after a helper attaches or detaches and after a session moves or ends, with no lock held (ofs-ml8.1).
+    let changes = ActivityChangeSignal()
     let now: @Sendable () -> Date
     /// How long a detached session is kept unless someone extends it (docs/decisions.md, host plumbing).
     let detachedRetention: TimeInterval
@@ -73,7 +75,7 @@ final class AttachmentLedger: Sendable {
     func attach(_ hello: HelperHello) -> Attachment {
         let request = ProfileRequest(hello)
         let choice = ProfileChoice(request: request, resolution: profiles.resolve(request))
-        return state.withLock { state in
+        let attachment = state.withLock { state in
             let connectionID = state.nextConnectionID
             state.nextConnectionID += 1
             state.liveConnections.insert(connectionID)
@@ -100,6 +102,8 @@ final class AttachmentLedger: Sendable {
             return Attachment(kind: known != nil || hello.isReconnect ? .reattach : .new, connectionID: connectionID,
                               profile: choice, profileSwitch: switched)
         }
+        changes.fire()
+        return attachment
     }
 
     /// Records that a connection ended. The session stays, marked detached, unless a newer
@@ -113,6 +117,7 @@ final class AttachmentLedger: Sendable {
             guard let sessionID = state.sessionByConnection.removeValue(forKey: connectionID) else { return }
             recordDetach(of: sessionID, in: &state)
         }
+        changes.fire()
     }
 
     /// Counts one detach of `sessionID` and, when no connection is left on it, marks it detached

@@ -365,6 +365,82 @@ def status_icon_states(ctx):
         subprocess.run([helper, "--dev-icon-state", "auto"], capture_output=True, text=True, timeout=60)
 
 
+def menu_session_badges(ctx):
+    """ofs-ml8.1: a session's menu row follows its state within a second, and the app is never activated.
+    The rows are read through `status --json` (`app.menu_sessions`, the rows the status item holds), so the menu is
+    never opened. Steps: navigate (idle), a 4 s navigate in a thread (driving), its return (idle), the helper's
+    end (detached). Each transition records its latency from the event to the first status reply that shows it,
+    measured to when that status call started and to when it returned; the returned one must be under 1 s."""
+    import json
+    import subprocess
+    import threading
+    import time
+
+    ensure_fixture_server()
+    helper_path = str(ctx.scenarios.HELPER)
+
+    def status():
+        result = subprocess.run([helper_path, "status", "--json"], capture_output=True, text=True, timeout=30)
+        ctx.expect(result.returncode == 0, f"status --json exited {result.returncode}: {result.stderr.strip()}")
+        return json.loads(result.stdout)["app"]
+
+    # The menu row shows only the first 6 characters of the session id (SessionMenuRow.shortIDLength), so the id
+    # starts with 6 random hex characters: unique to this run, and leftover detached rows of other cases never match.
+    import uuid
+    helper = ctx.helper(session=f"{uuid.uuid4().hex[:6]}-e2e-{uuid.uuid4().hex[:8]}")
+    short_id = helper.session[:6]
+
+    def row_of(app):
+        for row in app.get("menu_sessions") or []:
+            if f" \u00b7 {short_id} \u00b7 " in f"{row.get('title') or ''}|{row.get('tool_tip') or ''}":
+                return row
+        return None
+
+    def wait_for(badge, event_time, timeout):
+        """Polls every 50 ms for this session's row to show `badge`; returns (started, returned) latencies in seconds."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            asked = time.monotonic()
+            app = status()
+            answered = time.monotonic()
+            row = row_of(app)
+            if row is not None and row.get("badge") == badge:
+                return asked - event_time, answered - event_time
+            time.sleep(0.05)
+        ctx.expect(False, f"the row never showed {badge!r} within {timeout} s; last row {row_of(status())}")
+
+    def measure(badge, event_time, timeout):
+        started, returned = wait_for(badge, event_time, timeout)
+        ctx.record(**{f"{badge}_latency_to_status_start_s": round(started, 3),
+                      f"{badge}_latency_to_status_returned_s": round(returned, 3)})
+        ctx.expect(returned < 1.0, f"the {badge!r} badge showed {returned:.3f} s after the event (limit 1.0 s)")
+
+    before = status()["counters"]
+    target = f"{ORIGIN}/nav-target.html"
+    expect_page(ctx, navigate(ctx, helper, url=target), target, TARGET_TITLE, True)
+    measure("idle", time.monotonic(), 5)  # the event is the call's return
+
+    replies = []
+    worker = threading.Thread(
+        target=lambda: replies.append(navigate(ctx, helper, url=f"{ORIGIN}/api/delay?ms=4000")), daemon=True)
+    started_at = time.monotonic()
+    worker.start()
+    measure("driving", started_at, 3.5)
+    worker.join(timeout=30)
+    returned_at = time.monotonic()
+    ctx.expect(not worker.is_alive() and replies, "the 4 s navigate did not return")
+    measure("idle", returned_at, 5)
+
+    stopped_at = time.monotonic()
+    helper.stop()
+    measure("detached", stopped_at, 5)
+
+    after = status()["counters"]
+    for key in ("activations", "frontmost_changes"):
+        ctx.record(**{f"{key}_before": before.get(key), f"{key}_after": after.get(key)})
+        ctx.expect(after.get(key) == before.get(key), f"{key} changed during the case: {before.get(key)} -> {after.get(key)}")
+
+
 CASES = {
     "nav-url": nav_url,
     "nav-back": nav_back,
@@ -375,4 +451,5 @@ CASES = {
     "read-snapshot-corpus": read_snapshot_corpus,
     "reattach-same-id": reattach_same_id,
     "status-icon-states": status_icon_states,
+    "menu-session-badges": menu_session_badges,
 }
