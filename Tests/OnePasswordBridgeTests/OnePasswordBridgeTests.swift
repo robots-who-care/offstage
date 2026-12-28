@@ -119,6 +119,7 @@ struct OnePasswordBridgeTests {
 
     @Test(arguments: [
         (#"{"runtime":"jit"}"#, "unknown runtime"),
+        (#"{"runtime":"sdk-default"}"#, "unknown runtime"),
         (#"{"runtime":"interpreter","extra":1}"#, "unknown field"),
         (#"["interpreter"]"#, "not a valid object"),
         (#"{"runtime":"interpreter"} {}"#, "data after its object"),
@@ -144,14 +145,24 @@ struct OnePasswordBridgeTests {
         #expect(OnePasswordBridge.processRunsHardened() != nil)
     }
 
-    /// The compiler the SDK uses by default executes code from anonymous memory, which gets a hardened process
-    /// without allow-unsigned-executable-memory killed. swiftpm-testing-helper is not hardened (codesign -dv:
+    /// The SDK's own core through its own loader, patched to the interpreter: safe in any process, hardened or not.
+    /// The default runtime. Its result is the core's return code for releasing a client that never existed, so only
+    /// the timings are checked. scripts/check-opbridge-hardened.zsh runs the same call in a hardened, signed process.
+    @Test func wasmSelfTestRunsTheSDKCore() throws {
+        let result = try OnePasswordBridge.wasmSelfTest()
+        #expect(result.runtime == "sdk-core")
+        #expect(result.coreError != nil)
+        #expect(result.compileMilliseconds > 0 && result.callMilliseconds >= 0)
+    }
+
+    /// wazero's compiler (what the unpatched SDK used) executes code from anonymous memory, which gets a hardened
+    /// process without allow-unsigned-executable-memory killed. swiftpm-testing-helper is not hardened (codesign -dv:
     /// flags=0x0(none), 2026-12-27); the trait re-checks the running process and skips rather than risk the kill.
     @Test(.enabled(if: OnePasswordBridge.processRunsHardened() == false,
-                   "the test process runs with hardened runtime (or its status is unreadable): the SDK's default compiler would get it killed"))
-    func wasmSelfTestRunsWithTheSDKDefaultRuntime() throws {
-        let result = try OnePasswordBridge.wasmSelfTest()
-        #expect(result.runtime == "sdk-default")
+                   "the test process runs with hardened runtime (or its status is unreadable): wazero's compiler would get it killed"))
+    func wasmSelfTestRunsWithTheCompiler() throws {
+        let result = try OnePasswordBridge.wasmSelfTest(runtime: .compiler)
+        #expect(result.runtime == "compiler")
         #expect(result.result == 5)
         #expect(result.compileMilliseconds >= 0 && result.callMilliseconds >= 0)
     }

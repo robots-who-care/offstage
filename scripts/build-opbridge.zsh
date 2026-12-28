@@ -6,6 +6,9 @@
 # Usage: scripts/build-opbridge.zsh fetch [--online]   vendor the modules go.sum pins into build/opbridge/vendor
 #        scripts/build-opbridge.zsh build              compile the archive (runs an offline fetch first if needed)
 #        scripts/build-opbridge.zsh notices            collect the vendored modules' license texts (build runs it)
+#        scripts/build-opbridge.zsh verify             re-hash the whole vendored tree against what fetch wrote and
+#                                                      re-check the patches (slower than build's up-to-date answer,
+#                                                      which checks only the patched lines)
 #
 #   fetch            Offline: reads only the Go module cache (GOPROXY=off). A module missing from the cache is an
 #                    error that names --online; nothing is downloaded.
@@ -17,6 +20,13 @@
 #                    CFLAGS, LDFLAGS, CPATH and friends unset (spike 11: the shims broke SwiftPM's C compiles under
 #                    brew). Fast when nothing changed: a stamp of the inputs skips the Go build entirely.
 #
+# Patches: fetch applies every Sources/OnePasswordBridge/go/patches/*.patch to the vendored copy (patch -p1 -F0
+# inside build/opbridge/vendor: no fuzz), after go.sum has checked the downloads and before the vendored tree is
+# hashed. A patch that does not apply exactly fails the fetch, and build re-checks the result before every compile and every up-to-date
+# answer, so an SDK upgrade cannot quietly drop one. Today there is one: the SDK runs its WebAssembly core with
+# wazero's interpreter instead of its compiler, whose code the kernel kills under the app's hardened runtime
+# (onepassword-sdk-go-interpreter.patch, ofs-1t4.25).
+#
 # Output (all under build/opbridge; nothing is written anywhere else in the repository):
 #   libopbridge.a       the c-archive the COnePasswordBridge target links (Package.swift)
 #   libopbridge.h       the header cgo generates; build fails unless its opbridge_ functions and signatures match
@@ -25,8 +35,8 @@
 #                       everything that links the bridge, whenever the archive changes
 #   notices.txt         the license text of Go and of every vendored module with code in the archive; build fails
 #                       when a module has no license file. scripts/bundle.zsh is to append it to Acknowledgements.txt
-#                       once a product links the bridge (a note there marks the place; no product links it yet,
-#                       because ofs-1t4.25 decides which process hosts the SDK).
+#                       once a product links the bridge (a note there marks the place; no product links it yet:
+#                       the app will, when it creates the SDK client, ofs-57v.2).
 #   vendor/, go.work    the vendored modules and the workspace file that points go at them
 #   gocache/, modcache/ the Go build cache, and the downloads of fetch --online
 #   build.lock          held while a fetch, build or notices run is in progress (one at a time)
@@ -39,6 +49,7 @@ zmodload zsh/datetime zsh/system
 script=${0:A}
 root=${script:h:h}
 source_dir=$root/Sources/OnePasswordBridge/go
+patches=($source_dir/patches/*.patch(N))
 hand_header=$root/Sources/COnePasswordBridge/include/opbridge.h
 out=$root/build/opbridge
 deployment_target=27.0
@@ -88,9 +99,48 @@ write_workspace() {
 use ../../Sources/OnePasswordBridge/go"
 }
 
-# What a vendored tree depends on: the module files and the toolchain.
+# What a vendored tree depends on: the module files, the patches and the toolchain.
 vendor_inputs() {
-  { cat $source_dir/go.mod $source_dir/go.sum; $go_binary version } | sha256_of
+  { cat $source_dir/go.mod $source_dir/go.sum $patches; $go_binary version } | sha256_of
+}
+
+# Applies each patch to the vendored tree; any hunk that fails (or was applied already) fails the fetch.
+apply_patches() {
+  local patch_file log=$out/fetch.log
+  for patch_file in $patches; do
+    if ! /usr/bin/patch -p1 -N -F 0 -s --no-backup-if-mismatch -d $out/vendor -i $patch_file >> $log 2>&1; then
+      cat $log >&2
+      fail "patch ${patch_file#$root/} no longer applies to the vendored modules (log above): an SDK upgrade must carry it forward"
+    fi
+    print "build-opbridge.zsh: applied ${patch_file#$root/}"
+  done
+  # patch(1) leaves .orig and .rej files when a hunk is fuzzy or fails; neither may reach the vendored tree.
+  local -a leftovers=($out/vendor/**/*.(orig|rej)(N))
+  (( ${#leftovers} == 0 )) || fail "patching left ${leftovers[1]#$out/} behind"
+}
+
+# What the patches must have produced. Checked before every build and up-to-date answer: the SDK's core loader
+# builds exactly one extism configuration, as code (not a comment), and it is the interpreter's; and the loader keeps
+# the signature bridge.go's //go:linkname declares, which the linker does not compare.
+check_patches() {
+  local core=$out/vendor/github.com/1password/onepassword-sdk-go/internal/extism_core.go
+  [[ -f $core ]] || fail "the vendored SDK has no internal/extism_core.go: an SDK upgrade must carry the interpreter patch forward"
+  local config_lines=$(grep -c 'PluginConfig{' $core)
+  local interpreter_lines=$(grep -c -E '^[[:space:]]*extismConfig := extism\.PluginConfig\{RuntimeConfig: wazero\.NewRuntimeConfigInterpreter\(\)\}$' $core)
+  [[ $config_lines == 1 && $interpreter_lines == 1 ]] \
+    || fail "the vendored SDK does not load its core with wazero's interpreter (${core#$root/}); run 'scripts/build-opbridge.zsh fetch'"
+  local loader_lines=$(grep -c -E '^func loadWASM\(ctx context\.Context\) \(\*extism\.Plugin, error\) \{$' $core)
+  [[ $loader_lines == 1 ]] \
+    || fail "the SDK's loadWASM no longer has the signature Sources/OnePasswordBridge/go/bridge.go links to (sdkLoadWASM); update both"
+}
+
+# The slow check: the whole vendored tree against the hash fetch wrote, then the patches.
+verify() {
+  [[ -f $out/vendor.tree && -d $out/vendor ]] || fail "nothing vendored yet; run 'scripts/build-opbridge.zsh fetch'"
+  [[ "$(<$out/vendor.tree)" == "$(vendor_tree_hash)" ]] \
+    || fail "the vendored tree differs from what fetch wrote; run 'scripts/build-opbridge.zsh fetch'"
+  check_patches
+  print "build-opbridge.zsh: vendored tree and patches verified"
 }
 
 fetch() {
@@ -124,6 +174,8 @@ fetch() {
   [[ $(sha256_of $source_dir/go.mod $source_dir/go.sum) == $before ]] \
     || fail "fetch changed go.mod or go.sum in $source_dir; run 'go mod tidy' there and commit the result"
   [[ -f $out/vendor/modules.txt ]] || fail "go work vendor wrote no modules.txt"
+  apply_patches
+  check_patches
   vendor_inputs > $out/vendor.stamp
   vendor_tree_hash > $out/vendor.tree
   print "build-opbridge.zsh: vendored $(grep -c '^# ' $out/vendor/modules.txt) modules into ${out#$root/}/vendor ($(du -sh $out/vendor | awk '{print $1}'))"
@@ -281,6 +333,7 @@ build() {
   if [[ ! -f $out/vendor.stamp || ! -f $out/vendor/modules.txt || "$(<$out/vendor.stamp)" != "$(vendor_inputs)" ]]; then
     fetch
   fi
+  check_patches
   local stamp=$(build_inputs)
   if [[ -f $out/build.stamp && "$(<$out/build.stamp)" == $stamp && -f $out/libopbridge.a && -f $out/libopbridge.h &&
         -f $out/opbridge-stamp.h && -f $out/notices.txt ]]; then
@@ -292,6 +345,7 @@ build() {
     fetch
     stamp=$(build_inputs)
   }
+  check_patches
   local started=$EPOCHREALTIME staging=$out/staging log=$out/build.log
   rm -rf $staging $out/build.stamp
   mkdir -p $staging $out/gocache
@@ -332,11 +386,12 @@ hold_lock() {
 command=${1:-}
 (( $# )) && shift
 case $command in
-  fetch|build|notices) hold_lock ;;
+  fetch|build|notices|verify) hold_lock ;;
 esac
 case $command in
   fetch) fetch "$@" ;;
   build) (( $# == 0 )) || fail "build takes no arguments"; build ;;
   notices) (( $# == 0 )) || fail "notices takes no arguments"; notices ;;
-  *) print -u2 "usage: scripts/build-opbridge.zsh fetch [--online] | build | notices"; exit 64 ;;
+  verify) (( $# == 0 )) || fail "verify takes no arguments"; verify ;;
+  *) print -u2 "usage: scripts/build-opbridge.zsh fetch [--online] | build | notices | verify"; exit 64 ;;
 esac

@@ -128,9 +128,10 @@ let package = Package(
 
         /// The C API of the Go bridge over the 1Password SDK (`include/opbridge.h`) and the link to its c-archive,
         /// which scripts/build-opbridge.zsh builds offline into build/opbridge (scripts/swiftpm.zsh runs it first).
-        /// Only what depends on this target links the archive, and with it a Go runtime. No product does yet: whether
-        /// the SDK runs in the app or in a helper with its own entitlements waits on ofs-1t4.25 (its WebAssembly core
-        /// is killed under the app's hardened runtime today), so neither Offstage nor offstage-mcp depends on it.
+        /// Only what depends on this target links the archive, and with it a Go runtime. No product does yet: the app
+        /// will, when it creates the SDK client (ofs-57v.2). The SDK's WebAssembly core runs there on wazero's
+        /// interpreter, patched in by scripts/build-opbridge.zsh, because the compiler's code is killed under the app's
+        /// hardened runtime (ofs-1t4.25; scripts/check-opbridge-hardened.zsh).
         .target(
             name: "COnePasswordBridge",
             linkerSettings: [

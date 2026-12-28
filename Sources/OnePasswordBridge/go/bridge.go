@@ -4,8 +4,9 @@
 //
 // The API's declarations and conventions are in Sources/COnePasswordBridge/include/opbridge.h, included below for
 // its types and constants: JSON in and out, a status code, opaque handles for long-lived objects (none yet), and an
-// explicit free for every string returned. Nothing here runs at load time, and no function creates an SDK client:
-// the SDK is linked (so the archive carries it and its version) but not called until ofs-57v.2.
+// explicit free for every string returned. Nothing here runs at load time, and no function creates an SDK client
+// (that is ofs-57v.2). The self-test's "sdk-core" runtime loads the SDK's WebAssembly core through the SDK's own
+// loader and makes one call into it that touches nothing outside the process.
 package main
 
 /*
@@ -23,11 +24,12 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
 
-	// Linked, not called: the archive carries the SDK, and the build info names its version.
+	// The archive carries the SDK, and the build info names its version. Only sdkLoadWASM below reaches into it.
 	_ "github.com/1password/onepassword-sdk-go"
 	extism "github.com/extism/go-sdk"
 	"github.com/tetratelabs/wazero"
@@ -192,25 +194,73 @@ type selfTestRequest struct {
 	Runtime string `json:"runtime"`
 }
 
+// sdkLoadWASM is the SDK's own core loader, internal/extism_core.go loadWASM, which the vendored copy carries with
+// Offstage's interpreter patch (Sources/OnePasswordBridge/go/patches). It builds an extism plugin from the embedded
+// 13 MB core.wasm with the SDK's host functions and calls nothing. The package is internal to the SDK module, so it
+// is reached by name; the build fails if the SDK renames or removes it.
+//
+//go:linkname sdkLoadWASM github.com/1password/onepassword-sdk-go/internal.loadWASM
+func sdkLoadWASM(ctx context.Context) (*extism.Plugin, error)
+
+// sdkCoreProbeFunction and sdkCoreProbeInput: release_client for a client id that was never created. The SDK calls
+// it itself when a client is released and ignores its result. The call runs the core's code (compiled or
+// interpreted) without creating a client or reading a secret; the Go side shows no network path for it (the SDK's
+// host functions are random, time and the UTC offset), and scripts/check-opbridge-hardened.zsh runs it with the
+// network denied.
+const sdkCoreProbeFunction = "release_client"
+
+var sdkCoreProbeInput = []byte("0")
+
+// sdkCoreSelfTest loads the SDK's core through its own loader and makes the probe call.
+func sdkCoreSelfTest(ctx context.Context) (any, error) {
+	started := time.Now()
+	plugin, err := sdkLoadWASM(ctx)
+	if err != nil {
+		return nil, failure(C.OPBRIDGE_FAILED, "compile", "the SDK's core did not load: %v", err)
+	}
+	defer plugin.Close(context.Background())
+	loaded := time.Now()
+	if !plugin.FunctionExists(sdkCoreProbeFunction) {
+		return nil, failure(C.OPBRIDGE_FAILED, "probe", "the SDK's core has no %s export: the probe must follow the SDK",
+			sdkCoreProbeFunction)
+	}
+	// An error the core reports for the unknown id is an answer: its code ran and the process is still here. A trap
+	// (wazero's "wasm error") is not. Only the return code goes back, never the core's message.
+	result, _, err := plugin.CallWithContext(ctx, sdkCoreProbeFunction, sdkCoreProbeInput)
+	called := time.Now()
+	if err != nil && strings.Contains(err.Error(), "wasm error") {
+		return nil, failure(C.OPBRIDGE_FAILED, "trap", "the SDK's core trapped in %s", sdkCoreProbeFunction)
+	}
+	if err != nil && ctx.Err() != nil {
+		return nil, failure(C.OPBRIDGE_FAILED, "timeout", "the SDK's core did not answer %s in time", sdkCoreProbeFunction)
+	}
+	coreError := err != nil
+	return selfTestResult{Runtime: "sdk-core", Result: result, CompileMilliseconds: milliseconds(loaded.Sub(started)),
+		CallMilliseconds: milliseconds(called.Sub(loaded)), CoreError: &coreError}, nil
+}
+
 type selfTestResult struct {
 	Runtime             string  `json:"runtime"`
 	Result              uint32  `json:"result"`
 	CompileMilliseconds float64 `json:"compileMilliseconds"`
 	CallMilliseconds    float64 `json:"callMilliseconds"`
+	// CoreError (sdk-core only): the core answered the probe with an error of its own, as expected for a client id
+	// that does not exist. A trap or a missing export is a failure instead.
+	CoreError *bool `json:"coreError,omitempty"`
 }
 
-// pluginConfig is the extism configuration for a self-test runtime. "sdk-default" must stay what the SDK's
-// loadWASM passes (internal/extism_core.go in the pinned SDK: extism.PluginConfig{}, so extism picks
-// wazero.NewRuntimeConfig(), the compiler where wazero supports one).
+// pluginConfig is the extism configuration for a tiny-module self-test runtime. "compiler" is what the unpatched
+// SDK passed (extism.PluginConfig{}, so extism picks wazero.NewRuntimeConfig(), the compiler where wazero supports
+// one); "interpreter" is what the patched SDK passes.
 func pluginConfig(runtime string) (extism.PluginConfig, error) {
 	switch runtime {
-	case "", "sdk-default":
+	case "compiler":
 		return extism.PluginConfig{}, nil
 	case "interpreter":
 		return extism.PluginConfig{RuntimeConfig: wazero.NewRuntimeConfigInterpreter()}, nil
 	default:
 		return extism.PluginConfig{}, failure(C.OPBRIDGE_BAD_REQUEST, "bad-request",
-			"unknown runtime %q (use sdk-default or interpreter)", runtime)
+			"unknown runtime %q (use sdk-core, interpreter or compiler)", runtime)
 	}
 }
 
@@ -223,15 +273,18 @@ func wasmSelfTest(request *C.char) (any, error) {
 	if err := decodeRequest(request, &parsed); err != nil {
 		return nil, err
 	}
+	if parsed.Runtime == "" {
+		parsed.Runtime = "sdk-core"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if parsed.Runtime == "sdk-core" {
+		return sdkCoreSelfTest(ctx)
+	}
 	config, err := pluginConfig(parsed.Runtime)
 	if err != nil {
 		return nil, err
 	}
-	if parsed.Runtime == "" {
-		parsed.Runtime = "sdk-default"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 
 	started := time.Now()
 	manifest := extism.Manifest{Wasm: []extism.Wasm{extism.WasmData{Data: selfTestModule}}}
@@ -254,7 +307,7 @@ func wasmSelfTest(request *C.char) (any, error) {
 		CallMilliseconds: milliseconds(called.Sub(compiled))}, nil
 }
 
-// WARNING (repeated from opbridge.h): with "sdk-default", the kernel kills a hardened process that lacks
+// WARNING (repeated from opbridge.h): with "compiler", the kernel kills a hardened process that lacks
 // com.apple.security.cs.allow-unsigned-executable-memory as soon as the compiled code runs. Never call it from a
 // test that runs in a hardened process.
 //

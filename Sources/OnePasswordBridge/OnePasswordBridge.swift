@@ -57,13 +57,16 @@ enum OnePasswordBridge {
         get throws { try buildInfo().sdk.version }
     }
 
-    /// The runtime the WebAssembly self-test compiles with.
+    /// What the WebAssembly self-test runs.
     enum WasmRuntime: String, Sendable, CaseIterable {
-        /// What the SDK's core loader uses (extism.PluginConfig{}): wazero's compiler on arm64 macOS, which a hardened
-        /// process without allow-unsigned-executable-memory is killed for running.
-        case sdkDefault = "sdk-default"
-        /// wazero's interpreter: runs under every signing.
+        /// The SDK's own core, loaded by the SDK's loader (patched to use wazero's interpreter), with one call into it
+        /// that creates no client and contacts nothing. Runs under every signing.
+        case sdkCore = "sdk-core"
+        /// A tiny function in wazero's interpreter: runs under every signing.
         case interpreter
+        /// A tiny function in wazero's compiler, what the unpatched SDK used: a hardened process without
+        /// allow-unsigned-executable-memory is killed for running it.
+        case compiler
     }
 
     /// What a passing self-test reports.
@@ -72,17 +75,20 @@ enum OnePasswordBridge {
         var result: Int
         var compileMilliseconds: Double
         var callMilliseconds: Double
+        /// `.sdkCore` only: the core answered the probe with an error of its own (expected for a client id that does
+        /// not exist); nil for the other runtimes.
+        var coreError: Bool?
     }
 
-    /// Compiles and calls a tiny WebAssembly function the way the SDK runs its core, to prove this process may run
-    /// it (ofs-1t4.25).
+    /// Proves this process may run the SDK's WebAssembly core (ofs-1t4.25): by default the SDK's own core through
+    /// its own loader; `.interpreter` and `.compiler` run a tiny function instead.
     ///
-    /// - Warning: With `.sdkDefault`, a process that runs with hardened runtime and lacks the
+    /// - Warning: With `.compiler`, a process that runs with hardened runtime and lacks the
     ///   `com.apple.security.cs.allow-unsigned-executable-memory` entitlement (Offstage.app as signed today) is
     ///   killed by the kernel (SIGKILL, Code Signature Invalid) the moment the compiled code runs; this never
     ///   returns an error for it. Call it only from a process that is not hardened (`processRunsHardened()` is
     ///   false: the SwiftPM test runner) or from a signed build whose entitlements are under test.
-    static func wasmSelfTest(runtime: WasmRuntime = .sdkDefault) throws -> WasmSelfTestResult {
+    static func wasmSelfTest(runtime: WasmRuntime = .sdkCore) throws -> WasmSelfTestResult {
         let request = #"{"runtime":"\#(runtime.rawValue)"}"#
         return try decode(WasmSelfTestResult.self, from: call(request) { opbridge_wasm_self_test($0, $1) })
     }

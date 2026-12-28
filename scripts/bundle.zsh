@@ -111,8 +111,8 @@ write_acknowledgements() {
     print "Lucide Extended icons (menu bar glyph), ISC License"
     print "================================================================"
     cat $root/assets/menubar/LICENSE-lucide-extended.txt
-    # The 1Password bridge (ofs-57v.1): once the app or a bundled helper links COnePasswordBridge (which process does is
-    # ofs-1t4.25), append build/opbridge/notices.txt here: Go's and every vendored Go module's license texts, written by
+    # The 1Password bridge (ofs-57v.1): once the app links COnePasswordBridge (ofs-57v.2; the SDK runs in the app on
+    # wazero's interpreter, ofs-1t4.25), append build/opbridge/notices.txt here: Go's and every vendored Go module's license texts, written by
     # scripts/build-opbridge.zsh, which fails when a module has none. check-acknowledgements.zsh does not see Go modules.
     # No product links the bridge yet, so nothing is appended.
     local package license_file

@@ -63,17 +63,22 @@ int32_t opbridge_api_version(void);
 /// "version": "v0.5.0"}, "modules": [{"path": "...", "version": "..."}, ...]}. The request is ignored (pass NULL).
 opbridge_status opbridge_build_info(const char *_Nullable request, char *_Nullable *_Nonnull response);
 
-/// Compiles and calls a tiny WebAssembly function through extism and wazero, to prove the process may run the
-/// SDK's WebAssembly core. Request: {"runtime": "sdk-default"} (the default; extism.PluginConfig{} exactly as the
-/// SDK's core loader passes it, so wazero's compiler on arm64 macOS) or {"runtime": "interpreter"} (wazero's
-/// interpreter). Response: {"runtime": "...", "result": 5, "compileMilliseconds": 1.2, "callMilliseconds": 0.1}.
+/// Proves the process may run the SDK's WebAssembly core (ofs-1t4.25). Request {"runtime": ...}:
+///   "sdk-core" (the default): loads the SDK's 13 MB core through the SDK's own loader, as patched to use wazero's
+///     interpreter, and calls release_client for a client id that was never created, which creates nothing and
+///     reads no secret. "result" is the core's return code for that call, "coreError" whether the core answered it
+///     with an error of its own (expected for the unknown id), and "compileMilliseconds" the load. A missing export,
+///     a trap or a timeout is a failure.
+///   "interpreter": compiles and calls a tiny function (2 + 3) with wazero's interpreter; "result" is 5.
+///   "compiler": the same with wazero's compiler, what the unpatched SDK used; "result" is 5.
+/// Response: {"runtime": "...", "result": 5, "compileMilliseconds": 1.2, "callMilliseconds": 0.1}.
 ///
-/// WARNING: the compiler executes machine code from anonymous memory. Under hardened runtime without the
-/// com.apple.security.cs.allow-unsigned-executable-memory entitlement (Offstage.app as signed today: library
-/// validation off only), the kernel kills the whole process with SIGKILL (Code Signature Invalid) the moment that
-/// code runs; this call never returns an error for it. Call "sdk-default" only from a process that is not hardened
-/// (the SwiftPM test runner) or from a signed build whose entitlements are under test (ofs-1t4.25). The
-/// interpreter runs under every signing.
+/// WARNING: "compiler" executes machine code from anonymous memory. Under hardened runtime without the
+/// com.apple.security.cs.allow-unsigned-executable-memory entitlement (Offstage.app as signed: library validation
+/// off only), the kernel kills the whole process with SIGKILL (Code Signature Invalid) the moment that code runs;
+/// this call never returns an error for it. Call "compiler" only from a process that is not hardened (the SwiftPM
+/// test runner) or as the negative control of scripts/check-opbridge-hardened.zsh. "sdk-core" and "interpreter" run
+/// under every signing.
 opbridge_status opbridge_wasm_self_test(const char *_Nullable request, char *_Nullable *_Nonnull response);
 
 /// Zeroes and frees a string the bridge returned. NULL is accepted and does nothing (OPBRIDGE_OK). A pointer
