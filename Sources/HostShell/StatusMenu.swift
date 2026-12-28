@@ -1,0 +1,151 @@
+import AppKit
+
+/// The status item's menu: the version heading, the session list, the Capabilities submenu and Quit.
+///
+/// Built apart from the status item, so the reopen fallback window can show the same items (ofs-ml8.18) and the tests
+/// can build the menu without putting anything in the menubar. Nothing here opens or draws the menu.
+@MainActor
+public final class StatusMenu {
+    static let title = "Offstage"
+    static let capabilitiesTitle = "Capabilities"
+    static let quitTitle = "Quit Offstage"
+
+    /// Below the heading and its separator.
+    private static let firstSessionIndex = 2
+
+    /// Marks the items of the session list, so they can be replaced without touching the rest.
+    private static let sessionItemTag = 0x5E55
+
+    /// The menu the status item shows.
+    public let menu: NSMenu
+    private let capabilitySubmenu = NSMenu(title: StatusMenu.capabilitiesTitle)
+    private var sessionRows: [SessionMenuRow]?
+
+    public init(version: String) {
+        menu = NSMenu(title: Self.title)
+        // Informational items have no action; with auto-enabling off they still draw as live text.
+        menu.autoenablesItems = false
+        let heading = menu.addItem(withTitle: "Offstage \(version)", action: nil, keyEquivalent: "")
+        heading.isEnabled = false
+        menu.addItem(.separator())
+        // The session items go here, between the first and second separator.
+        menu.addItem(.separator())
+        let capabilities = menu.addItem(withTitle: Self.capabilitiesTitle, action: nil, keyEquivalent: "")
+        capabilities.submenu = capabilitySubmenu
+        capabilitySubmenu.autoenablesItems = false
+        menu.addItem(.separator())
+        let quit = menu.addItem(withTitle: Self.quitTitle, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        quit.target = NSApp
+        showCapabilities([])
+        showSessions([])
+    }
+
+    /// The session rows the menu holds now, in order; empty before the first `showSessions`.
+    public var shownSessionRows: [SessionMenuRow] { sessionRows ?? [] }
+
+    /// Replaces the session list under the heading. Rows equal to the ones showing leave the menu
+    /// alone, so a menu the user has open does not flicker once a second.
+    public func showSessions(_ rows: [SessionMenuRow]) {
+        guard rows != sessionRows else { return }
+        sessionRows = rows
+        for item in menu.items where item.tag == Self.sessionItemTag { menu.removeItem(item) }
+        for (offset, item) in SessionMenuItems.items(for: rows).enumerated() {
+            item.tag = Self.sessionItemTag
+            menu.insertItem(item, at: Self.firstSessionIndex + offset)
+        }
+    }
+
+    /// Replaces the submenu's contents. An empty list shows that the launch checks are running.
+    public func showCapabilities(_ rows: [CapabilityMenuRow]) {
+        capabilitySubmenu.removeAllItems()
+        guard !rows.isEmpty else {
+            capabilitySubmenu.addItem(withTitle: "Checking capabilities…", action: nil, keyEquivalent: "")
+            return
+        }
+        rows.forEach { capabilitySubmenu.addItem(Self.menuItem(for: $0)) }
+    }
+
+    /// Titles of the top-level items; separators appear as "-".
+    var titles: [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.title } }
+
+    /// Titles of the capability submenu's items.
+    var capabilityTitles: [String] { capabilitySubmenu.items.map(\.title) }
+
+    /// Titles of the session rows, in order; "No sessions" when the list is empty.
+    var sessionTitles: [String] { menu.items.filter { $0.tag == Self.sessionItemTag }.map(\.title) }
+
+    private static func menuItem(for row: CapabilityMenuRow) -> NSMenuItem {
+        let item = NSMenuItem(title: row.title, action: nil, keyEquivalent: "")
+        item.toolTip = row.detail
+        item.state = switch row.mark {
+        case .available: .on
+        case .unprobed: .mixed
+        case .unavailable: .off
+        }
+        return item
+    }
+}
+
+/// One item of a menu as a person sees it: what the reopen fallback window shows for it, and how a test compares the
+/// window with the menu (ofs-ml8.18).
+public struct StatusMenuEntry: Sendable, Equatable {
+    public enum Kind: String, Sendable, Equatable {
+        case separator
+        /// An item with no action and no submenu: the heading, a session row, "No sessions", a capability.
+        case text
+        /// An item that does something when chosen (Quit Offstage).
+        case action
+        /// An item that opens a submenu (Capabilities).
+        case submenu
+    }
+
+    /// A check mark, a dash or nothing, as `NSMenuItem.state`.
+    public enum Mark: String, Sendable, Equatable {
+        case none, on, mixed
+    }
+
+    public var kind: Kind
+    public var title: String
+    public var subtitle: String?
+    public var badge: String?
+    public var toolTip: String?
+    public var isEnabled: Bool
+    public var mark: Mark
+    /// The submenu's items, for `.submenu`.
+    public var children: [StatusMenuEntry]
+
+    public init(
+        kind: Kind, title: String, subtitle: String? = nil, badge: String? = nil, toolTip: String? = nil,
+        isEnabled: Bool = true, mark: Mark = .none, children: [StatusMenuEntry] = []
+    ) {
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.badge = badge
+        self.toolTip = toolTip
+        self.isEnabled = isEnabled
+        self.mark = mark
+        self.children = children
+    }
+
+    /// The entries of every item of `menu`, in order, submenus included.
+    @MainActor
+    public static func entries(of menu: NSMenu) -> [StatusMenuEntry] {
+        menu.items.map(entry(for:))
+    }
+
+    @MainActor
+    static func entry(for item: NSMenuItem) -> StatusMenuEntry {
+        if item.isSeparatorItem { return StatusMenuEntry(kind: .separator, title: "") }
+        let kind: Kind = item.submenu != nil ? .submenu : (item.action != nil ? .action : .text)
+        let mark: Mark = switch item.state {
+        case .on: .on
+        case .mixed: .mixed
+        default: .none
+        }
+        let subtitle = item.subtitle.flatMap { $0.isEmpty ? nil : $0 }
+        return StatusMenuEntry(
+            kind: kind, title: item.title, subtitle: subtitle, badge: item.badge?.stringValue, toolTip: item.toolTip,
+            isEnabled: item.isEnabled, mark: mark, children: item.submenu.map(entries(of:)) ?? [])
+    }
+}

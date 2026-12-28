@@ -101,6 +101,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         followPowerOff()
         shell?.start()
         followRegistryWithIcon()
+        prepareFirstRun()
         // Listening comes first so that the message that woke the app is consumed at once. The
         // report runs and manual launches are not the agent's process and never listen.
         if options == .app, AgentRegistrar.isLaunchedByAgent {
@@ -108,6 +109,29 @@ final class AppController: NSObject, NSApplicationDelegate {
             LaunchClock.markListening()
         }
         Task { await finishLaunching() }
+    }
+
+    /// Decides the first run before anything else runs on the main thread, so that the activation macOS gives a launch a
+    /// person started lands inside the person-initiated span it opens (ofs-ml8.18). A launchd launch, a command-line mode
+    /// and a suppressed launch skip it, and nothing at all is shown for them. The window comes after the launch checks.
+    private func prepareFirstRun() {
+        guard let shell else { return }
+        let origin = LaunchOrigin.classify(
+            options, isLaunchedByAgent: AgentRegistrar.isLaunchedByAgent, environment: ProcessInfo.processInfo.environment)
+        switch shell.prepareFirstRun(origin: origin) {
+        case .show: logger.notice("first run: showing it after the launch checks (launch origin \(origin.rawValue, privacy: .public))")
+        case .skip(let reason): logger.info("first run: not shown: \(reason, privacy: .public)")
+        }
+    }
+
+    /// A person opened the app again from Finder, Spotlight or `open -a` while it runs: show the status menu, or the
+    /// fallback window when the icon is not in the menu bar (ofs-ml8.18). Only the app itself answers; returning false
+    /// keeps AppKit's own handling (opening an untitled document) out of it. launchd never sends this.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard options == .app, let shell else { return false }
+        logger.notice("reopened by a person (Finder, Spotlight or open -a)")
+        shell.handleReopen()
+        return false
     }
 
     /// Points the menubar at the registry: the icon follows the sessions, the calls in flight and
@@ -346,6 +370,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         switch options {
         case .app:
             log(report)
+            shell?.presentPendingFirstRun()
             registerLaunchAgentIfNeeded()
         case .shellReport(let seconds, let forcesActivation):
             await printShellReportAndExit(afterSeconds: seconds, forcingActivation: forcesActivation)

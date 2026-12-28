@@ -7,7 +7,9 @@
 # It runs `Offstage --shell-report` (the real launch sequence plus a short wait) twice, once with
 # `--force-activation`, then launches the app the way a user would (`open -g`), asks the window
 # server for its windows, quits it with an Apple event, and reads the counters it saved. The
-# status item appears in the menubar for a few seconds, which is expected.
+# status item appears in the menubar for a few seconds, which is expected. The `open -g` launch
+# sets OFFSTAGE_SKIP_FIRST_RUN: a launch through LaunchServices looks like a person's, and the
+# first-run window must not appear during a check (ofs-ml8.18); the person's own first run is kept.
 #
 # `--force-activation` posts the did-become-active notification instead of activating the app: macOS
 # does not activate a background app on a locked screen, and a real activation would take the user's
@@ -63,6 +65,7 @@ print -r -- "$report" | jq -c '{activation_policy, counters, status_item: (.stat
 check "activation policy is accessory (no Dock icon)" is_equal "$(field .activation_policy)" accessory
 check "status item is visible with the spotlight template glyph" is_equal "$(field '[.status_item.isVisible, .status_item.glyph, .status_item.glyphIsTemplate] | join(" ")')" "true spotlight true"
 check "its window is visible on a screen at the status bar level" is_equal "$(field .status_item.isInMenubar)" true
+check "nothing says the icon is hidden, so a reopen opens the menu (ofs-ml8.18)" is_equal "$(field .status_item.presence.isShown)" true
 check "menu has Quit and a Capabilities submenu" is_equal "$(field '.status_item.menuTitles | map(select(. == "Capabilities" or . == "Quit Offstage")) | join(",")')" "Capabilities,Quit Offstage"
 check "capability submenu is filled from the launch report" test "$(field '.status_item.capabilityTitles | length')" -gt 10
 check "every counter is 0 on a normal launch" is_equal "$(field '.counters | del(.alert_beeps_suppressed) | [.[]] | add')" 0
@@ -90,7 +93,7 @@ rm -rf $state/acceptance-dir $state/acceptance-loose.txt
 
 print -- "--- plain launch (open -g), then quit"
 rm -f $state/last-run-counters.json
-open -g $app
+open -g --env OFFSTAGE_SKIP_FIRST_RUN=1 $app
 for _ in {1..50}; do pgrep -x Offstage >/dev/null && break; sleep 0.1; done
 sleep 3
 pid=$(pgrep -x Offstage | head -1)

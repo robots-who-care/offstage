@@ -3,10 +3,13 @@ import SPIGuard
 
 /// Counts activations, deactivations and frontmost changes to Offstage.
 ///
-/// A frontmost change counts when Offstage itself, or a process it is responsible for, becomes frontmost, unless a human
-/// reveal is open (ofs-jx1). Another app becoming frontmost never counts, during an agent action too: Offstage opens no
-/// other app (no page can hand a URL to Launch Services, and the app calls `NSWorkspace` open nowhere), so such a change
-/// is the user switching apps, or a 1Password or permission prompt in its own app; the e2e harness logs those.
+/// A frontmost change counts when Offstage itself, or a process it is responsible for, becomes frontmost (ofs-jx1).
+/// Another app becoming frontmost never counts, during an agent action too: Offstage opens no other app (no page can hand
+/// a URL to Launch Services, and the app calls `NSWorkspace` open nowhere), so such a change is the user switching apps,
+/// or a 1Password or permission prompt in its own app; the e2e harness logs those.
+///
+/// Inside a person-initiated span (`.humanReveal`) `HostCounters` files each of these events as attributed instead
+/// (ofs-ml8.18).
 @MainActor
 final class FocusWatcher: CounterWatcher {
     private unowned let counters: HostCounters
@@ -50,7 +53,7 @@ final class FocusWatcher: CounterWatcher {
     }
 
     func recordFrontmostChange(toProcess processID: pid_t?) {
-        guard !counters.scopes.isOpen(.humanReveal), let processID, processID > 0 else { return }
+        guard let processID, processID > 0 else { return }
         let ownProcess = ProcessInfo.processInfo.processIdentifier
         if processID == ownProcess || responsibleProcess(processID) == ownProcess { counters.countFrontmostChange() }
     }

@@ -27,6 +27,7 @@ enum LaunchOptions: Equatable {
     environment:
       OFFSTAGE_SPI_DISABLE=<name>[,...]     treat these selectors, classes or functions as missing
       OFFSTAGE_SPI_PROBE_FAIL=<step>[,...]  force launch-probe steps to fail (click, key-press, all)
+      OFFSTAGE_SKIP_FIRST_RUN=1             a launch by Finder or open shows no first-run window (scripts)
     """
 
     /// Parses the arguments after the executable path. Nil means they were not understood.

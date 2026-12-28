@@ -5,8 +5,9 @@ import SPIGuard
 /// Counts the distinct Offstage windows the window server reports visible on a display.
 ///
 /// The status item's window and its menu are chrome the user asked for, so windows at the status
-/// bar level or above are ignored. Windows are polled, not observed, because the window server's
-/// answer is the ground truth the invisibility claim is about.
+/// bar level or above are ignored. A window the person asked for (`HostCounters.attributePersonWindow(_:)`: the reopen
+/// fallback window, the first run, ofs-ml8.18) is counted apart, as attributed. Windows are polled, not observed,
+/// because the window server's answer is the ground truth the invisibility claim is about.
 ///
 /// The poll rate follows the need (ofs-o0a): every 100 ms while an attribution scope is open,
 /// when an agent action may be making windows, and once a second otherwise, which costs a few
@@ -25,7 +26,7 @@ final class WindowWatcher: CounterWatcher {
     private unowned let counters: HostCounters
     private var timer: DispatchSourceTimer?
     private var windowObserver: NSObjectProtocol?
-    private var seenWindowNumbers: Set<Int> = []
+    private var tally = WindowTally()
     private var lastPoll = Date.distantPast
     private var isStarted = false
 
@@ -82,8 +83,25 @@ final class WindowWatcher: CounterWatcher {
 
     private func poll() {
         lastPoll = Date()
-        seenWindowNumbers.formUnion(OnScreenWindows.ownVisibleWindowNumbers())
-        counters.setOwnWindowsOnDisplay(seenWindowNumbers.count)
+        tally.record(visible: OnScreenWindows.ownVisibleWindowNumbers(), personWindows: counters.personWindowNumbers())
+        counters.setOwnWindowsOnDisplay(tally.unattributed.count)
+        counters.setAttributedWindowsOnDisplay(tally.attributed.count)
+    }
+}
+
+/// The distinct window numbers seen on a display, split into the person's windows and the rest.
+struct WindowTally: Equatable {
+    /// Windows nobody asked to see: each one is a steal.
+    private(set) var unattributed: Set<Int> = []
+    /// Windows the person asked for. A number stays here once seen, so the window still counts as theirs while the
+    /// window server lists it after the NSWindow is gone.
+    private(set) var attributed: Set<Int> = []
+
+    /// Adds one poll: `visible`, the numbers on a display now, and `personWindows`, the numbers of the windows the
+    /// person asked for that exist now. A number counted as unattributed before it was marked stays counted.
+    mutating func record(visible: Set<Int>, personWindows: Set<Int>) {
+        attributed.formUnion(visible.intersection(personWindows))
+        unattributed.formUnion(visible.subtracting(attributed))
     }
 }
 

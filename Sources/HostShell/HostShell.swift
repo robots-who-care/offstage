@@ -2,7 +2,8 @@ import AppKit
 import Foundation
 import SPIGuard
 
-/// The app's shell: the private state folder, the status item and the invisibility counters.
+/// The app's shell: the private state folder, the status item, the invisibility counters and the windows a person asks
+/// for (the reopen fallback window and the first run, `PersonWindowCoordinator`, ofs-ml8.18).
 /// `AppController` owns one and calls `start()` at launch and `stop()` at quit; later modules
 /// reach the counters and the state folder through it.
 @MainActor
@@ -16,6 +17,7 @@ public final class HostShell {
 
     private let version: String
     private var statusItem: StatusItemController?
+    private var personWindows: PersonWindowCoordinator?
     private var stateRepairs = StateDirectory.RepairReport(repaired: [], skipped: [])
     private var stateProblem: String?
     private var iconInputs: @MainActor () -> StatusIconInputs = { StatusIconInputs() }
@@ -41,8 +43,34 @@ public final class HostShell {
         prepareStateDirectory()
         counters.start()
         statusItem = StatusItemController(version: version)
+        personWindows = PersonWindowCoordinator(
+            counters: counters, presenter: AppKitPersonPresenter { [weak self] in self?.statusItem },
+            statusMenu: PersonWindowCoordinator.StatusMenuAccess(
+                presence: { [weak self] in self?.statusItem?.presence() }, menu: { [weak self] in self?.statusItem?.menu }),
+            firstRunStore: FirstRunStore(stateDirectory: stateDirectory), iconRenderer: StatusIconRenderer.bundled(),
+            log: { HostLog.host.notice("\($0, privacy: .public)") })
         startIconTimer()
         HostLog.host.info("host shell started, version \(self.version, privacy: .public)")
+    }
+
+    /// Answers a person opening the app again from Finder, Spotlight or `open -a` (`applicationShouldHandleReopen`):
+    /// the status menu, or the fallback window when the icon is not in the menu bar (ofs-ml8.18). Before `start()`
+    /// it does nothing.
+    public func handleReopen() {
+        personWindows?.handleReopen()
+    }
+
+    /// Decides whether this launch shows the first run (ofs-ml8.18), from who started it and `first-run.json` in the
+    /// state folder; on `.show` the record says `shown` from now on. Call `presentPendingFirstRun()` to show it.
+    /// Before `start()` it decides nothing.
+    @discardableResult
+    public func prepareFirstRun(origin: LaunchOrigin) -> FirstRunDecision {
+        personWindows?.prepareFirstRun(origin: origin, stateProblem: stateProblem) ?? .skip("the shell has not started")
+    }
+
+    /// Shows the first run `prepareFirstRun` decided on, if any.
+    public func presentPendingFirstRun() {
+        personWindows?.presentPendingFirstRun()
     }
 
     /// Fills the status item's capability submenu from the launch report.
@@ -98,6 +126,7 @@ public final class HostShell {
     public func refreshStatusIcon() {
         statusItem?.show(iconAssessment().state)
         statusItem?.showSessions(sessionRows())
+        personWindows?.refresh()
     }
 
     /// Stops the counters, saves them to the state folder and takes the status item down.

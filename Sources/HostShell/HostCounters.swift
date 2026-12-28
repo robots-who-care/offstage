@@ -1,21 +1,41 @@
+import AppKit
 import SPIGuard
 
 /// The invisibility counters: whether Offstage ever activated, took the front, showed a window
 /// or looked active when it should not have. `start()` begins the watchers; `snapshot()` is what
 /// `offstage-mcp status --json` and the harnesses read.
 ///
+/// Inside a person-initiated span (`AttributionScope.humanReveal`, opened with `enterPersonSpan()`) the same events
+/// are filed under the `attributed_*` counters instead (ofs-ml8.18): the person opened Offstage or asked for a window.
+///
 /// Counting is main-actor only, because every watcher reads AppKit state; the beep count is the
 /// one exception and is read from `AppKitPatches`.
 @MainActor
 public final class HostCounters {
+    /// How long before a person-initiated span opens an activation or own frontmost change still counts as the
+    /// person's. macOS activates an app a person opens from Finder or Spotlight as it sends the reopen event, and which
+    /// of the two AppKit delivers first is not known (the sitting checks it, ofs-ml8.18), so `enterPersonSpan()` re-files
+    /// the last such event of this window as attributed.
+    public static let personActionGrace: Duration = .seconds(1)
+
     /// The open attribution scopes. Callers that inject input, reveal a window or run an agent
     /// action open the matching scope around it.
     public let scopes = AttributionScopes()
 
     private var tally = CounterSnapshot()
     private var watchers: [any CounterWatcher] = []
+    private let now: @MainActor () -> ContinuousClock.Instant
+    /// When the last unattributed activation and own frontmost change were counted, for `enterPersonSpan()`.
+    private var lastActivation: ContinuousClock.Instant?
+    private var lastFrontmostChange: ContinuousClock.Instant?
+    /// The windows the person asked for. Weak: a closed window drops out, and its number stays attributed in the
+    /// window watcher's tally.
+    private let personWindows = NSHashTable<NSWindow>.weakObjects()
 
-    public init() {}
+    /// `now` is a seam for tests.
+    public init(now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
+        self.now = now
+    }
 
     /// Starts the watchers, and attributes every injection span (`InjectionScope.injecting`) to the `.injection`
     /// scope. Calling it twice has no effect.
@@ -40,16 +60,84 @@ public final class HostCounters {
         return snapshot
     }
 
+    // MARK: Person-initiated spans (ofs-ml8.18)
+
+    /// Opens a person-initiated span (`.humanReveal`), and re-files as attributed the last activation and own
+    /// frontmost change counted within `personActionGrace` before it. Pair every call with `leavePersonSpan()`.
+    public func enterPersonSpan() {
+        scopes.enter(.humanReveal)
+        defer {
+            lastActivation = nil
+            lastFrontmostChange = nil
+        }
+        // An agent at work now could have caused what came just before: it stays a steal.
+        guard !isAgentAtWork else { return }
+        let cutoff = now() - Self.personActionGrace
+        if let at = lastActivation, at >= cutoff, tally.activations > 0 {
+            tally.activations -= 1
+            tally.attributedActivations += 1
+        }
+        if let at = lastFrontmostChange, at >= cutoff, tally.frontmostChanges > 0 {
+            tally.frontmostChanges -= 1
+            tally.attributedFrontmostChanges += 1
+        }
+    }
+
+    /// Closes a span opened by `enterPersonSpan()`.
+    public func leavePersonSpan() {
+        scopes.leave(.humanReveal)
+    }
+
+    /// Marks `window` as one the person asked for: the window watcher counts it under `attributed_windows_on_display`,
+    /// never `own_windows_on_display`. Call it before the window is first ordered in.
+    public func attributePersonWindow(_ window: NSWindow) {
+        personWindows.add(window)
+    }
+
+    /// True when `window` was marked with `attributePersonWindow(_:)` and still exists.
+    public func isPersonWindow(_ window: NSWindow) -> Bool {
+        personWindows.contains(window)
+    }
+
+    /// The window-server numbers of the person's windows that have one (a window gets it when first ordered in).
+    func personWindowNumbers() -> Set<Int> {
+        Set(personWindows.allObjects.map(\.windowNumber).filter { $0 > 0 })
+    }
+
+    // MARK: Counting
+
+    private var isPersonSpanOpen: Bool { scopes.isOpen(.humanReveal) }
+
+    /// True while an agent action or an injection is running. What happens then may be the agent's doing, so a person's
+    /// span never claims it: an activation or own frontmost change in one is a steal, even while a window the person
+    /// asked for is open (they can stay open for as long as the person leaves them), and it is never re-filed by a
+    /// person's span that opens just after.
+    private var isAgentAtWork: Bool { scopes.isAnyOpen(of: [.agentAction, .injection]) }
+
     func countActivation() {
-        tally.activations += 1
+        if isPersonSpanOpen && !isAgentAtWork {
+            tally.attributedActivations += 1
+        } else {
+            tally.activations += 1
+            lastActivation = isAgentAtWork ? nil : now()
+        }
     }
 
     func countDeactivation() {
-        tally.deactivations += 1
+        if isPersonSpanOpen {
+            tally.attributedDeactivations += 1
+        } else {
+            tally.deactivations += 1
+        }
     }
 
     func countFrontmostChange() {
-        tally.frontmostChanges += 1
+        if isPersonSpanOpen && !isAgentAtWork {
+            tally.attributedFrontmostChanges += 1
+        } else {
+            tally.frontmostChanges += 1
+            lastFrontmostChange = isAgentAtWork ? nil : now()
+        }
     }
 
     func countActiveOutsideInjection() {
@@ -58,6 +146,10 @@ public final class HostCounters {
 
     func setOwnWindowsOnDisplay(_ count: Int) {
         tally.ownWindowsOnDisplay = count
+    }
+
+    func setAttributedWindowsOnDisplay(_ count: Int) {
+        tally.attributedWindowsOnDisplay = count
     }
 }
 

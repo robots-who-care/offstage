@@ -32,15 +32,21 @@ struct ProcessFootprintTests {
     @Test("windows are listed with their sharing type and collection behavior")
     func windows() {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 5, y: 6, width: 70, height: 80), styleMask: [.borderless], backing: .buffered, defer: true)
+        let window = InventoryProbeWindow(contentRect: NSRect(x: 5, y: 6, width: 70, height: 80), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.sharingType = .none
         window.collectionBehavior = [.transient, .ignoresCycle]
         // Never ordered in: the test must not put anything on a display.
         defer { window.close() }
-        let listed = WindowInventory.windows().first { $0.number == window.windowNumber }
+        // By class, not number: every window never ordered in has number -1, and other tests in this process leave
+        // such windows (the reopen and first-run windows, which are never shown).
+        let listed = WindowInventory.windows().first { $0.windowClass == String(describing: InventoryProbeWindow.self) }
+        #expect(listed?.number == window.windowNumber)
         #expect(listed?.sharingType == "none")
         #expect(listed?.collectionBehavior.contains("transient") == true && listed?.collectionBehavior.contains("ignoresCycle") == true)
         #expect(listed?.frame == [5, 6, 70, 80])
     }
 }
+
+/// A window class no other test makes, so the inventory test finds its own window.
+private final class InventoryProbeWindow: NSWindow {}

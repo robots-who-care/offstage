@@ -2,8 +2,9 @@ import AppKit
 
 /// The menubar status item: the spotlight glyph, the session list, a capability submenu and Quit.
 ///
-/// The glyph shows one of the five `StatusIconState`s. The session list sits under the heading and
-/// is replaced whenever the rows change (`showSessions`).
+/// The glyph shows one of the five `StatusIconState`s. The menu is a `StatusMenu`: the session list sits under the
+/// heading and is replaced whenever the rows change (`showSessions`). `presence()` says whether the icon is in the menu
+/// bar as far as the app can tell, and `openMenu` opens the menu from code for a reopen (ofs-ml8.18).
 @MainActor
 public final class StatusItemController {
     /// What the item looks like right now, for the shell report and the tests.
@@ -26,35 +27,37 @@ public final class StatusItemController {
         public let iconAppearsDisabled: Bool
         /// The accessibility description the button carries now (what VoiceOver reads).
         public let iconDescription: String
+        /// Whether the icon is in the menu bar as far as the app can tell (ofs-ml8.18).
+        public let presence: StatusItemPresence
     }
 
-    /// Below the heading and its separator.
-    private static let firstSessionIndex = 2
-
     private static let fallbackTitle = "Offstage"
-    private static let autosaveName = "offstage.status-item"
-
-    /// Marks the items of the session list, so they can be replaced without touching the rest.
-    private static let sessionItemTag = 0x5E55
+    nonisolated static let autosaveName = "offstage.status-item"
 
     private let statusItem: NSStatusItem
-    private let capabilitySubmenu = NSMenu(title: "Capabilities")
+    private let statusMenu: StatusMenu
     private let glyph: NSImage?
     private let renderer: StatusIconRenderer?
+    private let defaultsLookup: (String) -> Any?
     private var iconState = StatusIconState.noSessions
-    private var sessionRows: [SessionMenuRow]?
+    private let menuTracker = MenuOpenTracker()
 
     /// Puts the item in the menubar. `glyph` nil falls back to the app's name as text, so the item
-    /// is never invisible. `renderer` nil leaves the plain glyph for every state.
-    public init(version: String, glyph: NSImage? = StatusGlyph.load(), renderer: StatusIconRenderer? = StatusIconRenderer.bundled()) {
+    /// is never invisible. `renderer` nil leaves the plain glyph for every state. `defaultsLookup` reads the app's own
+    /// defaults, for `presence()`.
+    public init(
+        version: String, glyph: NSImage? = StatusGlyph.load(), renderer: StatusIconRenderer? = StatusIconRenderer.bundled(),
+        defaultsLookup: @escaping (String) -> Any? = { UserDefaults.standard.object(forKey: $0) }
+    ) {
         self.glyph = glyph
         self.renderer = renderer
+        self.defaultsLookup = defaultsLookup
+        statusMenu = StatusMenu(version: version)
         statusItem = NSStatusBar.system.statusItem(withLength: glyph == nil ? NSStatusItem.variableLength : NSStatusItem.squareLength)
         statusItem.autosaveName = Self.autosaveName
         configureButton()
-        statusItem.menu = makeMenu(version: version)
-        showCapabilities([])
-        showSessions([])
+        menuTracker.follow(statusMenu.menu)
+        statusItem.menu = statusMenu.menu
         show(.noSessions)
     }
 
@@ -76,32 +79,50 @@ public final class StatusItemController {
     }
 
     /// The session rows the menu holds now, in order; empty before the first `showSessions`.
-    public var shownSessionRows: [SessionMenuRow] { sessionRows ?? [] }
+    public var shownSessionRows: [SessionMenuRow] { statusMenu.shownSessionRows }
+
+    /// The menu the item shows, for the reopen fallback window's items.
+    public var menu: NSMenu { statusMenu.menu }
 
     /// Replaces the session list under the heading. Rows equal to the ones showing leave the menu
     /// alone, so a menu the user has open does not flicker once a second.
     public func showSessions(_ rows: [SessionMenuRow]) {
-        guard rows != sessionRows, let menu = statusItem.menu else { return }
-        sessionRows = rows
-        for item in menu.items where item.tag == Self.sessionItemTag { menu.removeItem(item) }
-        for (offset, item) in SessionMenuItems.items(for: rows).enumerated() {
-            item.tag = Self.sessionItemTag
-            menu.insertItem(item, at: Self.firstSessionIndex + offset)
-        }
+        statusMenu.showSessions(rows)
     }
 
     /// Replaces the submenu's contents. An empty list shows that the launch checks are running.
     public func showCapabilities(_ rows: [CapabilityMenuRow]) {
-        capabilitySubmenu.removeAllItems()
-        guard !rows.isEmpty else {
-            capabilitySubmenu.addItem(withTitle: "Checking capabilities…", action: nil, keyEquivalent: "")
+        statusMenu.showCapabilities(rows)
+    }
+
+    /// Whether the icon is in the menu bar, as far as the app can tell (`StatusItemPresence`).
+    public func presence() -> StatusItemPresence {
+        StatusItemPresence(
+            isVisible: statusItem.isVisible, isInMenubar: isInMenubar,
+            systemVisibility: StatusItemPresence.systemVisibility(autosaveName: Self.autosaveName, lookup: defaultsLookup))
+    }
+
+    /// Opens the menu from code, as a click on the icon does (a reopen, ofs-ml8.18). Calls `opened(true)` when the menu
+    /// begins tracking and `closed()` when it ends; or `opened(false)`, and nothing after, when it has not begun by
+    /// `deadline`: the icon is most likely not in the menu bar, so there is nothing to open the menu from.
+    public func openMenu(
+        deadline: Duration, opened: @escaping @MainActor (Bool) -> Void, closed: @escaping @MainActor () -> Void
+    ) {
+        guard let button = statusItem.button else {
+            opened(false)
             return
         }
-        rows.forEach { capabilitySubmenu.addItem(menuItem(for: $0)) }
+        let attempt = MenuOpenAttempt(opened: opened, closed: closed)
+        menuTracker.attempt = attempt
+        DispatchQueue.main.asyncAfter(deadline: .now() + deadline.timeInterval) {
+            MainActor.assumeIsolated { attempt.expire() }
+        }
+        button.performClick(nil)
     }
 
     /// Removes the item from the menubar.
     public func remove() {
+        menuTracker.stopFollowing()
         NSStatusBar.system.removeStatusItem(statusItem)
     }
 
@@ -112,12 +133,13 @@ public final class StatusItemController {
             glyph: glyph == nil ? "text" : "spotlight",
             glyphIsTemplate: statusItem.button?.image?.isTemplate ?? false,
             isInMenubar: isInMenubar,
-            menuTitles: statusItem.menu?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? [],
-            capabilityTitles: capabilitySubmenu.items.map(\.title),
-            sessionTitles: statusItem.menu?.items.filter { $0.tag == Self.sessionItemTag }.map(\.title) ?? [],
+            menuTitles: statusMenu.titles,
+            capabilityTitles: statusMenu.capabilityTitles,
+            sessionTitles: statusMenu.sessionTitles,
             iconState: iconState.rawValue,
             iconAppearsDisabled: statusItem.button?.appearsDisabled ?? false,
-            iconDescription: statusItem.button?.accessibilityLabel() ?? "")
+            iconDescription: statusItem.button?.accessibilityLabel() ?? "",
+            presence: presence())
     }
 
     /// On macOS 27 the window server does not list a status item's window under its app, and the
@@ -140,33 +162,93 @@ public final class StatusItemController {
         button.toolTip = Self.fallbackTitle
         button.setAccessibilityLabel(Self.fallbackTitle)
     }
+}
 
-    private func makeMenu(version: String) -> NSMenu {
-        let menu = NSMenu(title: Self.fallbackTitle)
-        // Informational items have no action; with auto-enabling off they still draw as live text.
-        menu.autoenablesItems = false
-        let heading = menu.addItem(withTitle: "Offstage \(version)", action: nil, keyEquivalent: "")
-        heading.isEnabled = false
-        menu.addItem(.separator())
-        // The session items go here, between the first and second separator.
-        menu.addItem(.separator())
-        let capabilities = menu.addItem(withTitle: "Capabilities", action: nil, keyEquivalent: "")
-        capabilities.submenu = capabilitySubmenu
-        capabilitySubmenu.autoenablesItems = false
-        menu.addItem(.separator())
-        let quit = menu.addItem(withTitle: "Quit Offstage", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        quit.target = NSApp
-        return menu
+/// One `openMenu` call: reports the menu opening (or not by its deadline) once, then its closing.
+@MainActor
+final class MenuOpenAttempt {
+    private enum Phase { case waiting, open, finished }
+
+    private var phase = Phase.waiting
+    private let opened: @MainActor (Bool) -> Void
+    private let closed: @MainActor () -> Void
+
+    init(opened: @escaping @MainActor (Bool) -> Void, closed: @escaping @MainActor () -> Void) {
+        self.opened = opened
+        self.closed = closed
     }
 
-    private func menuItem(for row: CapabilityMenuRow) -> NSMenuItem {
-        let item = NSMenuItem(title: row.title, action: nil, keyEquivalent: "")
-        item.toolTip = row.detail
-        item.state = switch row.mark {
-        case .available: .on
-        case .unprobed: .mixed
-        case .unavailable: .off
-        }
-        return item
+    /// The menu began tracking. Ignored after the deadline: the fallback window is already the answer.
+    func menuDidOpen() {
+        guard phase == .waiting else { return }
+        phase = .open
+        opened(true)
+    }
+
+    func menuDidClose() {
+        guard phase == .open else { return }
+        phase = .finished
+        closed()
+    }
+
+    /// The deadline passed. Reports a menu that never opened; an open or finished one is left alone.
+    func expire() {
+        guard phase == .waiting else { return }
+        phase = .finished
+        opened(false)
+    }
+}
+
+/// Hands the status menu's opening and closing to the `openMenu` attempt in progress, if any. A person's own click on
+/// the icon opens the menu with no attempt, and nothing happens. It hears both the menu's delegate calls and its
+/// tracking notifications, in case one of the two is not sent for a status item on this macOS; the attempt takes the
+/// first of each.
+@MainActor
+final class MenuOpenTracker: NSObject, NSMenuDelegate {
+    var attempt: MenuOpenAttempt?
+    private var observers: [NSObjectProtocol] = []
+
+    /// Follows `menu`'s tracking notifications as well as its delegate calls.
+    func follow(_ menu: NSMenu) {
+        menu.delegate = self
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: menu, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.menuDidOpen() }
+            },
+            center.addObserver(forName: NSMenu.didEndTrackingNotification, object: menu, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.menuDidEnd() }
+            },
+        ]
+    }
+
+    func stopFollowing() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        menuDidOpen()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        menuDidEnd()
+    }
+
+    private func menuDidOpen() {
+        attempt?.menuDidOpen()
+    }
+
+    private func menuDidEnd() {
+        attempt?.menuDidClose()
+        attempt = nil
+    }
+}
+
+extension Duration {
+    /// The duration in seconds, for Dispatch.
+    var timeInterval: TimeInterval {
+        let parts = components
+        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
     }
 }
