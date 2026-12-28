@@ -338,14 +338,27 @@ def status_icon_states(ctx):
         return json.loads(result.stdout)
 
     states = ["no_sessions", "waiting", "acting", "needs_you", "paused_or_error"]
+    # ofs-ml8.17: what VoiceOver reads for each state; the app reports the table and the button's own label.
+    descriptions = {
+        "no_sessions": "Offstage, no sessions",
+        "waiting": "Offstage, sessions are waiting",
+        "acting": "Offstage, an agent is acting",
+        "needs_you": "Offstage, a session needs you",
+        "paused_or_error": "Offstage, paused or needs attention",
+    }
     try:
         for state in states:
             answer = run("--dev-icon-state", state)
             if "dev hooks are disabled" in answer.get("error", ""):
                 ctx.skip("the app is not signed for development, so the icon hook is off")
             ctx.expect(answer.get("icon_state") == state, f"the hook answered {answer} for {state}")
-            reported = run("status", "--json")["app"]["icon_state"]
+            app = run("status", "--json")["app"]
+            reported = app["icon_state"]
             ctx.expect(reported == state, f"status --json reports icon_state {reported}, wanted {state}")
+            ctx.expect(app.get("icon_description") == descriptions[state],
+                       f"the button's description is {app.get('icon_description')!r} for {state}, wanted {descriptions[state]!r}")
+            ctx.expect(app.get("icon_descriptions") == descriptions,
+                       f"status --json reports the descriptions {app.get('icon_descriptions')}")
         refused = run("--dev-icon-state", "not-a-state")
         ctx.expect("error" in refused, f"an unknown state was accepted: {refused}")
     finally:

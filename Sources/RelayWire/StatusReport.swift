@@ -60,6 +60,11 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var iconState: String
     /// Why the icon is in an error state; empty otherwise.
     public var iconReasons: [String]
+    /// The accessibility description the status button carries now, which VoiceOver reads (ofs-ml8.17). Nil from an
+    /// app that predates it.
+    public var iconDescription: String?
+    /// The description of every state, by `StatusIconStateName`, so a check can read all five without forcing them.
+    public var iconDescriptions: [String: String]?
     /// `CounterSnapshot`, by its snake_case keys. Every one must stay 0 in a normal run.
     public var counters: [String: Int]
     /// Native UI stopped before it could appear: `menus`, `popovers`, `refused_child_windows`,
@@ -77,12 +82,19 @@ public struct AppStatus: Codable, Equatable, Sendable {
     /// menu follows the sessions once a second, so a change shows here within about a second.
     /// Nil when the app has no status item (a report run).
     public var menuSessions: [MenuSessionStatus]?
+    /// The credential provider's state, read without creating a client or asking the password manager anything
+    /// (ofs-57v.2). Nil from an app that predates it.
+    public var credentials: CredentialStatus?
 
     public init(
         pid: Int, version: String, iconState: String, iconReasons: [String], counters: [String: Int],
         suppression: [String: Int], footprint: FootprintStatus, sharedProcesses: [ProcessStatus],
-        windows: [WindowStatus]?, launchMs: Double? = nil, menuSessions: [MenuSessionStatus]? = nil
+        windows: [WindowStatus]?, launchMs: Double? = nil, menuSessions: [MenuSessionStatus]? = nil,
+        credentials: CredentialStatus? = nil, iconDescription: String? = nil, iconDescriptions: [String: String]? = nil
     ) {
+        self.iconDescription = iconDescription
+        self.iconDescriptions = iconDescriptions
+        self.credentials = credentials
         self.menuSessions = menuSessions
         self.launchMs = launchMs
         self.pid = pid
@@ -97,12 +109,30 @@ public struct AppStatus: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case pid, version, counters, suppression, footprint, windows
+        case pid, version, counters, suppression, footprint, windows, credentials
         case launchMs = "launch_ms"
         case iconState = "icon_state"
         case iconReasons = "icon_reasons"
+        case iconDescription = "icon_description"
+        case iconDescriptions = "icon_descriptions"
         case sharedProcesses = "shared_processes"
         case menuSessions = "menu_sessions"
+    }
+}
+
+/// The credential provider as `status` reports it (ofs-57v.2).
+public struct CredentialStatus: Codable, Equatable, Sendable {
+    /// The provider's name, such as `1password`.
+    public var provider: String
+    /// `not_configured`, `ready`, `needs_approval`, `locked` or `unavailable`.
+    public var state: String
+    /// What the state means or what to do; absent for `ready`.
+    public var detail: String?
+
+    public init(provider: String, state: String, detail: String?) {
+        self.provider = provider
+        self.state = state
+        self.detail = detail
     }
 }
 

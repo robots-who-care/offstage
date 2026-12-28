@@ -29,10 +29,13 @@ let package = Package(
     targets: [
         // MARK: Executables
 
-        /// The LSUIElement AppKit app: hosts sessions, the SPI guard and (later) the MCP servers.
+        /// The LSUIElement AppKit app: hosts sessions, the SPI guard and (later) the MCP servers. It links the 1Password
+        /// bridge through OnePasswordCredentials (ofs-57v.2), so its process starts a Go runtime; nothing else runs at
+        /// launch (no client, no SDK call).
         .executableTarget(
             name: "Offstage",
-            dependencies: ["SPIGuard", "WebKitEngine", "MCPTools", "MCPHost", "History", "OffstageIdentity", "LaunchAgent", "HostShell", "OffstageEngine", "ToolSpill", "RelayWire"]
+            dependencies: ["SPIGuard", "WebKitEngine", "MCPTools", "MCPHost", "History", "OffstageIdentity", "LaunchAgent", "HostShell", "OffstageEngine", "ToolSpill", "RelayWire",
+                           "Credentials", "OnePasswordCredentials"]
         ),
         /// The stdio relay Claude Code starts. Links neither WebKit nor the MCP SDK.
         .executableTarget(
@@ -128,10 +131,10 @@ let package = Package(
 
         /// The C API of the Go bridge over the 1Password SDK (`include/opbridge.h`) and the link to its c-archive,
         /// which scripts/build-opbridge.zsh builds offline into build/opbridge (scripts/swiftpm.zsh runs it first).
-        /// Only what depends on this target links the archive, and with it a Go runtime. No product does yet: the app
-        /// will, when it creates the SDK client (ofs-57v.2). The SDK's WebAssembly core runs there on wazero's
-        /// interpreter, patched in by scripts/build-opbridge.zsh, because the compiler's code is killed under the app's
-        /// hardened runtime (ofs-1t4.25; scripts/check-opbridge-hardened.zsh).
+        /// Only what depends on this target links the archive, and with it a Go runtime: the app (through
+        /// OnePasswordCredentials, ofs-57v.2), never offstage-mcp (scripts/check-boundaries.zsh). The SDK's WebAssembly
+        /// core runs on wazero's interpreter, patched in by scripts/build-opbridge.zsh, because the compiler's code is
+        /// killed under the app's hardened runtime (ofs-1t4.25; scripts/check-opbridge-hardened.zsh).
         .target(
             name: "COnePasswordBridge",
             linkerSettings: [
@@ -143,12 +146,26 @@ let package = Package(
                 .linkedLibrary("resolv"),
             ]
         ),
-        /// The Swift side of the bridge: build information and the WebAssembly self-test, internal only. The one
-        /// module that imports COnePasswordBridge (scripts/check-boundaries.zsh); `go/` is the bridge's Go module.
+        /// The Swift side of the bridge: build information, the WebAssembly self-test, and the SDK client and item
+        /// calls, typed (`package` access, imported only by OnePasswordCredentials). The one module that imports
+        /// COnePasswordBridge (scripts/check-boundaries.zsh); `go/` is the bridge's Go module.
         .target(
             name: "OnePasswordBridge",
             dependencies: ["COnePasswordBridge"],
             exclude: ["go"]
+        ),
+
+        // MARK: Credentials (ofs-57v.2)
+
+        /// The credential-provider interface the tools and the fill lock talk to: candidates for an origin, a secret for
+        /// a fill bound to a frame's origin, a one-time code, the approval state; `SecretValue` (redacted), the origin
+        /// matcher seam, the screen-lock check and `credentials.json`. Names no password manager.
+        .target(name: "Credentials"),
+        /// The 1Password provider over the bridge: one lazily created DesktopAuth client per app process, deadlines with
+        /// a watchdog, the lock check and re-approval. The only module besides the bridge that names 1Password.
+        .target(
+            name: "OnePasswordCredentials",
+            dependencies: ["Credentials", "OnePasswordBridge"]
         ),
 
         // MARK: Engine seam
@@ -307,6 +324,16 @@ let package = Package(
         .testTarget(
             name: "OnePasswordBridgeTests",
             dependencies: ["OnePasswordBridge", "COnePasswordBridge"]
+        ),
+        .testTarget(
+            name: "CredentialsTests",
+            dependencies: ["Credentials"]
+        ),
+        // The provider against a stand-in bridge only: nothing here creates an SDK client or contacts 1Password. It links
+        // the archive (through OnePasswordBridge), so its process starts a Go runtime too.
+        .testTarget(
+            name: "OnePasswordCredentialsTests",
+            dependencies: ["OnePasswordCredentials", "Credentials", "OnePasswordBridge"]
         ),
     ]
 )

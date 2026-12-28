@@ -9,6 +9,8 @@
 #        scripts/build-opbridge.zsh verify             re-hash the whole vendored tree against what fetch wrote and
 #                                                      re-check the patches (slower than build's up-to-date answer,
 #                                                      which checks only the patched lines)
+#        scripts/build-opbridge.zsh prototypes <header> print the opbridge_ functions a header declares, normalized as
+#                                                      build compares them (read-only; OnePasswordBridgeTests uses it)
 #
 #   fetch            Offline: reads only the Go module cache (GOPROXY=off). A module missing from the cache is an
 #                    error that names --online; nothing is downloaded.
@@ -34,9 +36,8 @@
 #   opbridge-stamp.h    the archive's SHA-256, included by the C target so SwiftPM recompiles it, and relinks
 #                       everything that links the bridge, whenever the archive changes
 #   notices.txt         the license text of Go and of every vendored module with code in the archive; build fails
-#                       when a module has no license file. scripts/bundle.zsh is to append it to Acknowledgements.txt
-#                       once a product links the bridge (a note there marks the place; no product links it yet:
-#                       the app will, when it creates the SDK client, ofs-57v.2).
+#                       when a module has no license file. scripts/bundle.zsh appends it to Acknowledgements.txt,
+#                       since the app links the bridge (ofs-57v.2).
 #   vendor/, go.work    the vendored modules and the workspace file that points go at them
 #   gocache/, modcache/ the Go build cache, and the downloads of fetch --online
 #   build.lock          held while a fetch, build or notices run is in progress (one at a time)
@@ -393,5 +394,6 @@ case $command in
   build) (( $# == 0 )) || fail "build takes no arguments"; build ;;
   notices) (( $# == 0 )) || fail "notices takes no arguments"; notices ;;
   verify) (( $# == 0 )) || fail "verify takes no arguments"; verify ;;
-  *) print -u2 "usage: scripts/build-opbridge.zsh fetch [--online] | build | notices | verify"; exit 64 ;;
+  prototypes) (( $# == 1 )) && [[ -f $1 ]] || fail "prototypes takes one header file"; prototypes $1 ;;
+  *) print -u2 "usage: scripts/build-opbridge.zsh fetch [--online] | build | notices | verify | prototypes <header>"; exit 64 ;;
 esac

@@ -5,7 +5,8 @@ import Testing
 @testable import OnePasswordBridge
 
 /// The 1Password SDK bridge through its Swift module and its C API. Nothing here creates an SDK client or contacts
-/// 1Password: the calls read the archive's build information and compile a tiny WebAssembly module, offline.
+/// 1Password: the calls read the archive's build information, compile a tiny WebAssembly module offline, and drive the
+/// client and item calls only through requests Go refuses before the SDK runs (OnePasswordBridgeClientTests.swift).
 ///
 /// Serialized, and the only suite in its target (so in its own process): the leak checks count the bridge's live
 /// strings, which any concurrent bridge call would change.
@@ -33,7 +34,7 @@ struct OnePasswordBridgeTests {
 
     @Test func archiveAPIVersionMatchesTheHeader() {
         #expect(OnePasswordBridge.archiveAPIVersion == OnePasswordBridge.headerAPIVersion)
-        #expect(OnePasswordBridge.headerAPIVersion == 1)
+        #expect(OnePasswordBridge.headerAPIVersion == 2)
     }
 
     @Test func sdkVersionIsTheOneGoSumPins() throws {

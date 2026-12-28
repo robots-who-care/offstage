@@ -22,6 +22,8 @@
 //        offstage-mcp --dev-end-session        test hook: end this CLAUDE_CODE_SESSION_ID with a hard unload (dev-signed apps only)
 //        offstage-mcp --dev-input-route <auto|spi|nsevent|script> [--missing sym,...]  test hook: pin this
 //                                              CLAUDE_CODE_SESSION_ID's input route (dev-signed apps only; ofs-5uz.3)
+//        offstage-mcp --dev-opbridge-self-test test hook: the 1Password SDK core's self-test inside the app, which
+//                                              contacts nothing (dev-signed apps only; ofs-57v.2)
 //
 // Debug environment: OFFSTAGE_MCP_HELPER_LOG=<path> (event log) and OFFSTAGE_MCP_TRACE=<path>
 // (every frame, verbatim).
@@ -74,6 +76,8 @@ func printUsage() -> Never {
            offstage-mcp --dev-input-route <auto|spi|nsevent|script> [--missing <symbol>[,<symbol>...]]
                                                 pin the input route of $CLAUDE_CODE_SESSION_ID, with those private symbols
                                                 treated as missing; auto clears it (dev builds only)
+           offstage-mcp --dev-opbridge-self-test  run the 1Password SDK core's self-test inside the app; it creates no
+                                                client and contacts nothing (dev builds only)
 
     """.utf8))
     exit(64)  // EX_USAGE
@@ -118,6 +122,8 @@ case _ where arguments.count == 2 && arguments[0] == "--dev-store":
     exit(HelperCommands.storeForTests(arguments[1]))
 case ["--dev-end-session"]:
     exit(HelperCommands.endSessionForTests())
+case ["--dev-opbridge-self-test"]:
+    exit(HelperCommands.opbridgeSelfTestForTests())
 case _ where arguments.first == "--dev-input-route" && (arguments.count == 2 || arguments.count == 4):
     exit(HelperCommands.inputRouteForTests(Array(arguments.dropFirst())))
 case ["--identifiers"]:

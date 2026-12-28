@@ -23,7 +23,8 @@
 #
 # The 1Password bridge (ofs-57v.1): both commands first run scripts/build-opbridge.zsh build, which compiles the Go
 # c-archive build/opbridge/libopbridge.a that the COnePasswordBridge target links. It is offline, takes well under a
-# second when nothing changed, prints to stderr only, and fails with a clear message when Go is missing.
+# second when nothing changed, prints to stderr only, and fails with a clear message when Go is missing. The app links
+# the bridge (ofs-57v.2), so a bridge that does not build fails the build as it fails the tests.
 set -euo pipefail
 
 root=${0:A:h:h}
@@ -73,10 +74,8 @@ build_opbridge() {
     || { print -u2 "swiftpm.zsh: the 1Password bridge archive did not build (scripts/build-opbridge.zsh, above)"; exit 1 }
 }
 
-# No product links the archive yet, so a plain build only warns when the bridge cannot be built; tests need it.
 case $command in
-  build) $root/scripts/build-opbridge.zsh build >&2 || print -u2 "swiftpm.zsh: WARNING: the 1Password bridge archive did not build; no product links it yet, continuing" ;;
-  test) build_opbridge ;;
+  build|test) build_opbridge ;;
 esac
 
 case $command in

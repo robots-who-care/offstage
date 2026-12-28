@@ -3,10 +3,12 @@
 // build/opbridge/libopbridge.a. This is the only code that names the SDK's Go packages.
 //
 // The API's declarations and conventions are in Sources/COnePasswordBridge/include/opbridge.h, included below for
-// its types and constants: JSON in and out, a status code, opaque handles for long-lived objects (none yet), and an
-// explicit free for every string returned. Nothing here runs at load time, and no function creates an SDK client
-// (that is ofs-57v.2). The self-test's "sdk-core" runtime loads the SDK's WebAssembly core through the SDK's own
-// loader and makes one call into it that touches nothing outside the process.
+// its types and constants: JSON in and out, a status code, opaque handles for long-lived objects (SDK clients), a
+// deadline on every SDK call, and an explicit free for every string returned. Nothing here runs at load time. This
+// file holds the calls that never reach 1Password (build information, the self-test, freeing); client.go holds the
+// SDK client and its reads (ofs-57v.2), where only opbridge_client_new asks 1Password for an approval. The self-test's
+// "sdk-core" runtime loads the SDK's WebAssembly core through the SDK's own loader and makes one call into it that
+// touches nothing outside the process.
 package main
 
 /*
@@ -29,7 +31,8 @@ import (
 	"time"
 	"unsafe"
 
-	// The archive carries the SDK, and the build info names its version. Only sdkLoadWASM below reaches into it.
+	// The archive carries the SDK, and the build info names its version. In this file only sdkLoadWASM below reaches
+	// into it; client.go calls its public API.
 	_ "github.com/1password/onepassword-sdk-go"
 	extism "github.com/extism/go-sdk"
 	"github.com/tetratelabs/wazero"

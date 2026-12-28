@@ -24,6 +24,8 @@ public final class StatusItemController {
         public let iconState: String
         /// Whether the button dims the icon.
         public let iconAppearsDisabled: Bool
+        /// The accessibility description the button carries now (what VoiceOver reads).
+        public let iconDescription: String
     }
 
     /// Below the heading and its separator.
@@ -59,10 +61,18 @@ public final class StatusItemController {
     /// Switches the button's icon to `state`. Without the bundled glyphs the plain glyph stays.
     public func show(_ state: StatusIconState) {
         iconState = state
+        describe(state)
         guard let renderer, let button = statusItem.button else { return }
         let icon = renderer.icon(for: state)
+        icon.image.accessibilityDescription = state.accessibilityDescription
         button.image = icon.image
         button.appearsDisabled = icon.appearsDisabled
+    }
+
+    private func describe(_ state: StatusIconState) {
+        guard let button = statusItem.button else { return }
+        let description = state.accessibilityDescription
+        button.setAccessibilityLabel(description)
     }
 
     /// The session rows the menu holds now, in order; empty before the first `showSessions`.
@@ -106,7 +116,8 @@ public final class StatusItemController {
             capabilityTitles: capabilitySubmenu.items.map(\.title),
             sessionTitles: statusItem.menu?.items.filter { $0.tag == Self.sessionItemTag }.map(\.title) ?? [],
             iconState: iconState.rawValue,
-            iconAppearsDisabled: statusItem.button?.appearsDisabled ?? false)
+            iconAppearsDisabled: statusItem.button?.appearsDisabled ?? false,
+            iconDescription: statusItem.button?.accessibilityLabel() ?? "")
     }
 
     /// On macOS 27 the window server does not list a status item's window under its app, and the

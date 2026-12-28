@@ -1,6 +1,7 @@
 import Foundation
 import HostShell
 import OffstageEngine
+import RelayWire
 import SPIGuard
 import Testing
 
@@ -17,6 +18,15 @@ struct DevHooksTests {
     }
 }
 
+/// A value a `@Sendable` closure sets, for checking that it ran.
+private final class Locked<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value
+    init(_ value: Value) { stored = value }
+    var value: Value { lock.withLock { stored } }
+    func set(_ value: Value) { lock.withLock { stored = value } }
+}
+
 @MainActor
 @Suite("Dev quit command")
 struct DevQuitCommandTests {
@@ -29,6 +39,27 @@ struct DevQuitCommandTests {
     func refusedWithoutDevHooks() {
         // If this were not refused, NSApp.terminate would be scheduled and the test process would quit.
         #expect(commands(hooksAreEnabled: false).answer(command: "dev-quit") == #"{"error":"dev hooks are disabled in this build"}"#)
+    }
+
+    @Test("dev-opbridge-self-test fails closed when the build is not Apple Development signed, and runs nothing")
+    func opbridgeSelfTestRefusedWithoutDevHooks() {
+        let ran = Locked(false)
+        let target = AppHostCommands(
+            shell: HostShell(stateDirectory: StateDirectory(root: URL(fileURLWithPath: "/nonexistent-offstage-test")), version: "test"),
+            version: "test", hooksAreEnabled: { false },
+            credentials: AppHostCommands.CredentialHooks(status: { nil }, selfTest: { ran.set(true); return "{}" }))
+        #expect(target.answer(command: "dev-opbridge-self-test") == #"{"error":"dev hooks are disabled in this build"}"#)
+        #expect(!ran.value)
+    }
+
+    @Test("dev-opbridge-self-test answers with the provider's self-test when dev hooks are on")
+    func opbridgeSelfTestAnswers() {
+        // A stand-in self-test: the real one runs in OnePasswordBridgeTests, where the archive is linked for it.
+        let target = AppHostCommands(
+            shell: HostShell(stateDirectory: StateDirectory(root: URL(fileURLWithPath: "/nonexistent-offstage-test")), version: "test"),
+            version: "test", hooksAreEnabled: { true },
+            credentials: AppHostCommands.CredentialHooks(status: { nil }, selfTest: { #"{"status":0}"# }))
+        #expect(target.answer(command: "dev-opbridge-self-test") == #"{"status":0}"#)
     }
 
     @Test("dev-quit-reason fails closed when the build is not Apple Development signed, and sends nothing")
@@ -324,5 +355,17 @@ struct DevSilentSoundCommandTests {
             #expect(!SilentSystemSound.isOwnSound(reserved), "\(reserved)")
         }
         #expect(SilentSystemSound.isOwnSound(4097))
+    }
+}
+
+@MainActor
+@Suite("Credential status")
+struct CredentialStatusTests {
+    @Test("app-status carries the credential state the provider reported, as given")
+    func statusCarriesCredentials() {
+        let shell = HostShell(stateDirectory: StateDirectory(root: URL(fileURLWithPath: "/nonexistent-offstage-test")), version: "test")
+        let credentials = CredentialStatus(provider: "1password", state: "not_configured", detail: "no credentials.json")
+        #expect(AppStatusBuilder(shell: shell, version: "test", credentials: credentials).build(includeWindows: false).credentials == credentials)
+        #expect(AppStatusBuilder(shell: shell, version: "test").build(includeWindows: false).credentials == nil)
     }
 }

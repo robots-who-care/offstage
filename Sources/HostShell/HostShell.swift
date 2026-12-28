@@ -89,6 +89,11 @@ public final class HostShell {
         return StatusIconAssessment(state: iconOverride, reasons: iconOverride == .pausedOrError ? ["forced by the dev hook"] : [])
     }
 
+    /// The accessibility description the status button carries now; the state's own when there is no status item.
+    public func iconDescription() -> String {
+        statusItem?.facts().iconDescription ?? iconAssessment().state.accessibilityDescription
+    }
+
     /// Derives the icon state and shows it.
     public func refreshStatusIcon() {
         statusItem?.show(iconAssessment().state)

@@ -1,9 +1,12 @@
 import AppKit
+import Credentials
 import HostShell
 import LaunchAgent
 import MCPHost
 import MCPTools
 import OffstageEngine
+import OnePasswordCredentials
+import RelayWire
 import SPIGuard
 import WebKitEngine
 import os
@@ -20,6 +23,9 @@ final class AppController: NSObject, NSApplicationDelegate {
     private let serviceListener: ServiceListener
     private let shell: HostShell?
     private let engine: WebKitEngine
+    /// The credential provider (ofs-57v.2): 1Password, the one place the app names it. Constructing it creates no
+    /// client and calls nothing; the first credential call does (the tools come with ofs-57v.8 and .9).
+    private let credentials: any CredentialProvider
     private var quit = QuitState()
     private var terminateRequests = 0
     /// When NSWorkspace last announced a logout, restart or shutdown (`followPowerOff`).
@@ -61,6 +67,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         self.shell = shell
         let engine = WebKitEngine(redactingWith: { RedactionSet.shared.redact($0) })
         self.engine = engine
+        let credentials = OnePasswordProvider(
+            stateFolder: (shell?.stateDirectory ?? .standard()).root, appVersion: Self.bundleVersion,
+            events: { HostLog.credentials.info("\($0, privacy: .public)") })
+        self.credentials = credentials
         // A new session name reaches the menu at once, not at the shell's next once-a-second refresh.
         let toolHost = ToolHost(engine: engine, stateDirectory: shell?.stateDirectory ?? .standard()) { [weak shell] in
             Task { @MainActor in shell?.refreshStatusIcon() }
@@ -73,7 +83,13 @@ final class AppController: NSObject, NSApplicationDelegate {
                 sessionHooks: AppHostCommands.SessionHooks(
                     useStore: { store, claudeSessionID in try await registry.useDevStore(store, forClaudeSession: claudeSessionID) },
                     endSession: { claudeSessionID in try await registry.endKnownSession(claudeSessionID) },
-                    pinInputRoute: { pin, claudeSessionID in try await registry.pinDevInputRoute(pin, forClaudeSession: claudeSessionID) }))
+                    pinInputRoute: { pin, claudeSessionID in try await registry.pinDevInputRoute(pin, forClaudeSession: claudeSessionID) }),
+                credentials: AppHostCommands.CredentialHooks(
+                    status: {
+                        let state = credentials.state()
+                        return CredentialStatus(provider: credentials.name, state: state.name, detail: state.detail)
+                    },
+                    selfTest: { OnePasswordProvider.sdkCoreSelfTestJSON() }))
         })
     }
 

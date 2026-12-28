@@ -67,10 +67,37 @@ public struct StatusIconRenderer {
             glyph.image.draw(in: rect)
             NSColor.systemOrange.set()
             rect.fill(using: .sourceIn)
+            Self.drawBadge(in: rect)
             return true
         }
         image.isTemplate = false
         return image
+    }
+
+    /// The needs-you badge: a dot in the top right corner, where the spotlight leaves the box empty,
+    /// with a gap cut out of the glyph around it. The dot and the gap change the alpha mask, so the
+    /// state differs from "acting" in shape and not only in colour. Drawn in the current colour
+    /// (orange), after the glyph has been tinted.
+    nonisolated private static func drawBadge(in rect: NSRect) {
+        guard let context = NSGraphicsContext.current else { return }
+        let center = NSPoint(x: rect.maxX - badgeInset, y: rect.maxY - badgeInset)
+        context.saveGraphicsState()
+        context.compositingOperation = .destinationOut
+        NSColor.black.setFill()
+        NSBezierPath(ovalIn: circle(center, badgeRadius + badgeGap)).fill()
+        context.compositingOperation = .sourceOver
+        NSColor.systemOrange.setFill()
+        NSBezierPath(ovalIn: circle(center, badgeRadius)).fill()
+        context.restoreGraphicsState()
+    }
+
+    /// The badge dot's radius, the clear gap around it and how far its centre sits from the corner, in points at 18 pt.
+    nonisolated public static let badgeRadius: CGFloat = 3
+    nonisolated public static let badgeGap: CGFloat = 1.1
+    nonisolated public static let badgeInset: CGFloat = 3.75
+
+    nonisolated private static func circle(_ center: NSPoint, _ radius: CGFloat) -> NSRect {
+        NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
     }
 
     private var drawOutline: @Sendable (NSRect) -> Void {

@@ -65,8 +65,8 @@ struct StatusIconRenderingTests {
     }
 
     /// The icon drawn on a transparent bitmap, tinted for a menubar when it is a template.
-    private func bitmap(of icon: StatusIcon, tint: NSColor) throws -> NSBitmapImageRep {
-        let side = Int(StatusIconRenderer.pointSize.width) * Self.scale
+    private func bitmap(of icon: StatusIcon, tint: NSColor, appearance: NSAppearance.Name = .aqua, scale: Int = StatusIconRenderingTests.scale) throws -> NSBitmapImageRep {
+        let side = Int(StatusIconRenderer.pointSize.width) * scale
         let rep = try #require(NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
             isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
@@ -74,10 +74,13 @@ struct StatusIconRenderingTests {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         let rect = NSRect(x: 0, y: 0, width: side, height: side)
-        icon.image.draw(in: rect)
-        if icon.image.isTemplate {
-            tint.set()
-            rect.fill(using: .sourceIn)
+        // The drawing appearance decides which orange systemOrange resolves to (Increase Contrast has its own).
+        try #require(NSAppearance(named: appearance)).performAsCurrentDrawingAppearance {
+            icon.image.draw(in: rect)
+            if icon.image.isTemplate {
+                tint.set()
+                rect.fill(using: .sourceIn)
+            }
         }
         NSGraphicsContext.restoreGraphicsState()
         return rep
@@ -135,11 +138,99 @@ struct StatusIconRenderingTests {
         }
     }
 
+    /// The five states in one row per menu bar appearance (light, dark, and each with Increase Contrast), on a mock 24 pt
+    /// bar at 4x, written to `build/status-icon/states-preview.png`. Nothing is captured from the screen.
+    private func writeStatesPreview(_ icons: [(StatusIconState, StatusIcon)]) throws {
+        let scale = 4, barHeight = 24 * scale, cell = 36 * scale, glyph = Int(StatusIconRenderer.pointSize.width) * scale
+        let rows: [(NSAppearance.Name, NSColor, NSColor)] = [
+            (.aqua, NSColor(white: 0.93, alpha: 1), .black),
+            (.darkAqua, NSColor(white: 0.16, alpha: 1), .white),
+            (.accessibilityHighContrastAqua, .white, .black),
+            (.accessibilityHighContrastDarkAqua, .black, .white),
+        ]
+        let width = cell * icons.count, height = barHeight * rows.count
+        let sheet = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let context = try #require(NSGraphicsContext(bitmapImageRep: sheet))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        for (row, (appearance, background, tint)) in rows.enumerated() {
+            let bottom = height - (row + 1) * barHeight
+            background.setFill()
+            NSRect(x: 0, y: bottom, width: width, height: barHeight).fill()
+            for (column, (_, icon)) in icons.enumerated() {
+                let image = try bitmap(of: icon, tint: tint, appearance: appearance, scale: scale)
+                let target = NSRect(x: column * cell + (cell - glyph) / 2, y: bottom + (barHeight - glyph) / 2, width: glyph, height: glyph)
+                image.draw(in: target, from: .zero, operation: .sourceOver, fraction: icon.appearsDisabled ? 0.4 : 1, respectFlipped: false, hints: nil)
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let directory = Self.repositoryRoot.appendingPathComponent("build/status-icon")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try #require(sheet.representation(using: .png, properties: [:])).write(to: directory.appendingPathComponent("states-preview.png"))
+    }
+
+    /// Pixels where the alpha mask is set in one image and not the other.
+    private func maskDifference(_ first: NSBitmapImageRep, _ second: NSBitmapImageRep) -> Int {
+        var count = 0
+        for y in 0..<first.pixelsHigh {
+            for x in 0..<first.pixelsWide {
+                let inFirst = (first.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5
+                let inSecond = (second.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5
+                if inFirst != inSecond { count += 1 }
+            }
+        }
+        return count
+    }
+
+    @Test("needs-you differs from acting in the alpha mask: a dot in the top right corner and a gap around it (ofs-ml8.17)")
+    func needsYouShape() throws {
+        let renderer = try makeRenderer()
+        let acting = try bitmap(of: renderer.icon(for: .acting), tint: .black)
+        let needs = try bitmap(of: renderer.icon(for: .needsYou), tint: .black)
+        // Shape, not colour: the acting glyph tinted orange would still match the mask, so compare masks only.
+        let differing = maskDifference(acting, needs)
+        let dotArea = Double.pi * Double(StatusIconRenderer.badgeRadius * StatusIconRenderer.badgeRadius) * Double(Self.scale * Self.scale)
+        #expect(Double(differing) > dotArea * 0.9, "the masks differ by \(differing) px, the dot alone is about \(Int(dotArea))")
+        let inset = Double(StatusIconRenderer.badgeInset)
+        #expect(alpha(acting, x: 18 - inset, y: 18 - inset) < 0.05, "the corner is empty in acting, so the dot adds shape")
+        #expect(alpha(needs, x: 18 - inset, y: 18 - inset) > 0.95, "the dot is solid in needs-you")
+        // Legible at menu bar size: at 1x the dot still covers whole pixels.
+        let small = try bitmap(of: renderer.icon(for: .needsYou), tint: .black, scale: 1)
+        // (The point 14.25, 14.25 from the bottom left is pixel 14, row 3 from the top.)
+        #expect((small.colorAt(x: 14, y: 3)?.alphaComponent ?? 0) > 0.9, "the dot is solid at 1x")
+        // No other state matches needs-you's mask either.
+        for state in [StatusIconState.noSessions, .waiting, .pausedOrError] {
+            let other = try bitmap(of: renderer.icon(for: state), tint: .black)
+            #expect(maskDifference(other, needs) > 100, "\(state) differs from needs-you")
+        }
+    }
+
+    @Test("each state has its own concise, sentence case description that names no page content")
+    func descriptions() {
+        let expected: [StatusIconState: String] = [
+            .noSessions: "Offstage, no sessions",
+            .waiting: "Offstage, sessions are waiting",
+            .acting: "Offstage, an agent is acting",
+            .needsYou: "Offstage, a session needs you",
+            .pausedOrError: "Offstage, paused or needs attention",
+        ]
+        for state in StatusIconState.allCases {
+            #expect(state.accessibilityDescription == expected[state])
+            #expect(state.accessibilityDescription.count < 45)
+            #expect(state.accessibilityDescription.hasPrefix("Offstage, "))
+            #expect(!state.accessibilityDescription.hasSuffix("."))
+        }
+        #expect(Set(StatusIconState.allCases.map(\.accessibilityDescription)).count == 5)
+    }
+
     @Test("each state renders as specified, and the PNGs are written for inspection")
     func rendersAllStates() throws {
         let renderer = try makeRenderer()
         let icons = StatusIconState.allCases.map { ($0, renderer.icon(for: $0)) }
         try writePreview(icons)
+        try writeStatesPreview(icons)
         let byState = Dictionary(uniqueKeysWithValues: icons)
 
         #expect(byState[.noSessions]?.appearsDisabled == true)

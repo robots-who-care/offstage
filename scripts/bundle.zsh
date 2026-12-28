@@ -5,7 +5,9 @@
 #   dev:   signs with the Apple Development identity in the login keychain. Rebuilds keep launching
 #          through the registered launch agent with no re-registration (spike 5a).
 #   adhoc: signs with `codesign -s -`. A rebuild changes the cdhash launchd pinned, so the launch
-#          breaks until `Offstage --register` repairs the registration.
+#          breaks until `Offstage --register` repairs the registration, which takes about 17 s: launchd
+#          refuses the first launch and updates its constraint, and the registrar waits 15 s for that
+#          before registering again (ofs-7cz.19).
 #
 # Environment:
 #   BUILD_NUMBER  CFBundleVersion, an integer (default 1). A new number changes the code hash even
@@ -17,7 +19,7 @@
 #   Contents/MacOS/Offstage, Contents/MacOS/offstage-mcp   the app and the relay helper
 #   Contents/Info.plist                                    LSUIElement, NSLocalNetworkUsageDescription, NSAppTransportSecurity (web content may load http pages)
 #   Contents/Library/LaunchAgents/<label>.plist            the agent with MachServices
-#   Contents/Resources/Acknowledgements.txt                ISC notices and dependency licenses
+#   Contents/Resources/Acknowledgements.txt                ISC notices, dependency licenses and the 1Password bridge's Go notices
 #   Contents/Resources/AppIcon.icns                        the app icon (assets/appicon, made by scripts/make-appicon.zsh)
 #   Contents/Resources/MenubarSpotlight.svg                the status item glyph (Lucide spotlight)
 #   Contents/Resources/MenubarSpotlightFilled.svg          the filled glyph for the acting and needs-you states
@@ -99,6 +101,8 @@ write_launch_agent_plist() {
 # Concatenates the license texts the shipped binaries are bound to.
 write_acknowledgements() {
   local output=$contents/Resources/Acknowledgements.txt
+  local opbridge_notices=$root/build/opbridge/notices.txt
+  [[ -s $opbridge_notices ]] || fail "missing $opbridge_notices (scripts/build-opbridge.zsh build writes it; the app links the 1Password bridge)"
   {
     print "Offstage uses the following open-source software and assets."
     print
@@ -111,10 +115,11 @@ write_acknowledgements() {
     print "Lucide Extended icons (menu bar glyph), ISC License"
     print "================================================================"
     cat $root/assets/menubar/LICENSE-lucide-extended.txt
-    # The 1Password bridge (ofs-57v.1): once the app links COnePasswordBridge (ofs-57v.2; the SDK runs in the app on
-    # wazero's interpreter, ofs-1t4.25), append build/opbridge/notices.txt here: Go's and every vendored Go module's license texts, written by
-    # scripts/build-opbridge.zsh, which fails when a module has none. check-acknowledgements.zsh does not see Go modules.
-    # No product links the bridge yet, so nothing is appended.
+    # The 1Password bridge (ofs-57v.1), which the app links (ofs-57v.2): Go's and every vendored Go module's license
+    # texts, written by scripts/build-opbridge.zsh, which fails when a module has none. check-acknowledgements.zsh does
+    # not see Go modules, so the checks below the file do.
+    print
+    cat $opbridge_notices
     local package license_file
     for package in $linked_packages; do
       local checkout=$root/build/swiftpm/checkouts/$package
@@ -131,6 +136,9 @@ write_acknowledgements() {
   for package in $linked_packages; do
     rg -q -F "$package:" $output || fail "no license text found for $package"
   done
+  # The Go side: the toolchain's notice and the SDK's, as build-opbridge.zsh notices writes them.
+  rg -q '^Go go[0-9.]+ \(standard library and runtime\): LICENSE$' $output || fail "no Go license text from $opbridge_notices"
+  rg -q '^github\.com/1password/onepassword-sdk-go v[0-9.]+: LICENSE$' $output || fail "no 1Password SDK license text from $opbridge_notices"
 }
 
 # Prints "Identifier=..., CDHash=..., TeamIdentifier=..." lines for a signed binary.

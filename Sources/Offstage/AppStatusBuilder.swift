@@ -13,6 +13,8 @@ import WebKitEngine
 struct AppStatusBuilder {
     let shell: HostShell
     let version: String
+    /// The credential provider's state, read by the caller off the main thread (ofs-57v.2).
+    var credentials: CredentialStatus? = nil
 
     func build(includeWindows: Bool) -> AppStatus {
         let assessment = shell.iconAssessment()
@@ -23,7 +25,9 @@ struct AppStatusBuilder {
             footprint: Self.footprint(), sharedProcesses: Self.sharedProcesses(),
             windows: includeWindows ? WindowInventory.windows().map(Self.windowStatus(from:)) : nil,
             launchMs: LaunchClock.launchMilliseconds,
-            menuSessions: shell.shownSessionRows()?.map(Self.menuSessionStatus(from:)))
+            menuSessions: shell.shownSessionRows()?.map(Self.menuSessionStatus(from:)),
+            credentials: credentials, iconDescription: shell.iconDescription(),
+            iconDescriptions: Dictionary(uniqueKeysWithValues: StatusIconState.allCases.map { ($0.rawValue, $0.accessibilityDescription) }))
     }
 
     // MARK: Pieces

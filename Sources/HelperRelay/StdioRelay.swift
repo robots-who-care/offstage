@@ -195,6 +195,13 @@ public enum HelperCommands {
         return "dev-quit-reason=\(reason)"
     }
 
+    /// `--dev-opbridge-self-test`: asks a dev-signed app to run the 1Password SDK core's self-test inside itself
+    /// (`opbridge_wasm_self_test` with `{"runtime":"sdk-core"}`), proving the core runs in the signed bundle without
+    /// contacting 1Password (ofs-57v.2). Prints the app's answer as JSON.
+    public static func opbridgeSelfTestForTests() -> Int32 {
+        AppStatusQuery.run(command: "dev-opbridge-self-test")
+    }
+
     /// `--dev-gate <command>`: sends `dev-gate-run=<json>` or `dev-gate-status` to a dev-signed app
     /// (harness/gate.zsh --bundle). Anything else is refused here, so the flag is no general channel.
     public static func gateCommandForTests(_ command: String) -> Int32 {

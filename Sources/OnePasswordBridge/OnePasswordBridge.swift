@@ -3,21 +3,32 @@ import Foundation
 import Security
 
 /// The Swift side of the 1Password SDK bridge: the Go c-archive built from `go/` (scripts/build-opbridge.zsh)
-/// and declared in `COnePasswordBridge/include/opbridge.h`. Everything here is internal. The credential-provider
-/// interface that tools will talk to (ofs-57v.2) belongs to its own task; until then nothing outside this module
-/// names 1Password, and nothing here creates an SDK client or contacts 1Password.
+/// and declared in `COnePasswordBridge/include/opbridge.h`. What the 1Password provider needs is `package` (visible to
+/// the package's modules, and imported only by OnePasswordCredentials: scripts/check-boundaries.zsh); the rest is
+/// internal. Nothing here runs a call by itself: the provider (OnePasswordCredentials) decides when a client is
+/// created, and only `newClient` asks 1Password for an approval.
 ///
-/// Every call that returns a string goes through `call(_:_:)`, which frees the bridge's response exactly once, so no
-/// caller handles a bridge string. Responses are copied into Swift values before they are freed; once responses carry secrets
-/// (ofs-57v.2), those copies need the same care as any other secret in the process (ofs-57v.6).
-enum OnePasswordBridge {
+/// Every call that returns a string goes through `rawCall(_:_:)`, which frees the bridge's response exactly once, so no
+/// caller handles a bridge string. Responses are copied into Swift values before they are freed. The two secret reads
+/// (`itemSecret`, `itemTOTP`) hand the secret's bytes to a closure and zero the response copy and the decoded bytes
+/// afterwards (best effort: the JSON decoder's own temporaries are not reachable; ofs-57v.6 owns scrubbing).
+package enum OnePasswordBridge {
     /// A failed bridge call: the status (`OPBRIDGE_FAILED`, `OPBRIDGE_BAD_REQUEST` or `OPBRIDGE_PANIC`) and the
-    /// error object's code and message.
-    struct BridgeError: Error, Equatable, Sendable, CustomStringConvertible {
-        var status: Int32
-        var code: String
-        var message: String
-        var description: String { "\(code): \(message) (status \(status))" }
+    /// error object's code and message. A message never carries a secret value (opbridge.h).
+    package struct BridgeError: Error, Equatable, Sendable, CustomStringConvertible {
+        package var status: Int32
+        package var code: String
+        package var message: String
+        package var description: String { "\(code): \(message) (status \(status))" }
+
+        package init(status: Int32, code: String, message: String) {
+            self.status = status
+            self.code = code
+            self.message = message
+        }
+
+        /// The request was refused before anything reached the SDK.
+        package var isBadRequest: Bool { status == OPBRIDGE_BAD_REQUEST }
     }
 
     /// A Go module linked into the archive.
@@ -36,13 +47,13 @@ enum OnePasswordBridge {
     }
 
     /// The API version this module was written against (`OPBRIDGE_API_VERSION` in the header).
-    static let headerAPIVersion = Int32(OPBRIDGE_API_VERSION)
+    package static let headerAPIVersion = Int32(OPBRIDGE_API_VERSION)
 
     /// The API version the linked archive was built with. Allocates nothing.
-    static var archiveAPIVersion: Int32 { opbridge_api_version() }
+    package static var archiveAPIVersion: Int32 { opbridge_api_version() }
 
     /// The SHA-256 of the libopbridge.a this binary was linked against, recorded at build time.
-    static var linkedArchiveSHA256: String { String(cString: copbridge_archive_sha256()) }
+    package static var linkedArchiveSHA256: String { String(cString: copbridge_archive_sha256()) }
 
     /// How many bridge strings are allocated and not yet freed (the leak check).
     static var liveStrings: Int64 { opbridge_live_strings() }
@@ -95,7 +106,7 @@ enum OnePasswordBridge {
 
     /// Whether this process runs with hardened runtime: the kernel's dynamic code-signing status, as Security reports
     /// it (`kSecCodeInfoStatus`, the runtime bit). Nil when the status cannot be read.
-    static func processRunsHardened() -> Bool? {
+    package static func processRunsHardened() -> Bool? {
         var code: SecCode?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
         var information: CFDictionary?
@@ -121,9 +132,9 @@ enum OnePasswordBridge {
         var error: Detail
     }
 
-    /// Calls an entry point, copies its response and frees it. Returns the response's bytes on `OPBRIDGE_OK`, and
-    /// throws the error object as a `BridgeError` on any other status.
-    static func call(_ request: String?, _ entry: EntryPoint) throws -> Data {
+    /// Calls an entry point, copies its response and frees it: the status and the response's bytes, whatever the
+    /// status. Throws only when the bridge returned no response or did not recognize its own string.
+    static func rawCall(_ request: String?, _ entry: EntryPoint) throws -> (status: Int32, data: Data) {
         var response: UnsafeMutablePointer<CChar>?
         let status = if let request {
             request.withCString { entry($0, &response) }
@@ -138,16 +149,34 @@ enum OnePasswordBridge {
         guard freed == OPBRIDGE_OK else {
             throw BridgeError(status: freed, code: "free", message: "the bridge did not recognize its own response")
         }
-        guard status == OPBRIDGE_OK else {
-            guard let object = try? JSONDecoder().decode(ErrorObject.self, from: data) else {
-                throw BridgeError(status: status, code: "unreadable-error", message: "the error response is not an error object")
-            }
-            throw BridgeError(status: status, code: object.error.code, message: object.error.message)
-        }
+        return (status, data)
+    }
+
+    /// Calls an entry point, copies its response and frees it. Returns the response's bytes on `OPBRIDGE_OK`, and
+    /// throws the error object as a `BridgeError` on any other status.
+    static func call(_ request: String?, _ entry: EntryPoint) throws -> Data {
+        let (status, data) = try rawCall(request, entry)
+        guard status == OPBRIDGE_OK else { throw errorObject(status: status, data: data) }
         return data
     }
 
-    private static func decode<Value: Decodable>(_ type: Value.Type, from data: Data) throws -> Value {
+    /// Like `call`, for a response that carries a secret: `body` reads the response's bytes, which are zeroed when it
+    /// returns (`body` must not keep them).
+    static func callScrubbing<Value>(_ request: String?, _ entry: EntryPoint, _ body: (Data) throws -> Value) throws -> Value {
+        var (status, data) = try rawCall(request, entry)
+        defer { data.resetBytes(in: data.startIndex..<data.endIndex) }
+        guard status == OPBRIDGE_OK else { throw errorObject(status: status, data: data) }
+        return try body(data)
+    }
+
+    private static func errorObject(status: Int32, data: Data) -> BridgeError {
+        guard let object = try? JSONDecoder().decode(ErrorObject.self, from: data) else {
+            return BridgeError(status: status, code: "unreadable-error", message: "the error response is not an error object")
+        }
+        return BridgeError(status: status, code: object.error.code, message: object.error.message)
+    }
+
+    static func decode<Value: Decodable>(_ type: Value.Type, from data: Data) throws -> Value {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {

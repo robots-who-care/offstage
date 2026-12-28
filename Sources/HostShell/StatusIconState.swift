@@ -12,6 +12,20 @@ public enum StatusIconState: String, CaseIterable, Sendable, Codable {
     case pausedOrError = "paused_or_error"
 }
 
+extension StatusIconState {
+    /// What VoiceOver says for the status button in this state (ofs-ml8.17): the app, then the
+    /// state. Sentence case, and never page content or a session name.
+    public var accessibilityDescription: String {
+        switch self {
+        case .noSessions: "Offstage, no sessions"
+        case .waiting: "Offstage, sessions are waiting"
+        case .acting: "Offstage, an agent is acting"
+        case .needsYou: "Offstage, a session needs you"
+        case .pausedOrError: "Offstage, paused or needs attention"
+        }
+    }
+}
+
 /// What the registry and the host know right now, for choosing the icon.
 public struct StatusIconInputs: Sendable, Equatable {
     /// Sessions that exist, attached or kept after detaching.

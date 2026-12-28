@@ -15,6 +15,9 @@
 #      SDK, and the app's MCP host (MCPHost) imports no WebKit, AppKit or SPI.
 #   7. The 1Password bridge's C API (COnePasswordBridge, the opbridge_ functions) is used only by
 #      the OnePasswordBridge module and its tests, and OnePasswordBridge does not re-export it.
+#   8. The credential providers (ofs-57v.2): only OnePasswordCredentials (and the bridge's and its own tests) imports
+#      OnePasswordBridge; only the app (and the provider's tests) imports OnePasswordCredentials; the Credentials module
+#      names no password manager; the app links the bridge and offstage-mcp does not (nm on the release binaries).
 #
 # Needs a release build first: scripts/swiftpm.zsh build
 set -uo pipefail
@@ -119,6 +122,29 @@ hits=$(rg -n '^\s*(@_exported\s+)?import\s+COnePasswordBridge\b|\bc?opbridge_\w+
 [[ -n $hits ]] && report_violation "the 1Password bridge's C API used outside OnePasswordBridge" "$hits"
 hits=$(rg -n '^\s*@_exported\s+import\s+COnePasswordBridge\b' Sources/OnePasswordBridge)
 [[ -n $hits ]] && report_violation "OnePasswordBridge re-exports the bridge's C API" "$hits"
+
+# 8. The credential providers stay behind their interface (ofs-57v.2).
+hits=$(rg -n '^\s*(@_exported\s+)?(@testable\s+)?import\s+OnePasswordBridge\b' Sources Tests Plugins --glob '*.swift' \
+  --glob '!Sources/OnePasswordCredentials/**' --glob '!Tests/OnePasswordBridgeTests/**' --glob '!Tests/OnePasswordCredentialsTests/**')
+[[ -n $hits ]] && report_violation "OnePasswordBridge imported outside OnePasswordCredentials" "$hits"
+hits=$(rg -n '^\s*(@_exported\s+)?(@testable\s+)?import\s+OnePasswordCredentials\b' Sources Tests Plugins --glob '*.swift' \
+  --glob '!Sources/Offstage/**' --glob '!Tests/OnePasswordCredentialsTests/**' --glob '!Tests/OffstageAppTests/**')
+[[ -n $hits ]] && report_violation "OnePasswordCredentials imported outside the app (the composition root)" "$hits"
+hits=$(rg -n '^\s*@_exported\s+import\s+(OnePasswordBridge|COnePasswordBridge)\b' Sources/OnePasswordCredentials)
+[[ -n $hits ]] && report_violation "OnePasswordCredentials re-exports the bridge" "$hits"
+hits=$(rg -n -i '1password|one[-_ ]?password' Sources/Credentials)
+[[ -n $hits ]] && report_violation "the Credentials interface names a password manager" "$hits"
+helper=build/swiftpm/release/offstage-mcp
+if [[ -x $helper ]]; then
+  hits=$(nm -U $helper 2>/dev/null | rg '\b_(opbridge_|copbridge_|_cgo_|x_cgo_)\w*' | head -5)
+  [[ -n $hits ]] && report_violation "offstage-mcp links the 1Password bridge (a Go runtime)" "$hits"
+else
+  report_violation "missing $helper" "run scripts/swiftpm.zsh build first"
+fi
+# Read the whole listing first: rg -q stops at the first match, and the closed pipe would fail nm under pipefail.
+app_symbols=$(nm -U $app 2>/dev/null)
+rg -q '\b_opbridge_api_version$' <<< $app_symbols \
+  || report_violation "the app does not link the 1Password bridge" "nm -U $app shows no _opbridge_api_version"
 
 if (( failures == 0 )); then
   print "boundaries ok: ${#unique_names} private names checked"

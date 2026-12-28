@@ -24,6 +24,7 @@ import WebKitEngine
 /// | `dev-spi-disable=<name>[,<name>...]` | `{"entries":[...],"unusable":["persistence.cookie-flush",...]}`: adds the names to this process's SPI disable list, as `OFFSTAGE_SPI_DISABLE` would at launch, until the app quits; `entries` is the list now in effect, `unusable` every `SPIFeature` raw value not usable afterwards. A name that matches no header symbol is an error and changes nothing (dev builds only; the e2e harness's cookie-quit stub) |
 /// | `dev-force-activation` | `{"posted":true}` after posting the did-become-active notification once |
 /// | `dev-silent-sound` | `{"played":true,"sound_id":4097}` after asking the system sound server to play a sound of all-zero samples, which it logs as a request from the app (dev builds only; ofs-285.15, `SilentSystemSound`) |
+/// | `dev-opbridge-self-test` | the 1Password SDK core's self-test run inside this app: `{"self_test":{...},"status":0,"process_hardened":true,"archive_api_version":2,...}`; it creates no client and contacts nothing (dev builds only; ofs-57v.2) |
 ///
 /// `dev-force-activation` is the e2e runner's `OFFSTAGE_TEST_ACTIVATE=1` hook (harness/e2e.zsh). It
 /// takes the same counting path as `Offstage --shell-report --force-activation`: the notification
@@ -73,6 +74,17 @@ final class AppHostCommands: HostCommandAnswering {
     /// Adds names to the SPI disable list (`SPIRegistry.disable(adding:)`, which runs on the main actor; a stub in tests,
     /// which must not change the process's registry).
     private let disableSPI: @Sendable (_ names: [String]) -> SPIRegistry.DisableOutcome
+    /// The credential provider behind `app-status` and `dev-opbridge-self-test` (ofs-57v.2).
+    struct CredentialHooks: Sendable {
+        /// The provider's state for `status`, read without creating a client or asking the password manager anything.
+        var status: @Sendable () -> CredentialStatus?
+        /// The SDK core's self-test, as JSON.
+        var selfTest: @Sendable () -> String
+
+        static let unavailable = CredentialHooks(status: { nil }, selfTest: { #"{"error":"this app has no credential provider"}"# })
+    }
+
+    private let credentials: CredentialHooks
     /// One gate run at a time, for the life of the app.
     @MainActor private static let gate = DevGateHook()
 
@@ -83,8 +95,10 @@ final class AppHostCommands: HostCommandAnswering {
         playSilentSound: @escaping @Sendable () throws -> UInt32 = { try SilentSystemSound.play() },
         disableSPI: @escaping @Sendable (_ names: [String]) -> SPIRegistry.DisableOutcome = { names in
             DispatchQueue.main.sync { MainActor.assumeIsolated { SPIRegistry.disable(adding: names) } }
-        }
+        },
+        credentials: CredentialHooks = .unavailable
     ) {
+        self.credentials = credentials
         self.shell = shell
         self.version = version
         self.hooksAreEnabled = hooksAreEnabled
@@ -101,6 +115,7 @@ final class AppHostCommands: HostCommandAnswering {
         case "app-status:windows": appStatusJSON(includeWindows: true)
         case "dev-force-activation": forceActivation()
         case "dev-silent-sound": silentSound()
+        case "dev-opbridge-self-test": opbridgeSelfTest()
         case "dev-quit": quit()
         case _ where command.hasPrefix(Self.quitReasonPrefix): quit(reason: String(command.dropFirst(Self.quitReasonPrefix.count)))
         case _ where command.hasPrefix(Self.hostingPrefix): setHosting(String(command.dropFirst(Self.hostingPrefix.count)))
@@ -124,11 +139,23 @@ final class AppHostCommands: HostCommandAnswering {
         return Self.encode(snapshot)
     }
 
+    /// The credential state is read here, off the main thread: it reads a small file and the session's lock state, and
+    /// never creates a client.
     private func appStatusJSON(includeWindows: Bool) -> String {
+        let credentialStatus = credentials.status()
         let status = DispatchQueue.main.sync {
-            MainActor.assumeIsolated { AppStatusBuilder(shell: shell, version: version).build(includeWindows: includeWindows) }
+            MainActor.assumeIsolated {
+                AppStatusBuilder(shell: shell, version: version, credentials: credentialStatus).build(includeWindows: includeWindows)
+            }
         }
         return StatusJSON.string(from: status)
+    }
+
+    /// The SDK core's self-test inside this process (about 0.2 s: it loads the 13 MB core). It runs on the listener's
+    /// queue, which waits for it as for the other synchronous hooks.
+    private func opbridgeSelfTest() -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        return credentials.selfTest()
     }
 
     /// `auto` hands the icon back to the registry; any other value must name a state.

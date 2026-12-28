@@ -1,0 +1,318 @@
+import Credentials
+import Foundation
+import OnePasswordBridge
+import Synchronization
+import Testing
+@testable import OnePasswordCredentials
+
+/// A placeholder account name: a real one is personal and never appears in the repository.
+let placeholderAccount = "placeholder-account"
+
+/// A gate a stand-in call waits at until the test opens it, so the test can hold a bridge call "stuck in IPC".
+final class Gate: Sendable {
+    private let opened = DispatchSemaphore(value: 0)
+    private let entered = DispatchSemaphore(value: 0)
+
+    /// Called by the stand-in on the call's thread: signals that the call started, then blocks until `open()`.
+    func pass() {
+        entered.signal()
+        opened.wait()
+        opened.signal()
+    }
+
+    /// Waits (on a background thread, so the test task is not blocked) until the call reached the gate.
+    func waitUntilEntered(timeout: Double = 5) async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { [entered] in
+                let reached = entered.wait(timeout: .now() + timeout) == .success
+                if reached { entered.signal() }
+                continuation.resume(returning: reached)
+            }
+        }
+    }
+
+    func open() { opened.signal() }
+}
+
+/// What a stand-in call does: answer at once, or wait at a gate and then answer.
+enum Behavior<Value: Sendable>: Sendable {
+    case answer(Result<Value, BridgeFailure>)
+    case block(Gate, then: Result<Value, BridgeFailure>)
+}
+
+/// The bridge seam with no bridge behind it: records every call with its deadline and plays scripted behaviors.
+/// Nothing here reaches the Go archive, the SDK or 1Password.
+final class StandInBridge: OnePasswordBridging, Sendable {
+    enum Call: Equatable, Sendable {
+        case create(account: String, deadline: Duration)
+        case release(UInt64)
+        case list(client: UInt64, deadline: Duration)
+        case details(client: UInt64, item: String, deadline: Duration)
+        case password(client: UInt64, item: String, deadline: Duration)
+        case totp(client: UInt64, item: String, deadline: Duration)
+
+        var isSDKCall: Bool { if case .release = self { false } else { true } }
+    }
+
+    private struct State {
+        var calls: [Call] = []
+        var versions: (archive: Int32, header: Int32) = (2, 2)
+        var nextHandle: UInt64 = 1
+        var create: [Behavior<UInt64>] = []
+        var list: [Behavior<[OnePasswordBridge.ItemOverview]>] = []
+        var details: [Behavior<OnePasswordBridge.ItemDetails>] = []
+        var password: [Behavior<ItemSecret>] = []
+        var totp: [Behavior<ItemCode>] = []
+        var defaultItems: [OnePasswordBridge.ItemOverview] = []
+        var defaultDetails: OnePasswordBridge.ItemDetails?
+        var defaultPassword = "fixture-password-1"
+        var defaultWebsites = [OnePasswordBridge.Website(url: "https://login.example.test", label: "website", autofillBehavior: "AnywhereOnWebsite")]
+    }
+
+    private let state = Mutex(State())
+
+    var apiVersions: (archive: Int32, header: Int32) { state.withLock { $0.versions } }
+    func setVersions(archive: Int32, header: Int32) { state.withLock { $0.versions = (archive, header) } }
+
+    var calls: [Call] { state.withLock { $0.calls } }
+    var sdkCalls: [Call] { calls.filter(\.isSDKCall) }
+    var released: [UInt64] { calls.compactMap { if case .release(let handle) = $0 { handle } else { nil } } }
+    var createCount: Int { calls.filter { if case .create = $0 { true } else { false } }.count }
+
+    func script(create: Behavior<UInt64>...) { state.withLock { $0.create += create } }
+    func script(list: Behavior<[OnePasswordBridge.ItemOverview]>...) { state.withLock { $0.list += list } }
+    func script(details: Behavior<OnePasswordBridge.ItemDetails>...) { state.withLock { $0.details += details } }
+    func script(password: Behavior<ItemSecret>...) { state.withLock { $0.password += password } }
+    func script(totp: Behavior<ItemCode>...) { state.withLock { $0.totp += totp } }
+    func setDefaultItems(_ items: [OnePasswordBridge.ItemOverview]) { state.withLock { $0.defaultItems = items } }
+    func setDefaultDetails(_ details: OnePasswordBridge.ItemDetails) { state.withLock { $0.defaultDetails = details } }
+    func setDefaultWebsites(_ websites: [OnePasswordBridge.Website]) { state.withLock { $0.defaultWebsites = websites } }
+
+    private func play<Value>(_ behavior: Behavior<Value>?, default fallback: () -> Result<Value, BridgeFailure>) -> Result<Value, BridgeFailure> {
+        switch behavior {
+        case .answer(let result)?: return result
+        case .block(let gate, let result)?:
+            gate.pass()
+            return result
+        case nil: return fallback()
+        }
+    }
+
+    func createClient(account: String, deadline: Duration) -> Result<UInt64, BridgeFailure> {
+        let behavior: Behavior<UInt64>? = state.withLock { state in
+            state.calls.append(.create(account: account, deadline: deadline))
+            return state.create.isEmpty ? nil : state.create.removeFirst()
+        }
+        return play(behavior) {
+            .success(state.withLock { state in
+                defer { state.nextHandle += 1 }
+                return state.nextHandle
+            })
+        }
+    }
+
+    func releaseClient(_ handle: UInt64) {
+        state.withLock { $0.calls.append(.release(handle)) }
+    }
+
+    func listItems(client: UInt64, deadline: Duration) -> Result<[OnePasswordBridge.ItemOverview], BridgeFailure> {
+        let (behavior, items) = state.withLock { state in
+            state.calls.append(.list(client: client, deadline: deadline))
+            return (state.list.isEmpty ? nil : state.list.removeFirst(), state.defaultItems)
+        }
+        return play(behavior) { .success(items) }
+    }
+
+    func itemDetails(client: UInt64, item: ItemReference, deadline: Duration) -> Result<OnePasswordBridge.ItemDetails, BridgeFailure> {
+        let (behavior, details, websites) = state.withLock { state in
+            state.calls.append(.details(client: client, item: item.id.rawValue, deadline: deadline))
+            return (state.details.isEmpty ? nil : state.details.removeFirst(), state.defaultDetails, state.defaultWebsites)
+        }
+        return play(behavior) {
+            .success(details ?? OnePasswordBridge.ItemDetails(
+                vaultId: item.vaultID, itemId: item.itemID, title: "Example", category: "Login", websites: websites,
+                username: "user@example.test", hasPassword: true, hasTotp: false))
+        }
+    }
+
+    func itemPassword(client: UInt64, item: ItemReference, deadline: Duration) -> Result<ItemSecret, BridgeFailure> {
+        let (behavior, password, websites) = state.withLock { state in
+            state.calls.append(.password(client: client, item: item.id.rawValue, deadline: deadline))
+            return (state.password.isEmpty ? nil : state.password.removeFirst(), state.defaultPassword, state.defaultWebsites)
+        }
+        return play(behavior) { .success(ItemSecret(websites: websites, value: SecretValue(password))) }
+    }
+
+    func itemTOTP(client: UInt64, item: ItemReference, deadline: Duration) -> Result<ItemCode, BridgeFailure> {
+        let (behavior, websites) = state.withLock { state in
+            state.calls.append(.totp(client: client, item: item.id.rawValue, deadline: deadline))
+            return (state.totp.isEmpty ? nil : state.totp.removeFirst(), state.defaultWebsites)
+        }
+        return play(behavior) { .success(ItemCode(websites: websites, code: SecretValue("123456"), periodSeconds: 30)) }
+    }
+}
+
+/// A clock the test moves by hand. Sleepers wake when `advance` passes their deadline.
+final class ManualClock: CredentialClock, Sendable {
+    private struct State {
+        var now: Duration = .seconds(1_000)
+        var nextID = 0
+        var sleepers: [Int: (deadline: Duration, continuation: CheckedContinuation<Void, any Error>)] = [:]
+        var cancelledEarly: Set<Int> = []
+    }
+
+    private let state = Mutex(State())
+
+    func now() -> Duration { state.withLock { $0.now } }
+
+    func sleep(until deadline: Duration) async throws {
+        let id = state.withLock { state in
+            state.nextID += 1
+            return state.nextID
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                enum Action { case wait, wake, cancel }
+                let action: Action = state.withLock { state in
+                    if state.cancelledEarly.remove(id) != nil { return .cancel }
+                    if deadline <= state.now { return .wake }
+                    state.sleepers[id] = (deadline, continuation)
+                    return .wait
+                }
+                switch action {
+                case .wait: break
+                case .wake: continuation.resume()
+                case .cancel: continuation.resume(throwing: CancellationError())
+                }
+            }
+        } onCancel: {
+            let continuation = state.withLock { state -> CheckedContinuation<Void, any Error>? in
+                if let sleeper = state.sleepers.removeValue(forKey: id) { return sleeper.continuation }
+                state.cancelledEarly.insert(id)
+                return nil
+            }
+            continuation?.resume(throwing: CancellationError())
+        }
+    }
+
+    func advance(by duration: Duration) {
+        let due = state.withLock { state in
+            state.now += duration
+            let due = state.sleepers.filter { $0.value.deadline <= state.now }
+            for id in due.keys { state.sleepers[id] = nil }
+            return due.values.map(\.continuation)
+        }
+        for continuation in due { continuation.resume() }
+    }
+
+    /// The deadlines of the sleepers waiting now, relative to `now()`.
+    var pendingDelays: [Duration] {
+        state.withLock { state in state.sleepers.values.map { $0.deadline - state.now }.sorted() }
+    }
+
+    /// Waits (in real time, at most 5 s) until a sleeper is due exactly `delay` from now.
+    func waitForSleeper(dueIn delay: Duration) async -> Bool {
+        await eventually { self.pendingDelays.contains(delay) }
+    }
+}
+
+/// A lock state the test sets.
+final class StandInLock: ScreenLockChecking, Sendable {
+    private let locked = Mutex(false)
+    func isScreenLocked() -> Bool { locked.withLock { $0 } }
+    func set(_ value: Bool) { locked.withLock { $0 = value } }
+}
+
+/// The provider's event lines, captured.
+final class EventLog: Sendable {
+    private let lines = Mutex<[String]>([])
+    func record(_ line: String) { lines.withLock { $0.append(line) } }
+    var all: [String] { lines.withLock { $0 } }
+}
+
+/// A setting the test turns on and off (whether 1Password's IPC library is installed).
+final class Switch: Sendable {
+    private let value: Mutex<Bool>
+    init(_ on: Bool) { value = Mutex(on) }
+    var isOn: Bool { value.withLock { $0 } }
+    func set(_ on: Bool) { value.withLock { $0 = on } }
+}
+
+/// A flag a task sets when it finishes, so a test can tell it is still waiting.
+final class Flag: Sendable {
+    private let value = Mutex(false)
+    func set() { value.withLock { $0 = true } }
+    var isSet: Bool { value.withLock { $0 } }
+}
+
+/// Polls `condition` in real time until it holds, at most `timeout` seconds.
+func eventually(timeout: Double = 5, _ condition: @Sendable () -> Bool) async -> Bool {
+    let end = Date().addingTimeInterval(timeout)
+    while Date() < end {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return condition()
+}
+
+/// A short real-time pause, for checking that a waiting task has not finished.
+func settle() async {
+    try? await Task.sleep(for: .milliseconds(60))
+}
+
+/// A provider over the stand-ins, with its own state folder holding `credentials.json`.
+final class Fixture: Sendable {
+    let folder: URL
+    let bridge = StandInBridge()
+    let clock = ManualClock()
+    let lock = StandInLock()
+    let events = EventLog()
+    let installed = Switch(true)
+    let provider: OnePasswordProvider
+
+    static let standardConfig = #"{"version": 1, "providers": {"1password": {"account": "placeholder-account"}}}"#
+
+    init(config: String? = Fixture.standardConfig, deadlines: OnePasswordProvider.Deadlines = .standard) {
+        folder = FileManager.default.temporaryDirectory.appending(path: "offstage-1p-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let configFile = CredentialsConfigFile(stateFolder: folder)
+        if let config { try? Data(config.utf8).write(to: configFile.url) }
+        let installed = installed
+        let events = events
+        provider = OnePasswordProvider(
+            config: configFile, bridge: bridge, screenLock: lock, clock: clock, matcher: ExactHostMatcher(), deadlines: deadlines,
+            isInstalled: { installed.isOn }, events: { events.record($0) })
+    }
+
+    deinit { try? FileManager.default.removeItem(at: folder) }
+
+    func writeConfig(_ text: String) {
+        try? Data(text.utf8).write(to: CredentialsConfigFile(stateFolder: folder).url)
+    }
+
+    func removeConfig() {
+        try? FileManager.default.removeItem(at: CredentialsConfigFile(stateFolder: folder).url)
+    }
+}
+
+let loginOrigin = CredentialOrigin(scheme: "https", host: "login.example.test", port: nil)!
+let itemA = CredentialItemID(rawValue: "vault1.itemA")
+let passwordRequest = SecretRequest(item: itemA, field: .password, origin: loginOrigin)
+
+/// Runs a credential call and returns its outcome. The provider throws only `CredentialError` (typed throws); a test
+/// closure's throws are untyped, so anything else is recorded as an issue.
+func outcome<Value>(_ body: () async throws -> Value) async -> Result<Value, CredentialError> {
+    do {
+        return .success(try await body())
+    } catch let error as CredentialError {
+        return .failure(error)
+    } catch {
+        Issue.record("not a CredentialError: \(type(of: error))")
+        return .failure(.failed("unexpected \(type(of: error))"))
+    }
+}
+
+extension Result {
+    var failure: Failure? { if case .failure(let error) = self { error } else { nil } }
+    var value: Success? { if case .success(let value) = self { value } else { nil } }
+}

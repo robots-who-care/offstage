@@ -25,7 +25,7 @@ struct AgentCommandRunner {
     func run(_ command: AgentCommand) -> Int32 {
         do {
             switch command {
-            case .register: try printJSON(AgentRegistrar.forRunningApp().ensureRegistered(verifyLaunch: true))
+            case .register: try printJSON(AgentRegistrar.forRunningApp(retryNotice: Self.printRetryNotice).ensureRegistered(verifyLaunch: true))
             case .unregister: try unregister()
             case .status: try printStatus()
             case .checkLaunch: return try checkLaunch()
@@ -35,6 +35,13 @@ struct AgentCommandRunner {
             FileHandle.standardError.write(Data("Offstage: \(error)\n".utf8))
             return Self.failureStatus
         }
+    }
+
+    /// Tells the person why `--register` is pausing (stderr, so the JSON on stdout stays clean).
+    @Sendable static func printRetryNotice(cycle: Int, maximum: Int, wait: TimeInterval, reason: String) {
+        let line = "Offstage: launchd refused this build's launch (\(reason)). It updates its launch constraint after a refusal, "
+            + "so registering again in \(Int(wait)) s (try \(cycle) of \(maximum)).\n"
+        FileHandle.standardError.write(Data(line.utf8))
     }
 
     /// Prints the verification and fails unless the app started or was already running.

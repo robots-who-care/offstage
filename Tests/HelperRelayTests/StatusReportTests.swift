@@ -71,6 +71,21 @@ struct StatusReportTests {
         #expect(!unnamed.contains("session_name") && !unnamed.contains("menu_sessions"), "absent facts are left out, not invented")
     }
 
+    @Test("the credential provider's state round-trips, shows in the listing, and is left out when absent")
+    func credentials() throws {
+        var report = sampleReport()
+        report.app.credentials = CredentialStatus(provider: "1password", state: "needs_approval", detail: "no approval yet")
+        let json = report.jsonString()
+        #expect(json.contains(#""credentials":{"#))
+        #expect(json.contains(#""state":"needs_approval""#))
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+        #expect(StatusRenderer.render(report).contains("Credentials: 1password needs_approval (no approval yet)"))
+        report.app.credentials = CredentialStatus(provider: "1password", state: "ready", detail: nil)
+        #expect(StatusRenderer.render(report).contains("Credentials: 1password ready\n") || StatusRenderer.render(report).hasSuffix("Credentials: 1password ready"))
+        #expect(!sampleReport().jsonString().contains("credentials"), "an app without a provider reports none")
+        #expect(!StatusRenderer.render(sampleReport()).contains("Credentials:"))
+    }
+
     @Test("the listing names the processes, footprints, state times and non-zero counters")
     func rendering() {
         let text = StatusRenderer.render(sampleReport())

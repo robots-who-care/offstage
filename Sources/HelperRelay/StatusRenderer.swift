@@ -21,11 +21,15 @@ public enum StatusRenderer {
 
     private static func headerLines(of app: AppStatus) -> [String] {
         var lines = ["Offstage \(app.version), pid \(app.pid), icon \(app.iconState)"]
+        if let description = app.iconDescription { lines.append("  icon description: \(description)") }
         lines += app.iconReasons.map { "  icon reason: \($0)" }
         let active = app.counters.filter { $0.value != 0 }.sorted { $0.key < $1.key }
         lines.append("Invisibility counters: " + (active.isEmpty ? "all zero" : active.map { "\($0.key) \($0.value)" }.joined(separator: ", ")))
         let suppressed = app.suppression.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
         lines.append("Suppressed: " + suppressed.joined(separator: ", "))
+        if let credentials = app.credentials {
+            lines.append("Credentials: \(credentials.provider) \(credentials.state)" + (credentials.detail.map { " (\($0))" } ?? ""))
+        }
         return lines
     }
 

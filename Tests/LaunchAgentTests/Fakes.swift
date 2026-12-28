@@ -15,6 +15,14 @@ final class FakeClock: @unchecked Sendable {
     }
 }
 
+/// The registrar's retry notices, in order.
+final class NoticeLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [String] = []
+    var lines: [String] { lock.withLock { stored } }
+    func append(_ line: String) { lock.withLock { stored.append(line) } }
+}
+
 /// An agent registration that records every call.
 final class FakeAgentService: AgentService, @unchecked Sendable {
     private let lock = NSLock()
