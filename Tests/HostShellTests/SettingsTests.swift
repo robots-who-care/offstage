@@ -176,10 +176,10 @@ struct SettingsStoreTests {
 @MainActor
 @Suite("Status menu: Settings… replaces the Capabilities submenu (ofs-ml8.19)")
 struct SettingsMenuTests {
-    @Test("the menu has no submenu, and Settings… with ⌘, sits before Quit, after a separator")
+    @Test("the menu has no submenu, and Settings… with ⌘, sits before Quit, after a separator and the icon row")
     func menuItems() throws {
-        let menu = StatusMenu(version: "1.0")
-        #expect(menu.titles == ["Offstage 1.0", "-", "No sessions", "-", "Settings…", "Quit Offstage"])
+        let menu = StatusMenu()
+        #expect(menu.titles == ["No sessions", "-", StatusMenuActionRow.itemTitle, "Settings…", "Quit Offstage"])
         #expect(!menu.menu.items.contains { $0.hasSubmenu })
         let settings = try #require(menu.menu.items.first { $0.title == "Settings…" })
         #expect(settings.keyEquivalent == "," && settings.keyEquivalentModifierMask == .command)
@@ -192,19 +192,19 @@ struct SettingsMenuTests {
     func choosingSettings() throws {
         // The menu sends its action through the application object; creating it shows nothing (as ProcessFootprintTests).
         _ = NSApplication.shared
-        let menu = StatusMenu(version: "1.0")
+        let menu = StatusMenu()
         var chosen = 0
         menu.onSettings = { chosen += 1 }
         menu.showSessions([SessionMenuRow(title: "Checkout", subtitle: nil, badge: .idle)])
         let index = try #require(menu.menu.items.firstIndex { $0.title == "Settings…" })
         menu.menu.performActionForItem(at: index)
         #expect(chosen == 1)
-        #expect(menu.titles == ["Offstage 1.0", "-", "Checkout", "-", "Settings…", "Quit Offstage"])
+        #expect(menu.titles == ["Checkout", "-", StatusMenuActionRow.itemTitle, "Settings…", "Quit Offstage"])
     }
 
     @Test("the fallback window's entries are the new menu's: Settings… and Quit as buttons, no pull-down")
     func fallbackMatches() {
-        let menu = StatusMenu(version: "1.0")
+        let menu = StatusMenu()
         let controller = FallbackMenuWindowController(menu: menu.menu) {}
         #expect(controller.shownEntries() == StatusMenuEntry.entries(of: menu.menu))
         #expect(controller.actionButtons.map(\.title) == ["Settings…", "Quit Offstage"])
@@ -272,7 +272,7 @@ private struct SettingsRig {
         store = SettingsStore(stateDirectory: state)
         let firstRun = FirstRunStore(stateDirectory: state)
         try firstRun.record(.skipped)
-        let menu = StatusMenu(version: "1.0")
+        let menu = StatusMenu()
         coordinator = PersonWindowCoordinator(
             counters: counters, presenter: presenter,
             statusMenu: .init(presence: { StatusItemPresence(isVisible: true, isInMenubar: true, systemVisibility: nil) }, menu: { menu.menu }),

@@ -63,22 +63,28 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     init(options: LaunchOptions) {
         self.options = options
+        LaunchClock.mark("controller init")
         let shell = options.showsStatusItem ? HostShell(version: Self.bundleVersion) : nil
         self.shell = shell
+        LaunchClock.mark("shell made")
         let engine = WebKitEngine(redactingWith: { RedactionSet.shared.redact($0) })
         self.engine = engine
+        LaunchClock.mark("engine made")
         let credentials = OnePasswordProvider(
             stateFolder: (shell?.stateDirectory ?? .standard()).root, appVersion: Self.bundleVersion,
             events: { HostLog.credentials.info("\($0, privacy: .public)") })
         self.credentials = credentials
+        LaunchClock.mark("credentials made")
         // The stored settings (ofs-ml8.19) are read lazily: nothing touches settings.json until a tool call, a detach or
         // the Settings window needs it.
         let stateDirectory = shell?.stateDirectory ?? .standard()
         let settings = shell?.settings ?? SettingsStore(stateDirectory: stateDirectory)
         // A new session name reaches the menu at once, not at the shell's next once-a-second refresh.
+        LaunchClock.mark("settings ready")
         let toolHost = ToolHost(engine: engine, stateDirectory: stateDirectory, settings: settings) { [weak shell] in
             Task { @MainActor in shell?.refreshStatusIcon() }
         }
+        LaunchClock.mark("tool host made")
         let registry = toolHost.registry
         shell?.setProfilesSource(SettingsProfilesWiring.source(
             selector: toolHost.profiles, sessionProfiles: { registry.knownProfiles() }, stateDirectory: stateDirectory))
@@ -98,6 +104,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                     },
                     selfTest: { OnePasswordProvider.sdkCoreSelfTestJSON() }))
         })
+        LaunchClock.mark("listener made")
     }
 
     private static var bundleVersion: String {
@@ -105,11 +112,16 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        LaunchClock.mark("did finish launching")
         followPowerOff()
+        LaunchClock.mark("power-off followed")
         shell?.start()
+        LaunchClock.mark("shell started")
         followRegistryWithIcon()
         refreshOnActivityChanges()
+        LaunchClock.mark("activity followed")
         prepareFirstRun()
+        LaunchClock.mark("first run decided")
         // Listening comes first so that the message that woke the app is consumed at once. The
         // report runs and manual launches are not the agent's process and never listen.
         if options == .app, AgentRegistrar.isLaunchedByAgent {

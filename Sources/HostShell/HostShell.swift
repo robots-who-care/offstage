@@ -60,8 +60,10 @@ public final class HostShell {
         // Files and folders any module creates are owner-only from the first byte.
         umask(0o077)
         prepareStateDirectory()
+        LaunchClock.mark("state folder ready")
         counters.start()
-        statusItem = StatusItemController(version: version)
+        statusItem = StatusItemController()
+        LaunchClock.mark("status item made")
         personWindows = PersonWindowCoordinator(
             counters: counters, presenter: AppKitPersonPresenter { [weak self] in self?.statusItem },
             statusMenu: PersonWindowCoordinator.StatusMenuAccess(
@@ -190,16 +192,50 @@ public final class HostShell {
         iconTimer = timer
     }
 
+    /// Makes the root private on the launch path, then checks every mode below it on a background queue
+    /// (`StateDirectory.prepareRoot()`): the tree grows with every spilled read, and walking it held the launch up.
+    /// The report's repairs fill in when the walk ends; a walk that fails marks the folder unusable from then on.
     private func prepareStateDirectory() {
         do {
-            stateRepairs = try stateDirectory.prepare()
-            HostLog.host.info("state folder ready, \(self.stateRepairs.repaired.count, privacy: .public) modes repaired")
-            for repair in stateRepairs.repaired {
-                HostLog.host.notice("repaired \(repair.path, privacy: .private): \(repair.was, privacy: .public) to \(repair.now, privacy: .public)")
-            }
+            stateRepairs = try stateDirectory.prepareRoot()
+            HostLog.host.info("state folder ready, \(self.stateRepairs.repaired.count, privacy: .public) modes repaired at the root")
+            logRepairs(stateRepairs.repaired)
         } catch {
             stateProblem = String(describing: error)
             HostLog.host.error("state folder unusable: \(error.description, privacy: .private)")
+            return
+        }
+        let directory = stateDirectory
+        let rootRepairs = stateRepairs.repaired
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let started = ContinuousClock.now
+            let outcome = Result { () throws(StateDirectory.Failure) in try directory.repairPermissions() }
+            let milliseconds = (ContinuousClock.now - started) / .milliseconds(1)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.finishStateRepair(outcome, rootRepairs: rootRepairs, milliseconds: milliseconds) }
+            }
+        }
+    }
+
+    private func finishStateRepair(
+        _ outcome: Result<StateDirectory.RepairReport, StateDirectory.Failure>, rootRepairs: [StateDirectory.Repair],
+        milliseconds: Double
+    ) {
+        switch outcome {
+        case .success(let report):
+            stateRepairs = StateDirectory.RepairReport(repaired: rootRepairs + report.repaired, skipped: report.skipped)
+            HostLog.host.info(
+                "state folder modes checked in \(Int(milliseconds.rounded()), privacy: .public) ms, \(report.repaired.count, privacy: .public) repaired")
+            logRepairs(report.repaired)
+        case .failure(let error):
+            stateProblem = String(describing: error)
+            HostLog.host.error("state folder unusable: \(error.description, privacy: .private)")
+        }
+    }
+
+    private func logRepairs(_ repairs: [StateDirectory.Repair]) {
+        for repair in repairs {
+            HostLog.host.notice("repaired \(repair.path, privacy: .private): \(repair.was, privacy: .public) to \(repair.now, privacy: .public)")
         }
     }
 

@@ -1,10 +1,10 @@
 import AppKit
 
-/// The menubar status item: the spotlight glyph, the session list, Settings… and Quit.
+/// The menubar status item: the spotlight glyph, and a menu of the session list and the Settings… and Quit buttons.
 ///
-/// The glyph shows one of the five `StatusIconState`s. The menu is a `StatusMenu`: the session list sits under the
-/// heading and is replaced whenever the rows change (`showSessions`). `presence()` says whether the icon is in the menu
-/// bar as far as the app can tell, and `openMenu` opens the menu from code for a reopen (ofs-ml8.18).
+/// The glyph shows one of the five `StatusIconState`s. The menu is a `StatusMenu`: the session list sits at the top,
+/// above the icon row, and is replaced whenever the rows change (`showSessions`). `presence()` says whether the icon
+/// is in the menu bar as far as the app can tell, and `openMenu` opens the menu from code for a reopen (ofs-ml8.18).
 @MainActor
 public final class StatusItemController {
     /// What the item looks like right now, for the shell report and the tests.
@@ -44,13 +44,13 @@ public final class StatusItemController {
     /// is never invisible. `renderer` nil leaves the plain glyph for every state. `defaultsLookup` reads the app's own
     /// defaults, for `presence()`.
     public init(
-        version: String, glyph: NSImage? = StatusGlyph.load(), renderer: StatusIconRenderer? = StatusIconRenderer.bundled(),
+        glyph: NSImage? = StatusGlyph.load(), renderer: StatusIconRenderer? = StatusIconRenderer.bundled(),
         defaultsLookup: @escaping (String) -> Any? = { UserDefaults.standard.object(forKey: $0) }
     ) {
         self.glyph = glyph
         self.renderer = renderer
         self.defaultsLookup = defaultsLookup
-        statusMenu = StatusMenu(version: version)
+        statusMenu = StatusMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: glyph == nil ? NSStatusItem.variableLength : NSStatusItem.squareLength)
         statusItem.autosaveName = Self.autosaveName
         configureButton()
@@ -82,7 +82,7 @@ public final class StatusItemController {
     /// The menu the item shows, for the reopen fallback window's items.
     public var menu: NSMenu { statusMenu.menu }
 
-    /// Replaces the session list under the heading. Rows equal to the ones showing leave the menu
+    /// Replaces the session list at the top of the menu. Rows equal to the ones showing leave the menu
     /// alone, so a menu the user has open does not flicker once a second.
     public func showSessions(_ rows: [SessionMenuRow]) {
         statusMenu.showSessions(rows)

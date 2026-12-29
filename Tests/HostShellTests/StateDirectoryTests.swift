@@ -54,6 +54,34 @@ struct StateDirectoryTests {
         #expect(try state.prepare().repaired.isEmpty)
     }
 
+    @Test("prepareRoot makes only the root private; the walk later repairs the rest")
+    func preparesRootOnly() throws {
+        let state = try makeScratchRoot()
+        #expect(try state.prepareRoot().repaired.isEmpty)
+        #expect(try mode(of: state.root) == 0o700)
+        let nested = try state.subdirectory(named: "spill")
+        chmod(nested.path, 0o755)
+        let loose = try create("a.json", in: nested, mode: 0o644)
+        chmod(state.root.path, 0o755)
+
+        let report = try state.prepareRoot()
+
+        #expect(report.repaired == [StateDirectory.Repair(path: state.root.path, was: "0755", now: "0700")])
+        #expect(try mode(of: nested) == 0o755)
+        #expect(try mode(of: loose) == 0o644)
+        let walk = try state.repairPermissions()
+        #expect(Set(walk.repaired.map(\.path)) == [nested.path, loose.path])
+        #expect(try mode(of: nested) == 0o700)
+        #expect(try mode(of: loose) == 0o600)
+    }
+
+    @Test("a file where the root should be fails prepareRoot too")
+    func prepareRootRefusesAFile() throws {
+        let state = try makeScratchRoot()
+        try Data("x".utf8).write(to: state.root)
+        #expect(throws: StateDirectory.Failure.self) { try state.prepareRoot() }
+    }
+
     @Test("a symbolic link is skipped and its target is not changed")
     func skipsSymlinks() throws {
         let state = try makeScratchRoot()

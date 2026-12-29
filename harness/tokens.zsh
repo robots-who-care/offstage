@@ -28,10 +28,11 @@
 # The bar: headings and rendered links at least 95%, and the Markdown without its link targets at
 # most 1.3x text mode (the user's ruling of 2026-12-26); the size with targets is recorded, not judged.
 # `python3 -B -I harness/tokens_fidelity.py --self-test` checks the computation offline.
-# Each read comes right after its navigate, as an agent's would; navigate does not wait for content a
-# page adds after its load yet (ofs-vhe.15), so a page such as GitHub lists fewer refs than the
-# settled reads of refs.zsh and reader-bar.zsh. --wait-ms N waits N ms between navigate and read, to
-# see how much late content adds (the JSON records wait_ms; the default 0 is the acceptance run).
+# Each read comes right after its navigate, as an agent's would. Since ofs-vhe.15 navigate settles
+# before it replies, so the read sees content a page adds after its load (GitHub's snapshot lists the
+# 329 refs the settled reads of refs.zsh see, where reads straight after the load listed 229).
+# --wait-ms N waits N ms more between navigate and read, to see how much later content adds (the JSON
+# records wait_ms; the default 0 is the acceptance run).
 # Characters are Unicode scalars; 8,000 of them are about 2,000 tokens at 4 per token, so no
 # tokenizer is needed (docs/roadmap.md, decision 9).
 #
@@ -46,7 +47,9 @@
 # is a recording of the five pages, Playwright's figures were taken on the live pages: an order of magnitude.
 #
 # Build regression: each read (page and mode) is compared with the newest earlier file in harness/results/tokens that
-# has a different git_sha, the same wait_ms (a file without one ran at 0) and a row for that page and mode. git_sha is
+# has a different git_sha, the same wait_ms (a file without one ran at 0), the same navigate_settles (true when every
+# navigate reply had a settle line; a file without it read straight after the load, before ofs-vhe.15) and a row for
+# that page and mode. git_sha is
 # HEAD's hash on a clean tree and "uncommitted-<digest of harness/tokens.zsh, tokens.py, tokens_compare.py, tokens_fidelity.py and Sources>" otherwise, so a rerun on the
 # same build is never its own baseline. A file that was over the cap or regressed is never a baseline either. A read in the default modes (text and snapshot) more than 10% above that
 # value fails the run (exactly 10% passes) and is named on stdout; markdown reads are compared, not gated. With no

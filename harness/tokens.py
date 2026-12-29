@@ -73,7 +73,7 @@ def measure(helper, url, mode, wait_ms=0, judge=False):
     text = reply_text(helper.call("read", {"mode": mode}, timeout=90))
     body, spill = full_body(text)
     row = {"inline_chars": len(text), "inline_bytes": len(text.encode()), "full_chars": len(body), "spilled": spill is not None,
-           "navigate_chars": len(navigated)}
+           "navigate_chars": len(navigated), "navigate_settled": compare.navigate_settled(navigated)}
     if mode == "snapshot":
         header = text.partition(MARKER_OPEN)[0].splitlines()
         row["cut"] = any(line.startswith("cut: ") for line in header)
@@ -176,13 +176,21 @@ def main():
     over = [row for row in rows if row["inline_chars"] > arguments.cap]
     for row in rows:
         row["playwright"] = compare.playwright_fields(row["page"], row["inline_chars"], row["full_chars"])
+    # Every navigate of this build settles before it replies (ofs-vhe.15); a run where one did not is not the same
+    # measurement as a settled run, so it is compared only with runs like it.
+    navigate_settles = all(row["navigate_settled"] for row in rows)
+    if explicit and compare.result_navigate_settles(explicit[1]) != navigate_settles:
+        print(f"tokens.zsh: --baseline {explicit[0]} has navigate_settles {compare.result_navigate_settles(explicit[1])}, this run {navigate_settles}; "
+              "reads taken before and after the settle are not comparable", file=sys.stderr)
+        return 2
     candidates = [] if explicit else compare.load_results(RESULTS_DIR, exclude=[arguments.out])
-    comparison = compare.compare(rows, candidates, arguments.git_sha, arguments.wait_ms, explicit=explicit)
+    comparison = compare.compare(rows, candidates, arguments.git_sha, arguments.wait_ms, explicit=explicit,
+                                 navigate_settles=navigate_settles)
     if explicit and explicit[1].get("git_sha") == arguments.git_sha:
         comparison["note"] = "the explicit baseline is a result of this same build (same git_sha)"
     result = {
         "schema": 1, "git_sha": arguments.git_sha, "timestamp": arguments.timestamp, "cap": arguments.cap,
-        "unit": "Unicode scalars", "wait_ms": arguments.wait_ms, "modes": modes, "max_inline_chars": max(row["inline_chars"] for row in rows),
+        "unit": "Unicode scalars", "wait_ms": arguments.wait_ms, "navigate_settles": navigate_settles, "modes": modes, "max_inline_chars": max(row["inline_chars"] for row in rows),
         "over_cap": [f"{row['page']}/{row['mode']}" for row in over], "rows": rows,
         "playwright": {**compare.PLAYWRIGHT, "ratio_note": compare.RATIO_NOTE},
         "comparison": comparison, "fingerprints": prints,

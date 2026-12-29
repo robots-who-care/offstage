@@ -25,6 +25,15 @@ public enum LaunchClock {
         interval = signposter.beginInterval("launch")
     }
 
+    /// Marks a step of the launch inside the interval: a signpost event named `phase` whose message is the step's name and
+    /// the milliseconds since process start, so `log stream --signpost` shows where a slow launch spent its time. After
+    /// `markListening()` it marks nothing.
+    public static func mark(_ step: StaticString) {
+        guard launchMilliseconds == nil, interval != nil else { return }
+        let elapsed = millisecondsSinceProcessStart() ?? 0
+        signposter.emitEvent("phase", "\(step, privacy: .public) \(elapsed, format: .fixed(precision: 1)) ms")
+    }
+
     /// Closes the interval and records the launch time. Later calls change nothing, so a restart
     /// of the listener never rewrites it.
     public static func markListening() {

@@ -24,7 +24,11 @@ What the ratios compare
 Build regression
     A read (page and mode) is compared with the newest earlier result in harness/results/tokens whose git_sha differs
     from this run's, whose wait_ms equals this run's (a file without wait_ms predates it and ran right after navigate:
-    0) and which has a row for that page and mode. harness_git_sha is HEAD's hash on a clean tree and
+    0), whose navigate_settles equals this run's, and which has a row for that page and mode. navigate_settles is true
+    when every navigate reply of the run had a settle line (since ofs-vhe.15 navigate waits for the page to settle
+    before it replies, so a read sees content a page adds after its load: GitHub's snapshot went from 229 refs to the
+    329 the settled reads of refs.zsh see); a file without it predates the settle and read right after the load. Reads
+    taken at a different moment of the page are not the same measurement, as with wait_ms. harness_git_sha is HEAD's hash on a clean tree and
     "uncommitted-<12 hex over the contents of harness/tokens.zsh and Sources>" otherwise, so two runs on one build have
     one string and one edit changes it: equal strings are the same build and never a baseline. (tokens.zsh also hashes harness/tokens.py,
     tokens_compare.py and tokens_fidelity.py, so a change to the measurement code is another build.) A result that
@@ -35,6 +39,7 @@ Build regression
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -93,6 +98,16 @@ def result_wait_ms(result):
     return result.get("wait_ms", 0) or 0
 
 
+def result_navigate_settles(result):
+    """Whether the run's navigates settled before replying; a file without the field predates the settle (ofs-vhe.15)."""
+    return result.get("navigate_settles") is True
+
+
+def navigate_settled(reply):
+    """Whether a navigate reply carries the settle's line ("settled in 640 ms", "not settled after 10 s: ...")."""
+    return bool(re.search(r"\b(?:settled in|not settled)\b", reply))
+
+
 def find_row(result, page, mode):
     for row in result.get("rows") or []:
         if isinstance(row, dict) and row.get("page") == page and row.get("mode") == mode and isinstance(row.get("inline_chars"), int):
@@ -116,10 +131,12 @@ def load_results(directory, exclude=()):
     return found
 
 
-def usable_baseline(result, git_sha, wait_ms):
-    """Whether a result may stand as the previous build's: another build, and the same wait."""
+def usable_baseline(result, git_sha, wait_ms, navigate_settles=False):
+    """Whether a result may stand as the previous build's: another build, the same wait, the same navigate settle."""
     sha = result.get("git_sha")
     if not (isinstance(sha, str) and bool(sha) and sha != git_sha and result_wait_ms(result) == wait_ms):
+        return False
+    if result_navigate_settles(result) != navigate_settles:
         return False
     # A run that failed the gate must not become the next build's yardstick: its figures were not accepted.
     failed = (result.get("over_cap") or []) or ((result.get("comparison") or {}).get("regressions") or [])
@@ -135,7 +152,7 @@ def change_percent(previous, current):
     return round((current - previous) * 100 / previous, 2) if previous > 0 else None
 
 
-def compare(rows, candidates, git_sha, wait_ms, gated_modes=DEFAULT_MODES, explicit=None):
+def compare(rows, candidates, git_sha, wait_ms, gated_modes=DEFAULT_MODES, explicit=None, navigate_settles=False):
     """Adds `previous` to each row and returns the comparison block.
 
     candidates: [(name, result)] newest first. explicit: (name, result) from --baseline, used for every row as given.
@@ -147,7 +164,7 @@ def compare(rows, candidates, git_sha, wait_ms, gated_modes=DEFAULT_MODES, expli
             source = explicit if find_row(explicit[1], row["page"], row["mode"]) else None
         else:
             for name, result in candidates:
-                if usable_baseline(result, git_sha, wait_ms) and find_row(result, row["page"], row["mode"]):
+                if usable_baseline(result, git_sha, wait_ms, navigate_settles) and find_row(result, row["page"], row["mode"]):
                     source = (name, result)
                     break
         if source is None:
@@ -172,7 +189,7 @@ def compare(rows, candidates, git_sha, wait_ms, gated_modes=DEFAULT_MODES, expli
         how = "none"
     block = {
         "rule": f"a read in {'/'.join(gated_modes)} more than {THRESHOLD_PERCENT}% above the same page and mode in the newest earlier result "
-                f"of another build (git_sha differs) with the same wait_ms fails the run; exactly {THRESHOLD_PERCENT}% passes",
+                f"of another build (git_sha differs) with the same wait_ms and navigate_settles fails the run; exactly {THRESHOLD_PERCENT}% passes",
         "threshold_percent": THRESHOLD_PERCENT, "gated_modes": list(gated_modes), "baseline": how, "baseline_files": used,
         "compared": len(compared), "gated_compared": sum(1 for row in compared if row["previous"]["gated"]),
         "regressions": regressions,
@@ -180,7 +197,7 @@ def compare(rows, candidates, git_sha, wait_ms, gated_modes=DEFAULT_MODES, expli
     if how == "explicit" and not compared:
         block["note"] = "the explicit baseline covers none of these reads; nothing compared, nothing failed"
     if how == "none":
-        block["note"] = "no earlier result of another build with this wait_ms covers these reads; nothing compared, nothing failed"
+        block["note"] = "no earlier result of another build with this wait_ms and navigate_settles covers these reads; nothing compared, nothing failed"
     return block
 
 

@@ -72,9 +72,9 @@ class Regression(unittest.TestCase):
 
 
 class Selection(unittest.TestCase):
-    def pick(self, candidates, sha=CLEAN, wait_ms=0, explicit=None):
+    def pick(self, candidates, sha=CLEAN, wait_ms=0, explicit=None, navigate_settles=False):
         rows = current()
-        block = tc.compare(rows, candidates, sha, wait_ms, explicit=explicit)
+        block = tc.compare(rows, candidates, sha, wait_ms, explicit=explicit, navigate_settles=navigate_settles)
         return rows, block
 
     def test_same_sha_is_never_the_baseline(self):
@@ -108,6 +108,25 @@ class Selection(unittest.TestCase):
         # a file from before wait_ms existed ran right after navigate
         self.assertEqual(self.pick([("w.json", result(OTHER, omit_wait=True))], wait_ms=0)[1]["baseline"], "previous build")
         self.assertEqual(self.pick([("w.json", result(OTHER, omit_wait=True))], wait_ms=500)[1]["baseline"], "none")
+
+    def test_navigate_settles_must_match(self):
+        settled = dict(result(OTHER), navigate_settles=True)
+        # a file from before the settle (no field) read right after the load: not a baseline for a settled run
+        self.assertEqual(self.pick([("pre.json", result(OTHER))], navigate_settles=True)[1]["baseline"], "none")
+        self.assertEqual(self.pick([("pre.json", result(OTHER))], navigate_settles=False)[1]["baseline"], "previous build")
+        self.assertEqual(self.pick([("s.json", settled)], navigate_settles=True)[1]["baseline"], "previous build")
+        self.assertEqual(self.pick([("s.json", settled)], navigate_settles=False)[1]["baseline"], "none")
+        # the newest settled file wins over a newer pre-settle one
+        rows, block = self.pick([("pre.json", result(OTHER, {"bbc/text": 1})), ("s.json", settled)], navigate_settles=True)
+        self.assertEqual(block["baseline_files"], ["s.json"])
+        self.assertFalse(tc.result_navigate_settles({"navigate_settles": "yes"}))
+
+    def test_navigate_settled_reads_the_reply(self):
+        self.assertTrue(tc.navigate_settled("url: http://x/\nsettled in 512 ms\n"))
+        self.assertTrue(tc.navigate_settled("not settled after 10 s: the page was still loading. The action..."))
+        self.assertTrue(tc.navigate_settled("settled in 1.2 s, on the page's load and DOM quiet alone"))
+        self.assertFalse(tc.navigate_settled("url: http://x/\ntitle: Example\n"))
+        self.assertFalse(tc.navigate_settled("unsettled"))
 
     def test_must_cover_page_and_mode_per_read(self):
         # the newest other-build file has text only; snapshot falls back to the older file that has it

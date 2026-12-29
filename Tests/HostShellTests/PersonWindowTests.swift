@@ -69,7 +69,7 @@ private let hiddenBySystem = StatusItemPresence(isVisible: true, isInMenubar: tr
 private struct Rig {
     let counters = HostCounters()
     let presenter = StandInPresenter()
-    let menu = StatusMenu(version: "9.9")
+    let menu = StatusMenu()
     let store: FirstRunStore
     let coordinator: PersonWindowCoordinator
 
@@ -476,7 +476,7 @@ struct MenuOpenAttemptTests {
 @Suite("Fallback window and first-run window contents (ofs-ml8.18)")
 struct PersonWindowContentTests {
     private func sampleMenu() -> StatusMenu {
-        let menu = StatusMenu(version: "1.2.3")
+        let menu = StatusMenu()
         menu.showSessions([
             SessionMenuRow(title: "Checkout bug", subtitle: "Cart · Shop", badge: .needsYou, toolTip: "shop · 9f3c1a · work"),
             SessionMenuRow(title: "docs · 1a2b3c · default", subtitle: nil, badge: .idle),
@@ -490,7 +490,8 @@ struct PersonWindowContentTests {
         let controller = FallbackMenuWindowController(menu: menu.menu) {}
         let expected = StatusMenuEntry.entries(of: menu.menu)
         #expect(controller.shownEntries() == expected)
-        #expect(expected.map(\.title).contains("Offstage 1.2.3"))
+        #expect(expected.map(\.title) == ["Checkout bug", "docs · 1a2b3c · default", "", "Settings…", "Quit Offstage"],
+                "no name or version, and no control for the icon row (ofs-ml8.29)")
         #expect(expected.contains { $0.title == "Checkout bug" && $0.subtitle == "Cart · Shop" && $0.badge == "needs you" })
         #expect(!expected.contains { $0.kind == .submenu }, "the Capabilities submenu left the menu (ofs-ml8.19)")
         #expect(!expected.map(\.title).contains("Capabilities"))
@@ -501,7 +502,7 @@ struct PersonWindowContentTests {
 
     @Test("the fallback window follows the menu, and an empty session list shows No sessions as the menu does")
     func fallbackFollowsMenu() {
-        let menu = StatusMenu(version: "1.2.3")
+        let menu = StatusMenu()
         let controller = FallbackMenuWindowController(menu: menu.menu) {}
         #expect(controller.shownEntries().map(\.title).contains(SessionMenuItems.emptyTitle))
         menu.showSessions([SessionMenuRow(title: "Named", subtitle: nil, badge: .driving)])
@@ -514,7 +515,7 @@ struct PersonWindowContentTests {
     func fallbackQuitButton() throws {
         // The button sends its item's action through the application object; creating it shows nothing.
         _ = NSApplication.shared
-        let menu = StatusMenu(version: "1.2.3")
+        let menu = StatusMenu()
         var settingsChosen = 0
         menu.onSettings = { settingsChosen += 1 }
         let controller = FallbackMenuWindowController(menu: menu.menu) {}

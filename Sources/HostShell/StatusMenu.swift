@@ -1,6 +1,13 @@
 import AppKit
 
-/// The status item's menu: the version heading, the session list, Settings… (⌘,) and Quit (⌘Q).
+/// The status item's menu (ofs-ml8.29): the session list, a separator, and one row of icon buttons for Settings… and
+/// Quit Offstage. It shows no app name or version; those live in Settings (docs/decisions.md, "No name or version in
+/// the status menu; About is a Settings pane").
+///
+/// The row is the view of one item (`StatusMenuActionRow`). Two hidden items follow it, Settings… (⌘,) and Quit
+/// Offstage (⌘Q). They allow their key equivalents while hidden, so ⌘, and ⌘Q work while the menu is open; they hold
+/// the actions the row's buttons send; and they are what the reopen fallback window shows as its two buttons. They stay
+/// the last two items, so `titles` ends with Settings… and Quit Offstage.
 ///
 /// Built apart from the status item, so the reopen fallback window can show the same items (ofs-ml8.18) and the tests
 /// can build the menu without putting anything in the menubar. Nothing here opens or draws the menu. What the
@@ -11,35 +18,43 @@ public final class StatusMenu {
     static let settingsTitle = "Settings…"
     static let quitTitle = "Quit Offstage"
 
-    /// Below the heading and its separator.
-    private static let firstSessionIndex = 2
+    /// The session list starts at the top of the menu.
+    private static let firstSessionIndex = 0
 
     /// Marks the items of the session list, so they can be replaced without touching the rest.
     private static let sessionItemTag = 0x5E55
 
     /// The menu the status item shows.
     public let menu: NSMenu
+    /// The row of icon buttons at the bottom of the menu.
+    let actionRow: StatusMenuActionRow
     private var sessionRows: [SessionMenuRow]?
     /// The target of Settings…; menu items hold their targets weakly.
     private let settingsAction = MenuClosureAction()
 
-    public init(version: String) {
+    public init() {
         menu = NSMenu(title: Self.title)
         // Informational items have no action; with auto-enabling off they still draw as live text.
         menu.autoenablesItems = false
-        let heading = menu.addItem(withTitle: "Offstage \(version)", action: nil, keyEquivalent: "")
-        heading.isEnabled = false
+        // The session items go here, above the separator.
         menu.addItem(.separator())
-        // The session items go here, between the first and second separator.
-        menu.addItem(.separator())
-        let settings = menu.addItem(withTitle: Self.settingsTitle, action: #selector(MenuClosureAction.runClosureAction(_:)), keyEquivalent: ",")
+        let settings = NSMenuItem(title: Self.settingsTitle, action: #selector(MenuClosureAction.runClosureAction(_:)), keyEquivalent: ",")
         settings.keyEquivalentModifierMask = .command
         settings.target = settingsAction
         // A menu item does not retain its target. The item keeps it, so the fallback window's button, which holds the
         // item, can send its action even if this object goes first.
         settings.representedObject = settingsAction
-        let quit = menu.addItem(withTitle: Self.quitTitle, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: Self.quitTitle, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
+        actionRow = StatusMenuActionRow([(.settings, settings), (.quit, quit)])
+        let rowItem = NSMenuItem(title: StatusMenuActionRow.itemTitle, action: nil, keyEquivalent: "")
+        rowItem.view = actionRow
+        menu.addItem(rowItem)
+        for item in [settings, quit] {
+            item.isHidden = true
+            item.allowsKeyEquivalentWhenHidden = true
+            menu.addItem(item)
+        }
         showSessions([])
     }
 
@@ -52,7 +67,7 @@ public final class StatusMenu {
     /// The session rows the menu holds now, in order; empty before the first `showSessions`.
     public var shownSessionRows: [SessionMenuRow] { sessionRows ?? [] }
 
-    /// Replaces the session list under the heading. Rows equal to the ones showing leave the menu
+    /// Replaces the session list at the top of the menu. Rows equal to the ones showing leave the menu
     /// alone, so a menu the user has open does not flicker once a second.
     public func showSessions(_ rows: [SessionMenuRow]) {
         guard rows != sessionRows else { return }
@@ -64,7 +79,8 @@ public final class StatusMenu {
         }
     }
 
-    /// Titles of the top-level items; separators appear as "-".
+    /// Titles of the top-level items; separators appear as "-", the icon row as `StatusMenuActionRow.itemTitle`, and
+    /// the hidden items by their titles.
     var titles: [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.title } }
 
     /// Titles of the session rows, in order; "No sessions" when the list is empty.
@@ -84,12 +100,16 @@ final class MenuClosureAction: NSObject {
 
 /// One item of a menu as a person sees it: what the reopen fallback window shows for it, and how a test compares the
 /// window with the menu (ofs-ml8.18).
+///
+/// An item drawn by a view of its own (the status menu's icon row) has no entry: the window cannot copy a view, and the
+/// row's buttons send the actions of the hidden items after it, which do have entries. A hidden item is kept, so the
+/// window shows Settings… and Quit Offstage as labelled buttons (ofs-ml8.29).
 public struct StatusMenuEntry: Sendable, Equatable {
     public enum Kind: String, Sendable, Equatable {
         case separator
-        /// An item with no action and no submenu: the heading, a session row, "No sessions".
+        /// An item with no action and no submenu: a session row, "No sessions".
         case text
-        /// An item that does something when chosen (Settings…, Quit Offstage).
+        /// An item that does something when chosen (Settings…, Quit Offstage, hidden in the menu behind the icon row).
         case action
         /// An item that opens a submenu. The status menu has none since ofs-ml8.19; the fallback window still mirrors one.
         case submenu
@@ -124,10 +144,16 @@ public struct StatusMenuEntry: Sendable, Equatable {
         self.children = children
     }
 
-    /// The entries of every item of `menu`, in order, submenus included.
+    /// The entries of the items of `menu` that `mirroredItems(of:)` keeps, in order, submenus included.
     @MainActor
     public static func entries(of menu: NSMenu) -> [StatusMenuEntry] {
-        menu.items.map(entry(for:))
+        mirroredItems(of: menu).map(entry(for:))
+    }
+
+    /// The items of `menu` that have an entry: every item but those drawn by a view of their own.
+    @MainActor
+    static func mirroredItems(of menu: NSMenu) -> [NSMenuItem] {
+        menu.items.filter { $0.view == nil }
     }
 
     @MainActor

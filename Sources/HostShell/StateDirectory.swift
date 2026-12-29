@@ -5,7 +5,9 @@ import Foundation
 ///
 /// Everything the app persists (history, spill files, counters) goes under this one root, so a
 /// single check at launch can make the whole tree private again after a restore, a copy or a
-/// module that forgot to set modes.
+/// module that forgot to set modes. The app makes the root private on the launch path
+/// (`prepareRoot()`) and checks the rest of the tree off it (`repairPermissions()`), because the
+/// tree grows with every spilled read and a walk of 2,000 entries took about 60 ms of launch.
 public struct StateDirectory: Sendable {
     /// The mode of every directory in the tree.
     public static let directoryMode: mode_t = 0o700
@@ -57,11 +59,25 @@ public struct StateDirectory: Sendable {
     }
 
     /// Creates the root with mode 0700 if it is missing, then makes every mode in the tree
-    /// right. Call once at launch, before any module writes.
+    /// right, in one call (tests and tools; the app splits it, see `prepareRoot()`).
     @discardableResult
     public func prepare() throws(Failure) -> RepairReport {
         try createDirectory(at: root)
         return try repairPermissions()
+    }
+
+    /// Creates the root with mode 0700 if it is missing and makes the root's own mode right, nothing below it. A
+    /// private root keeps other users out of everything in it whatever the entries' own modes, so the app calls this on
+    /// the launch path, before any module writes, and leaves the walk of the tree (`repairPermissions()`) to a
+    /// background queue.
+    @discardableResult
+    public func prepareRoot() throws(Failure) -> RepairReport {
+        try createDirectory(at: root)
+        return switch try repairMode(at: root.path) {
+        case .repaired(let repair): RepairReport(repaired: [repair], skipped: [])
+        case .skipped: RepairReport(repaired: [], skipped: [root.path])
+        case .right, .gone: RepairReport(repaired: [], skipped: [])
+        }
     }
 
     /// Creates `name` under the root with mode 0700 and returns it.
@@ -97,23 +113,44 @@ public struct StateDirectory: Sendable {
     }
 
     /// Sets every directory under the root (and the root) to 0700 and every regular file to
-    /// 0600. Symbolic links are never followed or changed.
+    /// 0600. Symbolic links are never followed or changed. An entry that disappears during the
+    /// walk (a spill file a session removed, a write's temporary file renamed into place) is
+    /// passed over, since the app's sessions may be running while it walks.
     public func repairPermissions() throws(Failure) -> RepairReport {
         var repaired: [Repair] = []
         var skipped: [String] = []
         for path in try entryPaths() {
-            var status = stat()
-            guard lstat(path, &status) == 0 else { throw .system(operation: "lstat", path: path, code: errno) }
-            guard status.st_uid == getuid(), let wanted = Self.wantedMode(for: status.st_mode) else {
-                skipped.append(path)
-                continue
+            switch try repairMode(at: path) {
+            case .repaired(let repair): repaired.append(repair)
+            case .skipped: skipped.append(path)
+            case .right, .gone: break
             }
-            let current = status.st_mode & 0o7777
-            guard current != wanted else { continue }
-            guard chmod(path, wanted) == 0 else { throw .system(operation: "chmod", path: path, code: errno) }
-            repaired.append(Repair(path: path, was: Self.octal(current), now: Self.octal(wanted)))
         }
         return RepairReport(repaired: repaired, skipped: skipped)
+    }
+
+    /// What `repairMode` did with one entry.
+    private enum ModeOutcome {
+        case right, gone, skipped
+        case repaired(Repair)
+    }
+
+    /// Makes one entry's mode right. `.skipped` is a link, another file type or someone else's
+    /// entry; `.gone` an entry that no longer exists.
+    private func repairMode(at path: String) throws(Failure) -> ModeOutcome {
+        var status = stat()
+        guard lstat(path, &status) == 0 else {
+            if errno == ENOENT { return .gone }
+            throw .system(operation: "lstat", path: path, code: errno)
+        }
+        guard status.st_uid == getuid(), let wanted = Self.wantedMode(for: status.st_mode) else { return .skipped }
+        let current = status.st_mode & 0o7777
+        guard current != wanted else { return .right }
+        guard chmod(path, wanted) == 0 else {
+            if errno == ENOENT { return .gone }
+            throw .system(operation: "chmod", path: path, code: errno)
+        }
+        return .repaired(Repair(path: path, was: Self.octal(current), now: Self.octal(wanted)))
     }
 
     private static func wantedMode(for fileType: mode_t) -> mode_t? {
@@ -138,6 +175,8 @@ public struct StateDirectory: Sendable {
             do {
                 names = try FileManager.default.contentsOfDirectory(atPath: directory)
             } catch {
+                // A folder below the root that went away since it was listed is passed over.
+                if directory != root.path, access(directory, F_OK) != 0, errno == ENOENT { continue }
                 throw .system(operation: "list", path: directory, code: EIO)
             }
             for name in names.sorted() {

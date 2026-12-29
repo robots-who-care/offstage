@@ -70,7 +70,20 @@ through the `host(sc)` jq definition.
   `os_signpost` interval named `launch` (category `launch`; `log show --signpost`). It is in
   `status --json` as `app.launch_ms`. Process start time is set when the process is created, a few
   hundred microseconds before exec, and the signpost message splits off the time before `main`.
-  The first launch of a run is slower than the rest (page cache); every row's value is kept.
+  Inside the interval, `phase` events (`LaunchClock.mark`) give each step's milliseconds since
+  process start, so `/usr/bin/log stream --signpost --predicate 'subsystem == "io.github.robots-who-care.Offstage" AND category == "launch"'`
+  during a run shows where a slow launch went (2026-12-29: about 50 ms before `main`, 60 ms in
+  `NSApplication.shared`, 28 ms creating the status item, the rest under 10 ms each). The first
+  launch of a run is slower than the rest (page cache, and the first launch of a new build's
+  signature); every row's value is kept.
+- **The state folder walk is off the launch path** (2026-12-29). `HostShell.start()` used to check
+  the mode of every entry under `~/Library/Application Support/Offstage` before the listener came
+  up; with 2,127 spill entries that took 61 ms of each launch, which is most of what moved
+  launch_ms from 140 to 216 ms between 12-22 and 12-28. The root is still made private on the
+  launch path (`StateDirectory.prepareRoot()`); the walk runs on a utility queue after it.
+  launch_ms and first_blank_page_ms were then re-based from a 7-rep run (`20261228-214618`,
+  after a 3-rep warm-up so the new build's first launch stays out): the rest of the rise is the
+  cost of features added since 12-22, not the OS (docs/decisions.md, 2026-12-29).
 - **first_blank_page_ms** is the first `navigate` of a fresh session on the launched app, to an
   empty page the corpus server serves at `/__corpus/blank` (`navigate` takes only http and https,
   so spike 2's `about:blank` is not available). `coldStartToHandshakeMs` is also recorded.

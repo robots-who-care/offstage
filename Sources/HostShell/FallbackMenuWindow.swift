@@ -3,12 +3,14 @@ import AppKit
 /// The reopen fallback window (ofs-ml8.18): when a person opens Offstage again and its icon is not in the menu bar,
 /// this small window shows the status menu's items, with a note on bringing the icon back.
 ///
-/// It is built from the live status menu: one control per item, in order. Text items (the heading, the session rows,
-/// "No sessions") are labels, with a session's subtitle and badge; an item with an action (Settings…, Quit Offstage) is
-/// a button that sends the item's own action, with its key equivalent (⌘, and ⌘Q); an item with a submenu would be a
-/// pull-down button holding copies of the submenu's items (the status menu has none since ofs-ml8.19). `update(menu:)` follows the menu while the window is open.
-/// `shownEntries()` reads back what the controls show, so a test can compare the window with the menu without
-/// showing either. Building the window shows nothing; `PersonWindowCoordinator` presents it.
+/// It is built from the live status menu: one control per item that has a `StatusMenuEntry`, in order. Text items (the
+/// session rows, "No sessions") are labels, with a session's subtitle and badge; an item with an action (Settings… and
+/// Quit Offstage, the items hidden behind the menu's icon row) is a labelled button that sends the item's own action,
+/// with its key equivalent (⌘, and ⌘Q); an item with a submenu would be a pull-down button holding copies of the
+/// submenu's items (the status menu has none since ofs-ml8.19). The icon row itself, a view, gets no control of its own
+/// (ofs-ml8.29). `update(menu:)` follows the menu while the window is open. `shownEntries()` reads back what the
+/// controls show, so a test can compare the window with the menu without showing either. Building the window shows
+/// nothing; `PersonWindowCoordinator` presents it.
 @MainActor
 final class FallbackMenuWindowController: NSObject, NSWindowDelegate {
     static let windowTitle = "Offstage"
@@ -47,7 +49,7 @@ final class FallbackMenuWindowController: NSObject, NSWindowDelegate {
         shown = entries
         actions = []
         itemStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for item in menu?.items ?? [] { itemStack.addArrangedSubview(view(for: item)) }
+        for item in menu.map(StatusMenuEntry.mirroredItems(of:)) ?? [] { itemStack.addArrangedSubview(view(for: item)) }
         if isInstalled, let content = window.contentView { window.setContentSize(content.fittingSize) }
     }
 
@@ -112,7 +114,7 @@ final class FallbackMenuWindowController: NSObject, NSWindowDelegate {
             pullDown.autoenablesItems = false
             // A pull-down shows its first item as the button's title and never lists it.
             pullDown.addItem(withTitle: item.title, action: nil, keyEquivalent: "")
-            for child in item.submenu?.items ?? [] {
+            for child in item.submenu.map(StatusMenuEntry.mirroredItems(of:)) ?? [] {
                 if let copy = child.copy() as? NSMenuItem { pullDown.addItem(copy) }
             }
             popUp.menu = pullDown

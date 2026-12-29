@@ -89,7 +89,7 @@
       "reps": "[host(\"cold_blank\")]|length",
       "samples": "[host(\"cold_blank\")|.launchMs]",
       "value": "[host(\"cold_blank\")|.launchMs]|median",
-      "unit": "ms", "rule": "median_plus_spread", "baseline": 140.5, "baseline_reps": 5, "spread_rel": 0.0389, "ceiling": 151.4, "measured_run": "20261218-025315"
+      "unit": "ms", "rule": "median_plus_spread", "baseline": 170.8, "baseline_reps": 7, "spread_rel": 0.0196, "ceiling": 179.3, "measured_run": "20261228-214618"
     },
     {
       "id": "first_blank_page_ms", "budget": 500, "enforce_from": "M1", "status": "measured", "source": "bench", "min_reps": 3,
@@ -98,7 +98,7 @@
       "reps": "[host(\"cold_blank\")]|length",
       "samples": "[host(\"cold_blank\")|.firstBlankPageMs]",
       "value": "[host(\"cold_blank\")|.firstBlankPageMs]|median",
-      "unit": "ms", "rule": "median_plus_spread", "baseline": 135.0, "baseline_reps": 5, "spread_rel": 0.041, "ceiling": 146.1, "measured_run": "20261218-025315"
+      "unit": "ms", "rule": "median_plus_spread", "baseline": 167.0, "baseline_reps": 7, "spread_rel": 0.0232, "ceiling": 175.3, "measured_run": "20261228-214618"
     },
     {
       "id": "inline_read_chars", "enforce_from": "M1", "status": "measured", "source": "tokens",
