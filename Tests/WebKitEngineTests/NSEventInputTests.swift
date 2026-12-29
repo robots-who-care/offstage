@@ -500,6 +500,11 @@ struct NSEventInputTests {
         let again = try await rig.perform(.fill(.ref(try rig.ref("Text field")), text: "x", replacing: true))
         #expect(again.textEntry?.verified == true)
         #expect(try await rig.values()["text"] as? String == "x")
+        // A role target is resolved to a ref before the route runs, so the NSEvent route takes it as it takes a ref
+        // (ofs-5uz.25: the route had refused every fill target but a ref before the target was resolved).
+        let byRole = try await rig.perform(.fill(.role("textbox", name: "Text field", exact: true), text: "by role", replacing: true))
+        #expect(byRole.route == .nsevent && byRole.textEntry?.verified == true && byRole.resolvedTarget != nil, "\(byRole)")
+        #expect(try await rig.values()["text"] as? String == "by role")
         // A secret: the fixed summary, the secret typed, nothing of it in the outcome.
         let secret = "fx-Secret-7Qz\"\\path"
         let filled = try await rig.perform(.fill(.ref(try rig.ref("Password")), text: secret, replacing: true), sensitivity: .carriesSecret)

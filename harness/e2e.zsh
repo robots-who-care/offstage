@@ -16,8 +16,10 @@
 # fallthrough, and nsevent also treats the interaction SPI as missing. js is the app's script route. Each case's
 # results carry the app's answers (route_pins). The act suite's click cases (ofs-vhe.18) send input, and expect the
 # pinned route's input line and isTrusted (js: script events, untrusted); its fill cases (ofs-vhe.19) expect the SPI
-# route's lines or, with js, the script route's (per key and the submit's Enter refused), and skip with nsevent; the
-# press-chord case (ofs-vhe.20) expects the SPI route and, with js, the script route's refusal, and skips with nsevent.
+# route's lines or, with js, the script route's (per key and the submit's Enter refused); the press-chord case
+# (ofs-vhe.20) expects the SPI route and, with js, the script route's refusal. With nsevent (ofs-5uz.25) the act suite
+# makes each page live after it loads (the hosting dev hook, the window parked at alpha 0 off every display) and expects
+# the NSEvent route's lines: per-key text, the chord sent, a select refused as the route's gap.
 #
 # --only runs just the named required cases; the rest of the suite is not run or reported. An id
 # that no selected suite requires is a usage error (exit 2), so a typo cannot pass vacuously.

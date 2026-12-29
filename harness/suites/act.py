@@ -38,7 +38,9 @@ with six trusted keydowns), fill-readonly, fill-at-button (refused at once; mid-
 timer (the waited line), fill-secret-readonly (the category only), fill-phone-mask (the shown value only in the block),
 fill-no-paste, and fill-secret-nowhere (the secret in no reply, trace, helper log or spill file; the page holds it, by
 length and checksum). They run on the SPI route and on --route js, where per key and the submit's Enter are refused with
-the route's reasons (no key press) and selects are chosen by script events; on --route nsevent they skip. Options are
+the route's reasons (no key press) and selects are chosen by script events. On --route nsevent (ofs-5uz.25) each page is
+made live after it loads (`load`: the dev hook, the window parked at alpha 0 off every display), text goes in per key
+from the start (no paste-style entry), and a select is the route's gap, refused before anything is sent. Options are
 chosen by the select action only: no case clicks or keys into a select, and no page here writes the clipboard.
 
 The press and wait tools (ofs-vhe.20): press-chord (press-keys.html: on hidden hosting Enter, Escape, Tab and the four
@@ -48,7 +50,9 @@ session made live with the dev hook, as the idle suite does, Meta+ArrowRight mov
 keydown with metaKey, and back to hidden) and wait-4-conditions (wait-conditions.html: text appears, text disappears and
 the address by pushState, each about 1.5 s after a click, then a real navigation; timeMs 500; a text that never appears
 with timeoutMs 1000; the status's wait_fixed count). press-chord on --route js expects the script route's refusal for
-every press; both skip on --route nsevent. No case keys into a select, date, color or datalist control, and no page here
+every press; on --route nsevent the tab is live from its load, so press-chord sends every press, the chord included, by
+the NSEvent route. The click cases run on --route nsevent too, and tabs-several-require-tab's two callers take turns
+there, each tab made live before its clicks (a session hosts one tab live at a time). No case keys into a select, date, color or datalist control, and no page here
 writes the clipboard.
 """
 
@@ -264,6 +268,8 @@ def settle_polling_page(ctx):
         ctx.expect(10 <= took < 20, f"{label}: navigate took {took:.1f} s; the cap is 10 s")
 
     open_polling("first_navigate")
+    if ctx.route == "nsevent":
+        dev_hosting(ctx, helper, "live")  # in place, so the page and its polling memory stay
     started = time.monotonic()
     reply = click(helper, role="button", name="Mark")
     seconds["click"] = round(time.monotonic() - started, 2)
@@ -342,8 +348,12 @@ def snapshot_ref(ctx, helper, role, name):
 
 
 def load(ctx, helper, page):
+    """Opens a fixture page in the helper's current tab. On --route nsevent the tab is then made live (the dev hook, the
+    window parked at alpha 0 off every display), because NSEvents go only to a page's own host window (ofs-5uz.25)."""
     reply = call(helper, "navigate", url=f"{ORIGIN}/{page}")
     ctx.expect(not reply.is_error, f"{page} did not load: {reply.text}")
+    if ctx.route == "nsevent":
+        dev_hosting(ctx, helper, "live")
     return reply
 
 
@@ -795,9 +805,18 @@ def tabs_several_require_tab(ctx):
         replies[name] = [click(helper, role="button", name=button, tab=tabs[name]) for _ in range(clicks)]
         windows[name] = (started, time.monotonic())
 
-    threads = [threading.Thread(target=clicker, args=(name,)) for name in REQUIRE_TAB_PAGES]
-    [thread.start() for thread in threads]
-    [thread.join() for thread in threads]
+    if ctx.route == "nsevent":
+        # A session hosts one tab live at a time and the NSEvent route needs it live, so on --route nsevent the two callers
+        # take turns, each tab selected and made live before its clicks (ofs-5uz.25); the overlap is the other routes' to show.
+        for name in REQUIRE_TAB_PAGES:
+            selected = call(helper, "tabs", action="select", tab=tabs[name])
+            ctx.expect(not selected.is_error, f"tabs select {name}: {selected.text}")
+            dev_hosting(ctx, helper, "live")
+            clicker(name)
+    else:
+        threads = [threading.Thread(target=clicker, args=(name,)) for name in REQUIRE_TAB_PAGES]
+        [thread.start() for thread in threads]
+        [thread.join() for thread in threads]
     for name, (_, button, element_id, clicks) in REQUIRE_TAB_PAGES.items():
         failed = [reply.text[:300] for reply in replies.get(name, [])
                   if reply.is_error or reply.facts.get("input") != expected_input(ctx)]
@@ -806,7 +825,7 @@ def tabs_several_require_tab(ctx):
         ctx.expect(tally == {"total": clicks, "clicked": element_id, "pointerdowns": clicks},
                    f"page {name} counted {tally}, wanted its own {clicks} clicks on {element_id} and nothing from the other tab")
     overlapped = len(windows) == 2 and max(start for start, _ in windows.values()) < min(end for _, end in windows.values())
-    ctx.expect(overlapped, f"the two callers did not overlap: {windows}")
+    ctx.expect(overlapped or ctx.route == "nsevent", f"the two callers did not overlap: {windows}")
 
     refused = click(helper, role="button", name="Bravo")
     outside, inside = split(refused.text)
@@ -834,11 +853,22 @@ FILL_INPUT = {
     "spi": "spi",
     "js-edit": "js-edit (WebKit's editing command from script; the page sees trusted input events but no key or pointer events)",
     "js": "js (script events; the page sees them as untrusted input)",
+    "nsevent": "nsevent",
 }
 SELECT_EVENTS = "events: input and change dispatched by script (untrusted), as WebKit's option choice fires none"
 VERIFIED = "verified: yes, the field's value read back is what the fill should have produced"
-# The fill cases are written for the SPI route (the router's own choice, or --route spi) and the script route (--route js).
-FILL_ROUTES = (None, "spi", "js")
+# The fill cases are written for the SPI route (the router's own choice, or --route spi), the script route (--route js)
+# and the NSEvent route (--route nsevent, ofs-5uz.25: per key on a live tab, with no paste-style entry and no option choice).
+FILL_ROUTES = (None, "spi", "js", "nsevent")
+
+
+def on_nsevent_route(ctx):
+    return ctx.route == "nsevent"
+
+
+def text_input(ctx):
+    """The input line of a text fill on the runner's route: WebKit's editing command on the script route, else the route."""
+    return FILL_INPUT["js-edit" if on_script_route(ctx) else "nsevent" if on_nsevent_route(ctx) else "spi"]
 # A fake secret for the secret cases: it must appear in no reply, trace, helper log or spill file.
 FAKE_SECRET = "fx-Fake-Secret-e2e-41c7"
 
@@ -912,6 +942,8 @@ def fill_5_fields(ctx):
     ensure_fixture_server()
     helper = ctx.helper()
     load(ctx, helper, "fill-form.html")
+    if on_nsevent_route(ctx):
+        return fill_5_fields_nsevent(ctx, helper)
     message, size = refs_in_one_read(ctx, helper, ("textbox", "Message"), ("combobox", "Size"))
     reset_fixture(helper)
     started = time.monotonic()
@@ -983,6 +1015,58 @@ def fill_5_fields(ctx):
     ctx.record(fill_seconds=round(took, 2), keydowns=len(keydowns))
 
 
+def fill_5_fields_nsevent(ctx, helper):
+    """fill-5-fields on --route nsevent (ofs-5uz.25), on a live tab: the three text fields (by role and name, by text, by
+    ref) go in per key as trusted keys, each verified, and submit presses Enter in the last input, one trusted submit from
+    the Save button. A select is the route's gap (a click on it would open its native menu), so a select fill is refused
+    before anything is sent and the select keeps its value. Then the six-box code per key: six trusted keydowns."""
+    message, = refs_in_one_read(ctx, helper, ("textbox", "Message"))
+    reset_fixture(helper)
+    started = time.monotonic()
+    reply = fill(helper, [
+        {"role": "textbox", "name": "Full name", "value": "Fx Person"},
+        {"text": "Fx email address", "value": "fx-person"},
+        {"ref": message, "value": "Fx note"},
+    ], submit=True)
+    took = time.monotonic() - started
+    outside, inside = split(reply.text)
+    ctx.expect(not reply.is_error and reply.outcome == "Filled 3 fields. Pressed Enter in field 2 to submit.", f"outcome {reply.text}")
+    ctx.expect(reply.facts.get("input") == FILL_INPUT["nsevent"], f"input {reply.facts.get('input')!r}")
+    for number in (1, 2, 3):
+        ctx.expect(any(line.startswith(f"field {number}: filled the field at ref ") for line in outside), f"field {number}: {outside}")
+        ctx.expect(f"field {number} {VERIFIED}" in outside, f"field {number} is not verified: {outside}")
+    ctx.expect(f"field 3: filled the field at ref {message}" in outside, f"field 3 by ref: {outside}")
+    ctx.expect(any(line.startswith('field 1 target: role textbox named "Full name" resolved to ref ') for line in outside), f"{outside}")
+    ctx.expect(any(line.startswith('field 2 target: text "Fx email address" resolved to ref ') for line in outside), f"{outside}")
+    ctx.expect(any(line.startswith("submit: pressed Enter in field 2 (ref ") for line in outside), f"no submit line: {outside}")
+    ctx.expect(not any("[ref=" in line for line in outside), f"page text outside the block: {outside}")
+    state = ff_state(helper)
+    wanted = {"fullName": "Fx Person", "email": "fx-person", "message": "Fx note"}
+    ctx.expect(all(state.get(key) == value for key, value in wanted.items()), f"the page's values: {state}")
+    for field in wanted:
+        ctx.expect(state.get(f"input_{field}", 0) >= 1 and state.get(f"input_{field}_trusted") is True,
+                   f"{field}: input count {state.get(f'input_{field}')}, trusted {state.get(f'input_{field}_trusted')}")
+    ctx.expect(state.get("submit_profile") == 1 and state.get("submit_profile_trusted") is True
+               and state.get("submit_profile_submitter") == "save", f"the submit: {state}")
+    ctx.expect(page_value(helper, WINDOW_FOCUS_EVENTS) == 0, "the page saw window focus or blur")
+
+    reset_fixture(helper)
+    country = ff_state(helper).get("country")
+    select = fill(helper, [{"role": "combobox", "name": "Country", "value": "France"}])
+    ctx.expect(select.is_error and "the NSEvent route never chooses an option" in select.text, f"the select on --route nsevent: {select.text}")
+    ctx.expect(ff_state(helper).get("country") == country, "the select changed")
+
+    reset_fixture(helper)
+    code = fill(helper, [{"role": "textbox", "name": "Code digit 1", "value": "482915", "perKey": True}])
+    keydowns = page_value(helper, "return __ff.keydowns()") or []
+    ctx.expect(not code.is_error and code.facts.get("input") == "nsevent", f"per key: {code.text}")
+    ctx.expect(VERIFIED in code.text, f"the code is not verified: {code.text}")
+    ctx.expect(len(keydowns) == 6 and all(key.get("trusted") is True for key in keydowns), f"keydowns: {keydowns}")
+    ctx.expect([key.get("id") for key in keydowns] == [f"code{index}" for index in range(6)], f"keydowns: {keydowns}")
+    ctx.expect(ff_state(helper).get("code") == "482915", "the boxes do not hold the code")
+    ctx.record(fill_seconds=round(took, 2), keydowns=len(keydowns))
+
+
 def fill_readonly(ctx):
     """ofs-vhe.13 for fill: a read-only field fails after the 5 s cap naming the editable check, and its value stays."""
     check_fill_route(ctx)
@@ -1049,7 +1133,7 @@ def fill_enabled_by_timer(ctx):
                             r"the last check to pass was enabled\)$", line) for line in outside if line.startswith("actionability: ")), None)
     ctx.expect(waited is not None and 0.6 <= float(waited.group(1)) < 5, f"no waited line, or a wrong wait: {outside}")
     ctx.expect(VERIFIED in outside, f"not verified: {outside}")
-    ctx.expect(reply.facts.get("input") == FILL_INPUT["js-edit" if on_script_route(ctx) else "spi"], f"input {reply.facts.get('input')!r}")
+    ctx.expect(reply.facts.get("input") == text_input(ctx), f"input {reply.facts.get('input')!r}")
     ctx.expect(ff_state(helper).get("later") == "fx-later", "the page does not hold the value")
     ctx.record(waited_seconds=float(waited.group(1)) if waited else None, fill_seconds=round(took, 2))
 
@@ -1091,6 +1175,8 @@ def fill_phone_mask(ctx):
     ctx.expect(not any("(555)" in line for line in outside), f"the shown value is outside the block: {outside}")
     if on_script_route(ctx):
         ctx.expect("entry: paste-style" in outside and "not typed again per key: the script route has no key press" in outside, f"{outside}")
+    elif on_nsevent_route(ctx):
+        ctx.expect("entry: per-key" in outside and reply.facts.get("input") == "nsevent", f"the NSEvent route types per key at once: {outside}")
     else:
         ctx.expect("entry: paste-style then per-key" in outside, f"the SPI route types it again per key: {outside}")
     ctx.expect(page_value(helper, "return window.__te.values().phone") == "(555) 010-0999", "the page does not show the masked value")
@@ -1111,6 +1197,11 @@ def fill_no_paste(ctx):
     ctx.expect(VERIFIED in outside, f"not verified: {outside}")
     if on_script_route(ctx):
         ctx.expect("entry: paste-style" in outside and reply.facts.get("input") == FILL_INPUT["js-edit"], f"{outside}")
+    elif on_nsevent_route(ctx):
+        # Per key from the start: the NSEvent route has no paste-style entry, so the page never sees a paste.
+        ctx.expect("entry: per-key" in outside and reply.facts.get("input") == "nsevent", f"{outside}")
+        blocked = page_value(helper, "return window.__te.state.pasteBlocked")
+        ctx.expect(not blocked, f"a paste reached the page on the NSEvent route (pasteBlocked {blocked})")
     else:
         ctx.expect("entry: paste-style then per-key" in outside and reply.facts.get("input") == "spi", f"{outside}")
         blocked = page_value(helper, "return window.__te.state.pasteBlocked")
@@ -1187,9 +1278,8 @@ def press_chord(ctx):
     or blur. A chord on the hidden tab is refused with the documented line and nothing sent; Meta+q is refused with nothing
     sent. Then the session is made live (the dev hook, as the idle suite does: the window parked at alpha 0, off every
     display) and Meta+ArrowRight moves the caret to the end, by one trusted keydown with metaKey on the NSEvent route; then
-    back to hidden. On --route js every press is the script route's refusal; on --route nsevent the case skips."""
-    if ctx.route == "nsevent":
-        ctx.skip("the press cases cover the SPI and script routes (ofs-vhe.20), not --route nsevent")
+    back to hidden. On --route js every press is the script route's refusal; on --route nsevent the tab is live from its load,
+    so the keys and the chord all go by the NSEvent route and the hidden tab's refusals are not tried."""
     ensure_fixture_server()
     helper = ctx.helper()
     load(ctx, helper, "press-keys.html")
@@ -1220,6 +1310,9 @@ def press_chord(ctx):
         ctx.expect(down.get("target") == "field", f"{key}: the key went to {down.get('target')!r}")
     ctx.expect(page_value(helper, WINDOW_FOCUS_EVENTS) == 0, "the page saw window focus or blur")
 
+    if ctx.route == "nsevent":
+        # The tab is live from load(), so the hidden tab's chord refusal does not apply; the live part follows.
+        return press_live_chord(ctx, helper)
     reset_fixture(helper)
     refused = press(helper, "Meta+ArrowRight")
     ctx.expect(refused.is_error and refused.text == CHORD_ON_HIDDEN, f"the chord on the hidden tab: {refused.text}")
@@ -1230,29 +1323,34 @@ def press_chord(ctx):
 
     dev_hosting(ctx, helper, "live")
     try:
-        reset_fixture(helper)
-        before = press_state(helper)
-        chord = press(helper, "Meta+ArrowRight")
-        after = press_state(helper)
-        arrows = [key for key in keydowns(after) if key.get("key") == "ArrowRight"]
-        if ctx.route == "spi":
-            # Pinned to the SPI route alone: WebKit's key press takes no modifiers, and nothing else may press.
-            ctx.expect(chord.is_error and chord.outcome == NO_PRESS_ROUTE, f"the live chord on --route spi: {chord.text}")
-            ctx.expect(not arrows, f"the refused chord reached the page: {arrows}")
-        else:
-            outside, inside = split(chord.text)
-            ctx.expect(not chord.is_error and outside[0] == "Pressed Meta+ArrowRight.", f"the live chord: {chord.text}")
-            ctx.expect("input: nsevent" in outside, f"the live chord's input line: {outside}")
-            ctx.expect(PRESS_FOCUS in inside, f"the focus is not in the page block: {inside}")
-            ctx.expect(before.get("caret") == 3 and after.get("caret") == after.get("length"),
-                       f"Meta+ArrowRight did not move the caret to the end: {before.get('caret')} -> {after.get('caret')} of {after.get('length')}")
-            ctx.expect(len(arrows) == 1 and arrows[0].get("isTrusted") is True and arrows[0].get("meta") is True,
-                       f"the page did not see one trusted ArrowRight with metaKey: {arrows}")
-        quit_live = press(helper, "Meta+q")
-        ctx.expect(quit_live.is_error and quit_live.text == META_Q, f"Meta+q on the live tab: {quit_live.text}")
-        ctx.record(live_chord={"caret_before": before.get("caret"), "caret_after": after.get("caret"), "length": after.get("length")})
+        press_live_chord(ctx, helper)
     finally:
         dev_hosting(ctx, helper, "hidden")
+
+
+def press_live_chord(ctx, helper):
+    """press-chord's live part: Meta+ArrowRight on the live tab (the SPI route alone refuses it), and Meta+q refused."""
+    reset_fixture(helper)
+    before = press_state(helper)
+    chord = press(helper, "Meta+ArrowRight")
+    after = press_state(helper)
+    arrows = [key for key in keydowns(after) if key.get("key") == "ArrowRight"]
+    if ctx.route == "spi":
+        # Pinned to the SPI route alone: WebKit's key press takes no modifiers, and nothing else may press.
+        ctx.expect(chord.is_error and chord.outcome == NO_PRESS_ROUTE, f"the live chord on --route spi: {chord.text}")
+        ctx.expect(not arrows, f"the refused chord reached the page: {arrows}")
+    else:
+        outside, inside = split(chord.text)
+        ctx.expect(not chord.is_error and outside[0] == "Pressed Meta+ArrowRight.", f"the live chord: {chord.text}")
+        ctx.expect("input: nsevent" in outside, f"the live chord's input line: {outside}")
+        ctx.expect(PRESS_FOCUS in inside, f"the focus is not in the page block: {inside}")
+        ctx.expect(before.get("caret") == 3 and after.get("caret") == after.get("length"),
+                   f"Meta+ArrowRight did not move the caret to the end: {before.get('caret')} -> {after.get('caret')} of {after.get('length')}")
+        ctx.expect(len(arrows) == 1 and arrows[0].get("isTrusted") is True and arrows[0].get("meta") is True,
+                   f"the page did not see one trusted ArrowRight with metaKey: {arrows}")
+    quit_live = press(helper, "Meta+q")
+    ctx.expect(quit_live.is_error and quit_live.text == META_Q, f"Meta+q on the live tab: {quit_live.text}")
+    ctx.record(live_chord={"caret_before": before.get("caret"), "caret_after": after.get("caret"), "length": after.get("length")})
 
 
 def wait(helper, **arguments):
@@ -1268,9 +1366,7 @@ def wait_4_conditions(ctx):
     first), then a real navigation for urlMatches; each wait is met after the change. timeMs 500 takes 0.5 to 1.5 s; a text
     that never appears, with timeoutMs 1000, is 'condition not met' in 1.0 to 2.5 s. The status counts the fixed wait under
     tool_calls['wait_fixed'] and the others under 'wait', one per call. The clicks take the runner's --route (SPI or
-    script); the waits send no input. On --route nsevent the case skips (a hidden tab has no NSEvent route)."""
-    if ctx.route not in FILL_ROUTES:
-        ctx.skip(f"the wait case's clicks cover the SPI and script routes (ofs-vhe.20), not --route {ctx.route}")
+    script, or NSEvent on the tab load made live); the waits send no input."""
     ensure_fixture_server()
     helper = ctx.helper()
     load(ctx, helper, "wait-conditions.html")

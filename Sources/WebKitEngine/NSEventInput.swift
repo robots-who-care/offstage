@@ -38,7 +38,7 @@ import WebKit
 ///   shortcut (`Meta+C`, `Meta+X`, `Meta+V`, `Meta+Q`, ...). Never while a menu-style `<select>` has the focus. Any other
 ///   Meta chord reaches only the page and WebKit's key bindings: WebKit hands an unhandled one back to AppKit, where only a
 ///   main menu or a key window could act on it, and the app has neither (measured, `NSEventInputTests.metaChords`).
-/// - fill: at a ref, per key (text entry's per-key steps: clear, focus from the private world, the key guard, one key per
+/// - fill: at a ref, or a role or text target the tab resolves to a ref before routing, per key (text entry's per-key steps: clear, focus from the private world, the key guard, one key per
 ///   character with the focus checked before each, the value read back and verified, typed once more on a mismatch when
 ///   replacing). Printable ASCII only. A paste-style fill, a fixed-form value (date, time, colour, range) or a field
 ///   inside a frame is not this route's: ruled out, or a route gap before anything is typed, so the script route's
@@ -59,7 +59,12 @@ struct NSEventInputDriver: InputDriver {
         case .hover: return NSEventInput.hoverDetail
         case .select: return NSEventInput.selectDetail
         case .fill(let target, let text, _, let entry):
-            guard case .ref = target else { return NSEventInput.fillTargetDetail }
+            // A role or text target is resolved to a ref before any route runs (`WebKitTab.perform`), so it reaches the
+            // route as a ref (ofs-5uz.25); a node or a point never does.
+            switch target {
+            case .ref, .role, .text: break
+            case .node, .point: return NSEventInput.fillTargetDetail
+            }
             if entry == .pasteStyle { return NSEventInput.pasteDetail }
             if entry == .automatic, !TextEntryRules.isTypeablePerKey(text) { return NSEventInput.untypeableDetail }
             return nil
