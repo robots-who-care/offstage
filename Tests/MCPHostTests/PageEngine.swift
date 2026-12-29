@@ -410,19 +410,31 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         var world: ScriptWorld
         var tab: TabID
         var timeout: Duration
+        /// The call said its script is safe to run twice (ofs-5uz.4).
+        var repeatable = false
     }
 
     /// What the next evaluate calls return, or throw; null when unset.
     private var evaluateResult: Result<ScriptValue, EngineError> = .success(.null)
+    /// The next repeatable evaluate calls come back as run a second time after a navigation (ofs-5uz.4).
+    private var evaluateRanAgain = false
     /// Every evaluate call, in order.
     private(set) var evaluations: [Evaluation] = []
 
-    func answerEvaluate(with result: Result<ScriptValue, EngineError>) { evaluateResult = result }
+    func answerEvaluate(with result: Result<ScriptValue, EngineError>, ranAgain: Bool = false) {
+        evaluateResult = result
+        evaluateRanAgain = ranAgain
+    }
 
     func evaluate(_ script: String, arguments: [String: ScriptValue], world: ScriptWorld, in tab: TabID,
                   timeout: Duration) async throws(EngineError) -> ScriptValue {
-        evaluations.append(Evaluation(script: script, arguments: arguments, world: world, tab: tab, timeout: timeout))
-        return try evaluateResult.get()
+        try await evaluate(script, arguments: arguments, world: world, repeatable: false, in: tab, timeout: timeout).value
+    }
+
+    func evaluate(_ script: String, arguments: [String: ScriptValue], world: ScriptWorld, repeatable: Bool, in tab: TabID,
+                  timeout: Duration) async throws(EngineError) -> ScriptResult {
+        evaluations.append(Evaluation(script: script, arguments: arguments, world: world, tab: tab, timeout: timeout, repeatable: repeatable))
+        return ScriptResult(value: try evaluateResult.get(), ranAgainAfterNavigation: repeatable && evaluateRanAgain)
     }
 
     // MARK: Screenshots (the screenshot tool, ofs-5uz.11)

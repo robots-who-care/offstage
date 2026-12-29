@@ -2,16 +2,49 @@ import Foundation
 import OffstageEngine
 import WebKit
 
-// Reads lost to a navigation (ofs-5uz.4; docs/architecture.md, "Calls lost to a navigation").
+// Calls lost to a navigation (ofs-5uz.4; docs/architecture.md, "Calls lost to a navigation").
 //
 // A read is a pure read, so one the page interrupts by loading another document is read again, once, in the document
-// that replaced it. The agent's script (`evaluate`) is never run again: it may have done things before its document went
-// away, and no answer WebKit gives proves it never began (measured on macOS 27.3, `NavigationRetryMeasureTests` (e): of
-// 1,420 calls sent every 4 ms across same-origin and cross-site navigations, the new document's response at once or 400 ms
-// late, in both worlds, every one began, in the old document or in the new one, as its first request to the server showed;
-// none was refused or failed, and the only ones left unanswered were those still awaiting in the old document when it went).
-// Actions never repeat input either: the only part of one that can be read again is the read that resolves a role or text
-// target (`locate`), before anything is sent.
+// that replaced it. The agent's script (`evaluate`) is run again only when the call says it is safe to run twice
+// (`repeatable`): it may have done things before its document went away, and no answer WebKit gives proves it never began
+// (measured on macOS 27.3, `NavigationRetryMeasureTests` (e): of 1,420 calls sent every 4 ms across same-origin and
+// cross-site navigations, the new document's response at once or 400 ms late, in both worlds, every one began, in the old
+// document or in the new one, as its first request to the server showed; none was refused or failed, and the only ones
+// left unanswered were those still awaiting in the old document when it went). Actions never repeat input either: the
+// only part of one that can be read again is the read that resolves a role or text target (`locate`), before anything is
+// sent.
+
+/// One run of the agent's script (`WebKitTab.startAgentScript`), apart from the wait for it, so a run whose wait stopped
+/// when the main frame committed another document still gets WebKit's answer if it comes later (ofs-5uz.4).
+@MainActor
+final class AgentScriptRun {
+    /// The call as sent: its end, and what became of it.
+    let call: AgentScriptCall
+    /// WebKit's answer, as the script's value or the failure it means; nil until WebKit answers.
+    private(set) var outcome: Result<ScriptValue, EngineError>?
+    /// WebKit failed the call without the script's own answer while the main frame was replacing its document
+    /// (`AgentScript.lostItsDocument`).
+    private(set) var lostDocument = false
+    /// Called once at the answer, for the wait that is running then (`WebKitTab.wait(for:timeout:stoppingAtCommit:)`).
+    var onAnswer: (@MainActor () -> Void)?
+
+    init(call: AgentScriptCall) {
+        self.call = call
+    }
+
+    /// WebKit answered: the first answer stands.
+    func answered(_ outcome: Result<ScriptValue, EngineError>, lostDocument: Bool) {
+        guard self.outcome == nil else { return }
+        self.outcome = outcome
+        self.lostDocument = lostDocument
+        onAnswer?()
+        onAnswer = nil
+    }
+
+    /// The script's own answer: a value it returned or the failure it ended with, nil while there is none or when the call
+    /// ended only because its document went away.
+    var ownAnswer: Result<ScriptValue, EngineError>? { lostDocument ? nil : outcome }
+}
 
 extension WebKitTab {
     /// Runs `attempt`, a pure read, with `timeout`, and once more, with what is left of it, when the page loaded another
@@ -104,6 +137,54 @@ extension WebKitTab {
         let leftOfHalf = ContinuousClock.now.duration(to: halfEnd)
         guard leftOfHalf > .zero, !Task.isCancelled else { return }
         _ = try? await ReaderScript.call("offstageReader.documentId", in: webView, world: reader.world, timeout: min(.seconds(2), leftOfHalf))
+    }
+
+    /// Runs the agent's script as `evaluateAgentScript(_:arguments:world:timeout:)` does, and for a script the call says is
+    /// safe to run twice (`repeatable`), once more, in the new document, when the first run lost its document (ofs-5uz.4).
+    ///
+    /// - **Lost.** WebKit failed the call without the script's answer while the main frame was replacing its document
+    ///   (`AgentScript.lostItsDocument`: `documentReplacedMessage`, or another failure WebKit gave meanwhile), or the main
+    ///   frame committed another document while the call was unanswered: a call left awaiting in the old document gets no
+    ///   answer until the page's collector discards what it awaited, or never, while a page cache keeps the old document
+    ///   (measured: none within 10 s, `NavigationRetryMeasureTests` (e)).
+    /// - **Never again.** A script that returned (in the old document before the commit, or in the new one when the call
+    ///   reached the page just after it) or threw keeps its answer, which may still come while the new document is awaited;
+    ///   so does one that did not parse, or whose result cannot be passed back. A timeout is thrown as it is, with the call
+    ///   abandoned as always, and so is a refusal (`mayRunAgain`, which the engine uses for the fill lock) or a cancelled
+    ///   call (a dialog opened).
+    /// - **Again.** The new document is awaited as for a read (`awaitNewDocument`, within half of what is left of
+    ///   `timeout`), then the script runs once more with the rest, its wait stopping at a commit too. A second run that loses
+    ///   its document fails as `scriptKeptNavigating`.
+    /// - **Bookkeeping.** A call still open when this returns or throws (a run lost to a commit whose old document still
+    ///   holds it) is abandoned then, as a call that timed out is (`abandon(_:)`: its end, and the session's fallback if it
+    ///   keeps the page's process awake).
+    func evaluateAgentScript(_ body: String, arguments: [String: ScriptValue], world: ScriptWorld, repeatable: Bool,
+                             timeout: Duration, mayRunAgain: () throws(EngineError) -> Void) async throws(EngineError) -> ScriptResult {
+        guard repeatable else {
+            return ScriptResult(value: try await evaluateAgentScript(body, arguments: arguments, world: world, timeout: timeout))
+        }
+        let deadline = ContinuousClock.now + timeout
+        var runs: [AgentScriptRun] = []
+        defer { for run in runs where run.call.isOpen { abandon(run.call) } }
+        let first = try startAgentScript(body, arguments: arguments, world: world)
+        runs.append(first)
+        _ = try await wait(for: first, timeout: timeout, stoppingAtCommit: true)
+        if let answer = first.ownAnswer { return ScriptResult(value: try answer.get()) }
+        // A cancelled call (a dialog opened, and `whileUnblocked` has answered with it) runs nothing more; what is thrown
+        // here is discarded by that caller.
+        let lost = EngineError.scriptFailed(AgentScript.documentReplacedMessage)
+        if Task.isCancelled { throw lost }
+        await awaitNewDocument(until: deadline)
+        if let answer = first.ownAnswer { return ScriptResult(value: try answer.get()) }
+        if Task.isCancelled { throw lost }
+        let left = ContinuousClock.now.duration(to: deadline)
+        guard left > .zero else { throw .timedOut(operation: "script") }
+        try mayRunAgain()
+        let second = try startAgentScript(body, arguments: arguments, world: world)
+        runs.append(second)
+        _ = try await wait(for: second, timeout: left, stoppingAtCommit: true)
+        guard let answer = second.ownAnswer else { throw .scriptKeptNavigating }
+        return ScriptResult(value: try answer.get(), ranAgainAfterNavigation: true)
     }
 
     /// Resolves a role or text target against a new read (`ReaderBridge.locate`, ofs-vhe.12), read again once in the new

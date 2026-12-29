@@ -198,20 +198,34 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// a backslash from the response contract's redaction).
     public func evaluate(_ script: String, arguments: [String: ScriptValue], world: ScriptWorld, in tab: TabID,
                          timeout: Duration) async throws(EngineError) -> ScriptValue {
+        try await evaluate(script, arguments: arguments, world: world, repeatable: false, in: tab, timeout: timeout).value
+    }
+
+    /// The agent's script as above, and for a repeatable one, once more in the new document when the page loaded another
+    /// while it ran and the call got no answer (ofs-5uz.4, `WebKitTab.evaluateAgentScript(_:arguments:world:repeatable:timeout:mayRunAgain:)`).
+    /// The whole call is one call into the page, with the fill-lock checks around both runs: the engagement mark is taken
+    /// before the first, and the lock is checked again before the second, so a script never runs again in a page a lock
+    /// engaged on meanwhile.
+    public func evaluate(_ script: String, arguments: [String: ScriptValue], world: ScriptWorld, repeatable: Bool, in tab: TabID,
+                         timeout: Duration) async throws(EngineError) -> ScriptResult {
         let (session, target) = try lookup(tab)
         if let lock = session.fillLock(blocking: target) { throw .fillLocked(lock) }
         let mark = session.fillLockMark(for: target)
-        let outcome: Result<ScriptValue, EngineError>
+        let outcome: Result<ScriptResult, EngineError>
         do {
             outcome = .success(try await session.whileUnblocked(target) { () async throws(EngineError) in
-                try await target.evaluateAgentScript(script, arguments: arguments, world: world, timeout: timeout)
+                try await target.evaluateAgentScript(script, arguments: arguments, world: world, repeatable: repeatable, timeout: timeout) {
+                    () throws(EngineError) in
+                    if let lock = session.fillLock(blocking: target) { throw .fillLocked(lock) }
+                }
             })
         } catch {
             outcome = .failure(error)
         }
         if let lock = session.fillLock(blocking: target, engagedSince: mark) { throw .fillLocked(lock) }
         switch outcome {
-        case .success(let value): return value.redacted(by: redactor)
+        case .success(let result):
+            return ScriptResult(value: result.value.redacted(by: redactor), ranAgainAfterNavigation: result.ranAgainAfterNavigation)
         case .failure(let error): throw error.redacted(by: redactor)
         }
     }

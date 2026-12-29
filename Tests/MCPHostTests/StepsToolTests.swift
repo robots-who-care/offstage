@@ -236,6 +236,24 @@ struct StepsToolTests {
         #expect(await rig.engine.evaluations.isEmpty)
     }
 
+    @Test("an evaluate step passes repeatable through to the engine, and its reply says when the script ran again (ofs-5uz.4)")
+    func evaluateRepeatable() async throws {
+        let rig = Rig()
+        await rig.engine.serve(first)
+        await rig.engine.answerEvaluate(with: .success(.string("fx-second")), ranAgain: true)
+        let (text, isError) = try await rig.steps([
+            Self.step("navigate", ["url": .string(first.url.absoluteString)]),
+            Self.step("evaluate", ["script": "return 1", "repeatable": true]),
+            Self.step("evaluate", ["script": "return 2"]),
+        ])
+        #expect(!isError, "\(text)")
+        #expect(await rig.engine.evaluations.map(\.repeatable) == [true, false])
+        #expect(text.components(separatedBy: EvaluateTool.ranAgainLine).count - 1 == 1, "only the repeatable step ran again: \(text)")
+        let lines = text.components(separatedBy: "\n")
+        let header = try #require(lines.firstIndex(of: "step 2 of 3: evaluate"), "\(text)")
+        #expect(lines[header + 2] == EvaluateTool.ranAgainLine, "\(text)")
+    }
+
     @Test("a step's own argument error is the step's failure, in its tool's words, and the steps after it do not run")
     func argumentErrorStops() async throws {
         let rig = Rig()

@@ -112,9 +112,11 @@ final class WebKitTab {
         BeepAttribution.untrack(view)
     }
 
-    /// The form-POST record of the commit that just happened (see `formSubmissionItems`).
+    /// Counts the commit that just happened, tells the script runs waiting on one (`commitWatchers`) and records whether
+    /// its document came from a form POST (see `formSubmissionItems`).
     private func noteMainFrameCommit() {
         mainFrameCommits += 1
+        for watcher in commitWatchers.values { watcher() }
         guard settle.requests.lastCommittedDocumentMethod?.uppercased() == "POST", let item = webView.backForwardList.currentItem else { return }
         formSubmissionItems.add(item)
     }
@@ -573,11 +575,9 @@ final class WebKitTab {
     // MARK: Script
 
     /// Runs the agent's script (`evaluate`, ofs-5uz.7) in `world` inside `AgentScript`'s wrapper, so an exception comes
-    /// back with its name, message and place. The argument names are checked first: WebKit binds them as parameters.
-    /// The main frame's commit count is taken before the call, so a call WebKit ends because its awaited promise was
-    /// collected can say whether the page was replacing its document meanwhile (a commit during the call, or a main-frame
-    /// load still uncommitted when it ends), and WebKit's private message for the exception is read through SPIGuard
-    /// (`AgentScript.failure`, ofs-5uz.23).
+    /// back with its name, message and place: `startAgentScript`, then `wait(for:timeout:stoppingAtCommit:)` for WebKit's
+    /// answer. A repeatable script goes through `evaluateAgentScript(_:arguments:world:repeatable:timeout:mayRunAgain:)`
+    /// instead (`NavigationRetry.swift`, ofs-5uz.4).
     ///
     /// A call Offstage gives up on at its timeout is ended from inside the page (ofs-zrb, `AgentScript.runner`): WebKit
     /// would otherwise keep it open, and the page's process in the foreground, until the awaited promise settles, which
@@ -585,42 +585,86 @@ final class WebKitTab {
     /// complete, and the script itself goes on. `abandon(_:)` sends the end and hands the call to the session's fallback.
     func evaluateAgentScript(_ body: String, arguments: [String: ScriptValue], world: ScriptWorld,
                              timeout: Duration) async throws(EngineError) -> ScriptValue {
+        let run = try startAgentScript(body, arguments: arguments, world: world)
+        _ = try await wait(for: run, timeout: timeout, stoppingAtCommit: false)
+        guard let outcome = run.outcome else { throw .timedOut(operation: "script") }
+        return try outcome.get()
+    }
+
+    /// Sends the agent's script to the page and returns at once, with the run that will hold WebKit's answer. The argument
+    /// names are checked first: WebKit binds them as parameters. The main frame's commit count is taken before the call,
+    /// so a call WebKit ends because its awaited promise was collected can say whether the page was replacing its document
+    /// meanwhile (a commit during the call, or a main-frame load still uncommitted when it ends), and WebKit's private
+    /// message for the exception is read through SPIGuard (`AgentScript.failure`, ofs-5uz.23).
+    func startAgentScript(_ body: String, arguments: [String: ScriptValue], world: ScriptWorld) throws(EngineError) -> AgentScriptRun {
         let names = Array(arguments.keys)
         try AgentScript.validate(argumentNames: names)
         let call = AgentScriptCall(world: world, view: webView)
+        let run = AgentScriptRun(call: call)
         var javaScriptArguments = arguments.mapValues(\.javaScriptArgument)
         javaScriptArguments[AgentScript.endIdName] = call.id
         javaScriptArguments[AgentScript.endKeyName] = call.key
         let source = AgentScript.wrapped(body)
         let commitsBefore = mainFrameCommits
-        let outcome: Result<ScriptValue, EngineError>
+        webView.callAsyncJavaScript(source, arguments: javaScriptArguments, in: nil, in: world.contentWorld) { [weak self] result in
+            call.answered(result)
+            self?.forgetAnswered(call)
+            switch result {
+            case .success(let reply):
+                run.answered(AgentScript.outcome(of: reply, body: body), lostDocument: false)
+            case .failure(let error):
+                let documentChanged = self.map {
+                    $0.mainFrameCommits != commitsBefore || $0.navigationTracker.hasUncommittedLoad
+                } ?? false
+                let failure = AgentScript.failure(error, body: body, argumentNames: names, world: world, documentChanged: documentChanged,
+                                                  webKitMessage: SPIScriptErrors.exceptionMessage(of: error))
+                run.answered(.failure(failure), lostDocument: AgentScript.lostItsDocument(failure, documentChanged: documentChanged))
+            }
+        }
+        return run
+    }
+
+    /// How a wait for a script run ended (`wait(for:timeout:stoppingAtCommit:)`).
+    enum AgentScriptWait: Sendable {
+        /// WebKit answered the call: the run holds the answer.
+        case answered
+        /// The main frame committed a document while the call was unanswered (only when the wait stopped at a commit).
+        case committed
+    }
+
+    /// Waits up to `timeout` for WebKit to answer `run`, and, when `stoppingAtCommit`, only until the main frame commits
+    /// another document (`mainFrameCommits`, page-cache restores included), whichever comes first. An answer that comes
+    /// after the wait stopped at a commit still reaches the run. At the timeout the call is abandoned (`abandon(_:)`) and
+    /// the wait throws `timedOut`.
+    func wait(for run: AgentScriptRun, timeout: Duration, stoppingAtCommit: Bool) async throws(EngineError) -> AgentScriptWait {
+        if run.outcome != nil { return .answered }
+        var watcher: Int?
+        defer {
+            run.onAnswer = nil
+            if let watcher { commitWatchers[watcher] = nil }
+        }
         do {
-            outcome = try await awaitCallback("script", timeout: timeout) { done in
-                webView.callAsyncJavaScript(source, arguments: javaScriptArguments, in: nil, in: world.contentWorld) { [weak self] result in
-                    call.answered(result)
-                    self?.forgetAnswered(call)
-                    switch result {
-                    case .success(let reply):
-                        done(AgentScript.outcome(of: reply, body: body))
-                    case .failure(let error):
-                        let documentChanged = self.map {
-                            $0.mainFrameCommits != commitsBefore || $0.navigationTracker.hasUncommittedLoad
-                        } ?? false
-                        done(.failure(AgentScript.failure(error, body: body, argumentNames: names, world: world,
-                                                          documentChanged: documentChanged,
-                                                          webKitMessage: SPIScriptErrors.exceptionMessage(of: error))))
-                    }
+            return try await awaitCallback("script", timeout: timeout) { done in
+                run.onAnswer = { done(.answered) }
+                if stoppingAtCommit {
+                    nextCommitWatcher += 1
+                    watcher = nextCommitWatcher
+                    commitWatchers[nextCommitWatcher] = { done(.committed) }
                 }
             }
         } catch {
-            if case .timedOut = error { abandon(call) }
+            if case .timedOut = error { abandon(run.call) }
             throw EngineError(error)
         }
-        return try outcome.get()
     }
 
-    /// Agent script calls Offstage gave up on at their timeout that WebKit still holds open (ofs-zrb), oldest first. A call
-    /// leaves when WebKit answers it, or when its view is no longer the tab's (a replacement closes the old view's calls).
+    /// Called at each main-frame commit while a script run's wait stops at one, by key.
+    private var commitWatchers: [Int: @MainActor () -> Void] = [:]
+    private var nextCommitWatcher = 0
+
+    /// Agent script calls Offstage gave up on (`abandon(_:)`: at their timeout, or a repeatable run's call left open by a
+    /// commit) that WebKit still holds open (ofs-zrb), oldest first. A call leaves when WebKit answers it, or when its view
+    /// is no longer the tab's (a replacement closes the old view's calls).
     var abandonedCalls: [AgentScriptCall] {
         openAbandonedCalls.removeAll { !$0.isOpen || $0.view !== webView }
         return openAbandonedCalls
@@ -632,10 +676,11 @@ final class WebKitTab {
     /// (`WebKitSession.scriptCallAbandoned`). Without it, the tab sends the end itself.
     var onScriptCallAbandoned: (@MainActor (WebKitTab, AgentScriptCall) -> Void)?
 
-    /// Offstage gave up on `call` at its timeout. Unless WebKit answered it meanwhile, it is ended from inside the page
-    /// (`sendEnd`) and the session watches it.
-    private func abandon(_ call: AgentScriptCall) {
-        guard call.isOpen, !isClosed else { return }
+    /// Offstage gave up on `call`: at its timeout, or, for a repeatable script, when the page loaded another document while
+    /// the call was unanswered and the evaluate it belonged to ended with the call still open (ofs-5uz.4). Unless WebKit
+    /// answered it meanwhile, it is ended from inside the page (`sendEnd`) and the session watches it. Once per call.
+    func abandon(_ call: AgentScriptCall) {
+        guard call.isOpen, call.abandonedAt == nil, !isClosed else { return }
         call.abandoned()
         openAbandonedCalls.append(call)
         recentAbandonedCalls.append(call)

@@ -21,6 +21,12 @@ import OffstageEngine
 ///   waits there.
 /// - **Timeout.** `timeout`, 30 s: the frozen schema has no `timeoutMs`. Long enough for scripts that await the
 ///   network through the session's login; a page whose script hangs costs at most that per call.
+/// - **Repeatable** (ofs-5uz.4; docs/decisions.md, 2026-12-29, "evaluate retries when the agent opts in").
+///   `repeatable: true` says the script is safe to run twice: when the page loads another document while it runs and the
+///   call gets no answer, the engine runs it once more in the new document within the same timeout, and the reply says so
+///   first among its details (`ranAgainLine`); a page that loads yet another during the second run fails the call as one
+///   that kept navigating (`EngineError.scriptKeptNavigating`). Without it (the default) such a call fails as it always
+///   has. A script that returned or threw is never run again.
 public struct EvaluateTool: ToolRunning {
     /// How long a script may run before the call gives up on it.
     public static let timeout: Duration = .seconds(30)
@@ -46,12 +52,16 @@ public struct EvaluateTool: ToolRunning {
         let script = try Self.script(from: arguments)
         let bindings = try Self.bindings(from: arguments)
         let world = try Self.world(from: arguments)
+        let repeatable = try arguments.bool("repeatable") ?? false
         let tab = try await tabs.resolveTab(for: call.caller, requested: arguments.string("tab"))
         let reply: ToolReply
         do throws(EngineError) {
-            let value = try await engine.evaluate(script, arguments: bindings, world: world, in: tab.tab, timeout: timeout)
+            let result = try await engine.evaluate(script, arguments: bindings, world: world, repeatable: repeatable, in: tab.tab,
+                                                   timeout: timeout)
             let page = (try? await engine.tabs(in: tab.session))?.first { $0.tab == tab.tab }
-            reply = Self.reply(for: value, script: script, world: world, page: page)
+            var success = Self.reply(for: result.value, script: script, world: world, page: page)
+            if result.ranAgainAfterNavigation { success.details.insert(Self.ranAgainLine, at: 0) }
+            reply = success
         } catch {
             reply = Self.reply(for: error, timeout: timeout)
         }
@@ -85,6 +95,10 @@ public struct EvaluateTool: ToolRunning {
     }
 
     // MARK: Reply
+
+    /// The line a reply puts first among its details when the engine ran a repeatable script a second time, because the
+    /// page loaded another document while the first run went unanswered (`ScriptResult.ranAgainAfterNavigation`, ofs-5uz.4).
+    public static let ranAgainLine = "retried: the page loaded another document while the script ran, so it was run again in the new one"
 
     private static func worldName(_ world: ScriptWorld) -> String {
         switch world {

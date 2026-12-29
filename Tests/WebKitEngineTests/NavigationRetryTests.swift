@@ -11,10 +11,11 @@ import WebKit
 /// Calls lost to a navigation (ofs-5uz.4; docs/architecture.md, "Calls lost to a navigation") in hidden tabs on
 /// `nav-retry.html`, a page that loads its next document by itself on a timer. A read the page interrupts is read again,
 /// once, in the new document and says so; a page that loads yet another during the second read fails the read as one that
-/// kept navigating; the agent's script is never run twice. The navigation is the page's own; a test hook only holds the
-/// read (`ReaderBridge.stepHook`, `WebKitTab.readAttemptHook`) until the page's commit has come, so it lands inside the
-/// read every run. Fenced to loopback; every test ends with no window of this process visible, no panel, the app never
-/// active and no beep.
+/// kept navigating; the agent's script runs twice only when the call says it is repeatable, and then once per document.
+/// The navigation is the page's own; a test hook only holds the read (`ReaderBridge.stepHook`, `WebKitTab.readAttemptHook`)
+/// until the page's commit has come, so it lands inside the read every run, and a script's witness request to the server
+/// says when it began, so the page's own `__navRetry.go()` can be called while it awaits. Fenced to loopback; every test
+/// ends with no window of this process visible, no panel, the app never active and no beep.
 @MainActor
 @Suite("Calls lost to a navigation", .serialized, .registryIsolated, .timeLimit(.hangBackstop))
 struct NavigationRetryTests {
@@ -55,6 +56,45 @@ struct NavigationRetryTests {
                 let items = URLComponents(string: served.target)?.queryItems ?? []
                 guard let mark = items.first(where: { $0.name == "fxmark" })?.value else { return nil }
                 return (mark, items.first { $0.name == "doc" }?.value)
+            }
+        }
+
+        /// The witness requests of `mark` so far, each with its document.
+        func witnesses(_ mark: String) -> [String?] {
+            marks.filter { $0.mark == mark }.map(\.doc)
+        }
+
+        /// Waits up to `limit` for `count` witness requests of `mark`: true when they came.
+        func waitForWitnesses(_ mark: String, count: Int, limit: Duration = .seconds(6)) async -> Bool {
+            let started = ContinuousClock.now
+            while witnesses(mark).count < count, started.duration(to: .now) < limit { try? await Task.sleep(for: .milliseconds(10)) }
+            return witnesses(mark).count >= count
+        }
+
+        /// Runs `script` through the engine's repeatable evaluate in a task of its own, so the test can move the page on
+        /// while it runs.
+        func evaluating(_ script: String, arguments: [String: ScriptValue], repeatable: Bool,
+                        timeout: Duration = .seconds(20)) -> Task<Result<ScriptResult, EngineError>, Never> {
+            Task { @MainActor () -> Result<ScriptResult, EngineError> in
+                do throws(EngineError) {
+                    return .success(try await engine.evaluate(script, arguments: arguments, world: .isolated, repeatable: repeatable,
+                                                              in: tab, timeout: timeout))
+                } catch {
+                    return .failure(error)
+                }
+            }
+        }
+
+        /// Allocates in the page until a call has ended (`ended`, at most 40 rounds), so its collector discards a promise
+        /// nothing holds, as `startedScriptNotRunAgain` does.
+        func collect(until ended: CallEnd) async {
+            let allocate = "let kept = 0; for (let round = 0; round < 20; round += 1) { const list = new Array(200000); "
+                + "for (let i = 0; i < list.length; i += 1) list[i] = { i, text: 'x' + i }; kept += list.length; } return kept"
+            var rounds = 0
+            while !ended.done, rounds < 40 {
+                _ = try? await pageScript(allocate)
+                rounds += 1
+                try? await Task.sleep(for: .milliseconds(100))
             }
         }
 
@@ -255,8 +295,9 @@ struct NavigationRetryTests {
 
     // MARK: The agent's script
 
-    /// WebKit gives no answer that proves a script never began (`NavigationRetryMeasureTests` (e)), so `evaluate` is never
-    /// sent again. A script that began in the old document and was awaiting when it went keeps today's answer. The page
+    /// WebKit gives no answer that proves a script never began (`NavigationRetryMeasureTests` (e)), so `evaluate` is not
+    /// sent again unless the call says it is repeatable. A script that began in the old document and was awaiting when it
+    /// went keeps today's answer. The page
     /// begins its next document's load at once, and the server answers it 1.5 s late, so the script is sent while that load
     /// is uncommitted, runs in the old document (as every such call measured did), and then awaits a promise nothing holds;
     /// the page's collector ends the call, forced from the page as in `EvaluateTests.documentReplacedDuringAwait`, before or
@@ -331,6 +372,168 @@ struct NavigationRetryTests {
                                               in: rig.tab, timeout: .seconds(10)) == .string("2"))
     }
 
+    // MARK: A repeatable script (the opt-in)
+
+    /// The agent's script for the repeatable tests: its first statement is a synchronous witness request naming its
+    /// document (`?fxmark=` and `doc`), then it waits 15 s in the documents `waitIn` names (a timer, or with `forever`, a
+    /// promise nothing holds), then returns its document's number.
+    static func witnessed(forever: Bool = false) -> String {
+        """
+        const doc = new URLSearchParams(location.search).get('doc') || '1';
+        const witness = new XMLHttpRequest();
+        witness.open('GET', '/delay/0?fxmark=' + mark + '&doc=' + doc, false);
+        witness.send();
+        if (waitIn.includes(doc)) await new Promise(\(forever ? "() => {}" : "(resolve) => setTimeout(resolve, 15000)"));
+        return doc;
+        """
+    }
+
+    @Test("a repeatable evaluate whose page loads another document while it awaits runs once more in the new one and returns that value; it began once in each document",
+          .runLimit(.minutes(1)))
+    func repeatableRunsAgain() async throws {
+        let rig = try await rig("nav-retry.html")
+        defer { rig.finish() }
+        let mark = "repeat-\(UInt32.random(in: 0...UInt32.max))"
+        let commits = rig.webKitTab.mainFrameCommits
+        let abandoned = rig.webKitTab.recentAbandonedCalls.count
+
+        let call = rig.evaluating(Self.witnessed(), arguments: ["mark": .string(mark), "waitIn": .array([.string("1")])], repeatable: true)
+        #expect(await rig.waitForWitnesses(mark, count: 1), "the script did not begin")
+        _ = try await rig.pageScript("window.__navRetry.go()")
+        let outcome = await call.value
+
+        #expect(outcome == .success(ScriptResult(value: .string("2"), ranAgainAfterNavigation: true)), "\(outcome)")
+        #expect(rig.witnesses(mark) == ["1", "2"], "\(rig.witnesses(mark))")
+        #expect(rig.webKitTab.mainFrameCommits == commits + 1)
+        // The first run's call, if its old document still holds it open, is handed to the abandoned-call path.
+        #expect(rig.webKitTab.recentAbandonedCalls.count - abandoned <= 1)
+        #expect(rig.webKitTab.abandonedCalls.allSatisfy { $0.abandonedAt != nil })
+    }
+
+    /// The page begins its next document's load at once, and the server answers it 3 s late; the script begins in the old
+    /// document and awaits a promise nothing holds, which the page's collector discards, before or after the commit: WebKit
+    /// then ends the call with `documentReplacedMessage`, or the commit comes first. Either way the call lost its document.
+    @Test("a repeatable evaluate that WebKit ends because its document is being replaced runs once more in the new one",
+          .runLimit(.minutes(1)))
+    func repeatableRunsAgainAfterCollectedPromise() async throws {
+        let rig = try await rig("nav-retry.html?doc=1&hops=1&after=0&serverDelayMs=3000")
+        defer { rig.finish() }
+        let mark = "collected-\(UInt32.random(in: 0...UInt32.max))"
+        #expect(await rig.waitForUncommittedLoad(), "the page's next document was not on its way")
+        let commits = rig.webKitTab.mainFrameCommits
+        let abandoned = rig.webKitTab.recentAbandonedCalls.count
+
+        let ended = CallEnd()
+        let run = rig.evaluating(Self.witnessed(forever: true), arguments: ["mark": .string(mark), "waitIn": .array([.string("1")])],
+                                 repeatable: true)
+        let call = Task { @MainActor in
+            defer { ended.done = true }
+            return await run.value
+        }
+        #expect(await rig.waitForWitnesses(mark, count: 1), "the script did not begin")
+        await rig.collect(until: ended)
+        let outcome = await call.value
+
+        // A first call the collector ended is answered; one the commit left open is abandoned when the call ends.
+        print("NAV-RETRY-RECORD collected promise: first call \(rig.webKitTab.recentAbandonedCalls.count == abandoned ? "ended by WebKit" : "left open by the commit")")
+        #expect(outcome == .success(ScriptResult(value: .string("2"), ranAgainAfterNavigation: true)), "\(outcome)")
+        #expect(rig.witnesses(mark) == ["1", "2"], "\(rig.witnesses(mark))")
+        #expect(rig.webKitTab.mainFrameCommits == commits + 1)
+    }
+
+    @Test("without repeatable, the same script whose page loads another document while it awaits fails with today's answer and began once",
+          .runLimit(.minutes(1)))
+    func notRepeatableUnchanged() async throws {
+        let rig = try await rig("nav-retry.html")
+        defer { rig.finish() }
+        let mark = "once-\(UInt32.random(in: 0...UInt32.max))"
+        let commits = rig.webKitTab.mainFrameCommits
+
+        let ended = CallEnd()
+        let run = rig.evaluating(Self.witnessed(forever: true), arguments: ["mark": .string(mark), "waitIn": .array([.string("1")])],
+                                 repeatable: false)
+        let call = Task { @MainActor in
+            defer { ended.done = true }
+            return await run.value
+        }
+        #expect(await rig.waitForWitnesses(mark, count: 1), "the script did not begin")
+        _ = try await rig.pageScript("window.__navRetry.go()")
+        #expect(await rig.waitForCommit(after: commits))
+        await rig.collect(until: ended)
+        let outcome = await call.value
+        try await Task.sleep(for: .milliseconds(500))
+
+        #expect(outcome == .failure(.scriptFailed(AgentScript.documentReplacedMessage)), "\(outcome)")
+        #expect(rig.witnesses(mark) == ["1"], "\(rig.witnesses(mark))")
+    }
+
+    @Test("a repeatable script that threw, or returned, while the page was loading another document keeps its answer and is not run again; nor is one that timed out",
+          .runLimit(.minutes(1)))
+    func repeatableNotRunAgain() async throws {
+        let rig = try await rig("nav-retry.html?doc=1&hops=1&after=0&serverDelayMs=1500")
+        defer { rig.finish() }
+        let thrown = "thrown-\(UInt32.random(in: 0...UInt32.max))"
+        let returned = "returned-\(UInt32.random(in: 0...UInt32.max))"
+        let commits = rig.webKitTab.mainFrameCommits
+        #expect(await rig.waitForUncommittedLoad(), "the page's next document was not on its way")
+        let throwing = """
+            const doc = new URLSearchParams(location.search).get('doc');
+            const witness = new XMLHttpRequest(); witness.open('GET', '/delay/0?fxmark=' + mark + '&doc=' + doc, false); witness.send();
+            throw new TypeError('fx-thrown-' + doc);
+            """
+        let returning = """
+            const doc = new URLSearchParams(location.search).get('doc');
+            const witness = new XMLHttpRequest(); witness.open('GET', '/delay/0?fxmark=' + mark + '&doc=' + doc, false); witness.send();
+            return doc;
+            """
+
+        let threw = await rig.evaluating(throwing, arguments: ["mark": .string(thrown)], repeatable: true).value
+        let value = await rig.evaluating(returning, arguments: ["mark": .string(returned)], repeatable: true).value
+        #expect(await rig.waitForCommit(after: commits))
+        try await Task.sleep(for: .seconds(1))
+
+        guard case .failure(.scriptException(let exception)) = threw else {
+            Issue.record("\(threw)")
+            return
+        }
+        #expect(exception.didRun && exception.name == "TypeError" && exception.message == "fx-thrown-1", "\(exception)")
+        #expect(rig.witnesses(thrown) == ["1"], "\(rig.witnesses(thrown))")
+        #expect(value == .success(ScriptResult(value: .string("1"))), "\(value)")
+        #expect(rig.witnesses(returned) == ["1"], "\(rig.witnesses(returned))")
+
+        // A timeout, with no navigation, is thrown as it is, and the call is abandoned as always.
+        let timedOut = "timed-out-\(UInt32.random(in: 0...UInt32.max))"
+        let abandoned = rig.webKitTab.recentAbandonedCalls.count
+        let outcome = await rig.evaluating(Self.witnessed(), arguments: ["mark": .string(timedOut), "waitIn": .array([.string("2")])],
+                                           repeatable: true, timeout: .milliseconds(1500)).value
+        #expect(outcome == .failure(.timedOut(operation: "script")), "\(outcome)")
+        #expect(rig.witnesses(timedOut) == ["2"], "\(rig.witnesses(timedOut))")
+        #expect(rig.webKitTab.recentAbandonedCalls.count == abandoned + 1)
+    }
+
+    @Test("a repeatable evaluate whose page loads yet another document during the second run fails as one that kept navigating; it began once in each of the two documents",
+          .runLimit(.minutes(1)))
+    func repeatableKeptNavigating() async throws {
+        let rig = try await rig("nav-retry.html")
+        defer { rig.finish() }
+        let mark = "kept-\(UInt32.random(in: 0...UInt32.max))"
+        let commits = rig.webKitTab.mainFrameCommits
+
+        let call = rig.evaluating(Self.witnessed(), arguments: ["mark": .string(mark), "waitIn": .array([.string("1"), .string("2")])],
+                                  repeatable: true)
+        #expect(await rig.waitForWitnesses(mark, count: 1), "the script did not begin")
+        _ = try await rig.pageScript("window.__navRetry.go()")
+        #expect(await rig.waitForWitnesses(mark, count: 2, limit: .seconds(12)), "the script was not run again")
+        _ = try await rig.pageScript("window.__navRetry.go()")
+        let outcome = await call.value
+
+        #expect(outcome == .failure(.scriptKeptNavigating), "\(outcome)")
+        #expect(rig.witnesses(mark) == ["1", "2"], "\(rig.witnesses(mark))")
+        #expect(rig.webKitTab.mainFrameCommits == commits + 2)
+        #expect(EngineError.scriptKeptNavigating.description == "the page kept navigating: it loaded another document while the script "
+            + "ran, and again while it ran a second time in the new one, so no result came back; what the script did in each document stays done")
+    }
+
     // MARK: Signs of a lost document
 
     @Test("the signs of a lost document: the reader's document check and a frame that is gone; nothing else")
@@ -344,6 +547,19 @@ struct NavigationRetryTests {
         #expect(EngineError.pageKeptNavigating(operation: "read").description
             == "the page kept navigating: it loaded another document during the read, and again during a second read in the new one, so nothing was read")
         #expect(SecretActionFailure.category(of: .pageKeptNavigating(operation: "read for the target")) == .timedOut)
+    }
+
+    @Test("a script call lost its document only when WebKit failed it without the script's answer while the document changed")
+    func scriptLostDocumentSigns() {
+        let replaced = EngineError.scriptFailed(AgentScript.documentReplacedMessage)
+        #expect(AgentScript.lostItsDocument(replaced, documentChanged: true))
+        #expect(AgentScript.lostItsDocument(.scriptFailed("the script could not run in the page (fx)"), documentChanged: true))
+        #expect(!AgentScript.lostItsDocument(.scriptFailed(AgentScript.outsideExceptionMessage("fx", world: .page)), documentChanged: true))
+        #expect(!AgentScript.lostItsDocument(replaced, documentChanged: false))
+        #expect(!AgentScript.lostItsDocument(.scriptFailed(AgentScript.unsupportedResultMessage), documentChanged: true))
+        let syntax = ScriptException(name: "SyntaxError", message: "fx", line: 1, column: 1, didRun: false)
+        #expect(!AgentScript.lostItsDocument(.scriptException(syntax), documentChanged: true))
+        #expect(!AgentScript.lostItsDocument(.timedOut(operation: "script"), documentChanged: true))
     }
 
     // MARK: Helpers

@@ -522,6 +522,10 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
     /// The page loaded another document while a read ran, and again while the engine read it a second time in the document
     /// that replaced it (ofs-5uz.4), so nothing was read. `operation` names the read ("read", "read for the target").
     case pageKeptNavigating(operation: String)
+    /// The page loaded another document while the agent's script ran, and again while the engine ran it a second time in
+    /// the document that replaced it, which it does only for a script the call says is safe to run twice (`evaluate`'s
+    /// `repeatable`, ofs-5uz.4), so no result came back. What the script did in either document stays done.
+    case scriptKeptNavigating
 
     public var description: String {
         switch self {
@@ -575,6 +579,9 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
         case .pageKeptNavigating(let operation):
             "the page kept navigating: it loaded another document during the \(operation), and again during a second \(operation) "
                 + "in the new one, so nothing was read"
+        case .scriptKeptNavigating:
+            "the page kept navigating: it loaded another document while the script ran, and again while it ran a second time in "
+                + "the new one, so no result came back; what the script did in each document stays done"
         }
     }
 
@@ -901,7 +908,7 @@ public enum SecretActionFailure: String, Sendable, CaseIterable {
 
     public static func category(of error: EngineError) -> SecretActionFailure {
         switch error {
-        case .timedOut, .pageKeptNavigating: .timedOut
+        case .timedOut, .pageKeptNavigating, .scriptKeptNavigating: .timedOut
         case .capabilityUnavailable: .unavailable
         case .invalidRequest: .invalidRequest
         case .unknownTab, .unknownSession, .staleRef, .targetNotFound: .targetNotFound

@@ -256,14 +256,32 @@ enum AgentScript {
                 if documentChanged { return .scriptFailed(documentReplacedMessage) }
                 return .scriptFailed(discardedPromiseMessage + (world == .page ? pageWorldThenNote : ""))
             case .javaScriptResultTypeIsUnsupported?:
-                return .scriptFailed("the script finished, but its result cannot be passed back: return JSON values only "
-                    + "(strings, numbers, booleans, null, arrays and plain objects), such as an element's text rather than the element")
+                return .scriptFailed(unsupportedResultMessage)
             default:
                 break
             }
         }
-        return .scriptFailed("the script could not run in the page (\(nsError.localizedDescription))")
+        return .scriptFailed(couldNotRunPrefix + "\(nsError.localizedDescription))")
     }
+
+    /// The answer when the script finished but WebKit cannot pass its result back.
+    static let unsupportedResultMessage = "the script finished, but its result cannot be passed back: return JSON values only "
+        + "(strings, numbers, booleans, null, arrays and plain objects), such as an element's text rather than the element"
+
+    /// Whether `failure`, what `failure(_:body:argumentNames:world:documentChanged:webKitMessage:)` made of WebKit's
+    /// failure of a call, left the call without the script's own answer because the main frame was replacing its document
+    /// (`documentChanged`), so a repeatable script may run again in the new one (ofs-5uz.4): `documentReplacedMessage`, and
+    /// a call WebKit could not run in the page while the document changed, except a body that does not parse (it never ran,
+    /// and would not parse again), a result WebKit cannot pass back (the script finished) and `outsideExceptionMessage`
+    /// (a real exception that ended the call, and the script may have run in part). An exception the script threw comes
+    /// back as the wrapper's answer, never as a failure, so it is never one.
+    static func lostItsDocument(_ failure: EngineError, documentChanged: Bool) -> Bool {
+        guard documentChanged, case .scriptFailed(let message) = failure else { return false }
+        return message == documentReplacedMessage || message.hasPrefix(couldNotRunPrefix)
+    }
+
+    /// The opening of the answer for a call WebKit could not run in the page at all.
+    private static let couldNotRunPrefix = "the script could not run in the page ("
 
     /// The syntax error in `body`, as WebKit would compile it (an async function with the arguments as parameters,
     /// around the wrapper), with its place counted from the body's first line; nil when it parses.

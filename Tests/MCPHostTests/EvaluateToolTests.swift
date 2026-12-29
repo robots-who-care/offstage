@@ -128,6 +128,62 @@ struct EvaluateToolTests {
         #expect(await rig.engine.evaluations.count == 1, "a refused call reached the engine")
     }
 
+    @Test("repeatable goes to the engine (false by default), must be true or false, and a second run's reply says so first, outside the untrusted block (ofs-5uz.4)")
+    func repeatable() async throws {
+        let rig = Rig()
+        await rig.engine.serve(page)
+        try await rig.open()
+
+        _ = try await rig.evaluate(["script": "return 1"])
+        #expect(try #require(await rig.engine.evaluations.last).repeatable == false)
+        _ = try await rig.evaluate(["script": "return 1", "repeatable": false])
+        #expect(try #require(await rig.engine.evaluations.last).repeatable == false)
+
+        for value: Value in ["yes", 1, ["true"]] {
+            do {
+                _ = try await rig.evaluate(["script": "return 1", "repeatable": value])
+                Issue.record("repeatable \(value) was taken")
+            } catch let error as EngineError {
+                #expect(error == .invalidRequest("repeatable must be true or false"), "\(value)")
+            }
+        }
+        #expect(await rig.engine.evaluations.count == 2, "a refused call reached the engine")
+
+        await rig.engine.answerEvaluate(with: .success(.string("fx-second-document")), ranAgain: true)
+        let reply = try await rig.evaluate(["script": "return document.title", "repeatable": true])
+        #expect(try #require(await rig.engine.evaluations.last).repeatable)
+        #expect(!reply.isError)
+        #expect(reply.outcome == "The script ran in the isolated world and returned a string of 18 characters.")
+        #expect(reply.details.first == EvaluateTool.ranAgainLine, "\(reply.details)")
+        #expect(EvaluateTool.ranAgainLine == "retried: the page loaded another document while the script ran, so it was run again in the new one")
+        let (text, isError) = try await rig.rendered(["script": "return document.title", "repeatable": true])
+        let lines = text.components(separatedBy: "\n")
+        let open = try #require(lines.firstIndex(of: "<untrusted-page-content>"), "\(text)")
+        #expect(!isError)
+        #expect(lines[..<open].contains(EvaluateTool.ranAgainLine), "\(text)")
+        #expect(lines[open...].contains("\"fx-second-document\""), "\(text)")
+
+        // A run that is not a second one says nothing of a retry.
+        await rig.engine.answerEvaluate(with: .success(.number(1)))
+        #expect(try await rig.evaluate(["script": "return 1", "repeatable": true]).details.isEmpty)
+    }
+
+    @Test("a page that kept navigating through both runs fails the call with Offstage's line, naming the script, and what to do (ofs-5uz.4)")
+    func keptNavigating() async throws {
+        let rig = Rig()
+        await rig.engine.serve(page)
+        try await rig.open()
+        await rig.engine.answerEvaluate(with: .failure(.scriptKeptNavigating))
+
+        let reply = try await rig.evaluate(["script": "return 1", "repeatable": true])
+
+        #expect(reply.isError)
+        #expect(reply.outcome == "the page kept navigating: it loaded another document while the script ran, and again while it ran a "
+            + "second time in the new one, so no result came back; what the script did in each document stays done. Wait for the page "
+            + "it is going to (wait, with urlMatches or text), and read it before running the script again.")
+        #expect(SecretActionFailure.category(of: .scriptKeptNavigating) == .timedOut)
+    }
+
     @Test("the outcome gives the result's type and size, never its text, and tells a script with no return to use return")
     func outcomes() async throws {
         let rig = Rig()

@@ -48,6 +48,7 @@ public enum EngineToolCall {
         case .targetNotFound(let miss): TargetArgument.hint(for: miss.reason)
         case .optionMismatch(let miss): OptionReply.hint(for: miss.reason)
         case .pageKeptNavigating: "Wait for the page it is going to (wait, with urlMatches or text), then try again."
+        case .scriptKeptNavigating: "Wait for the page it is going to (wait, with urlMatches or text), and read it before running the script again."
         }
     }
 

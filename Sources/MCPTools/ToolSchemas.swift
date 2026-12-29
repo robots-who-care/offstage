@@ -129,11 +129,13 @@ enum ToolSchemas {
         "tab": tab,
     ])
 
-    /// The evaluate tool (ofs-5uz.7). No `timeoutMs`: a script gets `EvaluateTool.timeout`.
+    /// The evaluate tool (ofs-5uz.7). No `timeoutMs`: a script gets `EvaluateTool.timeout`. `repeatable` is the opt-in to a
+    /// second run after a navigation (ofs-5uz.4).
     private static let evaluate = object([
         "script": string("The body of an async function: return the result, await as needed."),
         "arguments": ["type": "object", "description": "Values to bind as variables in the script."],
         "world": string("Where to run. Defaults to isolated.", options: ["isolated", "page"]),
+        "repeatable": boolean("Safe to run twice: a script cut off by the page loading another document runs once more in the new one."),
         "tab": tab,
     ], required: ["script"])
 

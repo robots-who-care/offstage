@@ -57,6 +57,15 @@ public protocol BrowserEngine: AnyObject, Sendable {
     func evaluate(_ script: String, arguments: [String: ScriptValue], world: ScriptWorld, in tab: TabID,
                   timeout: Duration) async throws(EngineError) -> ScriptValue
 
+    /// `evaluate(_:arguments:world:in:timeout:)`, and for a script the caller says is safe to run twice (`repeatable`),
+    /// once more, in the new document, when the page loaded another document while the script ran and the call got no
+    /// answer (ofs-5uz.4; docs/architecture.md, "Calls lost to a navigation"). Both runs share `timeout`, and the result
+    /// says whether the value is the second run's. A script that returned or threw is never run again, nor one that timed
+    /// out, and without `repeatable` the call is `evaluate(_:arguments:world:in:timeout:)` exactly. A second run that loses
+    /// its document too is `scriptKeptNavigating`.
+    func evaluate(_ script: String, arguments: [String: ScriptValue], world: ScriptWorld, repeatable: Bool, in tab: TabID,
+                  timeout: Duration) async throws(EngineError) -> ScriptResult
+
     /// The fill lock that blocks `tab`: its own, or one held by a tab its page can reach by script (a popup and its
     /// opener). Nil when the tab may be read and scripted. Throws `unknownTab` for a tab that does not exist.
     func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock?
@@ -192,6 +201,12 @@ extension BrowserEngine {
 
     /// An engine that cannot see the focus reports none.
     public func focusedElement(in tab: TabID) async throws(EngineError) -> FocusedElement? { nil }
+
+    /// An engine that cannot tell that a page replaced a script's document runs the script once.
+    public func evaluate(_ script: String, arguments: [String: ScriptValue], world: ScriptWorld, repeatable: Bool, in tab: TabID,
+                         timeout: Duration) async throws(EngineError) -> ScriptResult {
+        ScriptResult(value: try await evaluate(script, arguments: arguments, world: world, in: tab, timeout: timeout))
+    }
 
     /// An engine that is never given secrets never holds a fill lock.
     public func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock? { nil }

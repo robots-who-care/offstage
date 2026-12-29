@@ -133,12 +133,15 @@ struct ToolSurfaceTests {
         #expect(definition.annotations.readOnlyHint != true)
     }
 
-    @Test("evaluate takes script, arguments, world (isolated by default, or page) and tab, nothing else; its result is untrusted")
+    @Test("evaluate takes script, arguments, world (isolated by default, or page), repeatable and tab, nothing else; its result is untrusted")
     func evaluateDefinition() throws {
         let definition = V1Tool.evaluate.definition
         let schema = try #require(definition.inputSchema.objectValue)
         let properties = try #require(schema["properties"]?.objectValue)
-        #expect(Set(properties.keys) == ["script", "arguments", "world", "tab"], "the frozen schema has no timeoutMs")
+        #expect(Set(properties.keys) == ["script", "arguments", "world", "repeatable", "tab"], "the frozen schema has no timeoutMs")
+        #expect(properties["repeatable"]?.objectValue?["type"]?.stringValue == "boolean")
+        #expect(properties["repeatable"]?.objectValue?["description"]?.stringValue
+            == "Safe to run twice: a script cut off by the page loading another document runs once more in the new one.")
         #expect(properties["world"]?.objectValue?["enum"] == .array(["isolated", "page"]))
         #expect(properties["world"]?.objectValue?["description"]?.stringValue == "Where to run. Defaults to isolated.")
         #expect(properties["arguments"]?.objectValue?["type"]?.stringValue == "object")
@@ -246,6 +249,7 @@ struct ToolSurfaceTests {
     /// decisions.md entry anyway. Click (ofs-vhe.18) brought the total to 10,982; fill (ofs-vhe.19), whose
     /// fields each carry the 558-byte target fragment, to 11,526. Press and wait (ofs-vhe.20) refined their descriptions.
     /// Steps (ofs-5uz.10) gained `maxItems`, a call-wide `tab` and a fuller description: 919 bytes, the total 12,586.
+    /// Evaluate's `repeatable` (ofs-5uz.4), one sentence, brought the total to 12,734.
     @Test("tools/list stays inside its byte budget, and the dialog, fill, press, wait and steps definitions inside their own")
     func definitionSize() throws {
         let encoder = JSONEncoder()

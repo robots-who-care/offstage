@@ -1,6 +1,6 @@
 """The tools-power suite: the power tools through the real helper and app (M5).
 
-Implemented: tool-tabs (ofs-5uz.6), tool-evaluate (ofs-5uz.7), tool-screenshot (ofs-5uz.11) and tool-steps (ofs-5uz.10).
+Implemented: tool-tabs (ofs-5uz.6), tool-evaluate (ofs-5uz.7; its repeatable retry after a navigation, ofs-5uz.4), tool-screenshot (ofs-5uz.11) and tool-steps (ofs-5uz.10).
 The other required id (fetch) has no function here yet and reports as missing until its task adds one.
 
 While a session has more than one open tab the agent opened, a call that names no tab is refused (ofs-5uz.28), so
@@ -270,6 +270,29 @@ def tool_evaluate(ctx):
     check_evaluate_worlds(ctx, helper, address)
     check_evaluate_spill(ctx, helper)
     check_evaluate_failures(ctx, helper)
+    check_evaluate_repeatable(ctx, helper)
+
+
+REPEATABLE_SCRIPT = """const doc = new URLSearchParams(location.search).get('doc') || '1';
+if (doc === '1') { setTimeout(() => location.assign(location.pathname + '?doc=2'), 100); await new Promise(r => setTimeout(r, 10000)); }
+return doc;"""
+RAN_AGAIN = "retried: the page loaded another document while the script ran, so it was run again in the new one"
+
+
+def check_evaluate_repeatable(ctx, helper):
+    """ofs-5uz.4: a script marked repeatable that the page cuts off by loading another document runs once more in the new
+    one: no error, the retried line before the untrusted block, the new document's answer and address. A non-boolean
+    repeatable is an invalid request. No unmarked version here: it would wait for the old document's collector or the
+    30 s timeout (the Swift NavigationRetryTests cover it)."""
+    opened = navigate(helper, url=f"{ORIGIN}/nav-retry.html?doc=1")
+    ctx.expect(not opened.is_error, f"nav-retry.html did not load: {opened.text}")
+    ran = evaluate(helper, REPEATABLE_SCRIPT, repeatable=True)
+    ctx.expect(not ran.is_error, f"the repeatable script failed: {ran.text}")
+    ctx.expect(RAN_AGAIN in ran.text.partition(MARKER_OPEN)[0], f"no retried line before the block: {ran.text}")
+    ctx.expect(ran.body == json.dumps("2"), f"not the new document's answer: {ran.body!r}")
+    ctx.expect(ran.url is not None and "doc=2" in ran.url, f"not the new document's address: {ran.url!r}")
+    wrong = evaluate(helper, "return 1", repeatable="yes")
+    ctx.expect(wrong.is_error and "repeatable must be true or false" in wrong.text, f"repeatable 'yes' was accepted: {wrong.text}")
 
 
 SCREENSHOT_TITLE = "Screenshot fixture"

@@ -14,6 +14,21 @@ public enum ScriptWorld: String, Sendable, Equatable, CaseIterable {
     case isolated
 }
 
+/// What `BrowserEngine.evaluate(_:arguments:world:repeatable:in:timeout:)` returns: the script's value, and whether it
+/// came from a second run in the document that replaced the one the first run lost (ofs-5uz.4).
+public struct ScriptResult: Sendable, Equatable {
+    public let value: ScriptValue
+    /// The page loaded another document while the script ran and the call got no answer, so the engine ran the script
+    /// again, once, in the new document (only for a call that says its script is safe to run twice): `value` is the
+    /// second run's.
+    public let ranAgainAfterNavigation: Bool
+
+    public init(value: ScriptValue, ranAgainAfterNavigation: Bool = false) {
+        self.value = value
+        self.ranAgainAfterNavigation = ranAgainAfterNavigation
+    }
+}
+
 /// An exception the agent's script threw, or the syntax error that kept it from running.
 ///
 /// `name` and `message` are the page's text as much as the script's: a page function can throw anything
