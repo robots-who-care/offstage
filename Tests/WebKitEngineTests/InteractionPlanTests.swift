@@ -19,6 +19,40 @@ struct InteractionPlanTests {
         #expect(try Keystrokes.split("Entr") == ["E", "n", "t", "r"])
     }
 
+    @Test("a named key goes to WebKit's key press in the spelling it takes (measured, ofs-pn5): Return as Enter, Space as a space, any case; never as its letters")
+    func keyPressSpellings() throws {
+        let sent: [String: String] = [
+            "Enter": "Enter", "Return": "Enter", "Tab": "Tab", "Escape": "Escape", "Backspace": "Backspace", "Delete": "Delete",
+            "Space": " ", "ArrowUp": "ArrowUp", "ArrowDown": "ArrowDown", "ArrowLeft": "ArrowLeft", "ArrowRight": "ArrowRight",
+        ]
+        for (name, spelling) in sent {
+            #expect(try Keystrokes.split(name) == [spelling], "\(name)")
+            #expect(try Keystrokes.split(name.lowercased()) == [spelling], "\(name) in lower case")
+            #expect(try Keystrokes.split(name.uppercased()) == [spelling], "\(name) in upper case")
+        }
+        #expect(try Keystrokes.split(" ") == [" "], "a space is the Space key's own spelling")
+        // Whatever the route: the units keep the name as the press tool spells it (the NSEvent route's key map has them all).
+        #expect(try Keystrokes.units("home") == ["Home"] && Keystrokes.units("space") == ["Space"] && Keystrokes.units("Entr") == ["E", "n", "t", "r"])
+    }
+
+    @Test("Home, End, PageUp and PageDown, which WebKit's key press would type as their letters, are refused before any key is sent, in any case")
+    func liveOnlyKeysRefused() throws {
+        #expect(KeyPress.liveOnlyKeys == ["Home", "End", "PageUp", "PageDown"])
+        for name in KeyPress.liveOnlyKeys {
+            for keys in [name, name.lowercased(), name.uppercased()] {
+                #expect(throws: EngineError.invalidRequest(Keystrokes.keyPressCannotSend(name)), "\(keys)") { try Keystrokes.split(keys) }
+                #expect(throws: EngineError.invalidRequest(Keystrokes.keyPressCannotSend(name)), "\(keys) planned") {
+                    try plan(.press(keys: keys, target: .node("3")))
+                }
+            }
+            #expect(try Keystrokes.units(name) == [name], "the NSEvent route's units keep \(name)")
+        }
+        #expect(Keystrokes.keyPressCannotSend("Home") == "WebKit's key press has no Home key (it types the name's letters instead), "
+            + "so Home needs the NSEvent route, on a tab hosted live")
+        // Text that only contains a name is text: typed per character, as before.
+        #expect(try Keystrokes.split("Homes") == ["H", "o", "m", "e", "s"] && Keystrokes.split("End!") == ["E", "n", "d", "!"])
+    }
+
     @Test("a character the key press cannot type (outside printable ASCII, a line break aside) is refused before any key is sent")
     func unsupportedKey() throws {
         // Measured on macOS 27.3 (ofs-vhe.11): WebKit's key press refuses every Latin-1 character from U+00A0 and a tab.

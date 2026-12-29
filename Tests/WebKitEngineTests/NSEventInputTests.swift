@@ -278,6 +278,21 @@ struct NSEventInputTests {
         let chord = PageAction.press(keys: "Meta+A", target: nil)
         #expect(all.plan(for: chord, textExtractionEnabled: true, hostWindow: window).routes == [.nsevent])
         #expect(all.plan(for: chord, textExtractionEnabled: true, hostWindow: nil).ruledOut.map(\.route) == [.spi, .nsevent, .script])
+        // Home, End, PageUp and PageDown (ofs-pn5): the SPI route rules them out too (WebKit's key press would type their
+        // letters), the NSEvent route takes them; the keys WebKit's key press sends stay on the SPI route.
+        for keys in ["Home", "end", "PageUp", "PAGEDOWN"] {
+            let press = PageAction.press(keys: keys, target: nil)
+            let live = all.plan(for: press, textExtractionEnabled: true, hostWindow: window)
+            #expect(live.routes == [.nsevent], "\(keys)")
+            let name = KeyPress.namedKey(keys)!
+            #expect(live.ruledOut.first { $0.route == .spi }?.reason == Keystrokes.keyPressCannotSend(name), "\(keys)")
+            #expect(all.plan(for: press, textExtractionEnabled: true, hostWindow: nil).routes.isEmpty, "\(keys) on a hidden tab")
+        }
+        for keys in ["Space", "Return", "Backspace", "Delete", "space"] {
+            let press = PageAction.press(keys: keys, target: nil)
+            #expect(all.plan(for: press, textExtractionEnabled: true, hostWindow: window).routes == [.spi, .nsevent], "\(keys)")
+        }
+        #expect(try NSEventKeys.strokes(for: "home") == [NSEventKeys.named["Home"]!], "the NSEvent route takes a named key in any case")
         await rig.stop()
     }
 

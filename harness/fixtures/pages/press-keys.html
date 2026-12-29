@@ -2,15 +2,17 @@
 <!-- The press tool's cases (ofs-vhe.20): one focused text field and a key logger in the page's own world. Every keydown and
      keyup is logged with its key, code, isTrusted and modifier flags (never the field's value). Tab, Enter and Escape are
      handled in the field (preventDefault), so a key never leaves the page unhandled (no beep path) and Tab keeps the focus
-     in the field; the arrows and Meta chords keep their default action, so Meta+ArrowRight moves the caret to the end.
-     reset() puts the focus back in the field with the caret after its third character. No picker, no clipboard. -->
+     in the field; so are Home, End, PageUp and PageDown (ofs-pn5), which on a live tab would try to scroll this page that
+     cannot scroll and be left unhandled. The arrows, Backspace, Delete, Space and Meta chords keep their default action,
+     so Meta+ArrowRight moves the caret to the end. reset() puts the focus back in the field with the caret after its
+     third character. No picker, no clipboard. -->
 <label for="field">Press field</label>
 <input id="field" aria-label="Press field" value="fx-caret-text" autofocus>
 <p id="status">fx-press-ready</p>
 <script>
 const field = document.getElementById('field');
 const keys = [];
-const handled = new Set(['Tab', 'Enter', 'Escape']);
+const handled = new Set(['Tab', 'Enter', 'Escape', 'Home', 'End', 'PageUp', 'PageDown']);
 const record = event => keys.push({ type: event.type, key: event.key, code: event.code, isTrusted: event.isTrusted,
   meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey,
   target: (event.target && event.target.id) || null });

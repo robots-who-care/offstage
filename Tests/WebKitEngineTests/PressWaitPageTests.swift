@@ -13,7 +13,8 @@ import WebKit
 ///
 /// - press: the named keys reach the focused field of `press-keys.html` as one trusted keydown each, with the right key and
 ///   code and no modifier, on the SPI route, with no window focus or blur; a chord on the hidden tab is refused with
-///   nothing sent; keys the page leaves unhandled (on the page itself, no field focused) make no beep.
+///   nothing sent; keys the page leaves unhandled (on the page itself, no field focused) make no beep. Every named key,
+///   with its effect on the field, and Home, End, PageUp and PageDown on a live tab are `PressNamedKeyPageTests` (ofs-pn5).
 /// - wait: each condition on `wait-conditions.html`, the change made by a page timer about a second after the wait starts:
 ///   text that appears, text that disappears, the address by `pushState` and by a navigation (with the text watch re-armed
 ///   on the new document), text in a frame, a timeout, a fixed time, a dialog and a closed tab that end it early, and a

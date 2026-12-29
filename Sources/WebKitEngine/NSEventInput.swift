@@ -366,14 +366,16 @@ struct KeyStroke: Equatable {
     let modifiers: NSEvent.ModifierFlags
 }
 
-/// The US-layout key map of the NSEvent route: the 95 printable ASCII characters, the named keys of `Keystrokes.namedKeys`
-/// and chords of those with modifiers (`KeyChord`). A line break presses Return, as on the SPI route.
+/// The US-layout key map of the NSEvent route: the 95 printable ASCII characters, all the named keys of
+/// `KeyPress.namedKeys` (Home, End, PageUp and PageDown too, which WebKit's key press cannot send; measured, ofs-pn5:
+/// each reaches the page as one trusted keydown with its own key and code) and chords of those with modifiers
+/// (`KeyChord`). A line break presses Return, as on the SPI route.
 enum NSEventKeys {
-    /// The strokes of a press: one chord, one named key, or the characters one by one. `invalidRequest` for anything the
-    /// map lacks, and for a clipboard or app shortcut, before the first key is sent.
+    /// The strokes of a press: one chord, one named key (in any case), or the characters one by one. `invalidRequest` for
+    /// anything the map lacks, and for a clipboard or app shortcut, before the first key is sent.
     static func strokes(for keys: String) throws(EngineError) -> [KeyStroke] {
         if let chord = KeyChord.parse(keys) { return [try stroke(for: chord)] }
-        return try Keystrokes.split(keys).map { (unit: String) throws(EngineError) -> KeyStroke in
+        return try Keystrokes.units(keys).map { (unit: String) throws(EngineError) -> KeyStroke in
             if let named = named[unit] { return named }
             guard unit.count == 1, let stroke = stroke(for: Character(unit)) else { throw .invalidRequest("unsupported key") }
             return stroke

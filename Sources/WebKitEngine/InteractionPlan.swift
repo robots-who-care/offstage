@@ -81,24 +81,42 @@ struct InteractionPlan: Equatable {
     private static let unresolvedRef = EngineError.invalidRequest("a ref must be resolved against the tab's read before it is planned")
 }
 
-/// Splits what to press into the single keys WebKit takes one interaction at a time.
+/// Splits what to press into single keys: `units` for any route, `split` in the spellings WebKit's key press takes one
+/// interaction at a time.
 enum Keystrokes {
-    /// Key names WebKit's key press understands as one key (`KeyPress.namedKeys`, shared with the press tool). A string
-    /// equal to one of these is a single key press; anything else is typed character by character.
-    static var namedKeys: Set<String> { KeyPress.namedKeySet }
-
-    /// The one-key units of `keys`. WebKit's key press types only the printable ASCII characters (measured on macOS 27.3,
-    /// ofs-vhe.11: all 95 from U+0020 to U+007E typed; all 96 Latin-1 characters from U+00A0 to U+00FF and a tab refused, with
-    /// nothing typed) and a line break, which it presses as Enter. Any other character is refused here, before the first key
-    /// is sent, so a press never stops halfway.
-    static func split(_ keys: String) throws(EngineError) -> [String] {
+    /// The one-key units of `keys`, whatever the route. A named key in any case (`KeyPress.namedKey`, the press tool's
+    /// grammar) is one unit, as `KeyPress.namedKeys` spells it, never typed as its letters. Anything else is one unit per
+    /// character, each a printable ASCII character or a line break, which presses Enter. WebKit's key press types only those
+    /// (measured on macOS 27.3, ofs-vhe.11: all 95 from U+0020 to U+007E typed; all 96 Latin-1 characters from U+00A0 to
+    /// U+00FF and a tab refused, with nothing typed), and the NSEvent route's key map has no others. Any other character is
+    /// refused here, before the first key is sent, so a press never stops halfway.
+    static func units(_ keys: String) throws(EngineError) -> [String] {
         guard !keys.isEmpty else { throw .invalidRequest("press needs at least one key") }
-        if namedKeys.contains(keys) { return [keys] }
+        if let named = KeyPress.namedKey(keys) { return [named] }
         let units = keys.map(String.init)
         guard units.allSatisfy({ $0 == "\n" || TextEntryRules.isTypeablePerKey($0) }) else {
             throw .invalidRequest("unsupported key")
         }
         return units
+    }
+
+    /// The keys of `keys` as WebKit's key press takes them, one interaction each: `units`, with a named key in its key press
+    /// spelling (`KeyPress.keyPressSpellings`: Return is sent as Enter and Space as a space, since WebKit types the letters
+    /// of a name it does not know). A named key it has no spelling for (`KeyPress.liveOnlyKeys`: Home, End, PageUp,
+    /// PageDown) is refused before anything is sent, so its name is never typed into the page (ofs-pn5). The SPI driver
+    /// rules such a press out before this (`SPIInputDriver.unavailability`); this is the last check before WebKit.
+    static func split(_ keys: String) throws(EngineError) -> [String] {
+        let units = try units(keys)
+        guard let named = KeyPress.namedKey(keys) else { return units }
+        guard let spelling = KeyPress.keyPressSpelling(for: named) else { throw .invalidRequest(keyPressCannotSend(named)) }
+        return [spelling]
+    }
+
+    /// Why WebKit's key press cannot press `name`, one of `KeyPress.liveOnlyKeys`: an engine error's text and the SPI
+    /// route's reason for ruling the press out.
+    static func keyPressCannotSend(_ name: String) -> String {
+        "WebKit's key press has no \(name) key (it types the name's letters instead), so \(name) needs the NSEvent route, "
+            + "on a tab hosted live"
     }
 }
 

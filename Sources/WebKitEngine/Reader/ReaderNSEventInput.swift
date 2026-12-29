@@ -64,8 +64,8 @@ extension ReaderBridge {
             }
             try await sender.press(strokes, deadline: deadline)
             if secret { return ActionOutcome(summary: ActionOutcome.filledSummary) }
-            let named = KeyChord.parse(keys) != nil || Keystrokes.namedKeys.contains(keys)
-            let what = named ? "Pressed \(keys)" : "Typed \(strokes.count) key\(strokes.count == 1 ? "" : "s")"
+            let named = KeyChord.parse(keys) != nil ? keys : KeyPress.namedKey(keys)
+            let what = named.map { "Pressed \($0)" } ?? "Typed \(strokes.count) key\(strokes.count == 1 ? "" : "s")"
             return ActionOutcome(summary: redact("\(what) with \(ActionRoute.nsevent.summary)."))
         case .hover:
             throw NSEventInput.gap(NSEventInput.hoverDetail)

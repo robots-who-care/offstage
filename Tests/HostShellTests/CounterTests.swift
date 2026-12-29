@@ -260,7 +260,13 @@ struct CounterTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(counters.snapshot().activeOutsideInjection == 0)
         counters.scopes.enter(.agentAction)
+        // The timer runs on the main queue every 10 ms, so 200 ms is about 20 samples; with other tests holding the main
+        // queue in a full run it can be far fewer, so wait for 5 with a deadline instead of for a fixed time.
+        let deadline = ContinuousClock.now + .seconds(5)
         try await Task.sleep(for: .milliseconds(200))
+        while counters.snapshot().activeOutsideInjection < 5, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         counters.scopes.leave(.agentAction)
         let recorded = counters.snapshot().activeOutsideInjection
         #expect(recorded >= 5)

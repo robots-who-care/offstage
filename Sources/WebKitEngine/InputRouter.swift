@@ -50,7 +50,7 @@ struct SPIInputDriver: InputDriver {
 
     func unavailability(for action: PageAction, in context: InputRouteContext) -> String? {
         guard context.textExtractionEnabled else { return "text extraction is not enabled on this web view" }
-        if case .press(let keys, _) = action, KeyChord.parse(keys) != nil { return Self.chordDetail }
+        if case .press(let keys, _) = action, let detail = Self.keyDetail(keys) { return detail }
         let missing = action.interactionFeatures.filter { !context.isUsable($0) }.map(\.rawValue)
         guard !missing.isEmpty else { return nil }
         return missing.joined(separator: " and ") + (missing.count == 1 ? " is unavailable" : " are unavailable")
@@ -58,6 +58,16 @@ struct SPIInputDriver: InputDriver {
 
     /// WebKit's key press takes a key and no modifier flags (ofs-5uz.3).
     static let chordDetail = "WebKit's key press takes no modifier keys, so a chord needs the NSEvent route"
+
+    /// Why WebKit's key press cannot send `keys`, or nil when it may: a chord, or a named key it has no spelling for
+    /// (`KeyPress.liveOnlyKeys`, measured, ofs-pn5: it would type the name's letters). Either is ruled out before anything is
+    /// sent, so the automatic order goes on to the NSEvent route on a live tab, and a session pinned to this route gets the
+    /// no-route error naming this reason.
+    static func keyDetail(_ keys: String) -> String? {
+        if KeyChord.parse(keys) != nil { return chordDetail }
+        guard let named = KeyPress.namedKey(keys), KeyPress.keyPressSpelling(for: named) == nil else { return nil }
+        return Keystrokes.keyPressCannotSend(named)
+    }
 
     func perform(_ action: PageAction, in tab: WebKitTab, sensitivity: ActionSensitivity,
                  redact: @escaping @Sendable (String) -> String, timeout: Duration) async throws(EngineError) -> ActionOutcome {

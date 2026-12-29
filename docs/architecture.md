@@ -727,7 +727,7 @@ Not covered: a real shutdown; how long loginwindow waits before it gives up on a
 | `ToolSpillTests`, `MCPHostTests`, `EngineSeamTests` page notices | `PageNoticeTests`, `PageNoticeToolTests`, `PagePolicySeamTests`: notices in the response contract, in navigate and read, and the engine defaults |
 | `WebKitEngineTests`, `MCPHostTests`, `ToolSpillTests` screenshot | `ScreenshotTests`, `ScreenshotToolTests`, `ImageFileTests`, `ToolSurfaceTests.screenshotDefinition`: captures in hidden engine tabs with pixel checks, elements in frames, cut and scrolled, the ref errors against click's, the fill lock before and during, the hidden and live measurement table and the live detour, each test under a 10 ms screen sentinel; the tool's reply and failures; the image file in the state folder (see "The screenshot tool") |
 | `MCPHostTests`, `WebKitEngineTests` click tool | `ClickToolTests`, `ToolSurfaceTests.clickDefinition`, `ClickToolPageTests`: the click tool through the router over a scripted engine, its definition and size, and trusted clicks, `acceptDialogs` and the settle in hidden tabs (see "The click tool") |
-| `MCPHostTests`, `WebKitEngineTests` press and wait tools | `PressToolTests`, `WaitToolTests`, `ToolSurfaceTests.pressDefinition`/`waitDefinition`, `PerConnectionServerTests.fixedWaitCountedApart`, `PressWaitPageTests`: both tools through the router over a scripted engine, their definitions and sizes, the `wait_fixed` count, and named keys, the chord refusal, every wait condition, a dialog, cancellation and a closed tab in hidden tabs (see "The press tool" and "The wait tool") |
+| `MCPHostTests`, `WebKitEngineTests` press and wait tools | `PressToolTests`, `WaitToolTests`, `ToolSurfaceTests.pressDefinition`/`waitDefinition`, `PerConnectionServerTests.fixedWaitCountedApart`, `PressWaitPageTests`, `PressNamedKeyPageTests`: both tools through the router over a scripted engine, their definitions and sizes, the `wait_fixed` count, and named keys (every one on the SPI route of a hidden tab, the four live-only keys by NSEvent on a live tab), the chord refusal, every wait condition, a dialog, cancellation and a closed tab in hidden tabs (see "The press tool" and "The wait tool") |
 | `MCPHostTests`, `WebKitEngineTests`, `HelperRelayTests` dialog tool | `DialogToolTests`, `DialogAnswerTests`, `TraceRedactionTests`: the dialog tool through the router, its engine call in hidden tabs, and `prompt_text` kept out of the trace (see "The dialog tool") |
 | `ClipboardTests` (its own target and process: its safety nets go in before the product's gates and any web view) | the clipboard capture in hidden engine tabs (see "Clipboard"): the redirect, every write route, attribution, delivery, the reply, redaction, the spill and fail-closed; and the DOM paste gate (see "DOM paste"): reads after an SPI click and from evaluate refused before any menu, the backstop alone, its predicate, and fail-closed. Each test checks the real general and Find change counts and that the menu net caught nothing |
 | `ReaderBarTests` (its own target and process) | the reader bar's driver (see "Reader bar on the production read"): items 3 to 5 on reachable lines (no exception on any page), the census tallies (the rule before the shadow-aware hit test, closed-root stops), the previous run's numbers read from its result file, BBC's declared step reaching `reader-bar` through the shared parser, the driver's own preparation path on data-URL pages (`BarRun.measure`: a target that never shows up and an overlay the page puts back after the step are error rows and exit 2, a clean page carries the recheck), and the shadow-aware hit test itself in a hidden product view, in Offstage's world and in the Playwright census's world (open and nested open roots, a slotted label, a closed root, a user-agent root, a cover, a frame element inside an open root; scripts only, no hover, click, key or network) |
@@ -934,7 +934,7 @@ The standard macOS Settings window (docs/macos-design.md, "Settings window"; doc
 | `click(target)`, `hover(target)` | one `click` or `hover` by node id or point | the full trusted pointer sequence |
 | `fill(.node, text:, replacing:)` | one `textInput` | WebKit's own focusing click is inside it: the actor adds none, so exactly one click precedes `beforeinput`, which WebKit fires as `insertFromPaste` (ofs-vhe.11 measured it: a paste-style insertion, no `paste` event, no pasteboard) |
 | `fill(.node, text:, replacing:, entry: .perKey)` | one `keyPress` per character | the first carries the node id; nothing is cleared, the focus is not checked between keys and nothing is read back (dev tools and tests; a fill at a ref goes through text entry, "Text entry" below). Text outside printable ASCII is refused first (`TextEntryRules.perKeyRefusal`) |
-| `press(keys:, target:)` | one `keyPress` per key | the first key carries the node id (WebKit focuses it with a script, no click); later keys go to the focus, so six boxes advance. A point target is clicked once first. Named keys (`Enter`, `Tab`, ...) are one key; any other character outside printable ASCII, a line break aside, fails before the first key is sent (`Keystrokes.split`: WebKit's key press refuses every Latin-1 letter and a tab, measured for ofs-vhe.11) |
+| `press(keys:, target:)` | one `keyPress` per key | the first key carries the node id (WebKit focuses it with a script, no click); later keys go to the focus, so six boxes advance. A point target is clicked once first. Named keys (`Enter`, `Tab`, ..., in any case) are one key, sent in the spelling WebKit's key press takes (`KeyPress.keyPressSpellings`: Return as `Enter`, Space as a space); Home, End, PageUp and PageDown, which it has no spelling for, fail before anything is sent (ofs-pn5, "The press tool"); any other character outside printable ASCII, a line break aside, fails before the first key is sent (`Keystrokes.split`: WebKit's key press refuses every Latin-1 letter and a tab, measured for ofs-vhe.11) |
 | `select(.node, value:)` | `selectMenuItem`, then `input` and `change` from the isolated world | `value` is the option's value or label; the select is never clicked |
 | `scroll(target, direction:)` | `scroll` with `scrollDelta` of one viewport | waits for the main frame's offset to hold still (WebKit reports the scroll before the page has moved) |
 
@@ -1031,7 +1031,7 @@ The input router's second route (`NSEventInputDriver`, `Sources/WebKitEngine/NSE
 
 **Pacing.** WebKit queues input events behind `didReceiveEvent`, one at a time; after a click and after each key the route waits for two round trips to the page from the private world, 20 ms apart, so the next event and the read-back see the page's handlers done.
 
-**SPI and chords.** The SPI route rules out a chord (WebKit's key press takes no modifier keys), so a chord goes to the NSEvent route or, with none, fails as no route.
+**SPI and chords.** The SPI route rules out a chord (WebKit's key press takes no modifier keys), so a chord goes to the NSEvent route or, with none, fails as no route. It rules out Home, End, PageUp and PageDown the same way (ofs-pn5: WebKit's key press has no spelling for them and would type their letters), and the NSEvent route presses all fifteen named keys, those four included (measured: one trusted keydown each with its own key and code; see "The press tool").
 
 **Meta chords (measured).** The page sees every Meta chord as a trusted key with `metaKey`. WebKit's key bindings act on the line moves and deletes (`Meta+ArrowLeft`, `Meta+ArrowRight`, `Meta+Backspace` as `deleteHardLineBackward`). A chord nothing is bound to (`Meta+a`, `z`, `k`, `b`, `n`, `s`, `Meta+Enter`) reaches only the page's handlers: WebKit hands an unhandled key back to AppKit (`NSApp.sendEvent`), where only a main menu or a key window could act on it, and Offstage has neither (no main nib, `mainMenu` nil; the host window is never key). So `Meta+A` selects nothing (select all comes from an app's Edit menu), and nothing beeped, no menu tracked, no window became key and the app stayed inactive (`NSEventInputTests.metaChords`, and the in-app gate's `meta` and `metaUnbound` steps). A main menu added to the app later would change this: its key equivalents would need the refused list.
 
@@ -2601,14 +2601,14 @@ The third action tool (docs/feature-priorities.md section 6). It replaces Playwr
 
 **Definition.** The schema is frozen (`key` required, `tab`); only the wording changed.
 
-- Description: "Press one key or chord at the focused element. A chord works only on the rare tab Offstage hosts live; on a normal tab press single keys. To type text, use fill. Returns once the page has settled."
+- Description: "Press one key or chord at the focused element. A chord, Home, End, PageUp or PageDown works only on the rare tab Offstage hosts live. To type text, use fill. Returns once the page has settled." (ofs-pn5 named the four keys; it was "A chord works only on the rare tab Offstage hosts live; on a normal tab press single keys.")
 - `key`: "One key (Enter, Tab, Escape, ArrowDown, a) or chord (Meta+ArrowRight)."
 - Annotations: open-world, not read-only, as before.
-- Size: 541 bytes as JSON (`ToolSurfaceTests.pressBudget` 750); the 16 definitions 11,833 (11,526 before press and wait).
+- Size: 541 bytes as JSON (`ToolSurfaceTests.pressBudget` 750); the 16 definitions 11,833 (11,526 before press and wait). After ofs-pn5's description: 614 bytes, four fewer than before it, and the definitions 12,582 (`definitionSize` prints both).
 
 **The key** (`KeyPress`, OffstageEngine, shared with the engine). One of:
 
-- a named key in any case: Enter, Return, Tab, Escape, Backspace, Delete, Space, the four arrows, Home, End, PageUp, PageDown (`KeyPress.namedKeys`, which `Keystrokes` in WebKitEngine now reads);
+- a named key in any case: Enter, Return, Tab, Escape, Backspace, Delete, Space, the four arrows, Home, End, PageUp, PageDown (`KeyPress.namedKeys`, which `Keystrokes` in WebKitEngine reads; not every route sends every one, see "Named keys by route" below);
 - one printable ASCII character;
 - a chord, modifiers joined by `+` to a named key or one printable character (`KeyChord`, moved from WebKitEngine to OffstageEngine unchanged: `Meta`/`Command`/`Cmd`, `Control`/`Ctrl`, `Alt`/`Option`, `Shift`).
 
@@ -2618,15 +2618,42 @@ There is no target in the frozen schema: the key goes to the element that has th
 
 **Routes.**
 
-- The SPI route (WebKit's key press) presses a named key or a character, trusted, on a hidden or live tab. It takes no modifier keys, so it rules chords out.
-- Only the NSEvent route presses a chord, and only on a tab hosted live (its parked `HostWindow`, the injection scope).
-- A chord on a tab hosted hidden is refused before anything is sent (`SessionHostingControl.hostingMode`). The tool never makes the tab live itself (docs/decisions.md, "When a page goes live"); the reply says what to use instead.
+- The SPI route (WebKit's key press) presses a character or one of the eleven named keys it has a spelling for, trusted, on a hidden or live tab. It takes no modifier keys and has no Home, End, PageUp or PageDown, so it rules chords and those four out before anything is sent (`SPIInputDriver.keyDetail`).
+- Only the NSEvent route presses a chord or one of those four, and only on a tab hosted live (its parked `HostWindow`, the injection scope). In automatic mode a live tab's Home goes there, the SPI route ruled out up front and not listed as a failure; a session pinned to the SPI route gets the no-route error naming the SPI route's reason.
+- A chord, Home, End, PageUp or PageDown on a tab hosted hidden is refused before anything is sent (`KeyPress.needsLiveTab`, `SessionHostingControl.hostingMode`). The tool never makes the tab live itself (docs/decisions.md, "When a page goes live"); the reply says what to use instead.
 - The script route cannot press: synthetic key events type nothing, move no focus and submit no form. With no trusted route left the engine throws `capabilityUnavailable` (`noInputRoute`), and the tool answers with the script route's refusal and the engine's reason. A session pinned to the script route (the dev hook) gets the same refusal for a chord on a hidden tab.
+
+**Named keys by route (ofs-pn5).** Until ofs-pn5, `Keystrokes.split` sent every name in `KeyPress.namedKeys` to WebKit's key press as it was, and a hidden tab's `press key=Home` typed H, o, m, e into the focused field (four trusted keydowns) with a success reply; End typed E, n, d. WebKit's key press takes only some names, and types the letters of any other ("'Home' is not a valid key, but we successfully fell back to typing each character in the string separately"). Measured on macOS 27.3 with every name sent raw into a focused text field holding `fx-abcdef`, the caret after its third character, on a page scrolled to 1200 (`press-named-keys.html`; the opt-in `PressNamedKeyMeasureTests`, `OFFSTAGE_MEASURE_KEYS=1`, prints every spelling tried):
+
+| Key | WebKit's key press (hidden tab) | Sent as | NSEvent route (live tab) |
+|---|---|---|---|
+| Enter, Tab, Escape | one trusted keydown, key and code the name | the name | the same |
+| Return | one keydown Enter/Enter (WebKit maps `Return`, reporting it as text) | `Enter` | Enter/Enter |
+| Backspace | Backspace/Backspace, `deleteContentBackward`: `fxabcdef`, caret 2 | the name | the same |
+| Delete | Delete/Delete, `deleteContentForward`: `fx-bcdef`, caret 3 | the name | the same |
+| Space | `Space` types S, p, a, c, e; a space (U+0020) gives key " ", code Space, `insertText`: `fx- abcdef`, caret 4 | a space | key " ", code Space, the same |
+| ArrowUp, ArrowDown, ArrowLeft, ArrowRight | their own key and code; caret 0, 9 (a one-line field's start and end), 2, 4 | the name | the same |
+| Home, End, PageUp, PageDown | typed as letters; no spelling works | refused | their own key and code; the page scrolls (scrollY 1200 to the top, to the end, to 440, to 1960) and the caret stays, as the Mac's key bindings do |
+
+Spellings tried for the last four, none taken as the key: the name in other cases (`home`, `HOME`), `Page Up`, `Prior`, `Next` (typed as letters), the AppKit function-key characters (U+F729, U+F72B, U+F72C, U+F72D) and control characters (U+0001, U+0004, U+000B, U+000C), which WebKit refuses with nothing typed. WebKit's key names are case-sensitive (`enter` types five letters); it maps `Return` to Enter and `Up`, `Down`, `Left`, `Right` to the arrows, and refuses `\r`, `\t`, U+001B, U+0008 and U+007F. On a page that cannot scroll, the NSEvent route's Home and End are left unhandled and AppKit's beep for them is swallowed and counted, so `press-keys.html` handles the four scrolling keys itself.
+
+**The rule.** No named key is ever typed as its letters:
+
+- `KeyPress.keyPressSpellings` (OffstageEngine) is the table above: what WebKit's key press takes for each of the eleven keys it can send. `KeyPress.liveOnlyKeys` are the rest (Home, End, PageUp, PageDown) and `KeyPress.needsLiveTab` is true for them and for chords.
+- `Keystrokes.split` (the SPI route's keys) sends a named key in any case in its spelling and refuses a live-only one, `invalid request: WebKit's key press has no Home key (it types the name's letters instead), so Home needs the NSEvent route, on a tab hosted live`, before anything is sent. `Keystrokes.units` keeps the names for the NSEvent route's key map, which has all fifteen. Text that only contains a name (`Homes`) is still text.
+- The SPI driver rules a live-only key out up front (`SPIInputDriver.keyDetail`, the same words), as it does a chord.
+- The press tool refuses a live-only key on a hidden tab before anything is sent, as it refuses a chord there (a script-pinned session gets the script route's refusal):
+
+```
+Nothing was sent: Home is a key this tab cannot press: a hidden tab takes keys through WebKit's key press, which has no Home key, and no tool changes how a tab is hosted (on a tab Offstage hosts live, Home goes by NSEvent and scrolls the page, as on a Mac). To move the caret to the start of a one-line field press ArrowUp, or use fill to replace a field's text; a read covers the whole page without scrolling.
+```
+
+End says "To move the caret to the end of a one-line field press ArrowDown"; PageUp and PageDown end "A read covers the whole page without scrolling, and click and fill scroll their target into view." The chord refusal's list of single keys is now the ones a hidden tab presses (Tab, the arrows, Backspace, Delete); it named End and Home before.
 
 **Runner.**
 
 1. The key is parsed (above) before the tab is resolved.
-2. A chord on a hidden tab is refused here, before anything is sent.
+2. A chord, Home, End, PageUp or PageDown on a hidden tab is refused here, before anything is sent.
 3. The tab list and a text read, for `pageChanged` and the tabs the page opens, as the click tool does.
 4. Inside one `watchingNextLoad`: the key (`PressTool.timeout`, 10 s), then `SettleAfterAction.wait` unless the key opened a confirm or prompt. Enter can submit a form and navigate, so the watch reports the load.
 5. After: the tab list, a second text read when no load or address change decides `pageChanged`, and `BrowserEngine.focusedElement(in:)` (new: `document.activeElement` through open shadow roots, its role and name from the reader's own functions, in the agent world; nil for the body). The reply adds `withInput(from:)`, `withSettle`, `withClipboardWrites(from:)` and `withPageNotices`.
@@ -2650,7 +2677,7 @@ focus: textbox "Search" (input)
 Refusals (errors, nothing sent):
 
 ```
-Nothing was sent: Meta+ArrowRight is a chord, and this tab cannot take one: a hidden tab takes keys through WebKit's key press, which takes no modifier keys, and no tool changes how a tab is hosted. Press a single key instead (End, Home, Tab, the arrows), use fill to replace a field's text, or click or fill a field by ref to move focus there (in place of Shift+Tab).
+Nothing was sent: Meta+ArrowRight is a chord, and this tab cannot take one: a hidden tab takes keys through WebKit's key press, which takes no modifier keys, and no tool changes how a tab is hosted. Press a single key instead (Tab, the arrows, Backspace, Delete), use fill to replace a field's text, or click or fill a field by ref to move focus there (in place of Shift+Tab).
 ```
 
 ```
@@ -2665,14 +2692,19 @@ why: capability unavailable: no input route can press keys here, so nothing was 
   - bad arguments: text, an unknown chord, a refused Meta chord, an unknown argument;
   - the plain reply; Enter that loads a page; a key that opens a dialog;
   - a hostile focus name kept in the block, and a focus read that fails;
-  - a chord on a hidden tab; the script route; a chord on a script-pinned session; other engine errors.
+  - a chord on a hidden tab; the script route; a chord on a script-pinned session; other engine errors;
+  - which keys need a live tab, Home, End, PageUp and PageDown refused on a hidden tab with their lines (and the script route's refusal on a script-pinned session), and on a live tab sent as the tool spells them.
 - `ToolSurfaceTests.pressDefinition` and `definitionSize`.
 - `PressWaitPageTests` (WebKitEngineTests, hidden product tabs on a loopback `FixtureServer`, `press-keys.html`):
   - Enter, Escape, Tab and the four arrows each reach the focused field as one trusted keydown with the right key and code and no modifier, on the SPI route, with no window focus or blur.
   - A chord on the hidden tab is refused with nothing sent.
   - Keys the page leaves unhandled, with no field focused, make no beep.
   - It ends with the invisibility checks (no window on screen, no panel or modal, the app never active), no attributed beep and no timer lease left.
-- End to end, `press-chord` in the act suite (below "The wait tool").
+- `PressNamedKeyPageTests` (WebKitEngineTests, `press-named-keys.html`), the regression test for ofs-pn5:
+  - hidden tab: every name in `KeyPress.namedKeys` through the tool either reaches the field as one trusted keydown with the table's key, code, input events, value, caret and no scroll, by the SPI route, or is the refusal with no key or input event and the field and scroll unchanged; the engine called directly refuses the four in any case (the no-route error naming the SPI route's reason) and sends `space`, `return` and `BACKSPACE` as their keys;
+  - live tab (`.runsAlone`, the on-screen sentinel): in automatic mode Home, End, PageUp and PageDown go by the NSEvent route, the SPI route ruled out up front, one trusted keydown each that scrolls the page and leaves the field; Space stays on the SPI route; pinned to the SPI route, Home is the no-route refusal with nothing sent.
+- `InteractionPlanTests` (`Keystrokes.split` and `units`: the spellings in any case, the four refused) and `NSEventInputTests.order` (the router's plan: the four ruled out of the SPI route, to NSEvent on a live tab, no route on a hidden one).
+- End to end, `press-chord` in the act suite (below "The wait tool"): the eleven keys the SPI route sends, with Backspace, Delete and Space's effect on the field; Home refused on the hidden tab with nothing typed; Home on the live tab by NSEvent (on `--route spi` the no-route refusal); every press the script route's refusal on `--route js`.
 
 ## The wait tool (ofs-vhe.20)
 

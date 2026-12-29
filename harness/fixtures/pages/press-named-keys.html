@@ -1,0 +1,51 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:0 12px}#above{height:1500px}#below{height:4000px}input{display:block;margin:6px 0;height:34px;font-size:16px;min-width:300px}</style><title>Fixture press named keys</title></head><body>
+<!-- What each named key does on the SPI route (ofs-pn5): one text field, `Named key field`, holding `fx-abcdef`, 1,500 px
+     down a 5,500 px page, so a key that scrolls the page (Home, End, PageUp, PageDown under the Mac's key bindings) shows
+     in scrollY while one that moves the caret shows in the caret. A key logger in the page's own world records every
+     keydown, keypress and keyup (key, code, keyCode, isTrusted, modifier flags, target) and every beforeinput and input
+     (inputType, data); the state gives the log, the field's value, caret and selection end, scrollY and the focused
+     element. Tab, Enter and Escape are handled in the field with preventDefault when no modifier is held, as on
+     press-keys.html, so no key leaves the page unhandled and the focus stays in the field; the other keys keep their
+     default action, which the field or the page's scroll takes. __fixture.reset() puts `fx-abcdef` back, the caret after
+     its third character, and the page at scrollY 1200 (the field in view). With ?short=1 the page has no spacers and
+     cannot scroll, so the scrolling keys have nothing to do (left unhandled, unlike on press-keys.html, which handles
+     them). No picker, no clipboard. -->
+<div id="above">fx-named-keys-above</div>
+<label for="field">Named key field</label>
+<input id="field" aria-label="Named key field" value="fx-abcdef">
+<div id="below">fx-named-keys-below</div>
+<script>
+const field = document.getElementById('field');
+if (new URLSearchParams(location.search).has('short')) {
+  for (const id of ['above', 'below']) document.getElementById(id).style.height = '0';
+}
+const start = 'fx-abcdef';
+const log = [];
+const handled = new Set(['Tab', 'Enter', 'Escape']);
+const plain = event => !event.metaKey && !event.ctrlKey && !event.altKey;
+const recordKey = event => log.push({ type: event.type, key: event.key, code: event.code, keyCode: event.keyCode,
+  isTrusted: event.isTrusted, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey,
+  target: (event.target && event.target.id) || null });
+const recordInput = event => log.push({ type: event.type, inputType: event.inputType, data: event.data,
+  isTrusted: event.isTrusted, target: (event.target && event.target.id) || null });
+document.addEventListener('keydown', event => {
+  recordKey(event);
+  if (event.target === field && handled.has(event.key) && plain(event)) event.preventDefault();
+}, true);
+document.addEventListener('keypress', recordKey, true);
+document.addEventListener('keyup', recordKey, true);
+document.addEventListener('beforeinput', recordInput, true);
+document.addEventListener('input', recordInput, true);
+const prepare = () => {
+  field.value = start;
+  field.focus();
+  field.setSelectionRange(3, 3);
+  window.scrollTo(0, 1200);
+};
+__fixture.onReset = () => { log.length = 0; prepare(); };
+__fixture.liveState = () => ({ log: log.slice(-50), value: field.value, caret: field.selectionStart,
+  caretEnd: field.selectionEnd, scrollY: Math.round(window.scrollY),
+  focused: document.activeElement ? (document.activeElement.id || document.activeElement.nodeName) : null });
+prepare();
+</script>
+</body></html>

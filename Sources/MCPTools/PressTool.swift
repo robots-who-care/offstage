@@ -10,10 +10,11 @@ import OffstageEngine
 ///   refused, pointing to fill; so is a Meta chord Offstage never presses (`KeyPress.refusedMetaKeys`: the clipboard's,
 ///   the app's and the window's shortcuts). Both before the tab is resolved, so nothing is sent. The frozen schema has no
 ///   target: the key goes to the element that has the focus (a click or a fill puts it there).
-/// - **Chords need a live tab.** Only the NSEvent route presses a chord (WebKit's key press, the SPI route, takes no
-///   modifier keys), and it needs the tab hosted live, in its parked host window. A chord on a hidden-hosted tab is refused
-///   before anything is sent, saying so and what to use instead. The tool never switches hosting itself
-///   (docs/decisions.md, "When a page goes live").
+/// - **Chords, Home, End, PageUp and PageDown need a live tab.** Only the NSEvent route presses them (WebKit's key press,
+///   the SPI route, takes no modifier keys and has no spelling for those four keys: it would type their letters, ofs-pn5;
+///   `KeyPress.keyPressSpellings` has the measured table), and it needs the tab hosted live, in its parked host window.
+///   One of them on a hidden-hosted tab is refused before anything is sent, saying so and what to use instead. The tool
+///   never switches hosting itself (docs/decisions.md, "When a page goes live").
 /// - **The script route cannot press.** Synthetic key events type nothing, move no focus and submit no form, so a press
 ///   with no trusted route left (`capabilityUnavailable` with `noInputRoute`) is refused with that reason, pointing to fill
 ///   for text and click for buttons. A session pinned to the script route (the dev hook) gets the same refusal for a chord.
@@ -45,7 +46,7 @@ public struct PressTool: ToolRunning {
         let key = try Self.parse(call.arguments)
         let tab = try await tabs.resolveTab(for: call.caller, requested: ToolArguments(call.arguments).string("tab"))
         let reply: ToolReply
-        if case .chord(let chord) = key, let refusal = await chordRefusal(chord, on: tab) {
+        if key.needsLiveTab, let refusal = await liveOnlyRefusal(key, on: tab) {
             reply = refusal
         } else {
             do {
@@ -85,26 +86,48 @@ public struct PressTool: ToolRunning {
     static let unknownChord = "key is not a chord press knows: give modifiers (Meta, Control, Alt or Shift) joined by + to one key "
         + "name or printable character, such as Meta+A, Shift+Tab or Control+Shift+Z"
 
-    // MARK: Chords
+    // MARK: Keys that need a live tab
 
-    /// The refusal for a chord this tab cannot take, before anything is sent: the session pinned to the script route (the
-    /// dev hook), or the tab hosted hidden. Nil when the engine does not say (it then decides), or the tab is live.
-    private func chordRefusal(_ chord: KeyChord, on tab: TabTarget) async -> ToolReply? {
+    /// The refusal for a key only a live tab can take (`KeyPress.needsLiveTab`: a chord, Home, End, PageUp or PageDown),
+    /// before anything is sent: the session pinned to the script route (the dev hook), or the tab hosted hidden. Nil when
+    /// the engine does not say (it then decides), or the tab is live.
+    private func liveOnlyRefusal(_ key: KeyPress, on tab: TabTarget) async -> ToolReply? {
         guard let hosting = engine as? any SessionHostingControl,
               let mode = try? await hosting.hostingMode(ofTab: tab.tab), mode == .hidden else { return nil }
         if let routing = engine as? any SessionInputRouteControl,
            let pin = try? await routing.inputRoutePin(of: tab.session), pin.route == .script {
             return Self.scriptRouteReply(why: "this session's input is pinned to the script route")
         }
-        return Self.chordOnHiddenReply(chord)
+        switch key {
+        case .chord(let chord): return Self.chordOnHiddenReply(chord)
+        case .named(let name): return Self.keyOnHiddenReply(name)
+        case .character: return nil
+        }
     }
 
     /// A chord on a tab hosted hidden: nothing sent, why, and what to use instead.
     static func chordOnHiddenReply(_ chord: KeyChord) -> ToolReply {
         .failure("Nothing was sent: \(chord) is a chord, and this tab cannot take one: a hidden tab takes keys through WebKit's key press, which "
-            + "takes no modifier keys, and no tool changes how a tab is hosted. Press a single key instead (End, Home, Tab, the "
-            + "arrows), use fill to replace a field's text, or click or fill a field by ref to move focus there (in place of "
-            + "Shift+Tab).")
+            + "takes no modifier keys, and no tool changes how a tab is hosted. Press a single key instead (Tab, the arrows, "
+            + "Backspace, Delete), use fill to replace a field's text, or click or fill a field by ref to move focus there (in "
+            + "place of Shift+Tab).")
+    }
+
+    /// Home, End, PageUp or PageDown (`KeyPress.liveOnlyKeys`) on a tab hosted hidden: nothing sent, why, and what works
+    /// instead. On a Mac these keys scroll the page and leave the caret where it is (measured on the NSEvent route, ofs-pn5),
+    /// so the advice is the caret's keys a hidden tab has (ArrowUp and ArrowDown reach a one-line field's start and end,
+    /// measured), fill, and the read, which needs no scrolling.
+    static func keyOnHiddenReply(_ name: String) -> ToolReply {
+        let instead = switch name {
+        case "Home": "To move the caret to the start of a one-line field press ArrowUp, or use fill to replace a field's text; "
+            + "a read covers the whole page without scrolling."
+        case "End": "To move the caret to the end of a one-line field press ArrowDown, or use fill to replace a field's text; "
+            + "a read covers the whole page without scrolling."
+        default: "A read covers the whole page without scrolling, and click and fill scroll their target into view."
+        }
+        return .failure("Nothing was sent: \(name) is a key this tab cannot press: a hidden tab takes keys through WebKit's key press, "
+            + "which has no \(name) key, and no tool changes how a tab is hosted (on a tab Offstage hosts live, \(name) goes by "
+            + "NSEvent and scrolls the page, as on a Mac). " + instead)
     }
 
     /// No route here can press keys: the script route never can.
