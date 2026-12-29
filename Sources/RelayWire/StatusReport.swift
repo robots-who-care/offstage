@@ -396,6 +396,9 @@ public struct SessionStatus: Codable, Equatable, Sendable {
     /// The same calls by tool, then by the session's hosting mode when the call started: `hidden`,
     /// `live`, or `none` while the session had no browser.
     public var toolCallsByMode: [String: [String: Int]]
+    /// The calls in `toolCalls` that ran as steps of a steps call (ofs-5uz.10), per tool; nil when there were none. The
+    /// steps calls themselves are in `toolCalls` under `steps`, so the calls the agent made are the total less these.
+    public var toolCallsInSteps: [String: Int]?
     public var tabs: [Tab]
     public var browser: Browser?
     /// Why the browser could not be read, when the engine failed to answer.
@@ -404,9 +407,11 @@ public struct SessionStatus: Codable, Equatable, Sendable {
     public init(
         claudeSessionId: String, projectDirectory: String?, state: String, helperPid: Int, isHelperAlive: Bool,
         profile: String?, toolCalls: [String: Int], toolCallsByMode: [String: [String: Int]] = [:],
+        toolCallsInSteps: [String: Int]? = nil,
         tabs: [Tab], browser: Browser?, browserProblem: String?, sessionName: String? = nil,
         profileSource: String? = nil, profileProblem: String? = nil
     ) {
+        self.toolCallsInSteps = toolCallsInSteps
         self.profileSource = profileSource
         self.profileProblem = profileProblem
         self.sessionName = sessionName
@@ -434,6 +439,7 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         case toolCalls = "tool_calls"
         case toolCallsTotal = "tool_calls_total"
         case toolCallsByMode = "tool_calls_by_mode"
+        case toolCallsInSteps = "tool_calls_in_steps"
         case browserProblem = "browser_problem"
         case profileSource = "profile_source"
         case profileProblem = "profile_problem"

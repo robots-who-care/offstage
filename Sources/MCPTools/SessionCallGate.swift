@@ -5,7 +5,9 @@
 /// attached again with another profile hears so once, in its next reply. Both are Offstage's own words, outside the
 /// untrusted block.
 public protocol SessionCallGate: Sendable {
-    /// Throws a `SessionRefusal` when the caller's session must not run this call.
+    /// Throws a `SessionRefusal` when the caller's session must not run this call. It only checks, with no effect per call:
+    /// the steps tool admits its own call and then each step (`StepsToolHandler`). The registry's one write is a refused
+    /// profile's fresh check, which a second admit finds already stored.
     func admit(_ caller: CallerIdentity) async throws
     /// Offstage's lines for the caller's next reply, each given once.
     func takeNotices(for caller: CallerIdentity) async -> [String]

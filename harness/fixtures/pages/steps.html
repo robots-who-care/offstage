@@ -1,0 +1,54 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}input,button{display:block;margin:6px 0;height:34px;font-size:16px;min-width:220px}</style><title>Fixture steps</title></head><body>
+<!-- The steps tool (ofs-5uz.10; Tests/WebKitEngineTests/StepsToolPageTests.swift and the tools-power suite's tool-steps
+     case). Every effect arrives only after a request, so a read sees it only when the action before it settled:
+     - the FxStepsAdd button fetches /api/delay?ms=<?ms=, default 400>&tag=steps-add, then shows "fx-steps-clicks N";
+     - the FxStepsNote field, on each input, fetches the same delay with tag steps-note, then shows "fx-steps-note <value>";
+     - the FxStepsNever button shows "fx-steps-never clicked" at once; a case puts it after a step that fails, so it must
+       never be clicked.
+     Every action is appended to the page's own log in order (`__steps.log()`, and "fx-steps-log: ..." on the page), and
+     counted in __fixture state (add_clicks, note_inputs, never_clicks). No select, picker or clipboard. -->
+<button id="add" aria-label="FxStepsAdd">Add</button>
+<input id="note" aria-label="FxStepsNote">
+<button id="never" aria-label="FxStepsNever">Never</button>
+<p id="clicks">fx-steps-clicks 0</p>
+<p id="echo">fx-steps-note none</p>
+<p id="neverState">fx-steps-never untouched</p>
+<p id="log">fx-steps-log:</p>
+<script>
+(() => {
+  const byId = id => document.getElementById(id);
+  const delay = new URLSearchParams(location.search).get('ms') || '400';
+  const entries = [];
+  const record = entry => { entries.push(entry); byId('log').textContent = 'fx-steps-log: ' + entries.join(', '); };
+  let clicks = 0;
+  let noteVersion = 0;
+  byId('add').addEventListener('click', () => {
+    __fixture.count('add_clicks');
+    record('add');
+    fetch('/api/delay?ms=' + delay + '&tag=steps-add').then(r => r.json()).then(() => {
+      clicks += 1;
+      byId('clicks').textContent = 'fx-steps-clicks ' + clicks;
+    });
+  });
+  byId('note').addEventListener('input', () => {
+    __fixture.count('note_inputs');
+    // One log entry per run of input events, so a per-key fill is one entry like a paste.
+    if (entries[entries.length - 1] !== 'note') record('note');
+    const version = ++noteVersion;
+    const value = byId('note').value;
+    fetch('/api/delay?ms=' + delay + '&tag=steps-note').then(r => r.json()).then(() => {
+      if (version !== noteVersion) return;
+      byId('echo').textContent = 'fx-steps-note ' + value;
+    });
+  });
+  byId('never').addEventListener('click', () => {
+    __fixture.count('never_clicks');
+    record('never');
+    byId('neverState').textContent = 'fx-steps-never clicked';
+  });
+  window.__steps = { log: () => entries.slice() };
+  __fixture.liveState = () => ({ note: byId('note').value, clicks: byId('clicks').textContent, echo: byId('echo').textContent,
+    never: byId('neverState').textContent, log: entries.slice() });
+})();
+</script>
+</body></html>

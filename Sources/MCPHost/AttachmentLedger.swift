@@ -137,12 +137,14 @@ final class AttachmentLedger: Sendable {
         state.sessions[sessionID] = record
     }
 
-    /// Counts one call of `tool` against the connection's session, under the hosting `mode` it started in.
-    func recordCall(tool: String, mode: String = SessionRegistry.noBrowserMode, connectionID: Int) {
+    /// Counts one call of `tool` against the connection's session, under the hosting `mode` it started in. `asStep`
+    /// marks a step a steps call ran (ofs-5uz.10): counted as its tool's call, and among the session's step calls too.
+    func recordCall(tool: String, mode: String = SessionRegistry.noBrowserMode, connectionID: Int, asStep: Bool = false) {
         state.withLock { state in
             guard let sessionID = state.sessionByConnection[connectionID] else { return }
             state.sessions[sessionID]?.calls[tool, default: 0] += 1
             state.sessions[sessionID]?.callsByMode[tool, default: [:]][mode, default: 0] += 1
+            if asStep { state.sessions[sessionID]?.callsInSteps[tool, default: 0] += 1 }
         }
     }
 

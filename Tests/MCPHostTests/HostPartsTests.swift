@@ -211,6 +211,33 @@ struct ToolSurfaceTests {
         #expect(definition.annotations.openWorldHint == false)
     }
 
+    /// The steps tool (ofs-5uz.10): 1 to 20 steps of the page tools (steps itself is not one, so steps do not nest), and a
+    /// `tab` for the steps that name none. The description says what it is for, that each action settles and that it stops
+    /// at the first failure.
+    @Test("steps takes steps (1 to 20, each a tool of the page tools and its arguments) and tab, nothing else; steps is not a step tool")
+    func stepsDefinition() throws {
+        let definition = V1Tool.steps.definition
+        let schema = try #require(definition.inputSchema.objectValue)
+        let properties = try #require(schema["properties"]?.objectValue)
+        #expect(Set(properties.keys) == ["steps", "tab"])
+        #expect(schema["required"] == .array(["steps"]))
+        #expect(schema["additionalProperties"] == .bool(false))
+        let steps = try #require(properties["steps"]?.objectValue)
+        #expect(steps["type"]?.stringValue == "array" && steps["minItems"] == .int(1) && steps["maxItems"] == .int(StepsToolHandler.maximumSteps))
+        #expect(StepsToolHandler.maximumSteps == 20)
+        let item = try #require(steps["items"]?.objectValue)
+        #expect(item["required"] == .array(["tool"]) && item["additionalProperties"] == .bool(false))
+        let options = item["properties"]?.objectValue?["tool"]?.objectValue?["enum"]?.arrayValue ?? []
+        let tools = options.compactMap { $0.stringValue }
+        #expect(tools == ["navigate", "read", "click", "fill", "press", "wait", "evaluate", "tabs", "screenshot"])
+        #expect(!tools.contains("steps"), "steps do not nest")
+        #expect(item["properties"]?.objectValue?["arguments"]?.objectValue?["type"]?.stringValue == "object")
+        #expect(properties["tab"]?.objectValue?["type"]?.stringValue == "string")
+        let description = try #require(definition.description)
+        #expect(description.contains("in order") && description.contains("settles") && description.contains("first failure"), "\(description)")
+        #expect(definition.annotations.readOnlyHint != true && definition.annotations.openWorldHint == true)
+    }
+
     /// The size check on the tool definitions (ofs-vhe.27). Every `tools/list` carries them, and the
     /// decision that added `dialog` put its cost at roughly 60 to 80 tokens. As JSON the 16 definitions
     /// were 10,280 bytes when dialog shipped, dialog's own 708 (the 15 before it: 9,571). About 350 of
@@ -218,7 +245,8 @@ struct ToolSurfaceTests {
     /// The budget leaves room for the parameters the remaining tool tasks refine; a new tool needs a
     /// decisions.md entry anyway. Click (ofs-vhe.18) brought the total to 10,982; fill (ofs-vhe.19), whose
     /// fields each carry the 558-byte target fragment, to 11,526. Press and wait (ofs-vhe.20) refined their descriptions.
-    @Test("tools/list stays inside its byte budget, and the dialog, fill, press and wait definitions inside their own")
+    /// Steps (ofs-5uz.10) gained `maxItems`, a call-wide `tab` and a fuller description: 919 bytes, the total 12,586.
+    @Test("tools/list stays inside its byte budget, and the dialog, fill, press, wait and steps definitions inside their own")
     func definitionSize() throws {
         let encoder = JSONEncoder()
         let total = try encoder.encode(V1Tool.definitions).count
@@ -227,12 +255,14 @@ struct ToolSurfaceTests {
         let fill = try encoder.encode(V1Tool.fill.definition).count
         let press = try encoder.encode(V1Tool.press.definition).count
         let wait = try encoder.encode(V1Tool.wait.definition).count
-        print("TOOL-DEFINITIONS bytes total=\(total) dialog=\(dialog) click=\(click) fill=\(fill) press=\(press) wait=\(wait)")
+        let steps = try encoder.encode(V1Tool.steps.definition).count
+        print("TOOL-DEFINITIONS bytes total=\(total) dialog=\(dialog) click=\(click) fill=\(fill) press=\(press) wait=\(wait) steps=\(steps)")
         #expect(total <= Self.definitionsBudget, "tools/list definitions are \(total) bytes")
         #expect(dialog <= Self.dialogBudget, "the dialog definition is \(dialog) bytes")
         #expect(fill <= Self.fillBudget, "the fill definition is \(fill) bytes")
         #expect(press <= Self.pressBudget, "the press definition is \(press) bytes")
         #expect(wait <= Self.waitBudget, "the wait definition is \(wait) bytes")
+        #expect(steps <= Self.stepsBudget, "the steps definition is \(steps) bytes")
     }
 
     /// The byte budget of all 16 definitions as JSON (`JSONEncoder`, default options). Raised from 11,000 (a test guard
@@ -248,6 +278,9 @@ struct ToolSurfaceTests {
     static let pressBudget = 750
     /// The wait definition's budget (ofs-vhe.20): six arguments, each said in a few words.
     static let waitBudget = 1_150
+    /// The steps definition's budget (ofs-5uz.10): the step list with its tool options, a tab, and a three-sentence
+    /// description.
+    static let stepsBudget = 1_000
 }
 
 @Suite("Tool call activity")

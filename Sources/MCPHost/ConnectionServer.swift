@@ -46,15 +46,25 @@ struct ConnectionServerFactory: Sendable {
         return server
     }
 
-    /// One call: counted against the caller's session, and holding the activity while it runs.
+    /// One call: counted against the caller's session, and holding the activity while it runs. Each step a steps call
+    /// starts is counted too (`StepCallObserver`, ofs-5uz.10), inside the steps call's one activity.
     private func run(_ original: ToolCall) async throws -> CallTool.Result {
         let call = withCurrentSession(original)
         let mode = await hostingMode?(call.caller.claudeSessionID) ?? SessionRegistry.noBrowserMode
         // A fixed-time wait is counted as `wait_fixed` instead of `wait` (ofs-vhe.20), so the total stays one per call.
         ledger.recordCall(tool: ToolCallCount.key(for: call), mode: mode, connectionID: call.caller.connectionID)
         return try await activity.hold(for: "\(call.tool.rawValue) call", session: call.caller.claudeSessionID) { _ in
-            try await handler.handle(call)
+            try await StepCallObserver.$current.withValue({ step in await recordStep(step) }) {
+                try await handler.handle(call)
+            }
         }
+    }
+
+    /// One step of a steps call, counted as a call of its own tool would be, under the hosting mode as it is when the
+    /// step starts, and among the session's calls made as steps.
+    private func recordStep(_ step: ToolCall) async {
+        let mode = await hostingMode?(step.caller.claudeSessionID) ?? SessionRegistry.noBrowserMode
+        ledger.recordCall(tool: ToolCallCount.key(for: step), mode: mode, connectionID: step.caller.connectionID, asStep: true)
     }
 
     /// The call with the caller's Claude session id as it is now: a `SessionStart` hook may have

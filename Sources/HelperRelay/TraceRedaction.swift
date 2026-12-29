@@ -6,6 +6,8 @@ import Foundation
 ///   anything, a password included. The trace keeps only its length, as `[prompt_text: N characters]`.
 /// - The fill tool's secret fields (ofs-vhe.19): a field with `secret: true` carries a password or code, so the trace keeps
 ///   only its value's length, as `[value: N characters]`. The other fields are kept.
+/// - A steps call's steps (ofs-5uz.10): each step's arguments are redacted as its own tool's call would be, so a fill step's
+///   secret fields keep only their lengths too. Steps do not nest, so neither does this.
 ///
 /// A frame is parsed only when its bytes contain `"prompt_text"`, `"secret"` or a `\u` escape (JSON may spell any character
 /// of the key, the tool's name or the method that way). Every frame without such a value is written byte for byte. A frame
@@ -31,18 +33,31 @@ enum TraceRedaction {
         return data
     }
 
-    /// A `tools/call` of `dialog` with its `prompt_text` replaced by its length, or of `fill` with each secret field's value
-    /// replaced by its length.
+    /// A `tools/call` of `dialog` with its `prompt_text` replaced by its length, of `fill` with each secret field's value
+    /// replaced by its length, or of `steps` with each of its steps' arguments redacted as that tool's call would be.
     private static func redactingCall(_ message: [String: Any], changed: inout Bool) -> [String: Any] {
         guard message["method"] as? String == "tools/call",
               var params = message["params"] as? [String: Any],
-              var arguments = params["arguments"] as? [String: Any] else { return message }
-        switch params["name"] as? String {
+              let name = params["name"] as? String,
+              let arguments = params["arguments"] as? [String: Any],
+              let redacted = redactingArguments(arguments, of: name) else { return message }
+        params["arguments"] = redacted
+        var message = message
+        message["params"] = params
+        changed = true
+        return message
+    }
+
+    /// The arguments of a call of `tool` with their secrets replaced, or nil when they hold none. A steps call (ofs-5uz.10)
+    /// is redacted step by step, each step's arguments as its own tool's call: the frame carries them all.
+    private static func redactingArguments(_ arguments: [String: Any], of tool: String) -> [String: Any]? {
+        var arguments = arguments
+        switch tool {
         case "dialog":
-            guard let value = arguments["prompt_text"], !(value is NSNull) else { return message }
+            guard let value = arguments["prompt_text"], !(value is NSNull) else { return nil }
             arguments["prompt_text"] = (value as? String).map { "[prompt_text: \($0.count) characters]" } ?? "[prompt_text: not a string]"
         case "fill":
-            guard let fields = arguments["fields"] as? [Any] else { return message }
+            guard let fields = arguments["fields"] as? [Any] else { return nil }
             var touched = false
             arguments["fields"] = fields.map { item -> Any in
                 // Any secret marking but false counts: a malformed flag still keeps its value out.
@@ -52,14 +67,22 @@ enum TraceRedaction {
                 touched = true
                 return field
             }
-            guard touched else { return message }
+            guard touched else { return nil }
+        case "steps":
+            guard let steps = arguments["steps"] as? [Any] else { return nil }
+            var touched = false
+            arguments["steps"] = steps.map { item -> Any in
+                guard var step = item as? [String: Any], let stepTool = step["tool"] as? String, stepTool != "steps",
+                      let stepArguments = step["arguments"] as? [String: Any],
+                      let redacted = redactingArguments(stepArguments, of: stepTool) else { return item }
+                step["arguments"] = redacted
+                touched = true
+                return step
+            }
+            guard touched else { return nil }
         default:
-            return message
+            return nil
         }
-        params["arguments"] = arguments
-        var redacted = message
-        redacted["params"] = params
-        changed = true
-        return redacted
+        return arguments
     }
 }

@@ -1,7 +1,7 @@
 """The tools-power suite: the power tools through the real helper and app (M5).
 
-Implemented: tool-tabs (ofs-5uz.6), tool-evaluate (ofs-5uz.7) and tool-screenshot (ofs-5uz.11). The other required ids
-(fetch, steps) have no function here yet and report as missing until their tasks add one.
+Implemented: tool-tabs (ofs-5uz.6), tool-evaluate (ofs-5uz.7), tool-screenshot (ofs-5uz.11) and tool-steps (ofs-5uz.10).
+The other required id (fetch) has no function here yet and reports as missing until its task adds one.
 
 While a session has more than one open tab the agent opened, a call that names no tab is refused (ofs-5uz.28), so
 tool-tabs names its tab once it has opened a second one, and checks the refusal on the way.
@@ -440,4 +440,130 @@ def tool_screenshot(ctx):
     check_screenshot_renders(ctx, helper)
 
 
-CASES = {"tool-tabs": tool_tabs, "tool-evaluate": tool_evaluate, "tool-screenshot": tool_screenshot}
+STEPS_TITLE = "Fixture steps"
+_STEP_HEADER = re.compile(r"^step (\d+) of (\d+): (\S+)( \(failed\))?$")
+
+
+def steps(helper, plan, **arguments):
+    """The raw response, for its content items, and its Reply."""
+    response = helper.call("steps", {"steps": plan, **arguments}, timeout=180)
+    return response, Reply(response)
+
+
+def step_sections(text):
+    """Each step of a combined steps reply as {number, of, tool, failed, lines}, in order: the lines under its header up
+    to the next header or the closing not-run line."""
+    sections = []
+    for line in text.split("\n")[1:]:
+        match = _STEP_HEADER.match(line)
+        if match:
+            sections.append({"number": int(match.group(1)), "of": int(match.group(2)), "tool": match.group(3),
+                             "failed": match.group(4) is not None, "lines": []})
+        elif sections and not line.startswith("not run: "):
+            sections[-1]["lines"].append(line)
+    return sections
+
+
+def headers_outside_blocks(text):
+    """True when every untrusted block that opens closes, and no step header sits inside one."""
+    inside = False
+    for line in text.split("\n"):
+        if line == MARKER_OPEN:
+            if inside:
+                return False
+            inside = True
+        elif line == MARKER_CLOSE:
+            if not inside:
+                return False
+            inside = False
+        elif inside and _STEP_HEADER.match(line):
+            return False
+    return not inside
+
+
+def check_steps_in_order(ctx, helper, address):
+    """navigate, click, fill and read in one call: one text reply, a header per step in order, each step's reply whole
+    under it, and the read sees what the click and the fill caused. steps.html shows each effect only after a 400 ms
+    request, so the read has it only because every action settled before the next step started."""
+    response, reply = steps(helper, [
+        {"tool": "navigate", "arguments": {"url": address}},
+        {"tool": "click", "arguments": {"role": "button", "name": "FxStepsAdd"}},
+        {"tool": "fill", "arguments": {"fields": [{"role": "textbox", "name": "FxStepsNote", "value": "fx-steps-typed"}]}},
+        {"tool": "read"},
+    ])
+    ctx.expect(not reply.is_error and reply.outcome == "Ran all 4 steps in order.", f"the steps did not all run: {reply.text[:1500]}")
+    content = ((response or {}).get("result") or {}).get("content") or []
+    ctx.expect([item.get("type") for item in content] == ["text"], f"not one combined text reply: {[item.get('type') for item in content]}")
+    sections = step_sections(reply.text)
+    ctx.expect([(s["number"], s["of"], s["tool"], s["failed"]) for s in sections]
+               == [(1, 4, "navigate", False), (2, 4, "click", False), (3, 4, "fill", False), (4, 4, "read", False)],
+               f"the step headers are not in order: {reply.text[:1500]}")
+    firsts = [s["lines"][0] if s["lines"] else "" for s in sections]
+    ctx.expect(firsts[0] == "Opened the page." and firsts[1].startswith("Clicked") and firsts[2].startswith("Filled")
+               and firsts[3] == "Read the page as text.", f"a step's own reply is not under its header: {firsts}")
+    for section in sections[1:3]:
+        ctx.expect(any(line.startswith("settled in ") for line in section["lines"]), f"{section['tool']} did not settle: {section['lines']}")
+    read = sections[3]["lines"] if len(sections) == 4 else []
+    ctx.expect(f"title: {STEPS_TITLE}" in read, f"the read is not of the fixture: {read}")
+    ctx.expect("fx-steps-clicks 1" in read and "fx-steps-note fx-steps-typed" in read,
+               f"the read did not see the click's and the fill's settled effects: {read}")
+    ctx.expect("fx-steps-log: add, note" in read, f"the page did not see the click, then the fill: {read}")
+    ctx.expect(headers_outside_blocks(reply.text) and reply.text.count(MARKER_OPEN) == 4,
+               f"each step should keep its own untrusted block, headers outside: {reply.text[:1500]}")
+    ctx.expect(len(reply.text) <= INLINE_LIMIT, f"{len(reply.text)} characters inline")
+
+
+def check_steps_failure(ctx, helper, address):
+    """A plan whose step 2 clicks an element that is not there: the call is an error that names step 2 and its tool,
+    carries the click's own reply, and lists steps 3 and 4 as not run; a read afterwards shows the page saw neither."""
+    fresh = address + "?run=2"
+    _, reply = steps(helper, [
+        {"tool": "navigate", "arguments": {"url": fresh}},
+        {"tool": "click", "arguments": {"role": "button", "name": "FxStepsMissing"}},
+        {"tool": "click", "arguments": {"role": "button", "name": "FxStepsNever"}},
+        {"tool": "fill", "arguments": {"fields": [{"role": "textbox", "name": "FxStepsNote", "value": "fx-steps-never-typed"}]}},
+    ])
+    ctx.expect(reply.is_error and reply.outcome == "Step 2 of 4 (click) failed, so steps 3 and 4 were not run.",
+               f"the failure does not name step 2: {reply.text[:1500]}")
+    sections = step_sections(reply.text)
+    ctx.expect([(s["number"], s["tool"], s["failed"]) for s in sections] == [(1, "navigate", False), (2, "click", True)],
+               f"the headers should stop at the failed step 2: {reply.text[:1500]}")
+    failed = sections[1]["lines"] if len(sections) == 2 else []
+    ctx.expect(bool(failed) and failed[0].startswith('No element matches role button named "FxStepsMissing"'),
+               f"the click's own reply is not under step 2: {failed}")
+    ctx.expect(reply.text.rstrip("\n").split("\n")[-1] == "not run: step 3 (click), step 4 (fill)", f"no not-run line: {reply.text[-300:]}")
+    after = ReadReply(helper.call("read", {}, timeout=60))
+    ctx.expect(not after.is_error and after.url == fresh, f"the read after the failure is not of the fixture: {after.text[:400]}")
+    ctx.expect("fx-steps-never untouched" in after.body and "fx-steps-note none" in after.body,
+               f"a step after the failure reached the page: {after.body}")
+    ctx.expect(re.search(r"^fx-steps-log:\s*$", after.body, re.MULTILINE) is not None, f"the page logged an action: {after.body}")
+
+
+def check_steps_counted(ctx, helper):
+    """status counts each step that ran as its tool's call, apart in tool_calls_in_steps, and each steps call as steps:
+    two steps calls (4 steps, then 2 of 4), and the read after them."""
+    report = ctx.scenarios.status_report(windows=False)
+    ctx.expect(report is not None, "status --json was not answered")
+    record = next((s for s in report.get("sessions", []) if s.get("claude_session_id") == helper.session), None)
+    ctx.expect(record is not None, "status --json has no record of the session")
+    calls, in_steps = record.get("tool_calls") or {}, record.get("tool_calls_in_steps") or {}
+    ctx.record(steps_tool_calls=calls, steps_tool_calls_in_steps=in_steps)
+    ctx.expect(calls == {"steps": 2, "navigate": 2, "click": 2, "fill": 1, "read": 2}, f"tool_calls {calls}")
+    ctx.expect(in_steps == {"navigate": 2, "click": 2, "fill": 1, "read": 1}, f"tool_calls_in_steps {in_steps}")
+    ctx.expect(record.get("tool_calls_total") == 9, f"tool_calls_total {record.get('tool_calls_total')}")
+
+
+def tool_steps(ctx):
+    """ofs-5uz.10: steps runs navigate, click, fill and read in order in one call, each action settled before the next,
+    with one combined reply; a failing step stops the call, naming the step, and nothing after it reaches the page; status
+    counts each step as its tool's call. The evaluate switch, the tab rule, secrets, the limits and the spill are covered
+    by the Swift tests (StepsToolTests, StepsToolPageTests)."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    address = f"{ORIGIN}/steps.html"
+    check_steps_in_order(ctx, helper, address)
+    check_steps_failure(ctx, helper, address)
+    check_steps_counted(ctx, helper)
+
+
+CASES = {"tool-tabs": tool_tabs, "tool-evaluate": tool_evaluate, "tool-screenshot": tool_screenshot, "tool-steps": tool_steps}

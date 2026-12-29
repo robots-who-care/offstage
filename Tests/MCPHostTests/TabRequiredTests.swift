@@ -207,12 +207,15 @@ struct TabRequiredToolTests {
         #expect(await rig.engine.performs.map(\.tab) == [a])
     }
 
-    @Test("every tool with a tab argument but tabs refuses a call that names none, before anything reaches a page")
+    @Test("every tool with a tab argument but tabs and steps refuses a call that names none, before anything reaches a page")
     func everyTabScopedTool() async throws {
         let rig = Rig()
         _ = try await rig.openTab(on: first)
         _ = try await rig.openTab(on: second)
-        let scoped = V1Tool.allCases.filter { $0 != .tabs && $0.definition.inputSchema.objectValue?["properties"]?.objectValue?["tab"] != nil }
+        // steps' tab is the tab for its steps that name none (ofs-5uz.10): each step is refused as the call alone is (StepsToolTests).
+        let scoped = V1Tool.allCases.filter {
+            $0 != .tabs && $0 != .steps && $0.definition.inputSchema.objectValue?["properties"]?.objectValue?["tab"] != nil
+        }
         #expect(scoped == [.navigate, .read, .click, .dialog, .fill, .press, .wait, .evaluate, .fetch, .screenshot, .signIn, .fillTotp, .requestHuman])
         // The tools that run today; fetch, sign_in, fill_totp and request_human answer "not implemented yet" and resolve no tab.
         let calls: [(V1Tool, [String: Value])] = [

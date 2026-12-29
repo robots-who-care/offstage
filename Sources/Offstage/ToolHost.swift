@@ -5,7 +5,7 @@ import OffstageEngine
 import ToolSpill
 
 /// The product's tool stack: one engine, the session registry over it, and the handler that runs
-/// every `tools/call` through the response contract.
+/// every `tools/call` through the response contract, a steps call's steps included.
 ///
 /// The engine is asked for everything the host will need of it: pages, session audio (every
 /// session starts muted) and hosting (hidden unless a tool asks for live). `AppController` builds
@@ -37,7 +37,9 @@ struct ToolHost {
         let contract = ResponseContract(spillStore: StateSpillStore(state: stateDirectory))
         self.registry = registry
         self.profiles = profiles
-        handler = ContractToolHandler(runner: ToolRouter.standard(engine: engine, tabs: registry), contract: contract, gate: registry)
+        // The steps tool (ofs-5uz.10) runs each step through the handler every other call goes to.
+        handler = StepsToolHandler(around: ContractToolHandler(runner: ToolRouter.standard(engine: engine, tabs: registry),
+                                                               contract: contract, gate: registry))
     }
 
     /// The registry the product runs, wired to the stored settings: the per-profile policy answers from the store on

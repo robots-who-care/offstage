@@ -31,7 +31,7 @@ enum ToolText {
         case .fetch:
             "Make an HTTP request through this session's login. The body is saved to a file and tokens are redacted."
         case .steps:
-            "Run a sequence of the other tools in one call and get one combined result."
+            "Run a few calls of the other tools in order in one call, as each would run alone; each action settles before the next starts. Stops at the first failure, naming the step. One reply: a header per step, then its reply; a long one goes to a file."
         case .tabs:
             "List, open, select or close tabs. \(sharedSessionNote)"
         case .screenshot:

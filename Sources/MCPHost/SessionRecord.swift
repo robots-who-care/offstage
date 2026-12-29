@@ -37,6 +37,9 @@ extension AttachmentLedger {
         /// The same calls split by the session's hosting mode when each started: tool, then mode
         /// (`hidden`, `live`, or `none` while the session has no browser yet).
         var callsByMode: [String: [String: Int]] = [:]
+        /// The calls in `calls` that ran as a steps call's steps (ofs-5uz.10), per tool. Each steps call is in `calls`
+        /// under `steps` as well, so the agent's own calls are `calls` less these.
+        var callsInSteps: [String: Int] = [:]
 
         /// The name of the profile the session uses, chosen when its helper attached (ofs-5mq.1); nil when Offstage
         /// refused to choose one (`profileChoice` says why). Mirrors `profileChoice` for the readers.

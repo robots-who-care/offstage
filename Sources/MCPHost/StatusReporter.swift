@@ -38,6 +38,7 @@ struct StatusReporter: Sendable {
             // after /clear (ofs-faf.30). Asked at each report, so an exited helper shows as gone at once.
             isHelperAlive: isProcessAlive(record.lastHelperPID),
             profile: record.profile, toolCalls: record.calls, toolCallsByMode: record.callsByMode,
+            toolCallsInSteps: record.callsInSteps.isEmpty ? nil : record.callsInSteps,
             tabs: record.tabs.map { SessionStatus.Tab(id: $0.tab.rawValue, url: $0.url?.absoluteString, title: $0.title) },
             browser: browser, browserProblem: problem, sessionName: record.sessionName,
             profileSource: record.profileChoice?.resolution.source.rawValue,

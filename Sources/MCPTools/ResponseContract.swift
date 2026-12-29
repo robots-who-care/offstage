@@ -67,6 +67,14 @@ public struct ResponseContract: Sendable {
         self.spillStore = spillStore
     }
 
+    /// The same contract, with `secrets` redacted as well as everything `redaction` holds (`RedactionSet.init(adding:to:)`).
+    func redactingAlso(_ secrets: [String]) -> ResponseContract {
+        guard !secrets.isEmpty else { return self }
+        var contract = self
+        contract.redaction = RedactionSet(adding: secrets, to: redaction)
+        return contract
+    }
+
     /// Turns a tool's reply into the result the agent receives.
     public func render(_ reply: ToolReply, tool: V1Tool, caller: CallerIdentity) -> CallTool.Result {
         var reply = redacted(reply)

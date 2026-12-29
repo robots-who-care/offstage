@@ -82,6 +82,38 @@ struct TraceRedactionTests {
         }
     }
 
+    /// ofs-5uz.10: a steps call carries its steps' arguments, so each is redacted as its own tool's call would be.
+    @Test("a steps call's fill steps keep their secret values out, as fill calls do; its other steps and the order are kept")
+    func stepsSecretFields() throws {
+        let frame = call("steps", #"{"tab":"t-2","steps":[{"tool":"navigate","arguments":{"url":"http:\/\/127.0.0.1:18461\/a"}},"#
+            + #"{"tool":"fill","arguments":{"fields":[{"ref":"3","value":"fx-plain"},{"ref":"4","value":"\#(secret)","secret":true}]}},"#
+            + #"{"tool":"dialog","arguments":{"action":"accept","prompt_text":"\#(secret)"}},{"tool":"read"}]}"#)
+        let traced = TraceRedaction.redacting(frame)
+        #expect(String(decoding: traced, as: UTF8.self).range(of: "hunter2") == nil)
+        let kept = try arguments(in: traced)
+        #expect(kept["tab"] as? String == "t-2")
+        let steps = try #require(kept["steps"] as? [[String: Any]])
+        #expect(steps.map { $0["tool"] as? String } == ["navigate", "fill", "dialog", "read"])
+        #expect((steps[0]["arguments"] as? [String: Any])?["url"] as? String == "http://127.0.0.1:18461/a")
+        let fields = try #require((steps[1]["arguments"] as? [String: Any])?["fields"] as? [[String: Any]])
+        #expect(fields[0]["value"] as? String == "fx-plain" && fields[1]["value"] as? String == "[value: 16 characters]")
+        // dialog is not a step tool, so the app refuses the call; the trace still keeps the answer out.
+        #expect((steps[2]["arguments"] as? [String: Any])?["prompt_text"] as? String == "[prompt_text: 16 characters]")
+        #expect(steps[3]["arguments"] == nil)
+    }
+
+    @Test("a steps call with no secret in any step is written byte for byte")
+    func stepsWithoutSecrets() {
+        let frames = [
+            call("steps", #"{"steps":[{"tool":"fill","arguments":{"fields":[{"ref":"1","value":"fx-plain","secret":false}]}},{"tool":"read"}]}"#),
+            call("steps", #"{"steps":[{"tool":"evaluate","arguments":{"script":"return 1","arguments":{"secret":"x"}}}]}"#),
+            call("steps", #"{"steps":"not a list","secret":true}"#),
+        ]
+        for frame in frames {
+            #expect(TraceRedaction.redacting(frame) == frame, "\(String(decoding: frame, as: UTF8.self))")
+        }
+    }
+
     @Test("frames without a dialog prompt_text are written byte for byte")
     func othersUntouched() {
         let frames = [

@@ -145,16 +145,20 @@ enum ToolSchemas {
         "tab": tab,
     ], required: ["url"])
 
+    /// The steps tool (ofs-5uz.10): 1 to `StepsToolHandler.maximumSteps` calls of `StepsToolHandler.stepTools`, and a
+    /// `tab` for the steps that name none (`StepsPlan`).
     private static let steps = object([
         "steps": [
             "type": "array",
             "minItems": 1,
-            "description": "The calls to run in order. Stops at the first failure.",
+            "maxItems": .int(StepsToolHandler.maximumSteps),
+            "description": "The calls, in order.",
             "items": object([
-                "tool": string("Which tool to call.", options: ["navigate", "read", "click", "fill", "press", "wait", "evaluate", "tabs", "screenshot"]),
+                "tool": string("Which tool to call.", options: StepsToolHandler.stepTools.map(\.rawValue)),
                 "arguments": ["type": "object", "description": "The tool's arguments."],
             ], required: ["tool"]),
         ],
+        "tab": string("The tab for each step that names none, tabs steps aside."),
     ], required: ["steps"])
 
     /// The tabs tool. Its `tab` is the one to select or close, which needs it; the shared `tab` text is for tools that act in a tab.

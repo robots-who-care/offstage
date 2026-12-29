@@ -17,9 +17,10 @@ public protocol ToolRunning: Sendable {
 /// words and no tool runs), and every reply, failures included, ends with the gate's pending
 /// notices as detail lines.
 public struct ContractToolHandler: ToolHandling {
-    private let runner: any ToolRunning
-    private let contract: ResponseContract
-    private let gate: (any SessionCallGate)?
+    // Internal, not private: the steps tool (`StepsToolHandler`) runs each step through a handler of the same three.
+    let runner: any ToolRunning
+    let contract: ResponseContract
+    let gate: (any SessionCallGate)?
 
     public init(runner: any ToolRunning, contract: ResponseContract, gate: (any SessionCallGate)? = nil) {
         self.runner = runner

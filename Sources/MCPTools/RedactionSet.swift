@@ -15,8 +15,19 @@ public final class RedactionSet: @unchecked Sendable {
 
     private let lock = NSLock()
     private var secrets: [String] = []
+    /// The set this one extends: everything it holds, now and later, is redacted too (`init(adding:to:)`).
+    private let base: RedactionSet?
 
-    public init() {}
+    public init() {
+        base = nil
+    }
+
+    /// A set that redacts `secrets` as well as every value `base` holds, now and later. The steps tool (ofs-5uz.10) runs
+    /// its steps with one, so a secret a fill step was given is kept out of every step's reply, not only the fill's.
+    public init(adding secrets: [String], to base: RedactionSet) {
+        self.base = base
+        for secret in secrets { register(secret) }
+    }
 
     /// Adds a value to redact. Empty values are ignored: replacing "" would corrupt every string.
     public func register(_ secret: String) {
@@ -29,17 +40,24 @@ public final class RedactionSet: @unchecked Sendable {
         }
     }
 
-    /// Forgets every value. For tests and for ending a credential's lifetime.
+    /// Forgets every value registered here; a set this one extends keeps its own. For tests and for ending a credential's
+    /// lifetime.
     public func removeAll() {
         lock.withLock { secrets.removeAll() }
     }
 
-    /// True when nothing is registered.
-    public var isEmpty: Bool { lock.withLock { secrets.isEmpty } }
+    /// True when nothing is registered, here or in the set this one extends.
+    public var isEmpty: Bool { lock.withLock { secrets.isEmpty } && base?.isEmpty != false }
 
-    /// `text` with every registered value replaced.
+    /// `text` with every registered value replaced, the extended set's included, longest first across both.
     public func redact(_ text: String) -> String {
-        let current = lock.withLock { secrets }
+        var current = lock.withLock { secrets }
+        if let base { current = (current + base.values).sorted { $0.count > $1.count } }
         return current.reduce(text) { $0.replacingOccurrences(of: $1, with: Self.replacement) }
+    }
+
+    /// Every value this set and the sets it extends hold.
+    private var values: [String] {
+        lock.withLock { secrets } + (base?.values ?? [])
     }
 }
