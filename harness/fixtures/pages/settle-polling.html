@@ -1,0 +1,43 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}</style><title>Fixture polling</title></head><body>
+
+<!--
+  Settle on a polling page (ofs-5uz.29): from its load event the page polls /api/delay?ms=0&tag=poll every
+  <?ms=, default 200> ms, one fetch at a time as a page timer fires, each answered at once, and never changes its
+  DOM for a poll. So the network signal is never quiet for 500 ms while navigation and DOM quiet are met: the first
+  settle reaches its cap with only the network signal unmet, and the tab remembers that the page polls. The Mark
+  button changes #status once (fx-poll-marked), for a click whose settle runs on the page's load and DOM quiet alone.
+  Poll counts live in __fixture state only (polls_sent, polls_answered, marks), never in the DOM.
+  ?hold=1 also sends, at load, one request the server holds open, a slow request beside the polls, which keeps the
+  page on the full rule: /api/hold?ms=30000 (harness/fixtures/server.py), or ?holdPath= (/hold on the Swift tests'
+  FixtureServer).
+  Used by Tests/WebKitEngineTests/SettlePollingPageTests.swift, SettleAfterActionPageTests.swift and the act suite's
+  settle-polling-page case.
+-->
+<p>fx-polling</p>
+<p id="status">fx-poll-idle</p>
+<button id="mark" type="button">Mark</button>
+<script>
+const params = new URLSearchParams(location.search);
+const every = Number(params.get('ms') || '200');
+let sent = 0, answered = 0;
+function poll() {
+  sent += 1;
+  __fixture.set('polls_sent', sent);
+  fetch('/api/delay?ms=0&tag=poll&n=' + sent, { cache: 'no-store' })
+    .then(r => r.json())
+    .then(() => { answered += 1; __fixture.set('polls_answered', answered); })
+    .catch(() => {});
+}
+window.addEventListener('load', () => {
+  if (params.get('hold') === '1') {
+    const held = params.get('holdPath') || '/api/hold?ms=30000';
+    fetch(held, { cache: 'no-store' }).catch(() => {});
+  }
+  setInterval(poll, every);
+});
+document.getElementById('mark').addEventListener('click', () => {
+  document.getElementById('status').textContent = 'fx-poll-marked';
+  __fixture.count('marks');
+});
+</script>
+</body></html>

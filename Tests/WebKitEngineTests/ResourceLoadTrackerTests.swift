@@ -246,6 +246,65 @@ struct ResourceLoadTrackerTests {
         #expect(tracker.inFlight == 0)
     }
 
+    @Test("churn (ofs-5uz.29): the counted requests that finished since a moment, on the current document, and the longest any of them lasted or an open one has been open; requests the tracker ended itself, event streams and cache completions are left out")
+    func churn() {
+        let clock = Clock()
+        let tracker = ResourceLoadTracker(now: { clock.now })
+        tracker.handle(sent(1))
+        clock.advance(.milliseconds(50))
+        tracker.handle(completed(1))
+        clock.advance(.milliseconds(100))
+        let waitStart = clock.now
+        #expect(tracker.churn(since: waitStart) == RequestChurn(finished: 0, longest: .zero), "a request that ended before the moment")
+
+        // Four polls, 200 ms apart, 10 ms each.
+        for id in UInt64(2)...5 {
+            tracker.handle(sent(id))
+            clock.advance(.milliseconds(10))
+            tracker.handle(completed(id))
+            clock.advance(.milliseconds(190))
+        }
+        #expect(tracker.churn(since: waitStart) == RequestChurn(finished: 4, longest: .milliseconds(10)))
+
+        // An event stream open all along and a cache completion with no start change nothing.
+        tracker.handle(sent(6, .other, eventStream: true))
+        clock.advance(.seconds(3))
+        tracker.handle(completed(7, cache: true))
+        #expect(tracker.churn(since: waitStart) == RequestChurn(finished: 4, longest: .milliseconds(10)))
+
+        // A counted request still open counts by its age.
+        tracker.handle(sent(8))
+        clock.advance(.milliseconds(2_500))
+        #expect(tracker.churn(since: waitStart) == RequestChurn(finished: 4, longest: .milliseconds(2_500)))
+
+        // A commit ends the old page's requests, which are not finishes, and churn counts from the new document's start.
+        tracker.mainFrameCommitted()
+        #expect(tracker.documentBegan == clock.now)
+        clock.advance(.milliseconds(100))
+        tracker.handle(sent(9))
+        clock.advance(.milliseconds(20))
+        tracker.handle(completed(9))
+        #expect(tracker.churn(since: waitStart) == RequestChurn(finished: 1, longest: .milliseconds(20)))
+        tracker.handle(completed(8))
+        #expect(tracker.churn(since: waitStart) == RequestChurn(finished: 1, longest: .milliseconds(20)),
+                "a late completion of a request the commit ended is not a finish")
+
+        // A process end begins a new document too.
+        clock.advance(.milliseconds(100))
+        tracker.processEnded()
+        #expect(tracker.churn(since: waitStart) == RequestChurn(finished: 0, longest: .zero))
+
+        // Bounded: the newest completions are kept.
+        let from = clock.now
+        for offset in 0..<UInt64(ResourceLoadTracker.maximumCompletions + 10) {
+            tracker.handle(sent(100 + offset))
+            clock.advance(.milliseconds(1))
+            tracker.handle(completed(100 + offset))
+        }
+        #expect(tracker.completions.count == ResourceLoadTracker.maximumCompletions)
+        #expect(tracker.churn(since: from) == RequestChurn(finished: ResourceLoadTracker.maximumCompletions, longest: .milliseconds(1)))
+    }
+
     @Test("a record's loggable address has no query, fragment or credentials")
     func loggableURL() {
         let record = RequestRecord(id: 1, kind: .fetch, method: "GET", url: URL(string: "https://user:pw@example.test:8443/a/b?code=1#x")!,
@@ -262,7 +321,8 @@ struct ResourceLoadTrackerTests {
         #expect(request.signals == Set(SettleSignal.allCases))
         #expect(request.quietWindow == .milliseconds(500) && request.cap == .seconds(10))
         #expect(request.longRequestLimit == nil && request.unthrottlesTimers && !request.countsQuietBeforeStart)
+        #expect(request.remembersPolling, "the polling memory (ofs-5uz.29) amends the decided settle")
         let snapshot = SettleRequest.snapshot()
-        #expect(snapshot.cap == .zero && snapshot.countsQuietBeforeStart && !snapshot.unthrottlesTimers)
+        #expect(snapshot.cap == .zero && snapshot.countsQuietBeforeStart && !snapshot.unthrottlesTimers && !snapshot.remembersPolling)
     }
 }

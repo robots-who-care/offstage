@@ -6,7 +6,10 @@ opens its dialog from its load handler, so the navigate that loads it comes back
 naming the dialog, as an agent sees it. Settle after every action (ofs-vhe.15): settle-fetch-after-load
 (navigate to harness/fixtures/pages/settle-late-data.html, then read with no wait call, sees the data the
 page fetched after its load event) and settle-never-quiet (settle-never-quiet.html returns at the 10 s cap,
-a success with the not-settled line).
+a success with the not-settled line). Settle on a polling page (ofs-5uz.29): settle-polling-page (settle-polling.html
+polls the fixture server every 200 ms: the navigate that opens it reaches the 10 s cap and its line says the page polls;
+a click that follows settles on the page's load and DOM quiet in under 1.5 s, its line saying the request count was set
+aside; a navigate to the same page again is a new document, capped again with the same line).
 
 The click tool (ofs-vhe.18): click-trusted-seq (by ref, by role and name and by text on targeting.html, each
 pointerdown through click trusted; acceptDialogs on dialogs.html; then 50 clicks, the runner's invariants
@@ -226,6 +229,54 @@ def settle_never_quiet(ctx):
     ctx.expect(wanted in outside, f"no not-settled line: {outside}")
     ctx.expect(10 <= took < 20, f"navigate took {took:.1f} s; the cap is 10 s")
     ctx.expect("fx-never-quiet" in page_text(helper), "the page was not usable after the capped settle")
+
+
+SETTLE_POLLING_FOUND = ("not settled after 10 s: the page kept sending requests (it polls), so later actions on this page settle "
+                        "without the request count. The action itself went through; read the page, or wait for what you expect.")
+SETTLE_SET_ASIDE = re.compile(r"^settled in (\d+ ms|\d+(?:\.\d)? s), on the page's load and DOM quiet alone: "
+                              r"the request count was set aside because this page polls$")
+
+
+def settle_seconds(text):
+    """A settle line's time, '640 ms' or '1.2 s', in seconds."""
+    number, unit = text.split(" ")
+    return float(number) / 1000 if unit == "ms" else float(number)
+
+
+def settle_polling_page(ctx):
+    """ofs-5uz.29, on settle-polling.html (a fetch to /api/delay?ms=0 every 200 ms, no DOM change per poll): the navigate
+    that opens it reaches the 10 s cap with only the request count unmet, and its line says the page polls; a click that
+    follows settles on the page's load and DOM quiet in under 1.5 s, its line saying the request count was set aside; a
+    navigate to the same page again is a new document, so the memory has ended and that navigate is capped again with the
+    same line. Two caps: about 22 s."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    seconds = {}
+
+    def open_polling(label):
+        started = time.monotonic()
+        reply = call(helper, "navigate", url=f"{ORIGIN}/settle-polling.html")
+        took = time.monotonic() - started
+        seconds[label] = round(took, 2)
+        ctx.expect(not reply.is_error and reply.outcome == "Opened the page.", f"{label}: navigate failed: {reply.text}")
+        outside, _ = split(reply.text)
+        ctx.expect(SETTLE_POLLING_FOUND in outside, f"{label}: no polling line: {outside}")
+        ctx.expect(10 <= took < 20, f"{label}: navigate took {took:.1f} s; the cap is 10 s")
+
+    open_polling("first_navigate")
+    started = time.monotonic()
+    reply = click(helper, role="button", name="Mark")
+    seconds["click"] = round(time.monotonic() - started, 2)
+    outside, _ = expect_clicked(ctx, reply, "the click on the polling page")
+    line = next((line for line in outside if line.startswith("settled in ")), None)
+    match = SETTLE_SET_ASIDE.match(line or "")
+    ctx.expect(match is not None, f"no settle line with the request count set aside: {outside}")
+    if match:
+        seconds["click_settle"] = settle_seconds(match.group(1))
+        ctx.expect(seconds["click_settle"] < 1.5, f"the click's settle took {match.group(1)}, not under 1.5 s")
+    ctx.expect("fx-poll-marked" in page_text(helper), "the click did not reach the page")
+    open_polling("second_navigate")
+    ctx.record(settle_polling_seconds=seconds)
 
 
 # The click tool (ofs-vhe.18).
@@ -1290,6 +1341,7 @@ CASES = {
     "dialog-tool-nothing-held": dialog_tool_nothing_held,
     "settle-fetch-after-load": settle_fetch_after_load,
     "settle-never-quiet": settle_never_quiet,
+    "settle-polling-page": settle_polling_page,
     "fill-5-fields": fill_5_fields,
     "fill-readonly": fill_readonly,
     "fill-at-button": fill_at_button,

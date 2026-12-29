@@ -83,13 +83,18 @@ struct RequestRecord: Sendable, Equatable {
 /// loading (`mainFrameStoppedLoading()`). Without that feature, or when no main-frame document load came before the
 /// commit (a back-forward cache restore), a commit ends every open request.
 ///
+/// For the polling memory (ofs-5uz.29) it also keeps when each counted request it saw finish began and ended
+/// (`completions`), and when the current document began, so a settle wait can tell a page that keeps sending short requests
+/// from one whose data is slow (`churn(since:)`).
+///
 /// Bounded: at most `maximumOpenRecords` open requests keep a record (later ones are still counted, by id), and
-/// the newest `maximumFinished` finished ones are kept.
+/// the newest `maximumFinished` finished ones and `maximumCompletions` completions are kept.
 @MainActor
 final class ResourceLoadTracker {
     static let maximumOpenRecords = 2048
     static let maximumFinished = 256
     static let maximumCountChanges = 512
+    static let maximumCompletions = 512
 
     /// Nil while the observer is installed; otherwise why there is no network signal for this tab.
     private(set) var unavailableReason: String?
@@ -104,6 +109,12 @@ final class ResourceLoadTracker {
     private(set) var lastCountedEnd: ContinuousClock.Instant
     /// In-flight count changes, oldest first (at most `maximumCountChanges`; older ones are dropped).
     private(set) var countChanges: [(at: ContinuousClock.Instant, count: Int)] = []
+    /// Counted requests whose end WebKit reported, oldest first: when each began and ended (at most `maximumCompletions`;
+    /// older ones are dropped). Requests the tracker ended itself (a commit, a process end, the main frame done loading) and
+    /// requests past the record bound, which have no start, are not among them.
+    private(set) var completions: [(start: ContinuousClock.Instant, end: ContinuousClock.Instant)] = []
+    /// When the current document began: the last main-frame commit or process end; nil before the first.
+    private(set) var documentBegan: ContinuousClock.Instant?
     /// Called after every change to the open set.
     var onChange: (@MainActor () -> Void)?
     /// The latest main-frame document load sent since the last commit, and the document it becomes: what the next
@@ -211,7 +222,10 @@ final class ResourceLoadTracker {
                 record.statusCode = statusCode
                 record.isFromCache = record.isFromCache || event.isFromCache
                 keep(record)
-                if record.counts { countedRequestEnded(at: at) }
+                if record.counts {
+                    noteCompletion(start: record.start, end: at)
+                    countedRequestEnded(at: at)
+                }
             } else if overflowOpen.remove(event.loadIdentifier) != nil {
                 countedRequestEnded(at: at)
             } else if let index = finished.lastIndex(where: { $0.id == event.loadIdentifier }) {
@@ -232,6 +246,7 @@ final class ResourceLoadTracker {
     /// load and its early loads stay open (see the type's notes).
     func mainFrameCommitted() {
         var spared: Set<UInt64> = []
+        documentBegan = now()
         committedDocumentLoad = nil
         lastCommittedDocumentMethod = pendingMainDocument?.method
         if let pending = pendingMainDocument {
@@ -264,7 +279,35 @@ final class ResourceLoadTracker {
     func processEnded() {
         pendingMainDocument = nil
         committedDocumentLoad = nil
+        documentBegan = now()
         closeAll(as: .processEnded)
+    }
+
+    // MARK: Churn (ofs-5uz.29)
+
+    /// How requests came and went from `instant` to now on the current document: the counted requests whose end WebKit
+    /// reported since the later of `instant` and the document's start, and the longest any of them lasted or any counted
+    /// request open now has been open. A counted request past the record bound has no start, so it counts as open since
+    /// that later moment. Read from the newest `maximumCompletions` completions, which a page sending more than that many
+    /// requests in one wait outruns: the count is then a floor, and the longest is of the newest.
+    func churn(since instant: ContinuousClock.Instant) -> RequestChurn {
+        let from = max(instant, documentBegan ?? instant)
+        let at = now()
+        var finished = 0
+        var longest: Duration = .zero
+        for completion in completions.reversed() {
+            guard completion.end >= from else { break }
+            finished += 1
+            longest = max(longest, completion.end - completion.start)
+        }
+        for record in open.values where record.counts { longest = max(longest, at - record.start) }
+        if !overflowOpen.isEmpty { longest = max(longest, at - from) }
+        return RequestChurn(finished: finished, longest: longest)
+    }
+
+    private func noteCompletion(start: ContinuousClock.Instant, end: ContinuousClock.Instant) {
+        completions.append((start, end))
+        if completions.count > Self.maximumCompletions { completions.removeFirst(completions.count - Self.maximumCompletions) }
     }
 
     private func closeAll(as end: RequestRecord.End, sparing spared: Set<UInt64> = []) {

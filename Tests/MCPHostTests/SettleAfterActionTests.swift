@@ -12,10 +12,11 @@ struct SettleAfterActionTests {
     private static let request = SettleAfterAction.request
 
     private func capped(met: Set<SettleSignal>, skipped: [SettleSignal: String] = [:], inFlight: Int? = nil,
-                        open: [SettleOpenRequest] = [], failure: SettleOutcome.DOMReadFailure? = nil, isLoading: Bool = false) -> SettleOutcome {
+                        open: [SettleOpenRequest] = [], failure: SettleOutcome.DOMReadFailure? = nil, isLoading: Bool = false,
+                        polling: SettlePolling? = nil) -> SettleOutcome {
         SettleOutcome(reason: .cap, request: Self.request, met: met, skipped: skipped, elapsed: .milliseconds(10_350), isLoading: isLoading,
                       inFlight: inFlight, openRequests: open, sinceLastMutation: failure == nil ? .milliseconds(120) : nil, domReads: 11,
-                      domReadFailures: failure == nil ? 0 : 3, lastDOMReadFailure: failure)
+                      domReadFailures: failure == nil ? 0 : 3, lastDOMReadFailure: failure, polling: polling)
     }
 
     private func line(_ outcome: SettleOutcome) -> String { SettleAfterAction.line(for: .success(outcome)) }
@@ -31,6 +32,7 @@ struct SettleAfterActionTests {
         #expect(request.signals == [.navigation, .network, .dom])
         #expect(request.quietWindow == .milliseconds(500) && request.cap == .seconds(10))
         #expect(request.longRequestLimit == nil && request.unthrottlesTimers && !request.countsQuietBeforeStart)
+        #expect(request.remembersPolling, "the polling memory (ofs-5uz.29) is the engine's, and the request uses it")
         #expect(SettleAfterAction.longestWait == .seconds(11), "the cap plus the last DOM read's second")
         #expect(NavigateTool.defaultCallBound == .seconds(41), "navigate's default load timeout plus the settle")
     }
@@ -99,6 +101,33 @@ struct SettleAfterActionTests {
     func cappedPolling() {
         #expect(line(capped(met: [.navigation, .dom], inFlight: 0))
             == "not settled after 10 s: the page kept sending requests (none was open at the end)" + Self.tail)
+    }
+
+    // MARK: Polling pages (ofs-5uz.29)
+
+    @Test("the capped wait that shows the page polls: the network reason says it polls and that later actions settle without the request count, whether or not a poll was open at the cap")
+    func pollingFound() {
+        let found = "not settled after 10 s: the page kept sending requests (it polls), so later actions on this page settle without the request count"
+            + Self.tail
+        #expect(line(capped(met: [.navigation, .dom], inFlight: 0, polling: .found)) == found)
+        let youngPoll = [SettleOpenRequest(kind: "fetch", method: "GET", age: .milliseconds(6))]
+        #expect(line(capped(met: [.navigation, .dom], inFlight: 1, open: youngPoll, polling: .found)) == found,
+                "a poll just sent is not named as a request still open")
+        #expect(line(capped(met: [.navigation, .dom], inFlight: 0))
+            == "not settled after 10 s: the page kept sending requests (none was open at the end)" + Self.tail,
+                "a capped wait that did not show polling keeps the old line")
+    }
+
+    @Test("a later wait on a page known to poll: settled on the page's load and DOM quiet alone, the request count set aside because the page polls; capped, the DOM's reason then why the count was set aside")
+    func pollingSetAside() {
+        let settled = SettleOutcome(reason: nil, request: Self.request, met: [.navigation, .dom], elapsed: .milliseconds(640), polling: .setAside)
+        #expect(line(settled) == "settled in 640 ms, on the page's load and DOM quiet alone: the request count was set aside because this page polls")
+        let slow = SettleOutcome(reason: nil, request: Self.request, met: [.navigation, .dom], elapsed: .milliseconds(1_240), polling: .setAside)
+        #expect(line(slow) == "settled in 1.2 s, on the page's load and DOM quiet alone: the request count was set aside because this page polls")
+        #expect(line(capped(met: [.navigation], polling: .setAside))
+            == "not settled after 10 s: the page's content kept changing; the request count was set aside because this page polls" + Self.tail)
+        #expect(line(capped(met: [.dom], isLoading: true, polling: .setAside))
+            == "not settled after 10 s: the page was still loading; the request count was set aside because this page polls" + Self.tail)
     }
 
     @Test("capped by the DOM: a page that kept changing, told apart from one whose content could not be read (lastDOMReadFailure)")

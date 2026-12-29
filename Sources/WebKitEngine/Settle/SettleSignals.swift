@@ -6,8 +6,8 @@ import WebKit
 
 /// One tab's settle signals (ofs-vhe.14): the main frame's loading state (public KVO), the requests in flight (the
 /// guarded resource-load observer, `ResourceLoadTracker`) and the DOM-quiet script's readings (`DOMQuietReader`), plus
-/// the wait that composes them. docs/architecture.md, "Settle signals", has the design and the decided numbers
-/// (ofs-1t4.5).
+/// the wait that composes them and the tab's polling memory (ofs-5uz.29). docs/architecture.md, "Settle signals", has the
+/// design and the decided numbers (ofs-1t4.5).
 @MainActor
 final class SettleSignals {
     let requests = ResourceLoadTracker()
@@ -19,6 +19,12 @@ final class SettleSignals {
     private(set) var loadingEndedAt: ContinuousClock.Instant = .now
     private(set) var isClosed = false
     let changes = ChangeSignal()
+    /// The polling memory (ofs-5uz.29; docs/decisions.md, 2026-12-28, "Settle on polling pages"): a wait that remembers
+    /// polling reached the cap only because the current document kept making short requests (`SettlePolling.pagePolls`).
+    /// While it holds, such waits set the request count aside. It ends with the document: a main-frame commit (a
+    /// navigation, a reload, back or forward, a page-cache restore), a process end and the hosting switch's new view each
+    /// clear it. Each tab has its own.
+    private(set) var documentPolls = false
 
     init(webView: WKWebView) {
         self.webView = webView
@@ -53,18 +59,32 @@ final class SettleSignals {
         requests.attach(to: webView)
         loadingObservation = observeLoading(of: webView)
         loadingEndedAt = .now
+        documentPolls = false
         changes.notify()
     }
 
     var isLoading: Bool { webView?.isLoading ?? false }
 
     func mainFrameCommitted() {
+        let endsPolling = documentPolls
+        documentPolls = false
         requests.mainFrameCommitted()
         // Normally still loading here; if not, the committed document's own load has already ended.
         if webView?.isLoading == false { requests.mainFrameStoppedLoading() }
+        // A wait that set the request count aside for the old document takes it back now (`SettleWait.run`).
+        if endsPolling { changes.notify() }
     }
 
-    func processEnded() { requests.processEnded() }
+    func processEnded() {
+        let endsPolling = documentPolls
+        documentPolls = false
+        requests.processEnded()
+        if endsPolling { changes.notify() }
+    }
+
+    /// A capped wait showed the current document polls (`SettleWait`): later waits that remember polling set the request
+    /// count aside until the document ends.
+    fileprivate func noteDocumentPolls() { documentPolls = true }
 
     /// The tab is closing: waits end with `.tabClosed`, and the observers come off the web view.
     func close() {
@@ -116,8 +136,12 @@ final class SettleWait {
     private let preferences: WKPreferences
     private let start = ContinuousClock.now
     private let startedAt = Date()
-    private let observed: Set<SettleSignal>
+    /// The signals the wait runs on: the requested ones it can observe, less the network signal while it is set aside.
+    private var observed: Set<SettleSignal>
     private let skipped: [SettleSignal: String]
+    /// `.setAside` while the wait runs without the network signal because the document was known to poll as it began
+    /// (`init`); nil once that document has ended and the wait has the signal back.
+    private var polling: SettlePolling?
     private var reading: DOMQuietReading?
     private var domReads = 0
     private var domReadFailures = 0
@@ -134,7 +158,16 @@ final class SettleWait {
             if let reason = signals.skipReason(for: signal) { skipped[signal] = reason }
         }
         self.skipped = skipped
-        observed = request.signals.subtracting(skipped.keys)
+        var observed = request.signals.subtracting(skipped.keys)
+        // A document known to poll settles on navigation and DOM quiet (ofs-5uz.29): only for a wait that would otherwise
+        // run on all three, so the request count is what it sets aside, never the only signal left.
+        if request.remembersPolling, signals.documentPolls, observed.isSuperset(of: [.navigation, .network, .dom]) {
+            observed.remove(.network)
+            polling = .setAside
+        } else {
+            polling = nil
+        }
+        self.observed = observed
         for (signal, reason) in skipped.sorted(by: { $0.key < $1.key }) {
             SettleLog.once("settle runs without the \(signal.rawValue) signal: \(reason)")
         }
@@ -164,6 +197,7 @@ final class SettleWait {
             if signals.isClosed { return outcome(endingWith: .tabClosed) }
             // Cancelled: a dialog opened, and `whileUnblocked` has already answered with it; this result is dropped.
             if Task.isCancelled { return outcome(endingWith: .cap) }
+            takeBackRequestCountIfDocumentEnded()
             var now = ContinuousClock.now
             var state = evaluate(at: now)
             var readNow = false
@@ -182,6 +216,7 @@ final class SettleWait {
                     readNow = true
                     if signals.isClosed { return outcome(endingWith: .tabClosed) }
                     if Task.isCancelled { return outcome(endingWith: .cap) }
+                    takeBackRequestCountIfDocumentEnded()
                     now = .now
                     state = evaluate(at: now)
                 }
@@ -194,7 +229,7 @@ final class SettleWait {
             if state.othersMet && (!observed.contains(.dom) || (state.domLooksQuiet && readShowsQuiet)) {
                 return outcome(endingWith: nil, at: now)
             }
-            if now >= deadline { return outcome(endingWith: .cap, at: now) }
+            if now >= deadline { return capped(at: now) }
             // Quiet by this side's clock but not by the read: the main actor was held after the answer, or the read began
             // less than the window after the start and took the rest, and the page may have changed meanwhile. Read again
             // at once; if it has not changed, that read shows the window.
@@ -203,6 +238,15 @@ final class SettleWait {
             if observed.contains(.dom), let reading { wake = min(wake, reading.at + Self.maximumReadGap) }
             await signals.changes.wait(until: wake)
         }
+    }
+
+    /// The document the request count was set aside for has ended (a click that navigated, for one): the wait takes the
+    /// network signal back, so the new document's data requests hold it, as the full rule says (ofs-5uz.29). Checked at
+    /// each turn of the loop and after each DOM read, the wait's only suspension points; a commit wakes the loop.
+    private func takeBackRequestCountIfDocumentEnded() {
+        guard polling == .setAside, !signals.documentPolls else { return }
+        observed.insert(.network)
+        polling = nil
     }
 
     /// One DOM read, or nil as soon as the tab closes or the wait is cancelled, so neither waits out a read that
@@ -296,6 +340,18 @@ final class SettleWait {
 
     // MARK: Outcome
 
+    /// The outcome of a wait that ran to the cap. A wait that remembers polling and shows the page polls
+    /// (`SettlePolling.pagePolls`) marks the document, there and then, and says so in the outcome. Only the cap itself
+    /// marks: a wait cancelled by a dialog, or ended by a read the close or the cancellation cut short, never does.
+    private func capped(at instant: ContinuousClock.Instant) -> SettleOutcome {
+        var outcome = outcome(endingWith: .cap, at: instant)
+        if request.remembersPolling, SettlePolling.pagePolls(outcome) {
+            signals.noteDocumentPolls()
+            outcome.polling = .found
+        }
+        return outcome
+    }
+
     /// The wait as of now, ending for `reason` (nil: settled).
     func outcome(endingWith reason: SettleOutcome.Reason?, at instant: ContinuousClock.Instant = .now) -> SettleOutcome {
         let state = evaluate(at: instant)
@@ -328,7 +384,8 @@ final class SettleWait {
             isLoading: signals.isLoading, inFlight: network ? tracker.inFlight : nil, openRequests: Array(open),
             sinceLastMutation: sinceLastMutation, framesRead: reading?.framesRead ?? 0, framesOmitted: reading?.framesOmitted ?? 0,
             domReads: domReads, domReadFailures: domReadFailures, lastDOMReadFailure: reading?.failure.map(Self.failureKind),
-            metAt: metAt, networkChanges: changes, droppedNetworkChanges: dropped, timersUnthrottled: timersUnthrottled)
+            metAt: metAt, networkChanges: changes, droppedNetworkChanges: dropped, timersUnthrottled: timersUnthrottled,
+            polling: polling, requestChurn: network ? tracker.churn(since: start) : nil)
     }
 }
 

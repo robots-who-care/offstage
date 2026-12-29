@@ -3,7 +3,8 @@ import Foundation
 // The settle signals (ofs-vhe.14) and the wait built on them. The wait takes its signals, quiet window and cap as
 // parameters; the defaults are the decided ones (ofs-1t4.5; docs/decisions.md, 2026-12-28, "Settle: navigation, no
 // requests in flight and DOM quiet, for 500 ms, capped at 10 s"), which every action tool sends after its action
-// (MCPTools' `SettleAfterAction`, ofs-vhe.15; docs/architecture.md, "Settle signals" and "Settle after action").
+// (MCPTools' `SettleAfterAction`, ofs-vhe.15; docs/architecture.md, "Settle signals" and "Settle after action"). A tab
+// remembers a document that polls and settles it without the request count (`SettlePolling.swift`, ofs-5uz.29).
 
 /// One thing a settle wait can wait on.
 public enum SettleSignal: String, Sendable, Hashable, CaseIterable, Codable, Comparable {
@@ -46,16 +47,24 @@ public struct SettleRequest: Sendable, Equatable {
     /// already quiet settles at once; with a zero cap this is a snapshot of the signals (the probe's
     /// fixed-sleep comparison).
     public var countsQuietBeforeStart: Bool
+    /// Use and feed the tab's polling memory (ofs-5uz.29; docs/decisions.md, 2026-12-28, "Settle on polling pages"). A
+    /// wait for all three signals that reaches the cap only because the page kept making short requests
+    /// (`SettlePolling.pagePolls`) marks the tab's document as polling, and says so in `SettleOutcome.polling`. While the
+    /// mark holds, such a wait sets the network signal aside and runs on navigation and DOM quiet, still capped. The mark
+    /// ends with the document: a main-frame commit (a navigation, a reload, back or forward) clears it. Default: on. The
+    /// probe's measurements turn it off, so each of their waits is the full rule.
+    public var remembersPolling: Bool
 
     public init(signals: Set<SettleSignal> = Set(SettleSignal.allCases), quietWindow: Duration = Self.decidedQuietWindow,
                 cap: Duration = Self.decidedCap, longRequestLimit: Duration? = nil, unthrottlesTimers: Bool = true,
-                countsQuietBeforeStart: Bool = false) {
+                countsQuietBeforeStart: Bool = false, remembersPolling: Bool = true) {
         self.signals = signals
         self.quietWindow = quietWindow
         self.cap = cap
         self.longRequestLimit = longRequestLimit
         self.unthrottlesTimers = unthrottlesTimers
         self.countsQuietBeforeStart = countsQuietBeforeStart
+        self.remembersPolling = remembersPolling
     }
 
     /// Decided (ofs-1t4.5; docs/decisions.md, 2026-12-28): 500 ms of quiet. Longer windows (1 s, 2 s) were rejected
@@ -68,13 +77,15 @@ public struct SettleRequest: Sendable, Equatable {
     /// The decided request (ofs-1t4.5; docs/decisions.md, 2026-12-28): navigation finished, no counted request in flight
     /// and the DOM quiet, all together for 500 ms, capped at 10 s, with no long-request limit and hidden-page timers
     /// unthrottled while it runs. An engine that cannot count requests skips the network signal and names why in
-    /// `SettleOutcome.skipped`, so the wait runs on the page's load and DOM quiet: the decided fallback.
+    /// `SettleOutcome.skipped`, so the wait runs on the page's load and DOM quiet: the decided fallback. On a document
+    /// known to poll, the wait runs on navigation and DOM quiet too (`remembersPolling`, ofs-5uz.29).
     public static let decided = SettleRequest()
 
-    /// The signals as of now, without waiting: quiet counted from before the call, zero cap.
+    /// The signals as of now, without waiting: quiet counted from before the call, zero cap, the polling memory left alone.
     public static func snapshot(signals: Set<SettleSignal> = Set(SettleSignal.allCases),
                                 quietWindow: Duration = Self.decidedQuietWindow) -> SettleRequest {
-        SettleRequest(signals: signals, quietWindow: quietWindow, cap: .zero, unthrottlesTimers: false, countsQuietBeforeStart: true)
+        SettleRequest(signals: signals, quietWindow: quietWindow, cap: .zero, unthrottlesTimers: false, countsQuietBeforeStart: true,
+                      remembersPolling: false)
     }
 }
 
@@ -155,16 +166,27 @@ public struct SettleOutcome: Sendable, Equatable {
     public var met: Set<SettleSignal>
     /// Requested signals the engine could not observe, with the reason. The wait ran without them.
     public var skipped: [SettleSignal: String]
-    /// Requested, observed and not met when the wait ended.
-    public var unmet: Set<SettleSignal> { request.signals.subtracting(met).subtracting(skipped.keys) }
+    /// Requested, observed and not met when the wait ended. The network signal set aside on a polling page is not
+    /// among them (`polling` is `.setAside`).
+    public var unmet: Set<SettleSignal> {
+        let unmet = request.signals.subtracting(met).subtracting(skipped.keys)
+        return polling == .setAside ? unmet.subtracting([.network]) : unmet
+    }
+    /// The polling memory's part in the wait (ofs-5uz.29): `.found` when this capped wait showed the page polls and the
+    /// tab now remembers it, `.setAside` when the tab already knew and the wait ran without the network signal; nil
+    /// otherwise.
+    public var polling: SettlePolling?
     /// When the wait began (wall clock), so a log can line its offsets up with a server's.
     public var startedAt: Date
     public var elapsed: Duration
     /// Whether the main frame was loading when the wait ended.
     public var isLoading: Bool
     /// Counted requests in flight when the wait ended (long ones included); nil when the network signal was
-    /// not requested or was skipped.
+    /// not requested, was skipped or was set aside.
     public var inFlight: Int?
+    /// How requests came and went during the wait on the current document (`SettlePolling.pagePolls` reads it); nil when
+    /// the network signal was not observed.
+    public var requestChurn: RequestChurn?
     /// Every request open when the wait ended, counted or not, oldest first (at most 20).
     public var openRequests: [SettleOpenRequest]
     /// How long since the last DOM change in any frame read, at the last read; nil when the DOM signal was
@@ -197,7 +219,7 @@ public struct SettleOutcome: Sendable, Equatable {
                 openRequests: [SettleOpenRequest] = [], sinceLastMutation: Duration? = nil, framesRead: Int = 0,
                 framesOmitted: Int = 0, domReads: Int = 0, domReadFailures: Int = 0, lastDOMReadFailure: DOMReadFailure? = nil,
                 metAt: [SettleSignal: Duration] = [:], networkChanges: [NetworkCountChange] = [], droppedNetworkChanges: Int = 0,
-                timersUnthrottled: Bool = false) {
+                timersUnthrottled: Bool = false, polling: SettlePolling? = nil, requestChurn: RequestChurn? = nil) {
         self.reason = reason
         self.request = request
         self.met = met
@@ -217,6 +239,8 @@ public struct SettleOutcome: Sendable, Equatable {
         self.networkChanges = networkChanges
         self.droppedNetworkChanges = droppedNetworkChanges
         self.timersUnthrottled = timersUnthrottled
+        self.polling = polling
+        self.requestChurn = requestChurn
     }
 }
 

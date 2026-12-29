@@ -43,8 +43,10 @@ struct SettleOptions {
         guard (0...60_000).contains(quiet), (0...120_000).contains(cap) else { throw .invalid("--quiet-ms must be 0 to 60000 and --cap-ms 0 to 120000") }
         let longRequest = try arguments.int("long-request-ms")
         if let longRequest, longRequest <= 0 { throw .invalid("--long-request-ms must be positive") }
+        // The polling memory (ofs-5uz.29) stays off: each measured wait is the full rule, whatever an earlier one found.
         request = SettleRequest(signals: try Self.signals(arguments.string("signals")), quietWindow: .milliseconds(quiet), cap: .milliseconds(cap),
-                                longRequestLimit: longRequest.map { .milliseconds($0) }, unthrottlesTimers: !arguments.flag("keep-throttling"))
+                                longRequestLimit: longRequest.map { .milliseconds($0) }, unthrottlesTimers: !arguments.flag("keep-throttling"),
+                                remembersPolling: false)
         self.waits = waits
         sleep = sleepMilliseconds.map { .milliseconds($0) }
     }
@@ -104,6 +106,7 @@ enum SettleRecord {
                 "signals": request.signals.sorted().map(\.rawValue), "quietMs": request.quietWindow.milliseconds,
                 "capMs": request.cap.milliseconds, "longRequestMs": request.longRequestLimit.map(\.milliseconds) as Any,
                 "unthrottlesTimers": request.unthrottlesTimers, "countsQuietBeforeStart": request.countsQuietBeforeStart,
+                "remembersPolling": request.remembersPolling,
             ] as [String: Any],
             "met": outcome.met.sorted().map(\.rawValue),
             "unmet": outcome.unmet.sorted().map(\.rawValue),
@@ -123,6 +126,8 @@ enum SettleRecord {
             "networkChanges": outcome.networkChanges.map { [$0.offset.milliseconds, Double($0.count)] },
             "droppedNetworkChanges": outcome.droppedNetworkChanges,
             "timersUnthrottled": outcome.timersUnthrottled,
+            "polling": outcome.polling?.rawValue as Any,
+            "requestChurn": outcome.requestChurn.map { ["finished": $0.finished, "longestMs": $0.longest.milliseconds] as [String: Any] } as Any,
         ]
         if let sleptMs { json["sleptMs"] = sleptMs }
         if case .heldDialog(let dialog) = outcome.reason { json["dialog"] = ["id": dialog.id, "kind": dialog.kind.rawValue] }

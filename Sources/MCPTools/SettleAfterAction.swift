@@ -8,6 +8,10 @@ import OffstageEngine
 ///   counted request in flight and the DOM quiet, all together for 500 ms, capped at 10 s. When the engine cannot count
 ///   requests (the resource-load observer is missing or disabled) it skips the network signal and names why in
 ///   `SettleOutcome.skipped`, and the wait runs on the page's load and DOM quiet: the decided fallback, said on the line.
+/// - **Polling pages** (ofs-5uz.29; docs/decisions.md, 2026-12-28, "Settle on polling pages"). A wait that reaches the cap
+///   only because the page kept making short requests makes the engine remember that the tab's document polls; its line
+///   says so. Later waits on that document set the request count aside and run on the page's load and DOM quiet, and
+///   their lines say why. The request stays the same; the engine holds the memory and ends it with the document.
 /// - **The reply stays the action's.** A page that had not settled at the cap is not an error: the action itself went
 ///   through, and the line says which signals stayed unmet and why. A tab that closed, or a dialog that paused the page,
 ///   ends the wait at once (`waitForSettle` returns on both), and the line says so; the dialog's own notice, with how to
@@ -52,18 +56,27 @@ public enum SettleAfterAction {
         }
     }
 
+    /// Why a wait on a document known to poll ran without the request count (ofs-5uz.29).
+    static let setAsideReason = "the request count was set aside because this page polls"
+
+    /// The network reason of the capped wait that showed the page polls: what happened, and what changes from here.
+    static let pollingFoundReason = "the page kept sending requests (it polls), so later actions on this page settle without the request count"
+
     static func line(for outcome: SettleOutcome) -> String {
         let withoutCount = outcome.request.signals.contains(.network) && outcome.skipped[.network] != nil
+        let setAside = outcome.polling == .setAside
         switch outcome.reason {
         case nil:
-            return "settled in \(time(outcome.elapsed))" + (withoutCount ? ", on the page's load and DOM quiet alone: the request count is unavailable" : "")
+            let alone = setAside ? setAsideReason : withoutCount ? "the request count is unavailable" : nil
+            return "settled in \(time(outcome.elapsed))" + (alone.map { ", on the page's load and DOM quiet alone: \($0)" } ?? "")
         case .cap?:
             var parts: [String] = []
             let unmet = outcome.unmet
             if unmet.contains(.navigation) { parts.append("the page was still loading") }
-            if unmet.contains(.network) { parts.append(networkPart(outcome)) }
+            if unmet.contains(.network) { parts.append(outcome.polling == .found ? pollingFoundReason : networkPart(outcome)) }
             if unmet.contains(.dom) { parts.append(domPart(outcome)) }
             if withoutCount { parts.append("the request count is unavailable") }
+            if setAside { parts.append(setAsideReason) }
             if parts.isEmpty { parts.append("no signal was met in time") }
             return "not settled after \(time(outcome.request.cap)): \(parts.joined(separator: "; ")). "
                 + "The action itself went through; read the page, or wait for what you expect."

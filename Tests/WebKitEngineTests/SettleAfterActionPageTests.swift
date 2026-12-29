@@ -10,7 +10,8 @@ import WebKit
 
 /// Settle after an action (ofs-vhe.15) on the real engine, in hidden tabs on loopback fixture servers only: the navigate
 /// tool settles after its load, so a read right after it sees data the page fetched after its load event, with no wait
-/// call; a page that never goes quiet returns at the 10 s cap with the not-settled line; and the decided 500 ms window
+/// call; a page that never goes quiet returns at the 10 s cap with the not-settled line; a page that polls returns at the
+/// cap saying so, and the next action settles without the request count (ofs-5uz.29); and the decided 500 ms window
 /// sees content a page timer adds within it (300 ms) but not after it (1.5 s), after navigate and after a click-like
 /// action. The 1.5 s case is the known limit (docs/architecture.md, "Settle after action"), recorded here, not hidden.
 ///
@@ -68,6 +69,8 @@ struct SettleAfterActionPageTests {
     }
 
     private static let capLine = "not settled after 10 s: the page's content kept changing. The action itself went through; read the page, or wait for what you expect."
+    private static let pollingLine = "not settled after 10 s: the page kept sending requests (it polls), so later actions on this page settle without the "
+        + "request count. The action itself went through; read the page, or wait for what you expect."
 
     // MARK: Navigate
 
@@ -103,6 +106,32 @@ struct SettleAfterActionPageTests {
         #expect(reply.details == [Self.capLine])
         #expect(reply.page?.title == "Fixture never quiet")
         #expect(elapsed >= .seconds(10) && elapsed < .seconds(15), "took \(elapsed)")
+        await finish(rig)
+    }
+
+    /// The decided 10 s cap through the navigate tool (ofs-5uz.29); `SettlePollingPageTests` covers reloads, other tabs and
+    /// slow requests with a shorter cap.
+    @Test("navigate to a page that polls every 200 ms: a success at the 10 s cap whose line says the page polls; a click-like action's settle then runs on load and DOM quiet, in under 1.5 s, and its line says the request count was set aside",
+          .runLimit(.minutes(1)))
+    func pollingPage() async throws {
+        let rig = try await rig()
+        let started = ContinuousClock.now
+        let reply = try await rig.navigate("settle-polling.html")
+        let elapsed = ContinuousClock.now - started
+        #expect(!reply.isError && reply.outcome == "Opened the page.", "\(reply)")
+        #expect(reply.details == [Self.pollingLine])
+        #expect(reply.page?.title == "Fixture polling")
+        #expect(elapsed >= .seconds(10) && elapsed < .seconds(15), "took \(elapsed)")
+
+        _ = try await rig.engine.evaluate("document.getElementById('mark').click(); return true", arguments: [:], in: rig.tab, timeout: .seconds(5))
+        let result = await SettleAfterAction.wait(in: rig.tab, using: rig.engine)
+        let outcome = try result.get()
+        #expect(outcome.isSettled && outcome.polling == .setAside && outcome.elapsed < .milliseconds(1_500), "\(outcome)")
+        let line = SettleAfterAction.line(for: result)
+        #expect(line.hasPrefix("settled in ") && line.hasSuffix(", on the page's load and DOM quiet alone: the request count was set aside because this page polls"),
+                "\(line)")
+        #expect(try await rig.text().contains("fx-poll-marked"), "the click's change was not there for the read right after the settle")
+        print("SETTLE-AFTER-ACTION pollingPage: navigate took \(elapsed); the click's settle: \(line)")
         await finish(rig)
     }
 
