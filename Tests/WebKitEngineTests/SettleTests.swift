@@ -674,7 +674,7 @@ struct SettleTests {
 
         // Held when the wait starts: it returns at once.
         let before = ContinuousClock.now
-        let atStart = try await rig.engine.waitForSettle(in: rig.tab, .provisional)
+        let atStart = try await rig.engine.waitForSettle(in: rig.tab, .decided)
         #expect(atStart.reason == .heldDialog(dialog) && ContinuousClock.now - before < .seconds(1), "\(atStart)")
         await finish(rig)
     }

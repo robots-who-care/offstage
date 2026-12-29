@@ -292,25 +292,23 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         return dialog
     }
 
-    /// The watch for a load starts before the answer, so a load the resumed page begins at once is
-    /// not missed. A dialog that pauses the page after the answer ends the wait at once, through
-    /// `whileUnblocked`, like every call that needs the page.
-    public func answerDialog(_ answer: DialogAnswer, in tab: TabID,
-                             thenWaiting wait: DialogLoadWait) async throws(EngineError) -> DialogAnswerOutcome {
+    /// The watch starts before `body`, so a load the page begins at once (a form a dialog answer submits) is not
+    /// missed. The load is read as it stands when `body` returns: none began, it had not committed, or how it ended
+    /// (`WebKitTab.state(of:)`). A page paused by a dialog then is not asked for its title.
+    public func watchingNextLoad<Value: Sendable>(
+        in tab: TabID, during body: @Sendable () async throws(EngineError) -> Value
+    ) async throws(EngineError) -> (value: Value, load: MainFrameLoad) {
         let (session, page) = try lookup(tab)
         let load = page.watchNextLoad()
-        guard let dialog = page.dialogs.answer(answer) else {
+        let value: Value
+        do throws(EngineError) {
+            value = try await body()
+        } catch {
             page.stopWatching(load)
-            throw .invalidRequest("no confirm or prompt is open on tab \(tab)")
+            throw error
         }
-        if let next = session.blockingDialog(for: page) {
-            page.stopWatching(load)
-            return DialogAnswerOutcome(answered: dialog, next: .heldDialog(next))
-        }
-        let next = try await session.whileUnblocked(page, ifDialogOpens: { .success(.heldDialog($0)) }) { () async throws(EngineError) in
-            await page.followLoad(load, wait: wait)
-        }
-        return DialogAnswerOutcome(answered: dialog, next: next)
+        page.stopWatching(load)
+        return (value, await page.state(of: load, readingTitle: session.blockingDialog(for: page) == nil && !page.isClosed))
     }
 
     public func answeringDialogs<Value: Sendable>(

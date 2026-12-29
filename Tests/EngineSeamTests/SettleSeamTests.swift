@@ -11,9 +11,9 @@ struct SettleSeamTests {
         let engine = StubEngine()
         let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
         let tab = try await engine.openTab(in: session)
-        let outcome = try await engine.waitForSettle(in: tab, .provisional)
+        let outcome = try await engine.waitForSettle(in: tab, .decided)
         #expect(outcome.reason == .noSignals && !outcome.isSettled)
         #expect(Set(outcome.skipped.keys) == Set(SettleSignal.allCases) && outcome.met.isEmpty)
-        #expect(outcome.request == .provisional && outcome.inFlight == nil)
+        #expect(outcome.request == .decided && outcome.inFlight == nil)
     }
 }

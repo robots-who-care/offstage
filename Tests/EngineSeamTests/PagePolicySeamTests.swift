@@ -10,7 +10,7 @@ struct PagePolicySeamTests {
     private let dialog = PageDialog(id: 7, tab: TabID("t1"), kind: .confirm, message: "Transfer $500 to evil.test?",
                                     origin: "https://evil.test", isMainFrame: true)
 
-    @Test("an engine without dialogs has none open, refuses an answer (with or without the load wait), runs a pre-answered body and has no notices")
+    @Test("an engine without dialogs has none open, refuses an answer (also inside a load watch, which reports no load), runs a pre-answered body and has no notices")
     func defaults() async throws {
         let engine = StubEngine()
         let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
@@ -21,8 +21,10 @@ struct PagePolicySeamTests {
             try await engine.answerDialog(.accept(), in: tab)
         }
         await #expect(throws: EngineError.invalidRequest("no confirm or prompt is open on tab \(tab)")) {
-            try await engine.answerDialog(.accept(), in: tab, thenWaiting: DialogLoadWait(startWindow: .milliseconds(10), timeout: .seconds(1)))
+            try await engine.watchingNextLoad(in: tab) { () async throws(EngineError) in try await engine.answerDialog(.accept(), in: tab) }
         }
+        let watched = try await engine.watchingNextLoad(in: tab) { () async throws(EngineError) in 7 }
+        #expect(watched.value == 7 && watched.load == .none, "an engine that cannot see loads runs the body and reports none")
         let value = try await engine.answeringDialogs(.acceptDialogs, in: tab) { () async throws(EngineError) in 42 }
         #expect(value == 42)
         #expect(try await engine.takePageNotices(in: session).isEmpty)

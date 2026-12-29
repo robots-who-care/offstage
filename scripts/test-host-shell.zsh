@@ -61,13 +61,13 @@ print "app: $app"
 
 print -- "--- normal launch, 3 s"
 report=$($binary --shell-report --seconds 3)
-print -r -- "$report" | jq -c '{activation_policy, counters, status_item: (.status_item | del(.capabilityTitles))}'
+print -r -- "$report" | jq -c '{activation_policy, counters, status_item, settings: (.settings | del(.capability_titles))}'
 check "activation policy is accessory (no Dock icon)" is_equal "$(field .activation_policy)" accessory
 check "status item is visible with the spotlight template glyph" is_equal "$(field '[.status_item.isVisible, .status_item.glyph, .status_item.glyphIsTemplate] | join(" ")')" "true spotlight true"
 check "its window is visible on a screen at the status bar level" is_equal "$(field .status_item.isInMenubar)" true
 check "nothing says the icon is hidden, so a reopen opens the menu (ofs-ml8.18)" is_equal "$(field .status_item.presence.isShown)" true
-check "menu has Quit and a Capabilities submenu" is_equal "$(field '.status_item.menuTitles | map(select(. == "Capabilities" or . == "Quit Offstage")) | join(",")')" "Capabilities,Quit Offstage"
-check "capability submenu is filled from the launch report" test "$(field '.status_item.capabilityTitles | length')" -gt 10
+check "menu ends with Settings… and Quit, and has no Capabilities submenu (ofs-ml8.19)" is_equal "$(field '.status_item.menuTitles[-2:] + (.status_item.menuTitles | map(select(. == "Capabilities"))) | join(",")')" "Settings…,Quit Offstage"
+check "Settings' Advanced pane is filled from the launch report" test "$(field '.settings.capability_titles | length')" -gt 10
 check "every counter is 0 on a normal launch" is_equal "$(field '.counters | del(.alert_beeps_suppressed) | [.[]] | add')" 0
 check "the beep-suppression counter exists" is_equal "$(field '.counters | has("alert_beeps_suppressed")')" true
 

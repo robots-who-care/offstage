@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 import time
@@ -119,15 +120,28 @@ class AppBench:
 
     def call(self, helper: relay.Helper, tool: str, arguments: dict) -> float:
         """Calls a tool, records a failure in `errors`, returns the call's duration in ms."""
+        return self.call_with_text(helper, tool, arguments)[0]
+
+    def call_with_text(self, helper: relay.Helper, tool: str, arguments: dict) -> tuple[float, str]:
+        """Like `call`, and also returns the reply's text ("" when there is none)."""
         started = time.monotonic()
         reply = helper.call(tool, arguments, timeout=60)
         elapsed = (time.monotonic() - started) * 1000
         result = (reply or {}).get("result")
+        text = "\n".join(part.get("text", "") for part in (result or {}).get("content", []) if isinstance(part, dict))
         if result is None or result.get("isError"):
-            text = result["content"][0]["text"][:200] if result else "no reply"
-            self.errors.append(f"{tool} {arguments.get('url', '')}: {text}")
+            self.errors.append(f"{tool} {arguments.get('url', '')}: {text[:200] if result else 'no reply'}")
         self.check_windows()
-        return elapsed
+        return elapsed, text
+
+    @staticmethod
+    def settled_ms(text: str) -> float | None:
+        """The settle wait's own time from a reply's "settled in 640 ms" / "settled in 8.2 s" line (ofs-vhe.15)."""
+        match = re.search(r"\bsettled in ([0-9]+(?:\.[0-9]+)?) (ms|s)\b", text)
+        if not match:
+            return None
+        value = float(match.group(1))
+        return value if match.group(2) == "ms" else value * 1000
 
     def open_page(self, helper: relay.Helper, url: str, first: bool) -> None:
         if first:
@@ -151,8 +165,16 @@ class AppBench:
 
     def scenario_cold_blank(self) -> None:
         # The blank page is an empty page on the corpus server: navigate takes only http(s).
-        elapsed = self.call(self.helpers[0], "navigate", {"url": self.blank_url})
-        self.extras["firstBlankPageMs"] = int(elapsed)
+        # Since ofs-vhe.15 every navigate settles after its load (at least the 500 ms quiet window). The
+        # budget is for the load, so the settle's own time, from the reply's settle line, is taken off and
+        # kept beside it. A blank page that does not settle is a failure of the scenario.
+        elapsed, text = self.call_with_text(self.helpers[0], "navigate", {"url": self.blank_url})
+        settle = self.settled_ms(text)
+        if settle is None:
+            self.errors.append(f"navigate {self.blank_url}: no 'settled in' line in the reply")
+            settle = 0.0
+        self.extras["firstBlankPageMs"] = int(elapsed - settle)
+        self.extras["firstBlankSettleMs"] = int(settle)
         self.step("cold_blank")
 
     def scenario_one(self) -> None:

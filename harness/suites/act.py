@@ -3,12 +3,16 @@
 Implemented: the dialog tool (ofs-vhe.27), dialog-tool-accept, dialog-tool-dismiss, dialog-tool-prompt,
 dialog-tool-submit and dialog-tool-nothing-held, on harness/fixtures/pages/dialog-tool.html. Each page
 opens its dialog from its load handler, so the navigate that loads it comes back at once, blocked and
-naming the dialog, as an agent sees it. The other required ids (click, fill, press, wait, the
+naming the dialog, as an agent sees it. Settle after every action (ofs-vhe.15): settle-fetch-after-load
+(navigate to harness/fixtures/pages/settle-late-data.html, then read with no wait call, sees the data the
+page fetched after its load event) and settle-never-quiet (settle-never-quiet.html returns at the 10 s cap,
+a success with the not-settled line). The other required ids (click, fill, press, wait, the
 acceptDialogs confirm, ambiguous targets) have no function here yet and report as missing until their
 tasks add one.
 """
 
 import sys
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -152,10 +156,42 @@ def dialog_tool_nothing_held(ctx):
     ctx.expect("no answer yet" in page_text(helper), "the page changed")
 
 
+def settle_fetch_after_load(ctx):
+    """Navigate settles after the load: a read with no wait call sees the data the page fetched after its load
+    event (700 ms on the fixture server), and the reply carries the settled line before the page block."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    reply = call(helper, "navigate", url=f"{ORIGIN}/settle-late-data.html?ms=700")
+    ctx.expect(not reply.is_error and reply.outcome == "Opened the page.", f"navigate failed: {reply.text}")
+    outside, _ = split(reply.text)
+    ctx.expect(any(line.startswith("settled in ") for line in outside), f"no settled line: {outside}")
+    text = page_text(helper)
+    ctx.expect("fx-late-data arrived (late-data)" in text, f"the read right after navigate missed the data: {text}")
+
+
+def settle_never_quiet(ctx):
+    """A page that never goes quiet: navigate returns at the 10 s cap, a success whose line says it had not
+    settled and why, and the page is usable."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    started = time.monotonic()
+    reply = call(helper, "navigate", url=f"{ORIGIN}/settle-never-quiet.html")
+    took = time.monotonic() - started
+    ctx.expect(not reply.is_error and reply.outcome == "Opened the page.", f"navigate failed: {reply.text}")
+    outside, _ = split(reply.text)
+    wanted = ("not settled after 10 s: the page's content kept changing. "
+              "The action itself went through; read the page, or wait for what you expect.")
+    ctx.expect(wanted in outside, f"no not-settled line: {outside}")
+    ctx.expect(10 <= took < 20, f"navigate took {took:.1f} s; the cap is 10 s")
+    ctx.expect("fx-never-quiet" in page_text(helper), "the page was not usable after the capped settle")
+
+
 CASES = {
     "dialog-tool-accept": dialog_tool_accept,
     "dialog-tool-dismiss": dialog_tool_dismiss,
     "dialog-tool-prompt": dialog_tool_prompt,
     "dialog-tool-submit": dialog_tool_submit,
     "dialog-tool-nothing-held": dialog_tool_nothing_held,
+    "settle-fetch-after-load": settle_fetch_after_load,
+    "settle-never-quiet": settle_never_quiet,
 }

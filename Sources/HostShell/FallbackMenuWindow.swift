@@ -4,9 +4,9 @@ import AppKit
 /// this small window shows the status menu's items, with a note on bringing the icon back.
 ///
 /// It is built from the live status menu: one control per item, in order. Text items (the heading, the session rows,
-/// "No sessions") are labels, with a session's subtitle and badge; an item with an action (Quit Offstage) is a button
-/// that sends the item's own action, with its key equivalent; an item with a submenu (Capabilities) is a pull-down
-/// button holding copies of the submenu's items. `update(menu:)` follows the menu while the window is open.
+/// "No sessions") are labels, with a session's subtitle and badge; an item with an action (Settings…, Quit Offstage) is
+/// a button that sends the item's own action, with its key equivalent (⌘, and ⌘Q); an item with a submenu would be a
+/// pull-down button holding copies of the submenu's items (the status menu has none since ofs-ml8.19). `update(menu:)` follows the menu while the window is open.
 /// `shownEntries()` reads back what the controls show, so a test can compare the window with the menu without
 /// showing either. Building the window shows nothing; `PersonWindowCoordinator` presents it.
 @MainActor
@@ -100,7 +100,7 @@ final class FallbackMenuWindowController: NSObject, NSWindowDelegate {
         case .action:
             let action = MenuItemAction(item: item)
             actions.append(action)
-            let button = NSButton(title: item.title, target: action, action: #selector(MenuItemAction.perform(_:)))
+            let button = NSButton(title: item.title, target: action, action: #selector(MenuItemAction.sendItemAction(_:)))
             button.keyEquivalent = item.keyEquivalent
             button.keyEquivalentModifierMask = item.keyEquivalentModifierMask
             button.isEnabled = item.isEnabled
@@ -185,6 +185,9 @@ final class MenuTextRow: NSStackView {
 }
 
 /// Sends a menu item's own action to its own target, as choosing the item in the menu would.
+///
+/// The method is not called `perform(_:)`: NSObject's `perform(_:)` is `performSelector:`, and `#selector` picks that one,
+/// so the button would send `performSelector:` with itself as the selector and crash (found in ofs-ml8.19's tests).
 @MainActor
 final class MenuItemAction: NSObject {
     let item: NSMenuItem
@@ -193,7 +196,7 @@ final class MenuItemAction: NSObject {
         self.item = item
     }
 
-    @objc func perform(_ sender: Any?) {
+    @objc(sendItemAction:) func sendItemAction(_ sender: Any?) {
         guard let action = item.action else { return }
         NSApp.sendAction(action, to: item.target, from: item)
     }

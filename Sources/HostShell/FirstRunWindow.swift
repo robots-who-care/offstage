@@ -1,16 +1,14 @@
 import AppKit
 
-/// The first run (ofs-ml8.18; docs/macos-design.md, "First run"): one short window that explains the menubar icon, its
-/// five states and how to bring it back. It asks for nothing. Skip (Escape) and the close button dismiss it; Show Menu
-/// (Return) dismisses it and opens the status menu, so the person sees where Offstage lives. Whatever the person
+/// The first run (ofs-ml8.18; docs/macos-design.md, "First run"): one short window that explains the menubar icon's
+/// five states. How to bring the icon back sits behind the standard help button (the round "?"), which shows it in a
+/// popover (the user's changes of 2026-12-28). It asks for nothing. Skip (Escape) and the close button dismiss it; Show
+/// Menu (Return) dismisses it and opens the status menu, so the person sees where Offstage lives. Whatever the person
 /// chooses, `onOutcome` hears it once, as the window closes. Building it shows nothing; `PersonWindowCoordinator`
 /// presents it.
 @MainActor
 final class FirstRunWindowController: NSObject, NSWindowDelegate {
     static let windowTitle = "Welcome to Offstage"
-    static let heading = "Offstage works from the menu bar"
-    static let intro = "It has no Dock icon. The spotlight icon in the menu bar shows what your Claude Code sessions "
-        + "are doing, and clicking it opens a menu that lists them."
     static let statesHeading = "What the icon shows"
     static let restoreHeading = "If you can't find the icon"
     static let restore = MenuBarIconHelp.restoreSteps + " " + MenuBarIconHelp.crowdedBar + " " + MenuBarIconHelp.reopen
@@ -29,6 +27,14 @@ final class FirstRunWindowController: NSObject, NSWindowDelegate {
     let window: NSWindow
     let skipButton: NSButton
     let showMenuButton: NSButton
+    /// The standard help button; it shows `restoreHeading` and `restore` in a popover.
+    let helpButton: NSButton
+    /// Shows the popover anchored to the help button. The real one shows it; tests replace it so nothing appears.
+    var presentHelp: @MainActor (NSPopover, NSButton) -> Void = { popover, button in
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+    }
+    /// The popover while it exists.
+    private(set) var helpPopover: NSPopover?
     /// The state rows' icons, in `stateLines` order (empty without the bundled glyphs), for tests.
     private(set) var stateImageViews: [NSImageView] = []
     private var outcome: FirstRunRecord.Outcome?
@@ -41,7 +47,13 @@ final class FirstRunWindowController: NSObject, NSWindowDelegate {
         window = PersonWindowLayout.makeWindow(title: Self.windowTitle)
         skipButton = NSButton(title: Self.skipTitle, target: nil, action: nil)
         showMenuButton = NSButton(title: Self.showMenuTitle, target: nil, action: nil)
+        helpButton = NSButton(title: "", target: nil, action: nil)
         super.init()
+        helpButton.bezelStyle = .helpButton
+        helpButton.target = self
+        helpButton.action = #selector(showHelp(_:))
+        helpButton.toolTip = Self.restoreHeading
+        helpButton.setAccessibilityLabel(Self.restoreHeading)
         window.delegate = self
         skipButton.target = self
         skipButton.action = #selector(skip(_:))
@@ -49,17 +61,49 @@ final class FirstRunWindowController: NSObject, NSWindowDelegate {
         showMenuButton.target = self
         showMenuButton.action = #selector(showMenu(_:))
         showMenuButton.keyEquivalent = "\r"
-        var rows: [NSView] = [
-            PersonWindowLayout.heading(Self.heading), PersonWindowLayout.body(Self.intro),
-            PersonWindowLayout.heading(Self.statesHeading),
-        ]
+        var rows: [NSView] = [PersonWindowLayout.heading(Self.statesHeading)]
         rows += Self.stateLines.map { stateRow($0.state, text: $0.text, renderer: renderer) }
-        rows += [
-            PersonWindowLayout.heading(Self.restoreHeading), PersonWindowLayout.body(Self.restore),
-            PersonWindowLayout.buttonRow([skipButton, showMenuButton]),
-        ]
+        let buttons = PersonWindowLayout.buttonRow([skipButton, showMenuButton])
+        // The help button goes at the left edge, as macOS places it, before the row's spacer.
+        buttons.insertArrangedSubview(helpButton, at: 0)
+        rows.append(buttons)
         PersonWindowLayout.install(rows, in: window)
         window.initialFirstResponder = showMenuButton
+    }
+
+    /// Shows how to bring the icon back, in a popover anchored to the help button.
+    @objc func showHelp(_ sender: Any?) {
+        let popover = helpPopover ?? makeHelpPopover()
+        helpPopover = popover
+        presentHelp(popover, helpButton)
+    }
+
+    /// The help text the popover shows, as its labels hold it.
+    var helpTexts: [String] {
+        guard let stack = helpPopover?.contentViewController?.view as? NSStackView else { return [] }
+        return stack.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }
+    }
+
+    private func makeHelpPopover() -> NSPopover {
+        let stack = NSStackView(views: [PersonWindowLayout.heading(Self.restoreHeading), Self.helpBody(Self.restore)])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
+        let controller = NSViewController()
+        controller.view = stack
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = controller
+        popover.contentSize = stack.fittingSize
+        return popover
+    }
+
+    private static func helpBody(_ text: String) -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: text)
+        field.preferredMaxLayoutWidth = 300
+        field.font = .preferredFont(forTextStyle: .body)
+        return field
     }
 
     @objc func skip(_ sender: Any?) {
@@ -71,11 +115,17 @@ final class FirstRunWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        closeHelp()
         report(outcome ?? .closed)
+    }
+
+    private func closeHelp() {
+        if let helpPopover, helpPopover.isShown { helpPopover.close() }
     }
 
     private func finish(_ chosen: FirstRunRecord.Outcome) {
         outcome = chosen
+        closeHelp()
         window.close()
         // A window that was never ordered in may not announce its closing.
         report(chosen)

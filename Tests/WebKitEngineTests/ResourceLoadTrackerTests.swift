@@ -253,9 +253,12 @@ struct ResourceLoadTrackerTests {
         #expect(record.loggableURL == "https://example.test:8443/a/b")
     }
 
-    @Test("the provisional request: every signal, 500 ms of quiet, a 10 s cap, no long-request limit, timers unthrottled")
-    func provisionalDefaults() {
-        let request = SettleRequest.provisional
+    @Test("the decided request (ofs-1t4.5): every signal, 500 ms of quiet, a 10 s cap, no long-request limit, timers unthrottled")
+    func decidedDefaults() {
+        let request = SettleRequest.decided
+        #expect(request == SettleRequest())
+        #expect(SettleRequest.decidedQuietWindow == .milliseconds(500) && SettleRequest.decidedCap == .seconds(10))
+        #expect(SettleWait.maximumReadGap == .seconds(1) && SettleWait.minimumReadTime == .seconds(1), "the coordinator's defaults kept with ofs-1t4.5")
         #expect(request.signals == Set(SettleSignal.allCases))
         #expect(request.quietWindow == .milliseconds(500) && request.cap == .seconds(10))
         #expect(request.longRequestLimit == nil && request.unthrottlesTimers && !request.countsQuietBeforeStart)

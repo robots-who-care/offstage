@@ -150,7 +150,7 @@ enum HostingSwitchLog {
 
 extension WebKitSession {
     /// How long the restore load in a replacement view may take to begin, then to finish.
-    static let restoreLoadWait = DialogLoadWait(startWindow: .seconds(5), timeout: .seconds(30))
+    static let restoreLoadWait = WebKitTab.LoadWait(startWindow: .seconds(5), timeout: .seconds(30))
 
     // MARK: Switches
 
@@ -621,9 +621,9 @@ extension WebKitSession {
     /// Runs `operation`, ending it early with `.heldDialog` when a dialog pauses `tab`'s page meanwhile (the restored page
     /// may raise one while it loads). The operation's own wait is left to run out in the background, as in `whileUnblocked`.
     private func raceAgainstDialogs(on tab: WebKitTab,
-                                    _ operation: @escaping @MainActor () async -> DialogAnswerOutcome.NextStep) async -> DialogAnswerOutcome.NextStep {
+                                    _ operation: @escaping @MainActor () async -> WebKitTab.FollowedLoad) async -> WebKitTab.FollowedLoad {
         if let dialog = blockingDialog(for: tab) { return .heldDialog(dialog) }
-        let race = FirstResult<DialogAnswerOutcome.NextStep>()
+        let race = FirstResult<WebKitTab.FollowedLoad>()
         let running = Task { @MainActor in race.finish(await operation()) }
         let key = UUID()
         dialogWatchers[key] = { [weak self, weak tab] dialog in

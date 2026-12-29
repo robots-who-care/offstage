@@ -64,8 +64,8 @@ def full_body(text):
 def measure(helper, url, mode, wait_ms=0, judge=False):
     """One page in one mode. Snapshot mode always saves the full snapshot to a file (ofs-vhe.6), so its full_chars
     is the file's size and spilled is always true; cut says whether the inline list was cut at the cap. wait_ms > 0
-    waits that long between navigate and read, for content a page adds after its load (navigate does not settle
-    yet: ofs-vhe.15); 0 reads as an agent would, right after navigate. judge (markdown, with --fidelity) then fetches
+    waits that long between navigate and read, for content a page adds after navigate's settle (navigate settles
+    before it replies since ofs-vhe.15); 0 reads as an agent would, right after navigate. judge (markdown, with --fidelity) then fetches
     the reference with the evaluate tool and reads text mode on the same load, and returns the page's fidelity too."""
     navigated = reply_text(helper.call("navigate", {"url": url}, timeout=90))
     if wait_ms > 0:

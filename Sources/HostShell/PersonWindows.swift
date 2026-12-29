@@ -37,7 +37,8 @@ public protocol PersonWindowPresenting: AnyObject {
 }
 
 /// Shows what a person asks to see and nothing else (ofs-ml8.18): the status menu or the fallback window on a reopen,
-/// and the first run on the first launch a person started.
+/// the first run on the first launch a person started, and the Settings window when the person chooses Settings… or
+/// presses ⌘, in one of these windows (ofs-ml8.19).
 ///
 /// **Attribution.** Each of these is person-initiated, so it may activate the app and come forward, and the counters
 /// must file it as attributed, never as a steal. The coordinator holds one person-initiated span
@@ -73,9 +74,12 @@ public final class PersonWindowCoordinator {
     private let firstRunStore: FirstRunStore
     private let iconRenderer: StatusIconRenderer?
     private let log: @MainActor (String) -> Void
+    /// What the Settings window reads and changes; nil until `HostShell` provides it.
+    var settingsSource: SettingsWindowSource?
 
     private var fallback: FallbackMenuWindowController?
     private var firstRun: FirstRunWindowController?
+    private var settings: SettingsWindowController?
     private var isFirstRunPending = false
     /// A person's launch that is not the first run: after the launch checks it is answered as a reopen.
     private var isLaunchReopenPending = false
@@ -93,13 +97,15 @@ public final class PersonWindowCoordinator {
 
     public init(
         counters: HostCounters, presenter: any PersonWindowPresenting, statusMenu: StatusMenuAccess,
-        firstRunStore: FirstRunStore, iconRenderer: StatusIconRenderer?, log: @escaping @MainActor (String) -> Void = { _ in }
+        firstRunStore: FirstRunStore, iconRenderer: StatusIconRenderer?, settings: SettingsWindowSource? = nil,
+        log: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.counters = counters
         self.presenter = presenter
         self.statusMenu = statusMenu
         self.firstRunStore = firstRunStore
         self.iconRenderer = iconRenderer
+        self.settingsSource = settings
         self.log = log
     }
 
@@ -108,6 +114,9 @@ public final class PersonWindowCoordinator {
     /// The first-run window and its controller, while it is open.
     var firstRunWindow: NSWindow? { firstRun?.window }
     var firstRunController: FirstRunWindowController? { firstRun }
+    /// The Settings window and its controller, while it is open.
+    var settingsWindow: NSWindow? { settings?.window }
+    var settingsController: SettingsWindowController? { settings }
 
     // MARK: Reopen
 
@@ -190,6 +199,37 @@ public final class PersonWindowCoordinator {
         guard let closing = fallback else { return }
         fallback = nil
         retire(closing)
+        release()
+    }
+
+    // MARK: Settings
+
+    /// Opens the Settings window, or brings the open one forward (ofs-ml8.19). Only a person gets here: Settings… in the
+    /// status menu or the fallback window, or ⌘, in a window of Offstage's while it is the key window. The window is
+    /// attributed and holds the person-initiated span like the others; closing it gives activation back.
+    public func showSettings() {
+        if let settings {
+            log("settings: bringing the open window forward")
+            presenter.bringForward(settings.window)
+            return
+        }
+        guard let settingsSource else {
+            log("settings: not available in this run")
+            return
+        }
+        log("settings: opening the window")
+        let controller = SettingsWindowController(source: settingsSource, log: log) { [weak self] in
+            self?.settingsDidClose()
+        }
+        settings = controller
+        present(controller.window)
+    }
+
+    private func settingsDidClose() {
+        guard let closing = settings else { return }
+        settings = nil
+        retire(closing)
+        log("settings: closed")
         release()
     }
 
@@ -288,6 +328,7 @@ public final class PersonWindowCoordinator {
     private func present(_ window: NSWindow) {
         hold()
         counters.attributePersonWindow(window)
+        (window as? PersonWindow)?.onSettingsShortcut = { [weak self] in self?.showSettings() }
         presenter.present(window)
     }
 

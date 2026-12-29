@@ -1,6 +1,6 @@
 import SPIGuard
 
-/// One line of the status item's capability submenu.
+/// One line of Settings' Advanced pane (ofs-ml8.19; until then the status menu's Capabilities submenu).
 public struct CapabilityMenuRow: Equatable, Sendable {
     public enum Mark: Equatable, Sendable {
         /// The feature is usable and, where it has one, its probe passed.

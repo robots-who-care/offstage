@@ -187,7 +187,7 @@ final class AppHostCommands: HostCommandAnswering {
     /// saw "Peer Forbidden", in the cookie-quit check).
     private func quit() -> String {
         guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        Wait.onMainQueue(after: .milliseconds(100)) { NSApp.terminate(nil) }
         return Self.encode(["quitting": true])
     }
 
@@ -219,9 +219,9 @@ final class AppHostCommands: HostCommandAnswering {
                 HostLog.host.error("dev-quit-reason: the send failed: \(String(describing: error), privacy: .public)")
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+        Wait.onMainQueue(after: .milliseconds(100)) {
             switch request.context {
-            case .mainQueue: MainActor.assumeIsolated(send)
+            case .mainQueue: send()
             case .runLoop: MainRunLoopWait.perform(send)
             }
         }

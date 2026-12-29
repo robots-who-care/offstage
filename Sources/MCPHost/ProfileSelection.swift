@@ -55,6 +55,12 @@ public struct ResolvedProfile: Codable, Equatable, Sendable {
     public var name: String
     public var source: ProfileSource
     public var identity: ProfileIdentity
+
+    public init(name: String, source: ProfileSource, identity: ProfileIdentity) {
+        self.name = name
+        self.source = source
+        self.identity = identity
+    }
 }
 
 /// Why Offstage refused to choose a profile. The session's tool calls fail with `message`; nothing falls through to a
@@ -154,8 +160,8 @@ public final class ProfileSelector: SessionProfileResolving {
     /// The map file's name in the state folder.
     public static let mapFileName = "profiles.json"
 
-    private let map: ProfileMapFile?
-    private let home: String?
+    let map: ProfileMapFile?
+    let home: String?
     private let logger: Logger
 
     /// - Parameters:
@@ -206,7 +212,7 @@ public final class ProfileSelector: SessionProfileResolving {
 
     // MARK: The map
 
-    private func currentMap(_ map: ProfileMapFile) -> ProfileMap.Load {
+    func currentMap(_ map: ProfileMapFile) -> ProfileMap.Load {
         let (load, changed) = map.current()
         if changed { log(load) }
         return load

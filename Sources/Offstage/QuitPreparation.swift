@@ -25,7 +25,7 @@ final class QuitPreparation {
             return
         }
         deadlineTask = Task { [weak self] in
-            try? await Task.sleep(for: deadline)
+            await Wait.deadline(deadline)
             guard !Task.isCancelled else { return }
             self?.fire()
         }

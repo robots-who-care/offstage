@@ -14,10 +14,11 @@ struct ProfileStorage: Sendable {
 /// Gives each profile its policy (docs/decisions.md, "Agent policies": evaluate on by default, with a per-profile off
 /// switch). The host owns it; the session registry reads it for each call (`ProfilePolicyResolving`).
 ///
-/// The seam (ofs-5uz.7): profiles have no settings yet, so the product uses `StandardProfilePolicies`, every profile
-/// with everything on. The Settings window (ofs-ml8.19) supplies a provider that reads the stored switch and says where
-/// it is (`ProfilePolicy.settingsPlace`). Session-profile selection (ofs-5mq.1) records each session's profile when its
-/// helper attaches (`ProfileSelector`), and the registry asks this provider about that profile.
+/// The seam (ofs-5uz.7): the app passes `StoredProfilePolicies` (the Offstage target), which reads the Settings window's
+/// stored switches (ofs-ml8.19) on every call and says where they are (`ProfilePolicy.settingsPlace`);
+/// `StandardProfilePolicies`, every profile with everything on, is the default for tests and hosts without settings.
+/// Session-profile selection (ofs-5mq.1) records each session's profile when its helper attaches (`ProfileSelector`),
+/// and the registry asks this provider about that profile.
 ///
 /// A provider keys its settings by `profile.identity` (its `storeKey`), never by `profile.name`: a folder's derived name
 /// (`site~3f9a2c1d5e6b`) is for people to read and carries only 48 bits of the folder's key, so two folders could in
@@ -26,7 +27,7 @@ public protocol ProfilePolicyProviding: Sendable {
     func policy(for profile: ResolvedProfile) -> ProfilePolicy
 }
 
-/// Every profile with everything on, until profiles get settings.
+/// Every profile with everything on: the default where there are no stored settings.
 public struct StandardProfilePolicies: ProfilePolicyProviding {
     public init() {}
 

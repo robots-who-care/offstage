@@ -2,8 +2,9 @@ import AppKit
 import Foundation
 import SPIGuard
 
-/// The app's shell: the private state folder, the status item, the invisibility counters and the windows a person asks
-/// for (the reopen fallback window and the first run, `PersonWindowCoordinator`, ofs-ml8.18).
+/// The app's shell: the private state folder, the status item, the invisibility counters, the stored settings and the
+/// windows a person asks for (the reopen fallback window and the first run, ofs-ml8.18; the Settings window, ofs-ml8.19;
+/// all through `PersonWindowCoordinator`).
 /// `AppController` owns one and calls `start()` at launch and `stop()` at quit; later modules
 /// reach the counters and the state folder through it.
 @MainActor
@@ -14,6 +15,8 @@ public final class HostShell {
 
     public let counters = HostCounters()
     public let stateDirectory: StateDirectory
+    /// What the person set in the Settings window (`settings.json`), read by the tool host on every call and detach.
+    public let settings: SettingsStore
 
     private let version: String
     private var statusItem: StatusItemController?
@@ -23,6 +26,10 @@ public final class HostShell {
     private var iconInputs: @MainActor () -> StatusIconInputs = { StatusIconInputs() }
     private var sessionRows: @MainActor () -> [SessionMenuRow] = { [] }
     private var capabilityProblems: [String] = []
+    /// The launch report's rows, for Settings' Advanced pane; empty while the checks run.
+    private var capabilityRows: [CapabilityMenuRow] = []
+    /// The app's side of the Profiles pane, set before `start()`.
+    private var profilesSource: SettingsProfilesSource?
     private var iconOverride: StatusIconState?
     private var iconTimer: DispatchSourceTimer?
 
@@ -31,7 +38,19 @@ public final class HostShell {
 
     public init(stateDirectory: StateDirectory = .standard(), version: String) {
         self.stateDirectory = stateDirectory
+        self.settings = SettingsStore(stateDirectory: stateDirectory)
         self.version = version
+    }
+
+    /// Gives the Settings window's Profiles pane the app's side: the profile map and the sessions' profiles, which live
+    /// in MCPHost. Call before `start()`.
+    public func setProfilesSource(_ source: SettingsProfilesSource) {
+        profilesSource = source
+        personWindows?.settingsSource = settingsSource()
+    }
+
+    private func settingsSource() -> SettingsWindowSource {
+        SettingsWindowSource(store: settings, profiles: profilesSource, capabilityRows: { [weak self] in self?.capabilityRows ?? [] })
     }
 
     /// Makes the process private by default, prepares the state folder, starts the counters and
@@ -48,7 +67,8 @@ public final class HostShell {
             statusMenu: PersonWindowCoordinator.StatusMenuAccess(
                 presence: { [weak self] in self?.statusItem?.presence() }, menu: { [weak self] in self?.statusItem?.menu }),
             firstRunStore: FirstRunStore(stateDirectory: stateDirectory), iconRenderer: StatusIconRenderer.bundled(),
-            log: { HostLog.host.notice("\($0, privacy: .public)") })
+            settings: settingsSource(), log: { HostLog.host.notice("\($0, privacy: .public)") })
+        statusItem?.onSettings = { [weak self] in self?.showSettings() }
         startIconTimer()
         HostLog.host.info("host shell started, version \(self.version, privacy: .public)")
     }
@@ -73,9 +93,16 @@ public final class HostShell {
         personWindows?.presentPendingFirstRun()
     }
 
-    /// Fills the status item's capability submenu from the launch report.
+    /// Opens the Settings window, or brings it forward (Settings… in the status menu, ofs-ml8.19). Before `start()` it
+    /// does nothing.
+    public func showSettings() {
+        personWindows?.showSettings()
+    }
+
+    /// Keeps the launch report's rows for Settings' Advanced pane (until ofs-ml8.19 the status menu's Capabilities
+    /// submenu), and its unavailable features for the icon.
     public func showCapabilities(_ report: CapabilityReport) {
-        statusItem?.showCapabilities(CapabilityMenuRow.rows(for: report.features))
+        capabilityRows = CapabilityMenuRow.rows(for: report.features)
         capabilityProblems = report.features.filter { $0.state == .unavailable }.map { "capability \($0.identifier) is unavailable" }
         refreshStatusIcon()
     }
@@ -147,7 +174,10 @@ public final class HostShell {
             stateDirectory: ShellReport.StateFacts(
                 path: stateDirectory.root.path, repaired: stateRepairs.repaired,
                 skipped: stateRepairs.skipped, problem: stateProblem),
-            statusItem: statusItem?.facts())
+            statusItem: statusItem?.facts(),
+            settings: ShellReport.SettingsFacts(
+                detachedKeepSeconds: Int(settings.detachedKeepSeconds), problem: settings.problem,
+                capabilityTitles: capabilityRows.map(\.title)))
     }
 
     private func startIconTimer() {

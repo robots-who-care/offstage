@@ -1,13 +1,14 @@
 import AppKit
 
-/// The status item's menu: the version heading, the session list, the Capabilities submenu and Quit.
+/// The status item's menu: the version heading, the session list, Settings… (⌘,) and Quit (⌘Q).
 ///
 /// Built apart from the status item, so the reopen fallback window can show the same items (ofs-ml8.18) and the tests
-/// can build the menu without putting anything in the menubar. Nothing here opens or draws the menu.
+/// can build the menu without putting anything in the menubar. Nothing here opens or draws the menu. What the
+/// Capabilities submenu showed until ofs-ml8.19 is now Settings' Advanced pane.
 @MainActor
 public final class StatusMenu {
     static let title = "Offstage"
-    static let capabilitiesTitle = "Capabilities"
+    static let settingsTitle = "Settings…"
     static let quitTitle = "Quit Offstage"
 
     /// Below the heading and its separator.
@@ -18,8 +19,9 @@ public final class StatusMenu {
 
     /// The menu the status item shows.
     public let menu: NSMenu
-    private let capabilitySubmenu = NSMenu(title: StatusMenu.capabilitiesTitle)
     private var sessionRows: [SessionMenuRow]?
+    /// The target of Settings…; menu items hold their targets weakly.
+    private let settingsAction = MenuClosureAction()
 
     public init(version: String) {
         menu = NSMenu(title: Self.title)
@@ -30,14 +32,21 @@ public final class StatusMenu {
         menu.addItem(.separator())
         // The session items go here, between the first and second separator.
         menu.addItem(.separator())
-        let capabilities = menu.addItem(withTitle: Self.capabilitiesTitle, action: nil, keyEquivalent: "")
-        capabilities.submenu = capabilitySubmenu
-        capabilitySubmenu.autoenablesItems = false
-        menu.addItem(.separator())
+        let settings = menu.addItem(withTitle: Self.settingsTitle, action: #selector(MenuClosureAction.runClosureAction(_:)), keyEquivalent: ",")
+        settings.keyEquivalentModifierMask = .command
+        settings.target = settingsAction
+        // A menu item does not retain its target. The item keeps it, so the fallback window's button, which holds the
+        // item, can send its action even if this object goes first.
+        settings.representedObject = settingsAction
         let quit = menu.addItem(withTitle: Self.quitTitle, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
-        showCapabilities([])
         showSessions([])
+    }
+
+    /// What choosing Settings… does: `HostShell` points it at `PersonWindowCoordinator.showSettings()`.
+    public var onSettings: (@MainActor () -> Void)? {
+        get { settingsAction.body }
+        set { settingsAction.body = newValue }
     }
 
     /// The session rows the menu holds now, in order; empty before the first `showSessions`.
@@ -55,34 +64,21 @@ public final class StatusMenu {
         }
     }
 
-    /// Replaces the submenu's contents. An empty list shows that the launch checks are running.
-    public func showCapabilities(_ rows: [CapabilityMenuRow]) {
-        capabilitySubmenu.removeAllItems()
-        guard !rows.isEmpty else {
-            capabilitySubmenu.addItem(withTitle: "Checking capabilities…", action: nil, keyEquivalent: "")
-            return
-        }
-        rows.forEach { capabilitySubmenu.addItem(Self.menuItem(for: $0)) }
-    }
-
     /// Titles of the top-level items; separators appear as "-".
     var titles: [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.title } }
 
-    /// Titles of the capability submenu's items.
-    var capabilityTitles: [String] { capabilitySubmenu.items.map(\.title) }
-
     /// Titles of the session rows, in order; "No sessions" when the list is empty.
     var sessionTitles: [String] { menu.items.filter { $0.tag == Self.sessionItemTag }.map(\.title) }
+}
 
-    private static func menuItem(for row: CapabilityMenuRow) -> NSMenuItem {
-        let item = NSMenuItem(title: row.title, action: nil, keyEquivalent: "")
-        item.toolTip = row.detail
-        item.state = switch row.mark {
-        case .available: .on
-        case .unprobed: .mixed
-        case .unavailable: .off
-        }
-        return item
+/// Runs a closure when a menu item or a control sends its action. The closure is set after the menu is built. (Not
+/// `perform(_:)`, which is NSObject's `performSelector:`; see `MenuItemAction`.)
+@MainActor
+final class MenuClosureAction: NSObject {
+    var body: (@MainActor () -> Void)?
+
+    @objc(runClosureAction:) func runClosureAction(_ sender: Any?) {
+        body?()
     }
 }
 
@@ -91,11 +87,11 @@ public final class StatusMenu {
 public struct StatusMenuEntry: Sendable, Equatable {
     public enum Kind: String, Sendable, Equatable {
         case separator
-        /// An item with no action and no submenu: the heading, a session row, "No sessions", a capability.
+        /// An item with no action and no submenu: the heading, a session row, "No sessions".
         case text
-        /// An item that does something when chosen (Quit Offstage).
+        /// An item that does something when chosen (Settings…, Quit Offstage).
         case action
-        /// An item that opens a submenu (Capabilities).
+        /// An item that opens a submenu. The status menu has none since ofs-ml8.19; the fallback window still mirrors one.
         case submenu
     }
 

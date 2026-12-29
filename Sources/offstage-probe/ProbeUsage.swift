@@ -33,6 +33,7 @@ enum ProbeUsage {
           type --text T | --secret NAME [--selector CSS | --target-text VISIBLE]
           press --key K [--times N]  a key or key name (Enter, Tab, ArrowDown) into the focus
           secret --remember NAME [--echo]   prompt on this terminal; the probe keeps it in memory
+          secret --remember NAME --stdin    the same, read from a pipe (op read op://... | ...)
           secret [--selector CSS] [--echo]  prompt, then type it
           forget-secrets
         Capture
@@ -58,7 +59,7 @@ enum ProbeUsage {
           SETTLE OPTIONS: --quiet-ms 500 --cap-ms 10000 --signals navigation,network,dom
                           --long-request-ms N (open requests older than N stop holding it back)
                           --keep-throttling (leave hidden-page timer throttling on while waiting)
-            All provisional (ofs-1t4.5 decides). The reply's settle/sleep records (signals met and
+            Defaults are the decided ones (ofs-1t4.5). The reply's settle/sleep records (signals met and
             skipped, timings, in-flight count changes, open request kinds; no URLs) go to actions.jsonl.
         """
 }

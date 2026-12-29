@@ -104,17 +104,9 @@ public protocol BrowserEngine: AnyObject, Sendable {
     func openDialogs(in tab: TabID) async throws(EngineError) -> [PageDialog]
 
     /// Answers the oldest confirm or prompt held on the tab and returns it. The page resumes at
-    /// once. Throws `invalidRequest` when nothing is held there. The dialog tool (ofs-vhe.27).
+    /// once. Throws `invalidRequest` when nothing is held there. The dialog tool (ofs-vhe.27) calls it
+    /// inside `watchingNextLoad`, then waits for the page to settle like every action (ofs-vhe.15).
     func answerDialog(_ answer: DialogAnswer, in tab: TabID) async throws(EngineError) -> PageDialog
-
-    /// Answers the tab's oldest held confirm or prompt, as `answerDialog(_:in:)`, then waits for a
-    /// main-frame load the answer starts (`DialogLoadWait`): up to `startWindow` for one to begin,
-    /// then up to `timeout` for it to finish. Returns at once, with `.heldDialog`, when the page or
-    /// one sharing its process holds another dialog. Throws `invalidRequest` when nothing is held
-    /// on the tab; a load that fails is `.loadFailed`, not a throw, because the answer was given.
-    /// The dialog tool (ofs-vhe.27).
-    func answerDialog(_ answer: DialogAnswer, in tab: TabID,
-                      thenWaiting wait: DialogLoadWait) async throws(EngineError) -> DialogAnswerOutcome
 
     /// Runs `body` with `preAnswer` in force on the tab: every dialog the tab's page (any of its
     /// frames) opens while `body` runs is answered at once instead of held, when the pre-answer
@@ -136,8 +128,23 @@ public protocol BrowserEngine: AnyObject, Sendable {
     /// it found. Never throws for a busy page: a page that never settles returns `.cap`. A held dialog
     /// returns `.heldDialog` at once, and a tab that closes during the wait `.tabClosed`. Throws
     /// `unknownTab` for a tab that does not exist. Signals the engine cannot observe are skipped and named.
-    /// The composition, window and cap are the caller's: nothing here is decided (ofs-1t4.5).
+    /// The caller gives the composition, window and cap; the action tools send `SettleRequest.decided`
+    /// (ofs-1t4.5) through MCPTools' `SettleAfterAction` (ofs-vhe.15).
     func waitForSettle(in tab: TabID, _ request: SettleRequest) async throws(EngineError) -> SettleOutcome
+
+    // MARK: Loads an action starts (ofs-vhe.15)
+
+    /// Runs `body` and reports the tab's first main-frame load that began while it ran, as that load stood
+    /// when `body` returned (`MainFrameLoad`). The watch starts before `body`, so a load the page begins at
+    /// once is not missed; a load that began before the call is not this one. The dialog tool wraps its
+    /// answer and its settle in this, so the reply can say the answer loaded a page, or that the load
+    /// failed; the click tool (ofs-vhe.18) can wrap its click the same way. Waits for nothing itself: how
+    /// long the load is given is `body`'s (the settle after the action). A tab that closes while `body`
+    /// runs reports a load that had begun as failed. Throws what `body` throws, and `unknownTab` for a tab
+    /// that does not exist.
+    func watchingNextLoad<Value: Sendable>(
+        in tab: TabID, during body: @Sendable () async throws(EngineError) -> Value
+    ) async throws(EngineError) -> (value: Value, load: MainFrameLoad)
 }
 
 extension BrowserEngine {
@@ -149,10 +156,11 @@ extension BrowserEngine {
         throw .invalidRequest("no confirm or prompt is open on tab \(tab)")
     }
 
-    /// An engine that cannot see the loads its pages start answers and reports `.noLoad`.
-    public func answerDialog(_ answer: DialogAnswer, in tab: TabID,
-                             thenWaiting wait: DialogLoadWait) async throws(EngineError) -> DialogAnswerOutcome {
-        DialogAnswerOutcome(answered: try await answerDialog(answer, in: tab), next: .noLoad)
+    /// An engine that cannot see the loads its pages start runs `body` and reports none.
+    public func watchingNextLoad<Value: Sendable>(
+        in tab: TabID, during body: @Sendable () async throws(EngineError) -> Value
+    ) async throws(EngineError) -> (value: Value, load: MainFrameLoad) {
+        (try await body(), .none)
     }
 
     public func answeringDialogs<Value: Sendable>(

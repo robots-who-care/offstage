@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}</style><title>Fixture late data</title></head><body>
+
+<!--
+  Settle after an action (ofs-vhe.15): a page that loads its data after its load event, as a single-page app
+  does. On load it fetches /api/delay?ms=<?ms=, default 700>&tag=late-data and only then shows "fx-late-data
+  arrived" (and __fixture state data_shown), so a read right after navigate sees it only if navigate settled.
+  Used by Tests/WebKitEngineTests/SettleAfterActionTests.swift and the act suite's settle-fetch-after-load case.
+-->
+<p id="status">fx-late-data pending</p>
+<script>
+const delay = new URLSearchParams(location.search).get('ms') || '700';
+window.addEventListener('load', () => {
+  fetch('/api/delay?ms=' + delay + '&tag=late-data').then(r => r.json()).then(body => {
+    document.getElementById('status').textContent = 'fx-late-data arrived (' + body.tag + ')';
+    __fixture.set('data_shown', true);
+  });
+});
+</script>
+</body></html>

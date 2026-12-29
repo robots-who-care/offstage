@@ -51,8 +51,9 @@ final class AttachmentLedger: Sendable {
     /// Fired after a helper attaches or detaches and after a session moves or ends, with no lock held (ofs-ml8.1).
     let changes = ActivityChangeSignal()
     let now: @Sendable () -> Date
-    /// How long a detached session is kept unless someone extends it (docs/decisions.md, host plumbing).
-    let detachedRetention: TimeInterval
+    /// How long a detached session is kept unless someone extends it (docs/decisions.md, host plumbing; the General pane
+    /// of Settings, ofs-ml8.19). Read at each detach, so a changed setting applies to the sessions that detach after it.
+    let detachedRetention: @Sendable () -> TimeInterval
     /// Chooses each hello's profile (ofs-5mq.1). The product's reads the profile map in the state folder.
     let profiles: any SessionProfileResolving
 
@@ -61,7 +62,7 @@ final class AttachmentLedger: Sendable {
     /// `profiles` defaults to the full precedence with no profile map, so tests never read the person's state folder.
     init(
         profiles: any SessionProfileResolving = ProfileSelector(),
-        detachedRetention: TimeInterval = AttachmentLedger.defaultDetachedRetention,
+        detachedRetention: @escaping @Sendable () -> TimeInterval = { AttachmentLedger.defaultDetachedRetention },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.profiles = profiles
@@ -121,7 +122,7 @@ final class AttachmentLedger: Sendable {
     }
 
     /// Counts one detach of `sessionID` and, when no connection is left on it, marks it detached
-    /// and starts its retention clock.
+    /// and starts its retention clock with the keep time in force now.
     func recordDetach(of sessionID: String, in state: inout State) {
         guard var record = state.sessions[sessionID] else { return }
         record.detachCount += 1
@@ -129,8 +130,9 @@ final class AttachmentLedger: Sendable {
             record.state = .detached
             let detachedAt = now()
             record.lastDetachedAt = detachedAt
-            // An extension the user asked for survives a later detach; it is never shortened.
-            record.keepUntil = max(record.keepUntil ?? .distantPast, detachedAt.addingTimeInterval(detachedRetention))
+            // An extension the user asked for survives a later detach; it is never shortened. The settings store's
+            // lock is a leaf: it is never held while taking this one.
+            record.keepUntil = max(record.keepUntil ?? .distantPast, detachedAt.addingTimeInterval(detachedRetention()))
         }
         state.sessions[sessionID] = record
     }

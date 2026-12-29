@@ -58,14 +58,20 @@ public actor SessionRegistry {
     /// it measures; applied when the browser is created, or at once if it exists. Memory only.
     private var devInputPins: [String: InputRoutePin] = [:]
 
-    /// A registry with non-persistent stores and 24 h retention. `profiles` chooses each session's profile when its
-    /// helper attaches (the app passes a `ProfileSelector` with the state folder's `profiles.json`; the default has no
-    /// map). `sessionNamed` is called whenever a session gets a new name (see the property). `policies` says what each
-    /// profile allows; every profile allows everything by default.
+    /// How long a detached session is kept when nobody says otherwise: 24 h (docs/decisions.md, host plumbing).
+    public static let defaultDetachedRetention: TimeInterval = AttachmentLedger.defaultDetachedRetention
+
+    /// A registry with non-persistent stores. `profiles` chooses each session's profile when its helper attaches (the
+    /// app passes a `ProfileSelector` with the state folder's `profiles.json`; the default has no map). `sessionNamed` is
+    /// called whenever a session gets a new name (see the property). `policies` says what each profile allows, read on
+    /// every call; every profile allows everything by default. `detachedRetention` is how long a detached session is
+    /// kept, read at each detach (24 h by default; the app reads the Settings window's keep time, ofs-ml8.19).
     public init(engine: any BrowserEngine, policies: any ProfilePolicyProviding = StandardProfilePolicies(),
                 profiles: any SessionProfileResolving = ProfileSelector(),
+                detachedRetention: @escaping @Sendable () -> TimeInterval = { SessionRegistry.defaultDetachedRetention },
                 sessionNamed: @escaping @Sendable () -> Void = {}) {
-        self.init(engine: engine, ledger: AttachmentLedger(profiles: profiles), policies: policies, sessionNamed: sessionNamed)
+        self.init(engine: engine, ledger: AttachmentLedger(profiles: profiles, detachedRetention: detachedRetention),
+                  policies: policies, sessionNamed: sessionNamed)
     }
 
     init(

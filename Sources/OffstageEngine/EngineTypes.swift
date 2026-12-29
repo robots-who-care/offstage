@@ -73,6 +73,20 @@ public struct NavigationOutcome: Sendable, Equatable {
     }
 }
 
+/// The first main-frame load that began while an action ran, as it stood when the action and its settle ended
+/// (`BrowserEngine.watchingNextLoad(in:during:)`, ofs-vhe.15).
+public enum MainFrameLoad: Sendable, Equatable {
+    /// No main-frame load began. The page may still have changed without one (script, a same-document URL change),
+    /// and a load that began before the watch (a page paused in its own load handler) is not counted.
+    case none
+    /// One began and had not committed a document yet: the next page had not arrived.
+    case pending
+    /// One finished, or committed and was still loading (`NavigationOutcome.isStillLoading`).
+    case loaded(NavigationOutcome)
+    /// One began and failed: a network error, an HTTP 4xx or 5xx page, a refused download, or its tab closed.
+    case failed(EngineError)
+}
+
 /// What `read` returns.
 public enum ReadMode: Sendable, Equatable {
     /// The visible text (`innerText`), read from an isolated world.

@@ -197,8 +197,9 @@ final class WebKitTab {
 
     /// Dismisses any held dialog (reporting `reason`), stops the page and detaches every delegate,
     /// so the web view can be released; the navigation delegate becomes the shared `ClosedTabNavigationDelegate`,
-    /// which only answers authentication challenges. Every wait on a load ends here too, `navigate`'s and a dialog
-    /// answer's (`followLoad`), since WebKit reports nothing once the delegate is gone; a wait left
+    /// which only answers authentication challenges. Every wait on a load ends here too, `navigate`'s, the hosting
+    /// switch's restore (`followLoad`) and an action's load watch (`watchingNextLoad`), since WebKit reports nothing once
+    /// the delegate is gone; a wait left
     /// open would hold this tab, and so its page and process, until its timeout (ofs-vhe.28).
     func close(because reason: DialogDismissal = .tabClosed) {
         isClosed = true
@@ -299,10 +300,11 @@ final class WebKitTab {
         }
     }
 
-    // MARK: Loads the page starts (the dialog tool, ofs-vhe.27)
+    // MARK: Loads the page starts (an action's load watch, ofs-vhe.15; the hosting switch's restore, ofs-3jg.3)
 
     /// Starts watching for the next main-frame load, before something that may start one (a dialog
-    /// answer resumes the page). Pass the watch to `followLoad`, or to `stopWatching`.
+    /// answer resumes the page). Read it with `state(of:)` or follow it with `followLoad`; `stopWatching` drops a watch
+    /// that has not started.
     func watchNextLoad() -> NavigationTracker.NextLoad {
         navigationTracker.watchNextLoad()
     }
@@ -311,9 +313,49 @@ final class WebKitTab {
         navigationTracker.stopWatching(load)
     }
 
+    /// Where the watched load stands now, without waiting (`BrowserEngine.watchingNextLoad`): none began, it began and
+    /// has not committed, or how it ended, as `navigate` reports it (a commit still loading is usable). With
+    /// `readingTitle` false the page is not asked for its title (a dialog pauses it), and WebKit's published title is
+    /// used as it is.
+    func state(of load: NavigationTracker.NextLoad, readingTitle: Bool = true) async -> MainFrameLoad {
+        if let result = load.result {
+            switch result {
+            case .success(let report): return .loaded(await outcome(for: report, isStillLoading: false, readingTitle: readingTitle))
+            case .failure(let error): return .failed(error)
+            }
+        }
+        guard load.didStart else { return .none }
+        guard load.didCommit else { return .pending }
+        let report = load.navigation.map(navigationTracker.report(for:)) ?? NavigationTracker.Report(statusCode: nil, redirectedFrom: [])
+        return .loaded(await outcome(for: report, isStillLoading: true, readingTitle: readingTitle))
+    }
+
+    /// How long the hosting switch's restore load may take to begin, then to finish (`followLoad`).
+    struct LoadWait: Sendable, Equatable {
+        /// How long a main-frame load may take to begin. None begun by then means none was started.
+        var startWindow: Duration
+        /// How long a load that began may take to finish. A load that committed but is still loading
+        /// then is reported as still loading, as `navigate` reports it.
+        var timeout: Duration
+    }
+
+    /// What a followed load did (`followLoad`).
+    enum FollowedLoad: Sendable, Equatable {
+        /// No main-frame load began within the start window.
+        case noLoad
+        /// A load began and finished, or committed and was still loading at the timeout.
+        case loaded(NavigationOutcome)
+        /// A load began and failed: a network error, an HTTP 4xx or 5xx page, a refused download, or no commit before
+        /// the timeout.
+        case loadFailed(EngineError)
+        /// A dialog paused the page (`WebKitSession.raceAgainstDialogs`).
+        case heldDialog(PageDialog)
+    }
+
     /// Follows the watched load: up to `wait.startWindow` for it to begin, then up to `wait.timeout`
     /// for it to finish, ending as `navigate` does (a commit still loading at the timeout is usable).
-    func followLoad(_ load: NavigationTracker.NextLoad, wait: DialogLoadWait) async -> DialogAnswerOutcome.NextStep {
+    /// The hosting switch's restore in a replaced view (ofs-3jg.3) is the one caller; actions settle instead.
+    func followLoad(_ load: NavigationTracker.NextLoad, wait: LoadWait) async -> FollowedLoad {
         do {
             try await awaitCallback("load start", timeout: wait.startWindow) { done in
                 load.whenStarted { done(()) }
@@ -401,8 +443,8 @@ final class WebKitTab {
         return NavigationOutcome(url: webView.url, title: await currentTitle())
     }
 
-    private func outcome(for report: NavigationTracker.Report, isStillLoading: Bool) async -> NavigationOutcome {
-        NavigationOutcome(url: webView.url, title: await currentTitle(), statusCode: report.statusCode,
+    private func outcome(for report: NavigationTracker.Report, isStillLoading: Bool, readingTitle: Bool = true) async -> NavigationOutcome {
+        NavigationOutcome(url: webView.url, title: readingTitle ? await currentTitle() : webView.title, statusCode: report.statusCode,
                           redirectedFrom: report.redirectedFrom, isStillLoading: isStillLoading)
     }
 

@@ -6,17 +6,24 @@ import OffstageEngine
 /// _navigate_forward and _reload.
 ///
 /// Redirects are followed; the reply carries the final URL. A network failure or an HTTP 4xx/5xx
-/// page is an error reply. Settling after the load (in-flight requests, DOM quiet) is M3.
+/// page is an error reply. After the load the page settles like every action's (`SettleAfterAction`,
+/// ofs-vhe.15): no request in flight and the DOM quiet for 500 ms, capped at 10 s, so a page that
+/// loads its data by XHR after its load event is read with that data right after the reply. A page
+/// that had not settled at the cap is still a success, with a line that says why. The call takes up
+/// to its load timeout (`timeoutMs`, default 30 s) plus `SettleAfterAction.longestWait`.
 ///
 /// `session_name` names the caller's browser session in the menubar (docs/decisions.md, "Session
 /// names"). It is applied before the page loads, so the menu shows it while a slow page is still
 /// loading, and its outcome ends the reply whatever the navigation did: a name already in use is
 /// refused but the page still loads, and the reply asks the agent to choose another.
 public struct NavigateTool: ToolRunning {
-    /// How long a navigation may take when the call gives no `timeoutMs`.
+    /// How long a navigation's load may take when the call gives no `timeoutMs`. The settle after it
+    /// comes on top (`SettleAfterAction.longestWait`).
     public static let defaultTimeout: Duration = .seconds(30)
     /// The longest a call may ask for; a bigger `timeoutMs` is capped, not refused.
     public static let maximumTimeout: Duration = .seconds(120)
+    /// The longest a call with the default timeout takes: the load, then the settle.
+    public static let defaultCallBound: Duration = defaultTimeout + SettleAfterAction.longestWait
 
     /// The pages `navigate` opens by address. Local files and script URLs are not the web.
     static let allowedSchemes: Set<String> = ["http", "https"]
@@ -47,9 +54,17 @@ public struct NavigateTool: ToolRunning {
         do {
             let before = try await fingerprintBefore(target, in: tab)
             let outcome = try await engine.navigate(tab.tab, to: target, timeout: timeout)
-            let pageChanged = try await Self.pageChanged(after: outcome, since: before, in: tab, using: engine)
-            reply = .action(Self.joined(Self.sentence(for: target, outcome: outcome), nameNote), url: outcome.url?.absoluteString,
-                            title: outcome.title, pageChanged: pageChanged)
+            // After the load, before anything reads the page: data a page fetches after its load event is in.
+            let settle = await SettleAfterAction.wait(in: tab.tab, using: engine)
+            // The page as it stands after the settle: a script may have moved it on during the wait (a
+            // client-side redirect, a title set after the data arrived). The load's own values stand in
+            // when the tab can no longer be read (closed during the wait).
+            let settled = try? await PageFingerprint.capture(of: tab, using: engine, includingText: false)
+            let page = PageFingerprint(url: settled?.url ?? outcome.url, title: settled?.title ?? outcome.title, text: nil)
+            let pageChanged = try await Self.pageChanged(to: page, since: before, in: tab, using: engine)
+            reply = ToolReply.action(Self.joined(Self.sentence(for: target, outcome: outcome, settle: settle), nameNote),
+                                     url: page.url?.absoluteString, title: page.title, pageChanged: pageChanged)
+                .withSettle(settle)
         } catch {
             reply = .failure(Self.joined(EngineToolCall.message(for: error), nameNote))
         }
@@ -132,22 +147,27 @@ public struct NavigateTool: ToolRunning {
     /// Whether the page now differs from the one before the call. A new address or title says so;
     /// a load that ended where it began (a reload) is judged by the page's text.
     private static func pageChanged(
-        after outcome: NavigationOutcome, since before: PageFingerprint, in tab: TabTarget, using engine: any BrowserEngine
+        to page: PageFingerprint, since before: PageFingerprint, in tab: TabTarget, using engine: any BrowserEngine
     ) async throws(EngineError) -> Bool {
-        if outcome.url != before.url || outcome.title != before.title { return true }
+        if page.url != before.url || page.title != before.title { return true }
         let after = try await PageFingerprint.capture(of: tab, using: engine, includingText: true)
         return after.text != before.text
     }
 
     /// Offstage's own words about what happened. The final URL and title come from the page and
-    /// travel in the response's page block, not here.
-    private static func sentence(for target: NavigationTarget, outcome: NavigationOutcome) -> String {
+    /// travel in the response's page block, not here. A load that was still going at its timeout is
+    /// said to be so only when the settle did not follow it further: a settled page finished loading,
+    /// and a capped one's settle line says whether it still was.
+    private static func sentence(for target: NavigationTarget, outcome: NavigationOutcome,
+                                 settle: Result<SettleOutcome, EngineError>) -> String {
         var parts = [verb(for: target)]
         if !outcome.redirectedFrom.isEmpty {
             let count = outcome.redirectedFrom.count
             parts.append("Followed \(count) redirect\(count == 1 ? "" : "s").")
         }
-        if outcome.isStillLoading { parts.append("The page is usable but was still loading when the wait ended.") }
+        var followed = false
+        if case .success(let settled) = settle { followed = settled.reason == nil || settled.reason == .cap }
+        if outcome.isStillLoading && !followed { parts.append("The page is usable but was still loading when the wait ended.") }
         return parts.joined(separator: " ")
     }
 

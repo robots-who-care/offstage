@@ -45,8 +45,12 @@ public struct TabsTool: ToolRunning {
         guard let address else { return .note("Opened tab \(tab.tab) and made it current.") }
         do {
             let outcome = try await engine.navigate(tab.tab, to: .url(address), timeout: NavigateTool.defaultTimeout)
-            return .action("Opened tab \(tab.tab) and made it current.", url: outcome.url?.absoluteString,
-                           title: outcome.title, pageChanged: true)
+            // Opening with an address is an action like navigate: settle before the reply (ofs-vhe.15).
+            let settle = await SettleAfterAction.wait(in: tab.tab, using: engine)
+            let settled = try? await PageFingerprint.capture(of: tab, using: engine, includingText: false)
+            return ToolReply.action("Opened tab \(tab.tab) and made it current.", url: (settled?.url ?? outcome.url)?.absoluteString,
+                                    title: settled?.title ?? outcome.title, pageChanged: true)
+                .withSettle(settle)
         } catch {
             return .failure("Opened tab \(tab.tab) and made it current, but it did not load: \(EngineToolCall.message(for: error))")
         }

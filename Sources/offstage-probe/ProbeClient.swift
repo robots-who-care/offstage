@@ -87,16 +87,19 @@ enum ProbeClient {
 }
 
 /// `offstage-probe secret`: reads a secret on this terminal without echo (`--echo` shows it,
-/// for a user name), then sends it as `remember-secret --name N` or as a `type` command. The
-/// secret is never printed and the probe never logs or returns it.
+/// for a user name), or from a pipe with `--stdin` (`op read op://... | offstage-probe secret
+/// --remember N --stdin`, so the value never passes through a terminal or a command line), then
+/// sends it as `remember-secret --name N` or as a `type` command. The secret is never printed and
+/// the probe never logs or returns it.
 enum SecretPrompt {
     static func fill(_ request: inout ClientRequest) throws(ProbeError) {
         let echoes = request.arguments.removeValue(forKey: "echo") != nil
+        let piped = request.arguments.removeValue(forKey: "stdin") != nil
         let remembered = request.arguments.removeValue(forKey: "remember")
         if let remembered, !(remembered is String) { throw .usage("--remember needs a name") }
         let label = remembered as? String
         let message = "\(label.map { "Secret for \($0)" } ?? "Text to type"): "
-        let secret = try read(prompt: message, echoes: echoes)
+        let secret = try piped ? readPipe() : read(prompt: message, echoes: echoes)
         if let label {
             request.command = "remember-secret"
             request.arguments = ["name": label, "value": secret]
@@ -104,6 +107,24 @@ enum SecretPrompt {
             request.command = "type"
             request.arguments["text"] = secret
         }
+    }
+
+    /// The value piped to standard input, without its trailing line break. Refuses a terminal (use the prompt) and
+    /// anything over 1 KB, like the prompt.
+    private static func readPipe() throws(ProbeError) -> String {
+        guard isatty(STDIN_FILENO) == 0 else { throw .usage("--stdin needs the value piped in; without a pipe, leave --stdin off") }
+        var buffer = [UInt8](repeating: 0, count: 1025)
+        defer { buffer.withUnsafeMutableBufferPointer { $0.update(repeating: 0) } }
+        var count = 0
+        while count < buffer.count {
+            let got = buffer.withUnsafeMutableBytes { Darwin.read(STDIN_FILENO, $0.baseAddress! + count, $0.count - count) }
+            if got <= 0 { break }
+            count += got
+        }
+        guard count < buffer.count else { throw .usage("the piped value is over 1 KB") }
+        while count > 0, buffer[count - 1] == 0x0A || buffer[count - 1] == 0x0D { count -= 1 }
+        guard count > 0 else { throw .usage("nothing was piped in") }
+        return String(decoding: buffer[0..<count], as: UTF8.self)
     }
 
     private static func read(prompt: String, echoes: Bool) throws(ProbeError) -> String {

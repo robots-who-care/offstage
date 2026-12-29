@@ -65,8 +65,7 @@ final class SIGTERMHandler: Sendable {
 
     /// The app's timer for the backstop: a global queue, which a busy main thread cannot hold back.
     static let afterOnGlobalQueue: @Sendable (Duration, @escaping @Sendable () -> Void) -> Void = { delay, body in
-        let nanoseconds = Int(delay / .nanoseconds(1))
-        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .nanoseconds(nanoseconds), execute: body)
+        Wait.afterOnGlobalQueue(delay, execute: body)
     }
 
     private struct State {

@@ -14,6 +14,8 @@ actor PageEngine: BrowserEngine {
         var textAfterReload: String?
         /// What a snapshot read returns; nil means the engine returns none.
         var snapshot: PageSnapshot?
+        /// A load of it commits but is still loading at the navigation's timeout (`NavigationOutcome.isStillLoading`).
+        var stillLoadingAtTimeout = false
     }
 
     private(set) var pages: [URL: Page] = [:]
@@ -41,7 +43,8 @@ actor PageEngine: BrowserEngine {
     // MARK: Dialogs (the dialog tool, ofs-vhe.27)
 
     /// What the page does after the next answer: nothing, load a served page, fail a load, or hold
-    /// another dialog (which then stays open). Defaults to nothing.
+    /// another dialog (which then stays open). Defaults to nothing. The load it starts is what the
+    /// load watch around the answer reports (`watchingNextLoad`).
     enum AfterAnswer: Sendable {
         case nothing
         case load(URL)
@@ -50,51 +53,101 @@ actor PageEngine: BrowserEngine {
         /// No load; the current page's title becomes this, as when WebKit publishes it late or the
         /// page's script sets it.
         case retitle(String)
-        /// The tab closes during the wait, which ends the wait as a failed load.
+        /// The tab closes during the wait, which fails the load that had begun.
         case closeTab
+        /// A load begins and has not committed when the settle ends.
+        case pendingLoad
     }
 
     private var heldDialogs: [TabID: [PageDialog]] = [:]
     private var afterAnswer: AfterAnswer = .nothing
-    /// Every answer given, in order, with the wait it was given.
-    private(set) var answers: [(answer: DialogAnswer, wait: DialogLoadWait)] = []
+    /// What the running load watch reports when its body returns; an answer's step sets it.
+    private var watchedLoad: MainFrameLoad?
+    /// Every answer given, in order.
+    private(set) var answers: [DialogAnswer] = []
+    /// Load watches run (`watchingNextLoad`).
+    private(set) var loadWatches = 0
 
     func hold(_ dialog: PageDialog) { heldDialogs[dialog.tab, default: []].append(dialog) }
     func onNextAnswer(_ step: AfterAnswer) { afterAnswer = step }
     var answerCount: Int { answers.count }
-    var lastAnswer: DialogAnswer? { answers.last?.answer }
-    var lastWait: DialogLoadWait? { answers.last?.wait }
+    var lastAnswer: DialogAnswer? { answers.last }
 
     func openDialogs(in tab: TabID) async throws(EngineError) -> [PageDialog] { heldDialogs[tab] ?? [] }
 
-    func answerDialog(_ answer: DialogAnswer, in tab: TabID, thenWaiting wait: DialogLoadWait) async throws(EngineError) -> DialogAnswerOutcome {
+    func answerDialog(_ answer: DialogAnswer, in tab: TabID) async throws(EngineError) -> PageDialog {
         guard var held = heldDialogs[tab], !held.isEmpty else { throw .invalidRequest("no confirm or prompt is open on tab \(tab)") }
         let dialog = held.removeFirst()
         heldDialogs[tab] = held
-        answers.append((answer, wait))
+        answers.append(answer)
         let step = afterAnswer
         afterAnswer = .nothing
         switch step {
         case .nothing:
-            return DialogAnswerOutcome(answered: dialog, next: .noLoad)
+            watchedLoad = MainFrameLoad.none
         case .load(let address):
-            guard let page = pages[address] else { return DialogAnswerOutcome(answered: dialog, next: .loadFailed(.navigationFailed("unknown"))) }
+            guard let page = pages[address] else {
+                watchedLoad = .failed(.navigationFailed("unknown"))
+                break
+            }
             history[tab] = Array((history[tab] ?? []).prefix(position[tab, default: -1] + 1)) + [page]
             position[tab] = history[tab, default: []].count - 1
-            return DialogAnswerOutcome(answered: dialog, next: .loaded(NavigationOutcome(url: page.url, title: page.title, statusCode: 200,
-                                                                                       redirectedFrom: page.redirectedFrom)))
+            watchedLoad = .loaded(NavigationOutcome(url: page.url, title: page.title, statusCode: 200, redirectedFrom: page.redirectedFrom))
         case .failLoad(let error):
-            return DialogAnswerOutcome(answered: dialog, next: .loadFailed(error))
+            watchedLoad = .failed(error)
         case .holdAnother(let next):
             heldDialogs[next.tab, default: []].append(next)
-            return DialogAnswerOutcome(answered: dialog, next: .heldDialog(next))
+            watchedLoad = MainFrameLoad.none
         case .retitle(let title):
             if let index = position[tab], history[tab]?.indices.contains(index) == true { history[tab]?[index].title = title }
-            return DialogAnswerOutcome(answered: dialog, next: .noLoad)
+            watchedLoad = MainFrameLoad.none
         case .closeTab:
             try await closeTab(tab)
-            return DialogAnswerOutcome(answered: dialog, next: .loadFailed(.navigationFailed("the tab closed before the page finished loading")))
+            watchedLoad = .failed(.navigationFailed("the tab closed before the page finished loading"))
+        case .pendingLoad:
+            watchedLoad = .pending
         }
+        return dialog
+    }
+
+    func watchingNextLoad<Value: Sendable>(
+        in tab: TabID, during body: @Sendable () async throws(EngineError) -> Value
+    ) async throws(EngineError) -> (value: Value, load: MainFrameLoad) {
+        loadWatches += 1
+        watchedLoad = nil
+        let value = try await body()
+        let load = watchedLoad ?? MainFrameLoad.none
+        watchedLoad = nil
+        return (value, load)
+    }
+
+    // MARK: Settle (ofs-vhe.15)
+
+    /// What the next settle waits answer, in order. With none queued a wait settles in 600 ms with every requested signal
+    /// met; a tab that is not open throws `unknownTab`, and a held dialog on the tab answers `.heldDialog` at once, as
+    /// the engine does.
+    private var queuedSettles: [Result<SettleOutcome, EngineError>] = []
+    /// Every settle request, in order, with its tab.
+    private(set) var settles: [(tab: TabID, request: SettleRequest)] = []
+
+    /// A title the current page takes during the next settle wait, as a script that retitles the page after its data
+    /// arrives would; nil changes nothing.
+    private var titleDuringNextSettle: String?
+
+    func queueSettles(_ results: [Result<SettleOutcome, EngineError>]) { queuedSettles += results }
+    func retitleDuringNextSettle(_ title: String) { titleDuringNextSettle = title }
+    var settleRequests: [SettleRequest] { settles.map(\.request) }
+
+    func waitForSettle(in tab: TabID, _ request: SettleRequest) async throws(EngineError) -> SettleOutcome {
+        settles.append((tab, request))
+        if let title = titleDuringNextSettle, let index = position[tab], history[tab]?.indices.contains(index) == true {
+            history[tab]?[index].title = title
+            titleDuringNextSettle = nil
+        }
+        if !queuedSettles.isEmpty { return try queuedSettles.removeFirst().get() }
+        guard sessionTabs.values.contains(where: { $0.contains(tab) }) else { throw .unknownTab(tab) }
+        if let held = heldDialogs[tab]?.first { return SettleOutcome(reason: .heldDialog(held), request: request) }
+        return SettleOutcome(reason: nil, request: request, met: request.signals, elapsed: .milliseconds(600))
     }
 
     /// The queued notices, with every held dialog of the session listed as open, as the engine does.
@@ -142,7 +195,8 @@ actor PageEngine: BrowserEngine {
             guard let page = pages[address] else { throw .navigationFailed("the host name could not be resolved (NSURLErrorDomain -1003) for \(address)") }
             history[tab] = Array((history[tab] ?? []).prefix(position[tab, default: -1] + 1)) + [page]
             position[tab] = history[tab, default: []].count - 1
-            return NavigationOutcome(url: page.url, title: page.title, statusCode: 200, redirectedFrom: page.redirectedFrom)
+            return NavigationOutcome(url: page.url, title: page.title, statusCode: 200, redirectedFrom: page.redirectedFrom,
+                                     isStillLoading: page.stillLoadingAtTimeout)
         case .back, .forward:
             let next = position[tab, default: -1] + (target == .back ? -1 : 1)
             guard history[tab, default: []].indices.contains(next) else { throw .invalidRequest("cannot go \(target) from here") }

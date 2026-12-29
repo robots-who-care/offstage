@@ -18,12 +18,12 @@ enum PersonWindowLayout {
     static let contentWidth: CGFloat = 400
     static let margin: CGFloat = 20
 
-    /// A titled, closable window that is neither resizable nor minimizable, kept when closed (its controller lets
-    /// it go), on the Space the person is on, over a full-screen app too. Deferred: it reaches the window server only
-    /// when first ordered in, so building it shows nothing.
-    static func makeWindow(title: String) -> NSWindow {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: contentWidth + 2 * margin, height: 200),
+    /// A titled, closable window that is neither resizable nor minimizable (so its minimize and zoom buttons are
+    /// dimmed), kept when closed (its controller lets it go), on the Space the person is on, over a full-screen app too.
+    /// Deferred: it reaches the window server only when first ordered in, so building it shows nothing.
+    static func makeWindow(title: String, width: CGFloat = contentWidth + 2 * margin) -> PersonWindow {
+        let window = PersonWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 200),
             styleMask: [.titled, .closable], backing: .buffered, defer: true)
         window.title = title
         window.isReleasedWhenClosed = false
@@ -79,5 +79,35 @@ enum PersonWindowLayout {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         row.insertArrangedSubview(spacer, at: 0)
         return row
+    }
+}
+
+/// A window a person asked for. Offstage has no main menu, on purpose: an agent's Meta chord that a page leaves unhandled
+/// goes back to AppKit, where a main menu's key equivalents would act on it (docs/architecture.md, "NSEvent input
+/// route"). So the two shortcuts a person expects in these windows are answered by the window itself, and only while it
+/// is the key window, which an agent's input never reaches: ⌘, opens Settings (`onSettingsShortcut`, which
+/// `PersonWindowCoordinator` sets) and ⌘W closes the window.
+@MainActor
+final class PersonWindow: NSWindow {
+    /// What ⌘, does; nil leaves the key to the window's controls.
+    var onSettingsShortcut: (@MainActor () -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: event) { return true }
+        guard event.type == .keyDown,
+              event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]) == .command
+        else { return false }
+        switch event.charactersIgnoringModifiers {
+        case ",":
+            guard let onSettingsShortcut else { return false }
+            onSettingsShortcut()
+            return true
+        case "w":
+            guard styleMask.contains(.closable) else { return false }
+            performClose(nil)
+            return true
+        default:
+            return false
+        }
     }
 }

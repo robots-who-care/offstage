@@ -87,8 +87,8 @@ enum ToolSchemas {
         "tab": tab,
     ])
 
-    /// The dialog tool (ofs-vhe.27). No `timeoutMs`: the wait after an answer is interim, and
-    /// settle-after-action (ofs-vhe.15) sets it for every action.
+    /// The dialog tool (ofs-vhe.27). No `timeoutMs`: the wait after an answer is the settle every
+    /// action gets (`SettleAfterAction`, ofs-vhe.15), capped at 10 s.
     private static let dialog = object([
         "action": string("accept is OK, dismiss is Cancel.", options: ["accept", "dismiss"]),
         "prompt_text": string("The text for a prompt. Omit it to send the prompt's default."),

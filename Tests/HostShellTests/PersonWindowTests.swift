@@ -5,8 +5,9 @@ import Testing
 @testable import HostShell
 
 /// Records what the coordinator asks for and shows nothing: no menu opens, no window is ordered in, nothing activates.
+/// Shared with `SettingsTests`.
 @MainActor
-private final class StandInPresenter: PersonWindowPresenting {
+final class StandInPresenter: PersonWindowPresenting {
     enum MenuBehaviour { case opens, neverOpens }
 
     var menuBehaviour = MenuBehaviour.opens
@@ -480,15 +481,10 @@ struct PersonWindowContentTests {
             SessionMenuRow(title: "Checkout bug", subtitle: "Cart · Shop", badge: .needsYou, toolTip: "shop · 9f3c1a · work"),
             SessionMenuRow(title: "docs · 1a2b3c · default", subtitle: nil, badge: .idle),
         ])
-        menu.showCapabilities([
-            CapabilityMenuRow(title: "2 of 3 features usable", mark: .unavailable, detail: "heading"),
-            CapabilityMenuRow(title: "input.click", mark: .available, detail: "clicks"),
-            CapabilityMenuRow(title: "reader.extract (unavailable)", mark: .unavailable, detail: "missing"),
-        ])
         return menu
     }
 
-    @Test("the fallback window has the menu's items, in order, with subtitles, badges, submenu and Quit")
+    @Test("the fallback window has the menu's items, in order, with subtitles, badges, Settings… and Quit, and no submenu")
     func fallbackMatchesMenu() {
         let menu = sampleMenu()
         let controller = FallbackMenuWindowController(menu: menu.menu) {}
@@ -496,10 +492,10 @@ struct PersonWindowContentTests {
         #expect(controller.shownEntries() == expected)
         #expect(expected.map(\.title).contains("Offstage 1.2.3"))
         #expect(expected.contains { $0.title == "Checkout bug" && $0.subtitle == "Cart · Shop" && $0.badge == "needs you" })
-        let capabilities = expected.first { $0.kind == .submenu }
-        #expect(capabilities?.title == "Capabilities")
-        #expect(capabilities?.children.map(\.title) == ["2 of 3 features usable", "input.click", "reader.extract (unavailable)"])
-        #expect(expected.last?.kind == .action && expected.last?.title == "Quit Offstage")
+        #expect(!expected.contains { $0.kind == .submenu }, "the Capabilities submenu left the menu (ofs-ml8.19)")
+        #expect(!expected.map(\.title).contains("Capabilities"))
+        #expect(expected.suffix(3).map(\.title) == ["", "Settings…", "Quit Offstage"])
+        #expect(expected.suffix(2).allSatisfy { $0.kind == .action })
         #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)
     }
 
@@ -514,14 +510,30 @@ struct PersonWindowContentTests {
         #expect(!controller.shownEntries().map(\.title).contains(SessionMenuItems.emptyTitle))
     }
 
-    @Test("the fallback window's Quit button sends the menu item's own action with its key equivalent")
+    @Test("the fallback window's Settings… and Quit buttons send the menu items' own actions with their key equivalents")
     func fallbackQuitButton() throws {
+        // The button sends its item's action through the application object; creating it shows nothing.
+        _ = NSApplication.shared
         let menu = StatusMenu(version: "1.2.3")
+        var settingsChosen = 0
+        menu.onSettings = { settingsChosen += 1 }
         let controller = FallbackMenuWindowController(menu: menu.menu) {}
         let quit = try #require(controller.actionButtons.first { $0.title == "Quit Offstage" })
         #expect(quit.keyEquivalent == "q" && quit.keyEquivalentModifierMask == .command)
         let action = try #require(quit.target as? MenuItemAction)
         #expect(action.item.action == #selector(NSApplication.terminate(_:)))
+        // The button's selector is the action's own method, not NSObject's performSelector: (which would crash).
+        #expect(quit.action.map(NSStringFromSelector) == "sendItemAction:")
+        #expect(action.responds(to: try #require(quit.action)))
+        let settings = try #require(controller.actionButtons.first { $0.title == "Settings…" })
+        #expect(settings.keyEquivalent == "," && settings.keyEquivalentModifierMask == .command)
+        #expect(settings.action.map(NSStringFromSelector) == "sendItemAction:")
+        let settingsAction = try #require(settings.target as? MenuItemAction)
+        #expect(settingsAction.item.action.map(NSStringFromSelector) == "runClosureAction:")
+        // As a click does: the button's action to its target, through the application object.
+        #expect(NSApplication.shared.sendAction(try #require(settings.action), to: settings.target, from: settings))
+        #expect(settingsChosen == 1, "the button opens Settings as the menu item does")
+        withExtendedLifetime(menu) {}
     }
 
     @Test("the fallback window says how to bring the icon back, in System Settings")
@@ -537,7 +549,7 @@ struct PersonWindowContentTests {
         #expect(controller.skipButton.title == "Skip" && controller.skipButton.keyEquivalent == "\u{1b}")
         #expect(controller.showMenuButton.title == "Show Menu" && controller.showMenuButton.keyEquivalent == "\r")
         #expect(FirstRunWindowController.restore.contains("System Settings"))
-        let words = [FirstRunWindowController.intro, FirstRunWindowController.restore].joined(separator: " ").lowercased()
+        let words = ([FirstRunWindowController.restore] + FirstRunWindowController.stateLines.map(\.text)).joined(separator: " ").lowercased()
         #expect(!words.contains("permission") && !words.contains("allow access"))
         #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)
     }

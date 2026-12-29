@@ -93,7 +93,7 @@
     },
     {
       "id": "first_blank_page_ms", "budget": 500, "enforce_from": "M1", "status": "measured", "source": "bench", "min_reps": 3,
-      "describe": "real host: first navigate to the corpus blank page in a fresh session on a launched app, ms, cold_blank scenario, median over reps",
+      "describe": "real host: first navigate to the corpus blank page in a fresh session on a launched app, ms, minus the settle wait that follows the load since ofs-vhe.15 (firstBlankSettleMs, from the reply), cold_blank scenario, median over reps",
       "where": "all_rusage",
       "reps": "[host(\"cold_blank\")]|length",
       "samples": "[host(\"cold_blank\")|.firstBlankPageMs]",

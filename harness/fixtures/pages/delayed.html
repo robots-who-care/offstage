@@ -3,9 +3,11 @@
 <button id="reveal" aria-label="FxReveal">reveal</button>
 <div id="slot"></div>
 <script>
+// ?ms= sets the delay (default 1500): ?ms=300 is content inside the 500 ms settle window (ofs-vhe.15).
+const delayMs = Number(new URLSearchParams(location.search).get('ms') || 1500);
 reveal.onclick = () => { const t0 = performance.now(); setTimeout(() => {
   slot.innerHTML = '<button id="late" aria-label="FxLate">late</button>';
   __fixture.set('appeared', true); __fixture.set('appeared_after_ms', Math.round(performance.now() - t0));
-  document.getElementById('late').onclick = () => __fixture.count('late_clicks'); }, 1500); };
+  document.getElementById('late').onclick = () => __fixture.count('late_clicks'); }, delayMs); };
 </script>
 </body></html>

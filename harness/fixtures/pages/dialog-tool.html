@@ -10,6 +10,8 @@
   - submit: confirm(message); OK submits the form (GET to ?to=, default /nav-target.html, with from=dialog),
     Cancel shows "confirm returned false"
   - twice: confirm('fx-first'), then at once prompt('fx-second', 'fx-second-default') -> "twice returned <JSON>"
+  - fetchsubmit: confirm(message); OK first fetches /api/delay?ms=<?wait=, default 800>, then submits the form as
+    submit does (a page that fetches before it navigates, ofs-vhe.15); Cancel shows "confirm returned false"
   ?message= replaces the message.
 -->
 <p id="status">dialog tool</p>
@@ -30,6 +32,11 @@ window.addEventListener('load', () => {
   if (ask === 'prompt') show('prompt', prompt(message ?? 'fx-prompt', params.get('default') ?? ''));
   if (ask === 'submit') {
     if (confirm(message ?? 'fx-submit')) form.submit(); else show('confirm', false);
+  }
+  if (ask === 'fetchsubmit') {
+    if (confirm(message ?? 'fx-submit')) {
+      fetch('/api/delay?ms=' + (params.get('wait') || '800') + '&tag=before-submit').then(() => form.submit());
+    } else show('confirm', false);
   }
   if (ask === 'twice') {
     const first = confirm('fx-first');

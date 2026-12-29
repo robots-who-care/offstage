@@ -71,10 +71,17 @@ final class AppController: NSObject, NSApplicationDelegate {
             stateFolder: (shell?.stateDirectory ?? .standard()).root, appVersion: Self.bundleVersion,
             events: { HostLog.credentials.info("\($0, privacy: .public)") })
         self.credentials = credentials
+        // The stored settings (ofs-ml8.19) are read lazily: nothing touches settings.json until a tool call, a detach or
+        // the Settings window needs it.
+        let stateDirectory = shell?.stateDirectory ?? .standard()
+        let settings = shell?.settings ?? SettingsStore(stateDirectory: stateDirectory)
         // A new session name reaches the menu at once, not at the shell's next once-a-second refresh.
-        let toolHost = ToolHost(engine: engine, stateDirectory: shell?.stateDirectory ?? .standard()) { [weak shell] in
+        let toolHost = ToolHost(engine: engine, stateDirectory: stateDirectory, settings: settings) { [weak shell] in
             Task { @MainActor in shell?.refreshStatusIcon() }
         }
+        let registry = toolHost.registry
+        shell?.setProfilesSource(SettingsProfilesWiring.source(
+            selector: toolHost.profiles, sessionProfiles: { registry.knownProfiles() }, stateDirectory: stateDirectory))
         serviceListener = ServiceListener(toolHost: toolHost, commands: shell.map { shell in
             let registry = toolHost.registry
             return AppHostCommands(

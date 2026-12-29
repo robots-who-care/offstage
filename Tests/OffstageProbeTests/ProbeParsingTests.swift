@@ -108,7 +108,7 @@ struct ProbeReplyTests {
         #expect(String(decoding: JSONValues.encode(["ratio": 2.1]), as: UTF8.self) == #"{"ratio":2.1}"#)
     }
 
-    @Test("settle options: provisional defaults, signal names, sleep-only comparison, nothing after an action unless asked")
+    @Test("settle options: the decided defaults, signal names, sleep-only comparison, nothing after an action unless asked")
     func settleOptions() throws {
         let plain = try #require(try SettleOptions(ProbeArguments(values: [:]), isExplicit: true))
         #expect(plain.waits && plain.sleep == nil)
@@ -133,7 +133,7 @@ struct ProbeReplyTests {
 
     @Test("a settle record carries signals, timings and request kinds, and encodes as JSON")
     func settleRecord() throws {
-        let outcome = SettleOutcome(reason: .cap, request: .provisional, met: [.navigation, .dom], startedAt: Date(timeIntervalSince1970: 1),
+        let outcome = SettleOutcome(reason: .cap, request: .decided, met: [.navigation, .dom], startedAt: Date(timeIntervalSince1970: 1),
                                     elapsed: .milliseconds(10_000), inFlight: 1,
                                     openRequests: [SettleOpenRequest(kind: "xhr", method: "GET", age: .seconds(12), excludedAs: nil, isLong: false,
                                                                      keptAcrossCommit: true)],

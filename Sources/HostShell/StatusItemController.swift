@@ -1,6 +1,6 @@
 import AppKit
 
-/// The menubar status item: the spotlight glyph, the session list, a capability submenu and Quit.
+/// The menubar status item: the spotlight glyph, the session list, Settings… and Quit.
 ///
 /// The glyph shows one of the five `StatusIconState`s. The menu is a `StatusMenu`: the session list sits under the
 /// heading and is replaced whenever the rows change (`showSessions`). `presence()` says whether the icon is in the menu
@@ -17,8 +17,6 @@ public final class StatusItemController {
         public let isInMenubar: Bool
         /// Titles of the top-level menu items; separators appear as "-".
         public let menuTitles: [String]
-        /// Titles of the capability submenu's items.
-        public let capabilityTitles: [String]
         /// Titles of the session rows, in order; "No sessions" when the list is empty.
         public let sessionTitles: [String]
         /// The icon state now showing, as `StatusIconState.rawValue`.
@@ -90,9 +88,10 @@ public final class StatusItemController {
         statusMenu.showSessions(rows)
     }
 
-    /// Replaces the submenu's contents. An empty list shows that the launch checks are running.
-    public func showCapabilities(_ rows: [CapabilityMenuRow]) {
-        statusMenu.showCapabilities(rows)
+    /// What choosing Settings… does (`PersonWindowCoordinator.showSettings()`, set by `HostShell`).
+    public var onSettings: (@MainActor () -> Void)? {
+        get { statusMenu.onSettings }
+        set { statusMenu.onSettings = newValue }
     }
 
     /// Whether the icon is in the menu bar, as far as the app can tell (`StatusItemPresence`).
@@ -134,7 +133,6 @@ public final class StatusItemController {
             glyphIsTemplate: statusItem.button?.image?.isTemplate ?? false,
             isInMenubar: isInMenubar,
             menuTitles: statusMenu.titles,
-            capabilityTitles: statusMenu.capabilityTitles,
             sessionTitles: statusMenu.sessionTitles,
             iconState: iconState.rawValue,
             iconAppearsDisabled: statusItem.button?.appearsDisabled ?? false,

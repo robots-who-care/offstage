@@ -1,8 +1,9 @@
 import Foundation
 
-// The settle signals (ofs-vhe.14) and the wait built on them. Which signals settle an action, the quiet
-// window and the cap are undecided (ofs-1t4.5, after the ofs-1t4.4 measurement): the wait takes them as
-// parameters, and every default below is provisional (docs/architecture.md, "Settle signals").
+// The settle signals (ofs-vhe.14) and the wait built on them. The wait takes its signals, quiet window and cap as
+// parameters; the defaults are the decided ones (ofs-1t4.5; docs/decisions.md, 2026-12-28, "Settle: navigation, no
+// requests in flight and DOM quiet, for 500 ms, capped at 10 s"), which every action tool sends after its action
+// (MCPTools' `SettleAfterAction`, ofs-vhe.15; docs/architecture.md, "Settle signals" and "Settle after action").
 
 /// One thing a settle wait can wait on.
 public enum SettleSignal: String, Sendable, Hashable, CaseIterable, Codable, Comparable {
@@ -19,8 +20,8 @@ public enum SettleSignal: String, Sendable, Hashable, CaseIterable, Codable, Com
     }
 }
 
-/// What a settle wait waits for, and for how long. `provisional` holds the defaults; they are not a
-/// decision (ofs-1t4.5 decides the composition, the quiet window and the cap from ofs-1t4.4's numbers).
+/// What a settle wait waits for, and for how long. `decided` holds the defaults: the composition, quiet window and
+/// cap the user chose from spike 3's measurement (ofs-1t4.5, after ofs-1t4.4; docs/decisions.md, 2026-12-28).
 public struct SettleRequest: Sendable, Equatable {
     /// The signals to wait on. A requested signal the engine cannot observe is skipped, with its reason in
     /// `SettleOutcome.skipped`, and the wait runs on the others.
@@ -31,12 +32,14 @@ public struct SettleRequest: Sendable, Equatable {
     /// The longest the wait runs. At the cap it returns `.cap`, not settled.
     public var cap: Duration
     /// When set, a counted request open longer than this stops holding the wait back (it is reported as
-    /// `isLong`). Nil (the provisional default): an open request always counts, so a long poll, or a
-    /// request the page aborted (WebKit reports no end for those), runs the wait to the cap.
+    /// `isLong`). Nil (the default): an open request always counts, so a long poll, or a request the page
+    /// aborted (WebKit reports no end for those), runs the wait to the cap. Kept as a coordinator default when
+    /// ofs-1t4.5 was decided (no capped wait in spike 3 was held by one long request); revisit if the v1 history
+    /// shows waits capped by long polls or event streams (docs/decisions.md, 2026-12-28).
     public var longRequestLimit: Duration?
     /// Turn off hidden-page DOM timer throttling while the wait runs, and restore it after. In a hidden
     /// view WebKit runs page timers about once a second, so without this a page that changes its DOM every
-    /// 100 ms looks quiet between ticks (docs/architecture.md, "Settle signals"). Provisional default: on.
+    /// 100 ms looks quiet between ticks (docs/architecture.md, "Settle signals"). Default: on.
     public var unthrottlesTimers: Bool
     /// False (the default): quiet counts from the later of the wait's start and the last activity, so
     /// the shortest settle is one quiet window. True: activity before the start counts too, so a page
@@ -44,8 +47,8 @@ public struct SettleRequest: Sendable, Equatable {
     /// fixed-sleep comparison).
     public var countsQuietBeforeStart: Bool
 
-    public init(signals: Set<SettleSignal> = Set(SettleSignal.allCases), quietWindow: Duration = Self.provisionalQuietWindow,
-                cap: Duration = Self.provisionalCap, longRequestLimit: Duration? = nil, unthrottlesTimers: Bool = true,
+    public init(signals: Set<SettleSignal> = Set(SettleSignal.allCases), quietWindow: Duration = Self.decidedQuietWindow,
+                cap: Duration = Self.decidedCap, longRequestLimit: Duration? = nil, unthrottlesTimers: Bool = true,
                 countsQuietBeforeStart: Bool = false) {
         self.signals = signals
         self.quietWindow = quietWindow
@@ -55,16 +58,22 @@ public struct SettleRequest: Sendable, Equatable {
         self.countsQuietBeforeStart = countsQuietBeforeStart
     }
 
-    /// Provisional: docs/feature-priorities.md's recommendation, 500 ms of quiet. Not decided (ofs-1t4.5).
-    public static let provisionalQuietWindow: Duration = .milliseconds(500)
-    /// Provisional: the recommended 10 s cap. Not decided (ofs-1t4.5).
-    public static let provisionalCap: Duration = .seconds(10)
-    /// Every signal, with the provisional window and cap.
-    public static let provisional = SettleRequest()
+    /// Decided (ofs-1t4.5; docs/decisions.md, 2026-12-28): 500 ms of quiet. Longer windows (1 s, 2 s) were rejected
+    /// because every action would wait at least that long; the cost is that content a page timer adds later than the
+    /// window, with no request or DOM change before it, is not waited for (docs/architecture.md, "Settle signals").
+    public static let decidedQuietWindow: Duration = .milliseconds(500)
+    /// Decided (ofs-1t4.5): 10 s. The slowest real wait that settled in spike 3 took about 8 s; a 5 s cap would have
+    /// called it not settled, and 15 s would cost every polling page 15 s.
+    public static let decidedCap: Duration = .seconds(10)
+    /// The decided request (ofs-1t4.5; docs/decisions.md, 2026-12-28): navigation finished, no counted request in flight
+    /// and the DOM quiet, all together for 500 ms, capped at 10 s, with no long-request limit and hidden-page timers
+    /// unthrottled while it runs. An engine that cannot count requests skips the network signal and names why in
+    /// `SettleOutcome.skipped`, so the wait runs on the page's load and DOM quiet: the decided fallback.
+    public static let decided = SettleRequest()
 
     /// The signals as of now, without waiting: quiet counted from before the call, zero cap.
     public static func snapshot(signals: Set<SettleSignal> = Set(SettleSignal.allCases),
-                                quietWindow: Duration = Self.provisionalQuietWindow) -> SettleRequest {
+                                quietWindow: Duration = Self.decidedQuietWindow) -> SettleRequest {
         SettleRequest(signals: signals, quietWindow: quietWindow, cap: .zero, unthrottlesTimers: false, countsQuietBeforeStart: true)
     }
 }

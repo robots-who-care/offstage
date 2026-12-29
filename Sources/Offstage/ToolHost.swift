@@ -14,24 +14,40 @@ import ToolSpill
 struct ToolHost {
     let registry: SessionRegistry
     let handler: any ToolHandling
+    /// Chooses each session's profile, from the state folder's profile map among others; the Settings window's Profiles
+    /// pane lists and edits the map through it.
+    let profiles: ProfileSelector
 
     /// - Parameters:
     ///   - engine: The browser engine; `WebKitEngine` in the app.
     ///   - stateDirectory: Where oversized tool output is spilled (`spill/<session>/`), and where the
     ///     profile map lives (`profiles.json`, ofs-5mq.1).
+    ///   - settings: The Settings window's stored settings (ofs-ml8.19): the per-profile tool switches, read on every call,
+    ///     and the keep time for detached sessions, read at each detach. A change applies without a restart.
     ///   - sessionNamed: Called (off the main actor) when a session gets a new name, so the menu
     ///     can show it at once.
     init(
         engine: any BrowserEngine & SessionAudioControl & SessionHostingControl, stateDirectory: StateDirectory,
-        sessionNamed: @escaping @Sendable () -> Void = {}
+        settings: SettingsStore, sessionNamed: @escaping @Sendable () -> Void = {}
     ) {
-        // Every profile allows everything until profiles get settings (the Settings window, ofs-ml8.19, brings the
-        // provider that reads the per-profile evaluate switch). Each session's profile is chosen when its helper
-        // attaches: --profile, OFFSTAGE_PROFILE, the state folder's profile map, else the project folder's own.
+        // Each session's profile is chosen when its helper attaches: --profile, OFFSTAGE_PROFILE, the state folder's
+        // profile map, else the project folder's own.
         let profiles = ProfileSelector(mapFile: stateDirectory.root.appending(path: ProfileSelector.mapFileName))
-        let registry = SessionRegistry(engine: engine, policies: StandardProfilePolicies(), profiles: profiles, sessionNamed: sessionNamed)
+        let registry = Self.makeRegistry(engine: engine, profiles: profiles, settings: settings, sessionNamed: sessionNamed)
         let contract = ResponseContract(spillStore: StateSpillStore(state: stateDirectory))
         self.registry = registry
+        self.profiles = profiles
         handler = ContractToolHandler(runner: ToolRouter.standard(engine: engine, tabs: registry), contract: contract, gate: registry)
+    }
+
+    /// The registry the product runs, wired to the stored settings: the per-profile policy answers from the store on
+    /// every call and the keep time is read at each detach. A function of its own so a test can build it over a stand-in
+    /// engine and a scratch store, and so `init` cannot drift from what the test checks.
+    static func makeRegistry(
+        engine: any BrowserEngine, profiles: ProfileSelector, settings: SettingsStore, sessionNamed: @escaping @Sendable () -> Void
+    ) -> SessionRegistry {
+        SessionRegistry(
+            engine: engine, policies: StoredProfilePolicies(settings: settings), profiles: profiles,
+            detachedRetention: { settings.detachedKeepSeconds }, sessionNamed: sessionNamed)
     }
 }

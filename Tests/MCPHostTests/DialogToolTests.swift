@@ -74,17 +74,20 @@ struct DialogToolTests {
 
     // MARK: Answers
 
-    @Test("accept answers the held confirm with OK; the reply gives the page's state and the answered line, and waits the interim load wait")
+    @Test("accept answers the held confirm with OK inside a load watch, then settles with the decided request; the reply gives the page's state, the settle line and the answered line")
     func acceptConfirm() async throws {
         let (rig, tab) = try await rig { [dialog(1, .confirm, "fx-delete?", on: $0)] }
+        let settlesBefore = await rig.engine.settles.count
         let (text, isError) = try await rig.rendered(.dialog, ["action": "accept"])
         #expect(!isError)
         #expect(await rig.engine.lastAnswer == .accept(promptText: nil))
-        #expect(await rig.engine.lastWait == DialogTool.loadWait)
-        #expect(DialogTool.loadWait == DialogLoadWait(startWindow: .milliseconds(500), timeout: .seconds(30)))
+        #expect(await rig.engine.loadWatches == 1)
+        let settles = await rig.engine.settles.dropFirst(settlesBefore)
+        #expect(settles.map(\.tab) == [tab] && settles.map(\.request) == [SettleRequest.decided], "one settle, after the answer, with the decided request")
         let (outside, inside) = split(text)
         #expect(outside == [
             "Answered the confirm. The answer started no new page load; read the page to see what changed.",
+            "settled in 600 ms",
             "Dialog 1: the confirm was answered OK. Its text is in the page block as dialog 1.",
         ])
         #expect(inside.contains("url: \(start.url.absoluteString)") && inside.contains("title: Fixture dialog tool"))
@@ -193,6 +196,7 @@ struct DialogToolTests {
         #expect(outside == [
             "Answered the confirm. The page then loaded a new page.",
             "pageChanged: true",
+            "settled in 600 ms",
             "Dialog 1: the confirm was answered OK. Its text is in the page block as dialog 1.",
         ])
         #expect(inside.contains("url: \(target.url.absoluteString)") && inside.contains("title: Fixture nav target"))
@@ -231,18 +235,18 @@ struct DialogToolTests {
         #expect(reply.pageChanged == nil)
     }
 
-    @Test("a tab that closes during the wait: the reply says so, with pageChanged and no page block")
+    @Test("a tab that closes during the wait: the reply says so, with pageChanged, no page block and no settle line")
     func tabClosesDuringWait() async throws {
         let (rig, _) = try await rig { [dialog(1, .confirm, "fx-close?", on: $0)] }
         await rig.engine.onNextAnswer(.closeTab)
         let reply = try await rig.call(.dialog, ["action": "accept"])
         #expect(!reply.isError)
         #expect(reply.outcome == "Answered the confirm. The tab then closed.")
-        #expect(reply.pageChanged == true && reply.page == nil)
+        #expect(reply.pageChanged == true && reply.page == nil && reply.details.isEmpty)
         #expect(reply.notices.first?.line == "Dialog 1: the confirm was answered OK. Its text is in the page block as dialog 1.")
     }
 
-    @Test("an answer after which the page opens another dialog: the reply says so and lists it as held, with the hint")
+    @Test("an answer after which the page opens another dialog: the settle ends at once, and the reply says so (no settle line) and lists it as held, with the hint")
     func secondDialog() async throws {
         let (rig, tab) = try await rig { [dialog(1, .confirm, "fx-first?", on: $0)] }
         await rig.engine.onNextAnswer(.holdAnother(dialog(2, .prompt, "fx-second?", on: tab, defaultText: "x")))
@@ -257,6 +261,36 @@ struct DialogToolTests {
         #expect(inside.contains("dialog 2 (prompt, from \(Self.origin)): fx-second? [default text: x]"))
         let second = try await rig.call(.dialog, ["action": "accept", "prompt_text": "fx-name"])
         #expect(!second.isError && second.notices.first?.line.hasPrefix("Dialog 2: the prompt was answered OK") == true)
+    }
+
+    @Test("a page that had not settled at the cap: the answer is still a success, with the not-settled line and its reasons")
+    func settleCapped() async throws {
+        let (rig, _) = try await rig { [dialog(1, .confirm, "fx-send?", on: $0)] }
+        await rig.engine.queueSettles([.success(SettleOutcome(
+            reason: .cap, request: SettleAfterAction.request, met: [.navigation], elapsed: .seconds(10), inFlight: 1,
+            openRequests: [SettleOpenRequest(kind: "fetch", method: "GET", age: .seconds(10))], sinceLastMutation: .milliseconds(80)))])
+        let (text, isError) = try await rig.rendered(.dialog, ["action": "accept"])
+        #expect(!isError)
+        let (outside, _) = split(text)
+        #expect(outside == [
+            "Answered the confirm. The answer started no new page load; read the page to see what changed.",
+            "not settled after 10 s: 1 request was still open (1 fetch); the page's content kept changing. The action itself went through; read the page, or wait for what you expect.",
+            "Dialog 1: the confirm was answered OK. Its text is in the page block as dialog 1.",
+        ])
+    }
+
+    @Test("a load the answer began that had not arrived when the settle ended: the reply says so, with the capped settle line")
+    func loadStillPending() async throws {
+        let (rig, _) = try await rig { [dialog(1, .confirm, "fx-send?", on: $0)] }
+        await rig.engine.onNextAnswer(.pendingLoad)
+        await rig.engine.queueSettles([.success(SettleOutcome(
+            reason: .cap, request: SettleAfterAction.request, met: [.dom], elapsed: .seconds(10), isLoading: true, inFlight: 1,
+            openRequests: [SettleOpenRequest(kind: "document", method: "GET", age: .seconds(9))]))])
+        let reply = try await rig.call(.dialog, ["action": "accept"])
+        #expect(!reply.isError && reply.pageChanged == nil)
+        #expect(reply.outcome == "Answered the confirm. The page then began to load a new page, which had not arrived when the wait ended.")
+        #expect(reply.details == ["not settled after 10 s: the page was still loading; 1 request was still open (1 document). "
+            + "The action itself went through; read the page, or wait for what you expect."])
     }
 
     // MARK: Untrusted text

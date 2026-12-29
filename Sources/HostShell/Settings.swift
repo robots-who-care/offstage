@@ -1,0 +1,238 @@
+import Foundation
+import Synchronization
+
+/// How long a session is kept after Claude Code detaches from it (ofs-ml8.19; docs/decisions.md, "Settings v1"): the
+/// General pane's one setting. The default is the 24 hours of the host plumbing decision.
+public enum DetachedKeep: Int, CaseIterable, Sendable, Equatable {
+    case oneHour = 3_600
+    case eightHours = 28_800
+    case oneDay = 86_400
+    case threeDays = 259_200
+    case oneWeek = 604_800
+
+    public static let standard = DetachedKeep.oneDay
+
+    public var seconds: TimeInterval { TimeInterval(rawValue) }
+
+    /// The words the pop-up button shows.
+    public var title: String {
+        switch self {
+        case .oneHour: "1 hour"
+        case .eightHours: "8 hours"
+        case .oneDay: "24 hours"
+        case .threeDays: "3 days"
+        case .oneWeek: "1 week"
+        }
+    }
+}
+
+/// One profile's tool switches, as the Profiles pane stores them. Keyed in `OffstageSettings.profiles` by the profile's
+/// identity (`ProfileIdentity.storeKey` in MCPHost), never by its name: a folder profile's name carries only part of its
+/// key. `name` is kept for the pane, which lists a switched profile even when no session uses it now.
+public struct ProfileToolSettings: Sendable, Equatable {
+    public var name: String
+    /// Whether the `evaluate` tool may run in this profile's sessions. On by default (docs/decisions.md, "Agent policies").
+    public var allowsEvaluate: Bool
+
+    public init(name: String, allowsEvaluate: Bool = true) {
+        self.name = name
+        self.allowsEvaluate = allowsEvaluate
+    }
+}
+
+/// A pane of the Settings window, in toolbar order.
+public enum SettingsPane: String, CaseIterable, Sendable, Equatable {
+    case general, profiles, advanced
+
+    /// The toolbar label and the window title while the pane shows.
+    public var title: String {
+        switch self {
+        case .general: "General"
+        case .profiles: "Profiles"
+        case .advanced: "Advanced"
+        }
+    }
+
+    /// The SF Symbol of the toolbar item.
+    var symbolName: String {
+        switch self {
+        case .general: "gearshape"
+        case .profiles: "person.2"
+        case .advanced: "gearshape.2"
+        }
+    }
+}
+
+/// What the person has set in the Settings window (ofs-ml8.19). Everything has a default, so a missing or unusable file
+/// means the defaults.
+public struct OffstageSettings: Sendable, Equatable {
+    public static let currentVersion = 1
+
+    public var detachedKeep: DetachedKeep
+    /// Tool switches by profile identity (`storeKey`). A profile with no entry allows everything.
+    public var profiles: [String: ProfileToolSettings]
+    /// The pane the Settings window showed last, restored when it opens again.
+    public var lastPane: SettingsPane?
+
+    public init(detachedKeep: DetachedKeep = .standard, profiles: [String: ProfileToolSettings] = [:], lastPane: SettingsPane? = nil) {
+        self.detachedKeep = detachedKeep
+        self.profiles = profiles
+        self.lastPane = lastPane
+    }
+
+    /// Whether `evaluate` may run in the profile with identity `storeKey`.
+    public func allowsEvaluate(storeKey: String) -> Bool {
+        profiles[storeKey]?.allowsEvaluate ?? true
+    }
+}
+
+/// Keeps `OffstageSettings` in `settings.json` in the state folder (0600, written atomically by `StateDirectory.write`).
+///
+/// ```json
+/// {"version": 1, "detachedKeepSeconds": 86400,
+///  "profiles": {"name:work": {"name": "work", "tools": {"evaluate": false}}},
+///  "settingsPane": "profiles"}
+/// ```
+///
+/// - Read once, on first use, and kept in memory: every reader (the policy provider on each tool call, the ledger at each
+///   detach, the window) reads the copy in memory, so a change made through `update` applies at the next read, with no
+///   restart. The app is the file's only writer.
+/// - Keys this version does not know are kept when it writes, at the top level, in each profile and in `tools`, so a
+///   later version's settings survive a round trip through this one.
+/// - A file that cannot be read or decoded gives the defaults and a `problem`; it is replaced only when the person changes
+///   a setting. A value that is not one of the offered choices (a keep time of 2 hours) reads as its default.
+/// - A failed write keeps the change in memory, so it applies until Offstage quits, and throws so the window can say so.
+public final class SettingsStore: Sendable {
+    public static let fileName = "settings.json"
+
+    public let stateDirectory: StateDirectory
+
+    private struct Loaded: Sendable {
+        var settings: OffstageSettings
+        /// The file as last read or written, so a write keeps what this version does not know.
+        var raw: Data?
+        var problem: String?
+    }
+
+    private let loaded = Mutex<Loaded?>(nil)
+    private let writeLock = Mutex<Void>(())
+
+    public init(stateDirectory: StateDirectory) {
+        self.stateDirectory = stateDirectory
+    }
+
+    public var fileURL: URL { stateDirectory.root.appending(path: Self.fileName) }
+
+    /// The settings in force now.
+    public var current: OffstageSettings {
+        loaded.withLock { state in Self.ensure(&state, from: fileURL).settings }
+    }
+
+    /// Why the file could not be used, if it could not (the defaults are in force).
+    public var problem: String? {
+        loaded.withLock { state in Self.ensure(&state, from: fileURL).problem }
+    }
+
+    /// The keep time in force now, in seconds. Read at each detach.
+    public var detachedKeepSeconds: TimeInterval { current.detachedKeep.seconds }
+
+    /// Changes the settings in memory, then writes the file. The change applies at once, even when the write throws.
+    /// `change` runs under the store's lock, so it must not read the store itself.
+    public func update(_ change: (inout OffstageSettings) -> Void) throws {
+        // One writer at a time from the in-memory change to the file, so two updates cannot land out of order and leave
+        // the older file over the newer. `loaded` stays a leaf lock: readers never wait for a write.
+        try writeLock.withLock { _ in
+            let (settings, raw): (OffstageSettings, Data?) = loaded.withLock { state in
+                var current = Self.ensure(&state, from: fileURL)
+                change(&current.settings)
+                state = current
+                return (current.settings, current.raw)
+            }
+            let data = try Self.encode(settings, over: raw)
+            try stateDirectory.write(data, named: Self.fileName)
+            loaded.withLock { state in
+                state?.raw = data
+                state?.problem = nil
+            }
+        }
+    }
+
+    private static func ensure(_ state: inout Loaded?, from url: URL) -> Loaded {
+        if let state { return state }
+        let fresh = read(url)
+        state = fresh
+        return fresh
+    }
+
+    // MARK: The file
+
+    private static func read(_ url: URL) -> Loaded {
+        guard FileManager.default.fileExists(atPath: url.path) else { return Loaded(settings: OffstageSettings()) }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            return Loaded(settings: OffstageSettings(), problem: "settings.json cannot be read (\((error as NSError).localizedDescription))")
+        }
+        guard let top = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return Loaded(settings: OffstageSettings(), problem: "settings.json is not a JSON object")
+        }
+        guard let version = integer(top["version"]), version == OffstageSettings.currentVersion else {
+            return Loaded(settings: OffstageSettings(), problem: "settings.json's \"version\" is not \(OffstageSettings.currentVersion)")
+        }
+        return Loaded(settings: decode(top), raw: data)
+    }
+
+    static func decode(_ top: [String: Any]) -> OffstageSettings {
+        var settings = OffstageSettings()
+        if let seconds = integer(top[Key.keep]), let keep = DetachedKeep(rawValue: seconds) { settings.detachedKeep = keep }
+        for (storeKey, value) in top[Key.profiles] as? [String: Any] ?? [:] {
+            guard let entry = value as? [String: Any] else { continue }
+            let tools = entry[Key.tools] as? [String: Any] ?? [:]
+            settings.profiles[storeKey] = ProfileToolSettings(
+                name: entry[Key.name] as? String ?? storeKey, allowsEvaluate: boolean(tools[Key.evaluate]) ?? true)
+        }
+        settings.lastPane = (top[Key.pane] as? String).flatMap(SettingsPane.init(rawValue:))
+        return settings
+    }
+
+    /// The file for `settings`, keeping every key of `raw` (the previous file) that this version does not set.
+    static func encode(_ settings: OffstageSettings, over raw: Data?) throws -> Data {
+        var top = raw.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+        top["version"] = OffstageSettings.currentVersion
+        top[Key.keep] = settings.detachedKeep.rawValue
+        var profiles = top[Key.profiles] as? [String: Any] ?? [:]
+        for (storeKey, profile) in settings.profiles {
+            var entry = profiles[storeKey] as? [String: Any] ?? [:]
+            entry[Key.name] = profile.name
+            var tools = entry[Key.tools] as? [String: Any] ?? [:]
+            tools[Key.evaluate] = profile.allowsEvaluate
+            entry[Key.tools] = tools
+            profiles[storeKey] = entry
+        }
+        top[Key.profiles] = profiles
+        if let pane = settings.lastPane { top[Key.pane] = pane.rawValue }
+        return try JSONSerialization.data(withJSONObject: top, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    /// A JSON number that is a whole number, not a Boolean (JSONSerialization gives both as NSNumber).
+    private static func integer(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFNumberGetTypeID(), !CFNumberIsFloatType(number) else { return nil }
+        return number.intValue
+    }
+
+    /// A JSON `true` or `false`, not a number.
+    private static func boolean(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+
+    private enum Key {
+        static let keep = "detachedKeepSeconds"
+        static let profiles = "profiles"
+        static let name = "name"
+        static let tools = "tools"
+        static let evaluate = "evaluate"
+        static let pane = "settingsPane"
+    }
+}

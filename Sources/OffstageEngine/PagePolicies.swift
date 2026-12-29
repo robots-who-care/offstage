@@ -62,53 +62,6 @@ public enum DialogAnswer: Sendable, Equatable {
     }
 }
 
-/// How long the dialog tool waits after an answer for a load the answer starts (ofs-vhe.27).
-///
-/// This is the tool's only wait until settle-after-action (ofs-vhe.15) gives every action one
-/// settle: a main-frame load that begins within `startWindow` is followed for up to `timeout`, the
-/// way `navigate` follows its own load. Script work that ends without a load is not waited for.
-public struct DialogLoadWait: Sendable, Equatable {
-    /// How long after the answer a main-frame load may take to begin. None begun by then means the
-    /// answer started none.
-    public var startWindow: Duration
-    /// How long a load that began may take to finish. A load that committed but is still loading
-    /// then is reported as still loading, as `navigate` reports it.
-    public var timeout: Duration
-
-    public init(startWindow: Duration, timeout: Duration) {
-        self.startWindow = startWindow
-        self.timeout = timeout
-    }
-}
-
-/// What answering a held dialog led to (`BrowserEngine.answerDialog(_:in:thenWaiting:)`).
-public struct DialogAnswerOutcome: Sendable, Equatable {
-    /// What the page did after the answer.
-    public enum NextStep: Sendable, Equatable {
-        /// No main-frame load began within the start window. The page may still have changed
-        /// without one (script, a same-document URL change).
-        case noLoad
-        /// A load began and finished, or committed and was still loading at the timeout
-        /// (`NavigationOutcome.isStillLoading`).
-        case loaded(NavigationOutcome)
-        /// A load began and failed: a network error, an HTTP 4xx or 5xx page, a refused download,
-        /// or no commit before the timeout. The answer itself was given.
-        case loadFailed(EngineError)
-        /// The page, or one sharing its process, holds another confirm or prompt; the wait ended
-        /// the moment it opened.
-        case heldDialog(PageDialog)
-    }
-
-    /// The dialog that was answered: the tab's oldest held one.
-    public let answered: PageDialog
-    public let next: NextStep
-
-    public init(answered: PageDialog, next: NextStep) {
-        self.answered = answered
-        self.next = next
-    }
-}
-
 /// An answer given before the dialog opens, for the duration of one action
 /// (`BrowserEngine.answeringDialogs`). A kind with no answer here is held as usual.
 public struct DialogPreAnswer: Sendable, Equatable {

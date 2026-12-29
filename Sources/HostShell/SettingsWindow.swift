@@ -1,0 +1,141 @@
+import AppKit
+
+/// What the Settings window reads and changes (ofs-ml8.19): the stored settings, the app's side of the Profiles pane, and
+/// the capability rows the Advanced pane shows.
+public struct SettingsWindowSource {
+    public var store: SettingsStore
+    /// Nil in runs with no tool host; the Profiles pane then says profiles are not available.
+    public var profiles: SettingsProfilesSource?
+    public var capabilityRows: @MainActor () -> [CapabilityMenuRow]
+
+    public init(store: SettingsStore, profiles: SettingsProfilesSource?, capabilityRows: @escaping @MainActor () -> [CapabilityMenuRow]) {
+        self.store = store
+        self.profiles = profiles
+        self.capabilityRows = capabilityRows
+    }
+}
+
+/// The standard macOS Settings window (docs/macos-design.md, "Settings window"; ofs-ml8.19): a toolbar of panes (General,
+/// Profiles, Advanced), the title following the pane, minimize and zoom dimmed (titled and closable only), the last pane
+/// restored, standard controls only. Each change is stored at once and applies without a restart.
+///
+/// A person opens it, from Settings… in the status menu or with ⌘, in a window of Offstage's
+/// (`PersonWindowCoordinator.showSettings()`, which presents it and attributes it). Building it shows nothing: the
+/// window is deferred and reaches the window server only when the coordinator's presenter orders it in.
+@MainActor
+final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
+    static let toolbarIdentifier = NSToolbar.Identifier("offstage.settings")
+
+    let window: PersonWindow
+    let toolbar = NSToolbar(identifier: SettingsWindowController.toolbarIdentifier)
+    let general: GeneralSettingsPane
+    let profiles: ProfilesSettingsPane
+    let advanced: AdvancedSettingsPane
+    private(set) var pane: SettingsPane = .general
+    private let store: SettingsStore
+    private let log: @MainActor (String) -> Void
+    private let onClose: @MainActor () -> Void
+
+    init(source: SettingsWindowSource, log: @escaping @MainActor (String) -> Void = { _ in }, onClose: @escaping @MainActor () -> Void) {
+        store = source.store
+        self.log = log
+        self.onClose = onClose
+        window = PersonWindowLayout.makeWindow(title: SettingsPane.general.title, width: SettingsLayout.width)
+        general = GeneralSettingsPane(store: source.store, log: log)
+        profiles = ProfilesSettingsPane(store: source.store, source: source.profiles, log: log)
+        advanced = AdvancedSettingsPane(rows: source.capabilityRows)
+        super.init()
+        window.delegate = self
+        window.toolbarStyle = .preference
+        window.titleVisibility = .visible
+        toolbar.delegate = self
+        toolbar.displayMode = .iconAndLabel
+        toolbar.allowsUserCustomization = false
+        toolbar.autosavesConfiguration = false
+        window.toolbar = toolbar
+        profiles.window = window
+        show(source.store.current.lastPane ?? .general, remember: false)
+    }
+
+    /// Shows `pane`: selects its toolbar item, titles the window after it, reads its contents again, fits the window to
+    /// it (keeping the top edge where it is) and stores it as the pane to restore.
+    func show(_ pane: SettingsPane, remember: Bool = true) {
+        self.pane = pane
+        toolbar.selectedItemIdentifier = Self.itemIdentifier(pane)
+        window.title = pane.title
+        let content = self.content(pane)
+        content.refresh()
+        let view = content.view
+        if window.contentView !== view {
+            let top = window.frame.maxY
+            window.contentView = view
+            let size = view.fittingSize
+            var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+            frame.origin = NSPoint(x: window.frame.minX, y: top - frame.height)
+            window.setFrame(frame, display: window.isVisible, animate: window.isVisible)
+        }
+        // The file is replaced only when a setting changes: never for the pane alone while it cannot be read.
+        guard remember, store.problem == nil, store.current.lastPane != pane else { return }
+        do {
+            try store.update { $0.lastPane = pane }
+        } catch {
+            log("settings: cannot store the last pane: \(error)")
+        }
+    }
+
+    private func content(_ pane: SettingsPane) -> any SettingsPaneContent {
+        switch pane {
+        case .general: general
+        case .profiles: profiles
+        case .advanced: advanced
+        }
+    }
+
+    @objc func paneChosen(_ sender: NSToolbarItem) {
+        guard let pane = SettingsPane(rawValue: sender.itemIdentifier.rawValue) else { return }
+        show(pane)
+    }
+
+    // MARK: Window
+
+    func windowWillClose(_ notification: Notification) {
+        onClose()
+    }
+
+    /// The Profiles pane reads the map and the sessions again when the person comes back to the window.
+    func windowDidBecomeKey(_ notification: Notification) {
+        content(pane).refresh()
+    }
+
+    // MARK: Toolbar
+
+    static func itemIdentifier(_ pane: SettingsPane) -> NSToolbarItem.Identifier {
+        NSToolbarItem.Identifier(pane.rawValue)
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        SettingsPane.allCases.map(Self.itemIdentifier)
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        guard let pane = SettingsPane(rawValue: itemIdentifier.rawValue) else { return nil }
+        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+        item.label = pane.title
+        item.paletteLabel = pane.title
+        item.toolTip = pane.title
+        item.image = NSImage(systemSymbolName: pane.symbolName, accessibilityDescription: pane.title)
+        item.target = self
+        item.action = #selector(paneChosen(_:))
+        return item
+    }
+}

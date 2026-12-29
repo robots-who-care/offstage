@@ -6,7 +6,8 @@ import WebKit
 
 /// One tab's settle signals (ofs-vhe.14): the main frame's loading state (public KVO), the requests in flight (the
 /// guarded resource-load observer, `ResourceLoadTracker`) and the DOM-quiet script's readings (`DOMQuietReader`), plus
-/// the wait that composes them. docs/architecture.md, "Settle signals", has the design and the provisional numbers.
+/// the wait that composes them. docs/architecture.md, "Settle signals", has the design and the decided numbers
+/// (ofs-1t4.5).
 @MainActor
 final class SettleSignals {
     let requests = ResourceLoadTracker()
@@ -100,9 +101,11 @@ final class SettleSignals {
 final class SettleWait {
     /// The longest the wait goes without reading the DOM. A hidden page is suspended a few seconds after its last
     /// activity (spikes/idle-transition: 3.9 to 4.7 s), and a suspended page cannot handle a response, so a read
-    /// at least this often keeps it running. Provisional, like the other numbers.
+    /// at least this often keeps it running. Kept at 1 s by the coordinator when ofs-1t4.5 decided the window and cap
+    /// (docs/decisions.md, 2026-12-28): not part of the user's decision, and open to change with the v1 history.
     static let maximumReadGap: Duration = .seconds(1)
-    /// The least time a DOM read is given, even at the cap. Provisional.
+    /// The least time a DOM read is given, even at the cap, so the cap can be overrun by up to this much. Kept at 1 s by
+    /// the coordinator with `maximumReadGap` (ofs-1t4.5).
     static let minimumReadTime: Duration = .seconds(1)
     static let maximumOpenRequests = 20
     static let maximumNetworkChanges = 100
