@@ -103,8 +103,8 @@ def check_select_and_close(ctx, helper, ids):
 
 def press_sign_in(ctx, helper):
     """Clicks the opener's button, whose handler opens the popup. A page's own script gets null from window.open
-    (ofs-deg), so the click comes from evaluate, whose call carries a user gesture (measured in ofs-5uz.7); once the
-    click tool takes refs (ofs-vhe.18) a trusted click can do this instead."""
+    (ofs-deg), so the click comes from evaluate, whose call carries a user gesture (measured in ofs-5uz.7). The click
+    tool (ofs-vhe.18) could do this with a trusted click; this case keeps evaluate's, the path it measured."""
     clicked = evaluate(helper, "document.getElementById('open').click()", world="page")
     ctx.expect(not clicked.is_error, f"clicking the opener's button failed: {clicked.text}")
 

@@ -496,12 +496,13 @@ struct ScriptInputTests {
     func fill() async throws {
         try await exclusive {
             let rig = try await rig()
-            for (name, id) in [("Text field", "text"), ("Text area", "area"), ("Editable", "editable")] {
+            for (name, id, kind) in [("Text field", "text", TextEntryReport.FieldKind.input), ("Text area", "area", .textArea),
+                                     ("Editable", "editable", .editable)] {
                 try await rig.blur()
                 try await rig.clear()
                 let outcome = try await rig.perform(.fill(.ref(try rig.ref(name)), text: "hello", replacing: true))
                 #expect(outcome.route == .scriptEditing && outcome.summary?.contains("editing command") == true, "\(name): \(outcome.summary ?? "nil")")
-                #expect(outcome.textEntry == TextEntryReport(entry: .pasteStyle, verified: true), "\(name)")
+                #expect(outcome.textEntry == TextEntryReport(entry: .pasteStyle, verified: true, fieldKind: kind), "\(name)")
                 // ofs-vhe.11: WebKit's editing command, run from the private world: trusted input events, no key, pointer or
                 // change event (a change follows on blur, as for a person).
                 let seen = try await rig.events()

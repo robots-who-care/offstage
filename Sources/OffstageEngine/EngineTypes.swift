@@ -166,8 +166,10 @@ public enum PageAction: Sendable, Equatable {
     /// Real key presses into the focused element, or into `target` after clicking it. Each key is
     /// its own interaction, so a six-box code advances between them.
     case press(keys: String, target: ElementTarget?)
-    /// Chooses the option of a `<select>` by its value (not its label). The page is told with
-    /// `input` and `change` events afterwards; the select is never clicked.
+    /// Chooses the option of a `<select>` whose value is `value`, or else whose label is (`OptionMatch`: values first). The
+    /// option's value goes to WebKit's `selectMenuItem` (measured: it matches by value, not by label;
+    /// harness/fixtures/notes/select-change.md), and the page is told with `input` and `change` events afterwards; the
+    /// select is never clicked. At a ref the outcome says how the option matched (`ActionOutcome.optionMatch`).
     case select(ElementTarget, value: String)
     /// Scrolls the scrollable area at `target` by `direction`.
     case scroll(ElementTarget, direction: ScrollDirection)
@@ -253,10 +255,13 @@ public struct ActionOutcome: Sendable, Equatable {
     /// shown value in `TextEntryReport.mismatch` (page text, already redacted); a secret-carrying one fails instead. Nil for
     /// every other action, a fill at a node id or a point, and a dialog that cut the action short.
     public let textEntry: TextEntryReport?
+    /// For a select at a ref (ofs-vhe.19), how the text given matched the option chosen: its label or its value. Nil for every
+    /// other action, a select at a node id, and a dialog that cut the action short.
+    public let optionMatch: OptionMatch?
 
     public init(summary: String?, openedDialog: PageDialog? = nil, route: ActionRoute? = nil, failedRoutes: [RouteFailure] = [],
                 clipboardWrites: [ClipboardWrite] = [], resolvedTarget: ResolvedTarget? = nil, actionability: ActionabilityReport? = nil,
-                textEntry: TextEntryReport? = nil) {
+                textEntry: TextEntryReport? = nil, optionMatch: OptionMatch? = nil) {
         self.summary = summary
         self.openedDialog = openedDialog
         self.route = route
@@ -265,30 +270,31 @@ public struct ActionOutcome: Sendable, Equatable {
         self.resolvedTarget = resolvedTarget
         self.actionability = actionability
         self.textEntry = textEntry
+        self.optionMatch = optionMatch
     }
 
     /// The same outcome, saying which route delivered it and which routes could not before it.
     public func delivered(by route: ActionRoute, after failedRoutes: [RouteFailure] = []) -> ActionOutcome {
         ActionOutcome(summary: summary, openedDialog: openedDialog, route: route, failedRoutes: failedRoutes, clipboardWrites: clipboardWrites,
-                      resolvedTarget: resolvedTarget, actionability: actionability, textEntry: textEntry)
+                      resolvedTarget: resolvedTarget, actionability: actionability, textEntry: textEntry, optionMatch: optionMatch)
     }
 
     /// The same outcome with the clipboard writes made during the action.
     public func withClipboardWrites(_ writes: [ClipboardWrite]) -> ActionOutcome {
         ActionOutcome(summary: summary, openedDialog: openedDialog, route: route, failedRoutes: failedRoutes, clipboardWrites: writes,
-                      resolvedTarget: resolvedTarget, actionability: actionability, textEntry: textEntry)
+                      resolvedTarget: resolvedTarget, actionability: actionability, textEntry: textEntry, optionMatch: optionMatch)
     }
 
     /// The same outcome, naming the element a role or text target resolved to.
     public func resolved(to target: ResolvedTarget?) -> ActionOutcome {
         ActionOutcome(summary: summary, openedDialog: openedDialog, route: route, failedRoutes: failedRoutes, clipboardWrites: clipboardWrites,
-                      resolvedTarget: target, actionability: actionability, textEntry: textEntry)
+                      resolvedTarget: target, actionability: actionability, textEntry: textEntry, optionMatch: optionMatch)
     }
 
     /// The same outcome with how its actionability checks went.
     public func withActionability(_ report: ActionabilityReport?) -> ActionOutcome {
         ActionOutcome(summary: summary, openedDialog: openedDialog, route: route, failedRoutes: failedRoutes, clipboardWrites: clipboardWrites,
-                      resolvedTarget: resolvedTarget, actionability: report, textEntry: textEntry)
+                      resolvedTarget: resolvedTarget, actionability: report, textEntry: textEntry, optionMatch: optionMatch)
     }
 }
 

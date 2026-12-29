@@ -36,6 +36,8 @@ struct TextEntryJudgement {
 
     let kind: Kind
     let role: String
+    /// The element's tag name (`input`, `textarea`, `select`, ...).
+    let tag: String
     /// The maxlength the browser applies to typing, or nil.
     let maxLength: Int?
     /// The field's value before the fill. Page text: never logged, never in an outcome or an error.
@@ -49,12 +51,23 @@ struct TextEntryJudgement {
         guard object["status"] as? String == "ok", let kind = (object["kind"] as? String).flatMap(Kind.init(rawValue:)) else { return nil }
         self.kind = kind
         role = object["role"] as? String ?? ""
+        tag = object["tag"] as? String ?? ""
         let max = (object["maxLength"] as? NSNumber)?.intValue ?? -1
         maxLength = max >= 0 ? max : nil
         old = object["old"] as? String ?? ""
         oldLength = (object["oldLength"] as? NSNumber)?.intValue ?? 0
         oneTimeCode = object["oneTimeCode"] as? Bool ?? false
         group = ((object["group"] as? [String: Any])?["refs"] as? [Any])?.compactMap { $0 as? String }
+    }
+
+    /// The kind of field for the outcome (`TextEntryReport.FieldKind`, ofs-vhe.19); nil for an element that takes no text.
+    var fieldKind: TextEntryReport.FieldKind? {
+        switch kind {
+        case .editable: .editable
+        case .value: tag == "textarea" ? .textArea : .input
+        // A date, time, color or range input: no Enter goes into it (the submit step skips it).
+        case .fixed, .file, .notText: nil
+        }
     }
 }
 
@@ -284,6 +297,8 @@ extension ReaderBridge {
                      route: ActionRoute, inFrame: Bool = false) throws(EngineError) -> EntryPlan {
         switch judgement.kind {
         case .file: throw untypeable(kind: "file", role: "")
+        // A select's option is chosen, never typed: the fill tool (ofs-vhe.19) answers this refusal with a select.
+        case .notText where judgement.tag == "select": throw SelectRules.notTyped
         case .notText: throw untypeable(kind: "none", role: judgement.role)
         case .value, .fixed, .editable: break
         }
@@ -511,13 +526,15 @@ extension ReaderBridge {
     private func finish(_ check: Verification, entry: TextEntryReport.Entry, attempts: Int, plan: EntryPlan, judgement: TextEntryJudgement,
                         text: String, replacing: Bool, secret: Bool, summary: String?, noRetry: TextEntryReport.NoRetry?,
                         redact: @Sendable (String) -> String) throws(EngineError) -> ActionOutcome {
+        let fieldKind = judgement.fieldKind
         if check.match {
-            let report = TextEntryReport(entry: entry, target: plan.target, attempts: attempts, verified: true)
+            let report = TextEntryReport(entry: entry, target: plan.target, attempts: attempts, verified: true, fieldKind: fieldKind)
             return ActionOutcome(summary: secret ? ActionOutcome.filledSummary : summary.map(redact), textEntry: report)
         }
         if let unreadable = check.unreadable {
             // Not an error: the text went in and nothing contradicts it. A secret's fixed summary says it is not verified.
-            let report = TextEntryReport(entry: entry, target: plan.target, attempts: attempts, verified: false, unreadable: unreadable)
+            let report = TextEntryReport(entry: entry, target: plan.target, attempts: attempts, verified: false, unreadable: unreadable,
+                                         fieldKind: fieldKind)
             return ActionOutcome(summary: secret ? ActionOutcome.unverifiedFillSummary : summary.map(redact), textEntry: report)
         }
         if secret { throw .actionFailed(SecretActionFailure.notAccepted.message) }
@@ -529,7 +546,7 @@ extension ReaderBridge {
         let mismatch = TextEntryMismatch(shownValue: check.shown ?? "", shownLength: check.shownLength, expectedLength: check.expectedLength,
                                          cause: cause).redacted(by: redact)
         let report = TextEntryReport(entry: entry, target: plan.target, attempts: attempts, verified: false, mismatch: mismatch,
-                                     noRetry: noRetry)
+                                     noRetry: noRetry, fieldKind: fieldKind)
         return ActionOutcome(summary: summary.map(redact), textEntry: report)
     }
 

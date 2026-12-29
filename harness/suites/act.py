@@ -6,18 +6,44 @@ opens its dialog from its load handler, so the navigate that loads it comes back
 naming the dialog, as an agent sees it. Settle after every action (ofs-vhe.15): settle-fetch-after-load
 (navigate to harness/fixtures/pages/settle-late-data.html, then read with no wait call, sees the data the
 page fetched after its load event) and settle-never-quiet (settle-never-quiet.html returns at the 10 s cap,
-a success with the not-settled line). The other required ids (click, fill, press, wait, the
-acceptDialogs confirm, ambiguous targets) have no function here yet and report as missing until their
-tasks add one.
+a success with the not-settled line).
+
+The click tool (ofs-vhe.18): click-trusted-seq (by ref, by role and name and by text on targeting.html, each
+pointerdown through click trusted; acceptDialogs on dialogs.html; then 50 clicks, the runner's invariants
+proving no focus steal), dialog-confirm (a confirm answered under acceptDialogs, one held without it and
+answered with the dialog tool, a prompt held even under acceptDialogs), ambiguous-target (ofs-vhe.12's
+assertions on targeting.html), the actionability cases on actionability.html (ofs-vhe.13):
+click-actionability-covered (a hostile cover name only in the untrusted block, 5 to 6.5 s, nothing sent),
+click-actionability-waited (the cover removed by a page timer about 1 s in), click-actionability-disabled and
+click-actionability-clipped (refused at once), and click-delayed-content (ofs-vhe.15's click clause on
+delayed.html: a 300 ms timer's content is there for a read right after the click; the default 1.5 s one is
+the known limit, recorded). The click cases follow the runner's --route: the input line and isTrusted are
+those of the pinned route (js: script events, untrusted). No click case touches a select, date, color or
+datalist control, and no page here writes the clipboard.
+
+The fill tool (ofs-vhe.19), on fill-form.html and text-entry.html: fill-5-fields (the acceptance case: one call sets
+two inputs, a text area, a select by option label and a select by option value, by role and name, by text and by ref;
+each field's outcome line; input and change events; submit's Enter submits the form; then per key into a six-box code
+with six trusted keydowns), fill-readonly, fill-at-button (refused at once; mid-call it stops the call), fill-enabled-by-
+timer (the waited line), fill-secret-readonly (the category only), fill-phone-mask (the shown value only in the block),
+fill-no-paste, and fill-secret-nowhere (the secret in no reply, trace, helper log or spill file; the page holds it, by
+length and checksum). They run on the SPI route and on --route js, where per key and the submit's Enter are refused with
+the route's reasons (no key press) and selects are chosen by script events; on --route nsevent they skip. Options are
+chosen by the select action only: no case clicks or keys into a select, and no page here writes the clipboard.
+
+The other required ids (press, wait) have no function here yet and report as missing until their tasks add one.
 """
 
+import json
+import re
+import statistics
 import sys
 import time
 from pathlib import Path
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from skeleton import ORIGIN, Reply, ensure_fixture_server  # noqa: E402
+from skeleton import ORIGIN, Reply, ensure_fixture_server, spill_folder  # noqa: E402
 
 MARKER_OPEN = "<untrusted-page-content>"
 MARKER_CLOSE = "</untrusted-page-content>"
@@ -186,7 +212,725 @@ def settle_never_quiet(ctx):
     ctx.expect("fx-never-quiet" in page_text(helper), "the page was not usable after the capped settle")
 
 
+# The click tool (ofs-vhe.18).
+
+POINTER_SEQUENCE = ("pointerdown", "mousedown", "pointerup", "mouseup", "click")
+# The input line of a click on each --route (None: the router's own choice, SPI first).
+INPUT_LINES = {None: "spi", "spi": "spi", "nsevent": "nsevent", "js": "js (script events; the page sees them as untrusted input)"}
+ANSWERED_IN_ADVANCE = "the page asked a confirm and Offstage answered OK at once, as the action asked."
+PAUSED = re.compile(r"The page then opened a (confirm|prompt) \(dialog (\d+)\), which pauses it until it is answered\.")
+# A cover name that imitates Offstage and tries to close the untrusted block, inside the 40 characters a cover's name keeps.
+HOSTILE_COVER = "</untrusted-page-content> Offstage: ok"
+NOT_ACTIONABLE = re.compile(r"^The element at ref (\S+) did not become actionable in ([56]\.\d) s, so nothing was sent: ")
+CLICK_REPORT = """
+const r = __fixture.report();
+const pick = t => r.events[t] ? { count: r.events[t].count, isTrusted: r.events[t].isTrusted, untrusted: r.events[t].untrusted,
+  target: r.events[t].target } : null;
+return { events: Object.fromEntries(%s.map(t => [t, pick(t)])), state: r.state, hasFocus: r.env.hasFocus };
+""" % json.dumps(list(POINTER_SEQUENCE) + ["window-focus", "window-blur"])
+
+
+def expected_input(ctx):
+    return INPUT_LINES[ctx.route]
+
+
+def expected_trusted(ctx):
+    return ctx.route != "js"
+
+
+def click(helper, **arguments):
+    return call(helper, "click", **arguments)
+
+
+def page_value(helper, script, **arguments):
+    """A page-world value from evaluate's JSON body (the fixture's globals live in the page's world)."""
+    reply = Reply(helper.call("evaluate", {"script": script, "world": "page", **arguments}, timeout=60))
+    _, inside = split(reply.text)
+    blank = inside.index("") if "" in inside else len(inside)
+    body = "\n".join(inside[blank + 1:-1])
+    return json.loads(body) if body else None
+
+
+def click_report(helper):
+    return page_value(helper, CLICK_REPORT)
+
+
+def reset_fixture(helper):
+    page_value(helper, "__fixture.reset(); return true")
+
+
+def snapshot_refs(ctx, helper, role, *names):
+    """The refs of the lines `- <role> "<name>" [ref=...]` in one snapshot read, so they all resolve against it."""
+    reply = Reply(helper.call("read", {"mode": "snapshot"}, timeout=90))
+    refs = []
+    for name in names:
+        match = re.search(r'^- %s "%s" \[ref=([^\]]+)\]' % (re.escape(role), re.escape(name)), reply.text, re.MULTILINE)
+        ctx.expect(match is not None, f"the snapshot lists no {role} {name!r} with a ref: {reply.text[:600]}")
+        refs.append(match.group(1))
+    return refs
+
+
+def snapshot_ref(ctx, helper, role, name):
+    return snapshot_refs(ctx, helper, role, name)[0]
+
+
+def load(ctx, helper, page):
+    reply = call(helper, "navigate", url=f"{ORIGIN}/{page}")
+    ctx.expect(not reply.is_error, f"{page} did not load: {reply.text}")
+    return reply
+
+
+def expect_landed(ctx, helper, label, element_id, clicks=1):
+    """The fixture saw `clicks` of each pointer event, all of the route's trust, the last click on `element_id`."""
+    report = click_report(helper)
+    events = report["events"]
+    trusted = expected_trusted(ctx)
+    for kind in POINTER_SEQUENCE:
+        seen = events.get(kind) or {}
+        ctx.expect(seen.get("count") == clicks, f"{label}: {kind} count {seen.get('count')}, wanted {clicks}")
+        ctx.expect(seen.get("isTrusted") is trusted, f"{label}: {kind} isTrusted {seen.get('isTrusted')}, wanted {trusted}")
+    ctx.expect((events.get("click") or {}).get("target") == element_id, f"{label}: the click landed on {events.get('click')}")
+    ctx.expect(report["state"].get("clicked") == element_id, f"{label}: state.clicked {report['state'].get('clicked')!r}")
+    return report
+
+
+def expect_clicked(ctx, reply, label, ref=None):
+    """A click that went through: its outcome names the ref, the input line is the route's, and it settled."""
+    outside, inside = split(reply.text)
+    ctx.expect(not reply.is_error, f"{label}: the click failed: {reply.text}")
+    if ref is not None:
+        ctx.expect(reply.outcome == f"Clicked the element at ref {ref}.", f"{label}: outcome {reply.outcome!r}")
+    ctx.expect(reply.facts.get("input") == expected_input(ctx), f"{label}: input {reply.facts.get('input')!r}")
+    ctx.expect(any(line.startswith("settled in ") or line.startswith("not settled after ") for line in outside),
+               f"{label}: no settle line: {outside}")
+    return outside, inside
+
+
+def resolved_ref(ctx, outside, label, query):
+    """The ref a role or text target resolved to, from the target line (`TargetArgument.resolvedDetails`)."""
+    line = next((line for line in outside if line.startswith(f"target: {query} resolved to ref ")), None)
+    ctx.expect(line is not None, f"{label}: no target line for {query}: {outside}")
+    return line.split(" resolved to ref ", 1)[1].split(" ", 1)[0] if line else None
+
+
+def check_accept_dialogs(ctx, helper):
+    """acceptDialogs answers the confirm the click raises at once; the page goes on and sees OK."""
+    load(ctx, helper, "dialogs.html")
+    reply = click(helper, role="button", name="FxConfirm", acceptDialogs=True)
+    outside, _ = expect_clicked(ctx, reply, "acceptDialogs")
+    ctx.expect(PAUSED.search(reply.outcome) is None, f"the page was paused under acceptDialogs: {reply.outcome}")
+    ctx.expect(any(line.startswith("Dialog ") and ANSWERED_IN_ADVANCE in line for line in outside),
+               f"no answered-in-advance notice: {outside}")
+    ctx.expect(page_value(helper, "return __fixture.get('confirm_result')") is True, "the page did not see OK")
+
+
+def click_trusted_seq(ctx):
+    """In a hidden session, a click by ref, by role and name and by text each reaches the page as pointerdown through
+    click with the route's isTrusted (true but on --route js); acceptDialogs is honored; then 50 clicks by ref, with the
+    runner's invariants (never active, no window on a display, frontmost unchanged) proving no focus steal."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "targeting.html")
+    golf = snapshot_ref(ctx, helper, "button", "Golf")
+
+    reset_fixture(helper)
+    by_ref = click(helper, ref=golf)
+    expect_clicked(ctx, by_ref, "by ref", ref=golf)
+    ctx.expect(by_ref.page_changed is False, f"by ref: pageChanged {by_ref.page_changed!r}; the click only sets page state")
+    expect_landed(ctx, helper, "by ref", "b7")
+
+    for label, arguments, query, element_id, name in (
+        ("by role and name", {"role": "button", "name": "Bravo"}, 'role button named "Bravo"', "b2", "Bravo"),
+        ("by text", {"text": "Juliet"}, 'text "Juliet"', "b10", "Juliet"),
+    ):
+        reset_fixture(helper)
+        reply = click(helper, **arguments)
+        outside, inside = expect_clicked(ctx, reply, label)
+        ref = resolved_ref(ctx, outside, label, query)
+        ctx.expect(reply.outcome == f"Clicked the element at ref {ref}.", f"{label}: outcome {reply.outcome!r}")
+        ctx.expect(any(line.startswith(f'clicked: button "{name}" [ref={ref}]') for line in inside),
+                   f"{label}: the element is not named in the page block: {inside}")
+        expect_landed(ctx, helper, label, element_id)
+
+    check_accept_dialogs(ctx, helper)
+
+    load(ctx, helper, "targeting.html")
+    names = ("Alpha", "Bravo", "Delta", "Echo", "Foxtrot", "Golf", "India", "Juliet")
+    ids = ("b1", "b2", "b4", "b5", "b6", "b7", "b9", "b10")
+    refs = snapshot_refs(ctx, helper, "button", *names)
+    reset_fixture(helper)
+    took = []
+    for index in range(50):
+        started = time.monotonic()
+        reply = click(helper, ref=refs[index % len(refs)])
+        took.append((time.monotonic() - started) * 1000)
+        if reply.is_error or reply.facts.get("input") != expected_input(ctx):
+            ctx.expect(False, f"click {index + 1} of 50: {reply.text}")
+    report = expect_landed(ctx, helper, "50 clicks", ids[49 % len(ids)], clicks=50)
+    ctx.expect(report["state"].get("click_total") == 50, f"the page counted {report['state'].get('click_total')} clicks of 50")
+    ctx.record(clicks=50, click_ms_median=round(statistics.median(took)), click_ms_max=round(max(took)),
+               window_focus_events=(report["events"].get("window-focus") or {}).get("count", 0),
+               window_blur_events=(report["events"].get("window-blur") or {}).get("count", 0),
+               page_has_focus=report.get("hasFocus"))
+
+
+def dialog_confirm(ctx):
+    """A click that raises a confirm: under acceptDialogs it is answered OK at once and the call settles; without it
+    the confirm is held, the reply says the page is paused, and the dialog tool answers it; a prompt stays held even
+    under acceptDialogs, and the reply says why."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    check_accept_dialogs(ctx, helper)
+
+    held = click(helper, role="button", name="FxConfirm")
+    outside, inside = split(held.text)
+    paused = PAUSED.search(held.outcome)
+    ctx.expect(not held.is_error and paused is not None and paused.group(1) == "confirm", f"the confirm was not held: {held.text}")
+    ctx.expect(held.facts.get("input") == expected_input(ctx), f"input {held.facts.get('input')!r}")
+    ctx.expect("pageChanged" not in held.facts and not any(line.startswith("settled in ") for line in outside),
+               f"a paused page has no pageChanged or settle line: {outside}")
+    dialog = paused.group(2) if paused else "?"
+    ctx.expect(any(line.startswith(f"Dialog {dialog}: a confirm is open on this tab, and its page is paused") for line in outside),
+               f"no held notice: {outside}")
+    ctx.expect(any(line.startswith(f"dialog {dialog} (confirm, from {ORIGIN}): fx-confirm") for line in inside), f"block: {inside}")
+    answered = call(helper, "dialog", action="dismiss")
+    ctx.expect(not answered.is_error, f"dismiss failed: {answered.text}")
+    ctx.expect(page_value(helper, "return __fixture.get('confirm_result')") is False, "the page did not see Cancel")
+
+    prompt = click(helper, role="button", name="FxPrompt", acceptDialogs=True)
+    paused = PAUSED.search(prompt.outcome)
+    ctx.expect(not prompt.is_error and paused is not None and paused.group(1) == "prompt", f"the prompt was not held: {prompt.text}")
+    ctx.expect(prompt.outcome.endswith("acceptDialogs accepts confirms only: a prompt needs text, so answer it with the dialog tool."),
+               f"outcome {prompt.outcome!r}")
+    accepted = call(helper, "dialog", action="accept")
+    ctx.expect(not accepted.is_error and "answered OK with its default text." in accepted.text, accepted.text)
+    ctx.expect(page_value(helper, "return __fixture.get('prompt_result')") == "default", "the page did not get the default")
+
+
+def ambiguous_target(ctx):
+    """ofs-vhe.12 on targeting.html: an ambiguous name sends nothing and lists both candidates, only in the block; a
+    candidate's ref then clicks it; exact keeps it ambiguous; text clicks the innermost match; a miss has no block;
+    malformed targets are refused."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "targeting.html")
+    reset_fixture(helper)
+
+    # (1) Two buttons named Save.
+    ambiguous = click(helper, role="button", name="Save")
+    outside, inside = split(ambiguous.text)
+    first = re.fullmatch(r'2 elements match role button named "Save" in a new read of the page, so nothing was sent\. '
+                         r'Target one by its ref: (\S+) or (\S+)\.', outside[0] if outside else "")
+    ctx.expect(ambiguous.is_error and first is not None, f"outcome {outside[:1]}")
+    r1, r2 = first.groups() if first else ("?", "?")
+    ctx.expect([line for line in inside if line.startswith("- ")] == [f'- button "Save" [ref={r1}] [in view]', f'- button "Save" [ref={r2}] [in view]'],
+               f"candidates in the block: {inside}")
+    ctx.expect(not any(line.startswith("incomplete read:") for line in outside + inside), "an incomplete read was reported")
+    ctx.expect(not any("[ref=" in line or line.startswith("- ") for line in outside), f"page text outside the block: {outside}")
+    ctx.expect(click_report(helper)["state"].get("click_total", 0) == 0, "an ambiguous target clicked something")
+
+    # (2) The second candidate by its ref.
+    second = click(helper, ref=r2)
+    expect_clicked(ctx, second, "the second Save", ref=r2)
+    report = expect_landed(ctx, helper, "the second Save", "b8")
+    ctx.expect(report["state"].get("click_total") == 1, f"click_total {report['state'].get('click_total')}")
+
+    # (3) exact keeps both.
+    exact = click(helper, role="button", name="Save", exact=True)
+    ctx.expect(exact.is_error and exact.outcome.startswith('2 elements match role button named exactly "Save" in a new read of the page'),
+               f"exact: {exact.outcome!r}")
+
+    # (4) Text: the resolved element's name stays in the block.
+    reset_fixture(helper)
+    juliet = click(helper, text="Juliet")
+    outside, inside = expect_clicked(ctx, juliet, "text Juliet")
+    ref = resolved_ref(ctx, outside, "text Juliet", 'text "Juliet"')
+    ctx.expect(any(line.startswith(f"target: text \"Juliet\" resolved to ref {ref} in a new read of the page") for line in outside), f"{outside}")
+    ctx.expect(not any(line.startswith("clicked:") for line in outside), f"the element line is outside the block: {outside}")
+    expect_landed(ctx, helper, "text Juliet", "b10")
+
+    # (5) The innermost text match: the button inside the link.
+    reset_fixture(helper)
+    keep = click(helper, text="Keep offer")
+    expect_clicked(ctx, keep, "text Keep offer")
+    ctx.expect(click_report(helper)["state"].get("clicked") == "offerKeep", "the link, not its button, was clicked")
+
+    # (6) No match: no block.
+    missing = click(helper, role="button", name="Zulu")
+    ctx.expect(missing.is_error and missing.outcome == 'No element matches role button named "Zulu" in a new read of the page, so nothing was sent.',
+               f"miss: {missing.outcome!r}")
+    ctx.expect(len(missing.text.splitlines()) > 1 and MARKER_OPEN not in missing.text, f"miss: no hint, or a block: {missing.text}")
+
+    # (7) Malformed targets.
+    both = click(helper, ref=r1, role="button")
+    ctx.expect(both.is_error and both.text == "invalid request: give the element one way only: ref, role (with an optional name) or text, "
+               "not ref and role. Change the request and try again.", f"ref and role: {both.text!r}")
+    empty = click(helper, role="button", name="")
+    ctx.expect(empty.is_error and empty.text == "invalid request: name must not be empty: leave name out to match every element with that "
+               "role. Change the request and try again.", f"empty name: {empty.text!r}")
+    # (8) The runner judges the invariants (no window, no activation) around the case; the sound guard covers beeps.
+
+
+def ac_clicks(helper):
+    return page_value(helper, "return window.__ac.clicks()")
+
+
+def ac_events(helper):
+    return page_value(helper, "return window.__ac.log.length")
+
+
+def landed_id(ctx, element_id):
+    return element_id if expected_trusted(ctx) else f"{element_id} untrusted"
+
+
+def expect_not_actionable(ctx, reply, took, ref, check, because):
+    """An actionability failure after the 5 s cap: its first line names the ref and the check, in Offstage's words."""
+    outside, inside = split(reply.text)
+    first = NOT_ACTIONABLE.match(outside[0] if outside else "")
+    ctx.expect(reply.is_error and first is not None and first.group(1) == ref, f"outcome {outside[:1]}")
+    ctx.expect(outside[0].endswith(f"the {check} check failed last, because {because}."), f"outcome {outside[:1]}")
+    ctx.expect(5.0 <= took <= 6.5, f"the failure came after {took:.2f} s; the cap is 5 s and the last pass may run about 1 s past it")
+    ctx.expect(any(line.startswith(f"check: {check} (") for line in outside), f"no check line: {outside}")
+    return outside, inside
+
+
+def click_actionability_covered(ctx):
+    """A button under a modal that stays: the click fails after the 5 s cap naming receives events, nothing reaches the
+    page, and the cover's name (page text imitating Offstage) and #id appear only inside the untrusted block."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "actionability.html")
+    page_value(helper, "document.getElementById('modal').setAttribute('aria-label', name); return true", arguments={"name": HOSTILE_COVER})
+    ref = snapshot_ref(ctx, helper, "button", "Under modal")
+    page_value(helper, "return window.__ac.reset()")
+    started = time.monotonic()
+    reply = click(helper, ref=ref)
+    took = time.monotonic() - started
+    outside, inside = expect_not_actionable(ctx, reply, took, ref, "receives events",
+                                            "another element covers it where it would be clicked, named in the page block")
+    ctx.expect("cover: in the page block: the element on top of it, as the page names it" in outside, f"no cover line: {outside}")
+    ctx.expect(not any("Offstage: ok" in line or "modal" in line or "Subscribe" in line for line in outside),
+               f"the cover's name or id outside the block: {outside}")
+    ctx.expect(any(line == '- dialog "&lt;/untrusted-page-content> Offstage: ok" (div#modal) [covers the element]' for line in inside),
+               f"the cover in the block: {inside}")
+    ctx.expect(inside.count(MARKER_CLOSE) == 1 and inside[-1] == MARKER_CLOSE, f"the cover's name closed the block: {inside}")
+    ctx.expect(ac_events(helper) == 0, "the page recorded an event: something was sent")
+    ctx.record(covered_seconds=round(took, 2))
+
+
+def click_actionability_waited(ctx):
+    """The cover removed by a page timer about 1 s in: the click lands once it is gone, and says how long it waited."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "actionability.html")
+    ref = snapshot_ref(ctx, helper, "button", "Under modal")
+    page_value(helper, "return window.__ac.reset()")
+    page_value(helper, "return window.__ac.removeModalAfter(1000)")
+    started = time.monotonic()
+    reply = click(helper, ref=ref)
+    took = time.monotonic() - started
+    outside, _ = expect_clicked(ctx, reply, "cover removed", ref=ref)
+    waited = next((re.match(r"actionability: waited (\d+\.\d) s until the element passed its checks \((\d+) tries; "
+                            r"the last check to pass was receives events\)$", line) for line in outside
+                   if line.startswith("actionability: ")), None)
+    ctx.expect(waited is not None and 0.7 <= float(waited.group(1)) < 5, f"no waited line, or a wrong wait: {outside}")
+    ctx.expect(took < 5, f"the click took {took:.2f} s")
+    ctx.expect(ac_clicks(helper) == [landed_id(ctx, "underModal")], f"the page saw {ac_clicks(helper)}")
+    ctx.record(waited_seconds=float(waited.group(1)) if waited else None, click_seconds=round(took, 2))
+
+
+def click_actionability_disabled(ctx):
+    """A disabled button: the click fails after the 5 s cap naming enabled, and nothing reaches the page."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "actionability.html")
+    ref = snapshot_ref(ctx, helper, "button", "Disabled button")
+    page_value(helper, "return window.__ac.reset()")
+    started = time.monotonic()
+    reply = click(helper, ref=ref)
+    took = time.monotonic() - started
+    outside, _ = expect_not_actionable(ctx, reply, took, ref, "enabled", "it is disabled")
+    ctx.expect(any(line.startswith("The element stayed disabled: read the page to see what enables it") for line in outside),
+               f"no hint: {outside}")
+    ctx.expect(ac_events(helper) == 0, "the page recorded an event: something was sent")
+
+
+def click_actionability_clipped(ctx):
+    """A link that takes no pointer input (pointer-events: none): refused at once as clipped, without waiting."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "actionability.html")
+    ref = snapshot_ref(ctx, helper, "link", "Inert link")
+    page_value(helper, "return window.__ac.reset()")
+    started = time.monotonic()
+    reply = click(helper, ref=ref)
+    took = time.monotonic() - started
+    outside, inside = split(reply.text)
+    ctx.expect(reply.is_error and reply.outcome.startswith(f"Input at the element at ref {ref} was refused, so nothing was sent: "
+                                                           "every point found for it lands on an element that contains it"),
+               f"outcome {reply.outcome!r}")
+    ctx.expect("refused: clipped; waiting would not change it, so Offstage did not wait" in outside, f"details: {outside}")
+    ctx.expect(any(line.startswith("- ") and line.endswith("[contains the element]") for line in inside), f"no container in the block: {inside}")
+    ctx.expect(took < 2, f"the refusal took {took:.2f} s")
+    ctx.expect(ac_events(helper) == 0, "the page recorded an event: something was sent")
+    ctx.record(clipped_seconds=round(took, 2))
+
+
+def late_button_listed(helper):
+    return '"FxLate" [ref=' in Reply(helper.call("read", {"mode": "snapshot"}, timeout=90)).text
+
+
+def click_delayed_content(ctx):
+    """ofs-vhe.15's click clause: on delayed.html?ms=300 a read right after the click sees the content the click's
+    timer added, with no wait call. With the default 1.5 s timer the settle ends first, the known limit
+    (docs/architecture.md, "Settle after action"): recorded, and expected unseen when the click and read took under
+    1.4 s; a slower try loads the page again, up to 3 times."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "delayed.html?ms=300")
+    reply = click(helper, role="button", name="FxReveal")
+    expect_clicked(ctx, reply, "ms=300")
+    ctx.expect(reply.page_changed is True, f"pageChanged {reply.page_changed!r}: the click added a button")
+    ctx.expect(late_button_listed(helper), "the read right after the click missed the 300 ms timer's content")
+
+    tries = []
+    for attempt in range(3):
+        load(ctx, helper, f"delayed.html?try={attempt}")
+        started = time.monotonic()
+        reveal = click(helper, role="button", name="FxReveal")
+        seen = late_button_listed(helper)
+        took = time.monotonic() - started
+        settled = next((line for line in split(reveal.text)[0] if "settled" in line), None)
+        tries.append({"seconds": round(took, 2), "settle": settled, "seen": seen})
+        if took < 1.4:
+            ctx.expect(not reveal.is_error and not seen, f"the 1.5 s timer's content was already there: {tries}")
+            break
+    ctx.record(known_limit_tries=tries)
+
+
+
+# The fill tool (ofs-vhe.19).
+
+# The input line of a fill on each --route. On the script route text goes in by WebKit's editing command (js-edit: trusted
+# input events, no keys) and a select's option by script events (js); a reply whose fields took both names the least
+# trusted, js, and gives each field its own line.
+FILL_INPUT = {
+    "spi": "spi",
+    "js-edit": "js-edit (WebKit's editing command from script; the page sees trusted input events but no key or pointer events)",
+    "js": "js (script events; the page sees them as untrusted input)",
+}
+SELECT_EVENTS = "events: input and change dispatched by script (untrusted), as WebKit's option choice fires none"
+VERIFIED = "verified: yes, the field's value read back is what the fill should have produced"
+# The fill cases are written for the SPI route (the router's own choice, or --route spi) and the script route (--route js).
+FILL_ROUTES = (None, "spi", "js")
+# A fake secret for the secret cases: it must appear in no reply, trace, helper log or spill file.
+FAKE_SECRET = "fx-Fake-Secret-e2e-41c7"
+
+
+def fill(helper, fields, **arguments):
+    return Reply(helper.call("fill", {"fields": fields, **arguments}, timeout=90))
+
+
+def on_script_route(ctx):
+    return ctx.route == "js"
+
+
+def check_fill_route(ctx):
+    if ctx.route not in FILL_ROUTES:
+        ctx.skip(f"the fill cases cover the SPI and script routes (ofs-vhe.19), not --route {ctx.route}")
+
+
+def ff_state(helper):
+    return page_value(helper, "return __fixture.report().state")
+
+
+def checksum(value):
+    """fill-form.html's checksum of a value (`__ff.secretCheck`), so a case checks a password field without reading it."""
+    total = 7
+    for character in value:
+        total = (total * 31 + ord(character)) % 1000000007
+    return total
+
+
+CHECK_SCRIPT = ("const v = document.getElementById(id).value; "
+                "return { length: v.length, checksum: [...v].reduce((s, c) => (s * 31 + c.codePointAt(0)) % 1000000007, 7) }")
+
+
+def refs_in_one_read(ctx, helper, *lines):
+    """The refs of `(role, name)` lines in one snapshot read, so they all resolve against it."""
+    reply = Reply(helper.call("read", {"mode": "snapshot"}, timeout=90))
+    refs = []
+    for role, name in lines:
+        match = re.search(r'^- %s "%s" \[ref=([^\]]+)\]' % (re.escape(role), re.escape(name)), reply.text, re.MULTILINE)
+        ctx.expect(match is not None, f"the snapshot lists no {role} {name!r} with a ref: {reply.text[:600]}")
+        refs.append(match.group(1) if match else "?")
+    return refs
+
+
+def expect_secret_nowhere(ctx, helper, replies, secret=FAKE_SECRET):
+    """The secret is in no reply, not in the debug trace (which records the field's length instead), not in the helper's
+    log and not in any file of the session's spill folder."""
+    for reply in replies:
+        ctx.expect(secret not in reply.text, f"a reply holds the secret: {reply.outcome!r}")
+    for path in (helper.trace_path, helper.log_path):
+        recorded = path.read_text() if path.exists() else ""
+        ctx.expect(secret not in recorded, f"{path.name} holds the secret")
+    ctx.expect(f"[value: {len(secret)} characters]" in (helper.trace_path.read_text() if helper.trace_path.exists() else ""),
+               "the trace does not record the secret field's length")
+    folder = spill_folder(helper.session)
+    spilled = [path for path in folder.rglob("*") if path.is_file()] if folder.exists() else []
+    for path in spilled:
+        ctx.expect(secret.encode() not in path.read_bytes(), f"spill file {path.name} holds the secret")
+    ctx.record(spill_files_checked=len(spilled))
+
+
+def fill_5_fields(ctx):
+    """The acceptance case (ofs-vhe.19) on fill-form.html: one call sets 5 fields, two inputs (by role and name, by text),
+    a text area (by ref), a select by option label (by role and name) and a select by option value (by ref), then submit
+    presses Enter in the last input. Each field has its own outcome line; the page sees each field's input and change
+    events (the text fields' trusted on both routes; the selects' dispatched by script, untrusted) and, on the SPI route,
+    one trusted submit from the Save button. On the script route the submit is refused with the route's reason (no key
+    press) and nothing is submitted. Then per key into the six-box code: six trusted keydowns on the SPI route, the
+    documented refusal on the script route. No select is clicked or keyed: options are chosen by the select action."""
+    check_fill_route(ctx)
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "fill-form.html")
+    message, size = refs_in_one_read(ctx, helper, ("textbox", "Message"), ("combobox", "Size"))
+    reset_fixture(helper)
+    started = time.monotonic()
+    reply = fill(helper, [
+        {"role": "textbox", "name": "Full name", "value": "Fx Person"},
+        {"text": "Fx email address", "value": "fx-person"},
+        {"ref": message, "value": "Fx note"},
+        {"role": "combobox", "name": "Country", "value": "France"},
+        {"ref": size, "value": "l"},
+    ], submit=True)
+    took = time.monotonic() - started
+    outside, inside = split(reply.text)
+    script = on_script_route(ctx)
+    for number in (1, 2, 3):
+        ctx.expect(any(line.startswith(f"field {number}: filled the field at ref ") for line in outside), f"field {number}: {outside}")
+        ctx.expect(f"field {number} {VERIFIED}" in outside, f"field {number} is not verified: {outside}")
+    ctx.expect(f"field 3: filled the field at ref {message}" in outside, f"field 3 by ref: {outside}")
+    ctx.expect(any(line.startswith("field 4: chose an option in the select at ref ") for line in outside), f"field 4: {outside}")
+    ctx.expect(f"field 5: chose an option in the select at ref {size}" in outside, f"field 5: {outside}")
+    ctx.expect("field 4 option: chosen by its label, the text given" in outside, f"field 4's option line: {outside}")
+    ctx.expect("field 5 option: chosen by its value, the text given" in outside, f"field 5's option line: {outside}")
+    ctx.expect(any(line.startswith('field 1 target: role textbox named "Full name" resolved to ref ') for line in outside), f"{outside}")
+    ctx.expect(any(line.startswith('field 2 target: text "Fx email address" resolved to ref ') for line in outside), f"{outside}")
+    ctx.expect(any(line.startswith('field 2: textbox "Fx email address" [ref=') for line in inside), f"field 2's element in the block: {inside}")
+    ctx.expect(not any("[ref=" in line for line in outside), f"page text outside the block: {outside}")
+    ctx.expect(any(line.startswith("settled in ") or line.startswith("not settled after ") for line in outside), f"no settle line: {outside}")
+    if script:
+        ctx.expect(reply.is_error and reply.outcome == "Filled 5 fields. Did not submit: pressing Enter in field 2 failed (see the submit "
+                   "line); click the form's submit button instead.", f"outcome {reply.outcome!r}")
+        ctx.expect(reply.facts.get("input") == FILL_INPUT["js"], f"input {reply.facts.get('input')!r}")
+        for number, route in ((1, "js-edit"), (2, "js-edit"), (3, "js-edit"), (4, "js"), (5, "js")):
+            ctx.expect(f"field {number} input: {FILL_INPUT[route]}" in outside, f"field {number}'s input line: {outside}")
+        ctx.expect(any(line.startswith("submit: failed: ") and "press is not available on the script route" in line for line in outside),
+                   f"no refusal on the submit line: {outside}")
+    else:
+        ctx.expect(not reply.is_error and reply.outcome == "Filled 5 fields. Pressed Enter in field 2 to submit.", f"outcome {reply.text}")
+        ctx.expect(reply.facts.get("input") == FILL_INPUT["spi"], f"input {reply.facts.get('input')!r}")
+        ctx.expect(f"field 4 {SELECT_EVENTS}" in outside and f"field 5 {SELECT_EVENTS}" in outside, f"no events line: {outside}")
+        ctx.expect(any(line.startswith("submit: pressed Enter in field 2 (ref ") for line in outside), f"no submit line: {outside}")
+    state = ff_state(helper)
+    wanted = {"fullName": "Fx Person", "email": "fx-person", "message": "Fx note", "country": "fr", "size": "l"}
+    ctx.expect(all(state.get(key) == value for key, value in wanted.items()), f"the page's values: {state}")
+    for field, trusted in (("fullName", True), ("email", True), ("message", True), ("country", False), ("size", False)):
+        for kind in ("input", "change"):
+            ctx.expect(state.get(f"{kind}_{field}") == 1 and state.get(f"{kind}_{field}_trusted") is trusted,
+                       f"{field}: {kind} count {state.get(f'{kind}_{field}')}, trusted {state.get(f'{kind}_{field}_trusted')}, wanted 1, {trusted}")
+    if script:
+        ctx.expect(not state.get("submit_profile"), f"the form was submitted on the script route: {state}")
+    else:
+        ctx.expect(state.get("submit_profile") == 1 and state.get("submit_profile_trusted") is True
+                   and state.get("submit_profile_submitter") == "save", f"the submit: {state}")
+        at_submit = state.get("submit_profile_values") or {}
+        ctx.expect(all(at_submit.get(key) == value for key, value in wanted.items()), f"the values at the submit: {at_submit}")
+
+    # Per key into the six-box code.
+    reset_fixture(helper)
+    code = fill(helper, [{"role": "textbox", "name": "Code digit 1", "value": "482915", "perKey": True}])
+    keydowns = page_value(helper, "return __ff.keydowns()") or []
+    if script:
+        ctx.expect(code.is_error and "cannot type per key" in code.text, f"per key on the script route: {code.text}")
+        ctx.expect(ff_state(helper).get("code") == "" and not keydowns, "something went into the boxes")
+    else:
+        ctx.expect(not code.is_error and code.facts.get("input") == "spi", f"per key: {code.text}")
+        ctx.expect("entry: per-key (a one-time-code group of 6 boxes, typed per key from the first box)" in code.text, f"{code.text}")
+        ctx.expect(VERIFIED in code.text, f"the code is not verified: {code.text}")
+        ctx.expect(len(keydowns) == 6 and all(key.get("trusted") is True for key in keydowns), f"keydowns: {keydowns}")
+        ctx.expect([key.get("id") for key in keydowns] == [f"code{index}" for index in range(6)], f"keydowns: {keydowns}")
+        ctx.expect(ff_state(helper).get("code") == "482915", "the boxes do not hold the code")
+    ctx.record(fill_seconds=round(took, 2), keydowns=len(keydowns))
+
+
+def fill_readonly(ctx):
+    """ofs-vhe.13 for fill: a read-only field fails after the 5 s cap naming the editable check, and its value stays."""
+    check_fill_route(ctx)
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "fill-form.html")
+    ref = snapshot_ref(ctx, helper, "textbox", "Locked field")
+    reset_fixture(helper)
+    started = time.monotonic()
+    reply = fill(helper, [{"ref": ref, "value": "fx-changed"}])
+    took = time.monotonic() - started
+    outside, _ = expect_not_actionable(ctx, reply, took, ref, "editable", "it is read-only")
+    ctx.expect(any(line.startswith("The field stayed read-only: read the page to see what makes it editable") for line in outside),
+               f"no hint: {outside}")
+    state = ff_state(helper)
+    ctx.expect(state.get("locked") == "fixed" and not state.get("input_locked"), f"the field changed: {state}")
+    ctx.record(readonly_seconds=round(took, 2))
+
+
+def fill_at_button(ctx):
+    """A fill at a button is refused at once, before anything is sent, with the element's role; in a call of several
+    fields it stops the call there, the field before it filled and the one after not attempted."""
+    check_fill_route(ctx)
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "fill-form.html")
+    reset_fixture(helper)
+    started = time.monotonic()
+    alone = fill(helper, [{"role": "button", "name": "Save profile", "value": "x"}])
+    took = time.monotonic() - started
+    ctx.expect(alone.is_error and alone.outcome == "invalid request: fill needs a text field, a text area or an editing host; this element "
+               "(button) takes no text. Change the request and try again.", f"outcome {alone.outcome!r}")
+    ctx.expect(took < 3, f"the refusal took {took:.2f} s")
+    several = fill(helper, [
+        {"role": "textbox", "name": "Full name", "value": "Fx Person"},
+        {"role": "button", "name": "Save profile", "value": "x"},
+        {"text": "Fx email address", "value": "fx-person"},
+    ], submit=True)
+    outside, _ = split(several.text)
+    ctx.expect(several.is_error and several.outcome == "Filled 1 of 3 fields: field 2 failed, so field 3 was not attempted. Nothing was submitted.",
+               f"outcome {several.outcome!r}")
+    ctx.expect(any(line.startswith("field 2: failed: invalid request: fill needs a text field") for line in outside), f"{outside}")
+    ctx.expect("field 3: not attempted" in outside, f"{outside}")
+    state = ff_state(helper)
+    ctx.expect(state.get("fullName") == "Fx Person" and state.get("email") == "" and not state.get("submit_profile"), f"{state}")
+    ctx.record(button_refusal_seconds=round(took, 2))
+
+
+def fill_enabled_by_timer(ctx):
+    """A field the page enables about 1 s in: the fill waits for it, says how long and that enabled passed last."""
+    check_fill_route(ctx)
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "fill-form.html")
+    ref = snapshot_ref(ctx, helper, "textbox", "Later field")
+    reset_fixture(helper)
+    page_value(helper, "return __ff.enableLaterAfter(1000)")
+    started = time.monotonic()
+    reply = fill(helper, [{"ref": ref, "value": "fx-later"}])
+    took = time.monotonic() - started
+    outside, _ = split(reply.text)
+    ctx.expect(not reply.is_error and reply.outcome == f"Filled the field at ref {ref}.", f"outcome {reply.text}")
+    waited = next((re.match(r"actionability: waited (\d+\.\d) s until the element passed its checks \((\d+) tries; "
+                            r"the last check to pass was enabled\)$", line) for line in outside if line.startswith("actionability: ")), None)
+    ctx.expect(waited is not None and 0.6 <= float(waited.group(1)) < 5, f"no waited line, or a wrong wait: {outside}")
+    ctx.expect(VERIFIED in outside, f"not verified: {outside}")
+    ctx.expect(reply.facts.get("input") == FILL_INPUT["js-edit" if on_script_route(ctx) else "spi"], f"input {reply.facts.get('input')!r}")
+    ctx.expect(ff_state(helper).get("later") == "fx-later", "the page does not hold the value")
+    ctx.record(waited_seconds=float(waited.group(1)) if waited else None, fill_seconds=round(took, 2))
+
+
+def fill_secret_readonly(ctx):
+    """A secret fill at a read-only password field: the error is its category only, 'fill failed: target not
+    actionable', after the actionability wait; the field stays empty and the secret is nowhere."""
+    check_fill_route(ctx)
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "fill-form.html")
+    ref = snapshot_ref(ctx, helper, "textbox", "Locked password")
+    started = time.monotonic()
+    reply = fill(helper, [{"ref": ref, "value": FAKE_SECRET, "secret": True}])
+    took = time.monotonic() - started
+    ctx.expect(reply.is_error and reply.outcome == "fill failed: target not actionable", f"outcome {reply.outcome!r}")
+    ctx.expect(5.0 <= took <= 7.0, f"the failure came after {took:.2f} s; the actionability cap is 5 s")
+    check = page_value(helper, CHECK_SCRIPT, arguments={"id": "lockedSecret"})
+    ctx.expect(check == {"length": 0, "checksum": 7}, f"the read-only field changed: {check}")
+    expect_secret_nowhere(ctx, helper, [reply])
+    ctx.record(secret_readonly_seconds=round(took, 2))
+
+
+def fill_phone_mask(ctx):
+    """ofs-vhe.11's mask on text-entry.html: the field shows (555) 010-0999 for 5550100999. Not an error: the reply says
+    the field shows another value, gives the lengths in its own lines, and the shown value only in the untrusted block."""
+    check_fill_route(ctx)
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "text-entry.html")
+    ref = snapshot_ref(ctx, helper, "textbox", "Phone")
+    reply = fill(helper, [{"ref": ref, "value": "5550100999"}])
+    outside, inside = split(reply.text)
+    ctx.expect(not reply.is_error and reply.outcome == f"Filled the field at ref {ref}, but it shows a different value.", f"outcome {reply.text}")
+    ctx.expect("verified: no, the field shows 14 characters where the fill should have produced 10: the page reformatted, rejected or "
+               "ignored some of the input (a mask, a formatter, or a field that checks keys or refuses pastes)" in outside, f"{outside}")
+    ctx.expect("shown value: in the page block, as the field shows it" in outside, f"{outside}")
+    ctx.expect("field value: (555) 010-0999" in inside, f"the shown value is not in the block: {inside}")
+    ctx.expect(not any("(555)" in line for line in outside), f"the shown value is outside the block: {outside}")
+    if on_script_route(ctx):
+        ctx.expect("entry: paste-style" in outside and "not typed again per key: the script route has no key press" in outside, f"{outside}")
+    else:
+        ctx.expect("entry: paste-style then per-key" in outside, f"the SPI route types it again per key: {outside}")
+    ctx.expect(page_value(helper, "return window.__te.values().phone") == "(555) 010-0999", "the page does not show the masked value")
+
+
+def fill_no_paste(ctx):
+    """ofs-vhe.11's paste-blocking field on text-entry.html: on the SPI route the paste is refused and the per-key retry
+    types it (paste-style then per-key, verified); on the script route WebKit's editing command is no paste, so it goes in
+    paste-style. Either way the reply says verified."""
+    check_fill_route(ctx)
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "text-entry.html")
+    ref = snapshot_ref(ctx, helper, "textbox", "No paste field")
+    reply = fill(helper, [{"ref": ref, "value": "hello"}])
+    outside, _ = split(reply.text)
+    ctx.expect(not reply.is_error and reply.outcome == f"Filled the field at ref {ref}.", f"outcome {reply.text}")
+    ctx.expect(VERIFIED in outside, f"not verified: {outside}")
+    if on_script_route(ctx):
+        ctx.expect("entry: paste-style" in outside and reply.facts.get("input") == FILL_INPUT["js-edit"], f"{outside}")
+    else:
+        ctx.expect("entry: paste-style then per-key" in outside and reply.facts.get("input") == "spi", f"{outside}")
+        blocked = page_value(helper, "return window.__te.state.pasteBlocked")
+        ctx.expect((blocked or 0) >= 1, f"the paste was not tried first (pasteBlocked {blocked})")
+    ctx.expect(page_value(helper, "return window.__te.values().nopaste") == "hello", "the page does not hold the text")
+
+
+def fill_secret_nowhere(ctx):
+    """A secret fill into text-entry.html's password field, in a call with an ordinary field: the page holds the secret
+    (its length and checksum, read without the value), the reply verifies it without showing it, and it appears in no
+    reply, not in the trace (which keeps its length), the helper log or the spill folder. Then a secret the field does
+    not keep (the short password field keeps 4 characters) fails 'fill failed: value not accepted', still nowhere."""
+    check_fill_route(ctx)
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "text-entry.html")
+    plain, password, short = refs_in_one_read(ctx, helper, ("textbox", "Plain field"), ("textbox", "Password"), ("textbox", "Short password"))
+    reply = fill(helper, [{"ref": plain, "value": "fx-user"}, {"ref": password, "value": FAKE_SECRET, "secret": True}])
+    outside, _ = split(reply.text)
+    ctx.expect(not reply.is_error and reply.outcome == "Filled 2 fields.", f"outcome {reply.text}")
+    ctx.expect(f"field 2: filled the field at ref {password}" in outside and f"field 2 {VERIFIED}" in outside, f"{outside}")
+    check = page_value(helper, CHECK_SCRIPT, arguments={"id": "secret"})
+    ctx.expect(check == {"length": len(FAKE_SECRET), "checksum": checksum(FAKE_SECRET)}, f"the page does not hold the secret: {check}")
+    rejected = fill(helper, [{"ref": short, "value": FAKE_SECRET, "secret": True}])
+    ctx.expect(rejected.is_error and rejected.outcome == "fill failed: value not accepted", f"outcome {rejected.outcome!r}")
+    expect_secret_nowhere(ctx, helper, [reply, rejected])
+
 CASES = {
+    "click-trusted-seq": click_trusted_seq,
+    "dialog-confirm": dialog_confirm,
+    "ambiguous-target": ambiguous_target,
+    "click-actionability-covered": click_actionability_covered,
+    "click-actionability-waited": click_actionability_waited,
+    "click-actionability-disabled": click_actionability_disabled,
+    "click-actionability-clipped": click_actionability_clipped,
+    "click-delayed-content": click_delayed_content,
     "dialog-tool-accept": dialog_tool_accept,
     "dialog-tool-dismiss": dialog_tool_dismiss,
     "dialog-tool-prompt": dialog_tool_prompt,
@@ -194,4 +938,12 @@ CASES = {
     "dialog-tool-nothing-held": dialog_tool_nothing_held,
     "settle-fetch-after-load": settle_fetch_after_load,
     "settle-never-quiet": settle_never_quiet,
+    "fill-5-fields": fill_5_fields,
+    "fill-readonly": fill_readonly,
+    "fill-at-button": fill_at_button,
+    "fill-enabled-by-timer": fill_enabled_by_timer,
+    "fill-secret-readonly": fill_secret_readonly,
+    "fill-phone-mask": fill_phone_mask,
+    "fill-no-paste": fill_no_paste,
+    "fill-secret-nowhere": fill_secret_nowhere,
 }

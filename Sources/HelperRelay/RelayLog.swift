@@ -20,8 +20,8 @@ extension RelayLog {
 ///
 /// - `OFFSTAGE_MCP_HELPER_LOG=<path>`: one JSON line per event;
 /// - `OFFSTAGE_MCP_TRACE=<path>`: one JSON line per frame, verbatim (it contains page content and
-///   secrets typed through `fill`; for debugging only), except the dialog tool's `prompt_text`, which
-///   is written as its length (`TraceRedaction`).
+///   the values typed through `fill`; for debugging only), except the dialog tool's `prompt_text` and
+///   the value of each fill field marked `secret`, which are written as their lengths (`TraceRedaction`).
 final class FileRelayLog: RelayLog, @unchecked Sendable {
     private let logger = Logger(subsystem: OffstageIdentity.logSubsystem, category: "relay")
     private let eventFile: JSONLinesFile?

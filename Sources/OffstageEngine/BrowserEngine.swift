@@ -138,7 +138,7 @@ public protocol BrowserEngine: AnyObject, Sendable {
     /// when `body` returned (`MainFrameLoad`). The watch starts before `body`, so a load the page begins at
     /// once is not missed; a load that began before the call is not this one. The dialog tool wraps its
     /// answer and its settle in this, so the reply can say the answer loaded a page, or that the load
-    /// failed; the click tool (ofs-vhe.18) can wrap its click the same way. Waits for nothing itself: how
+    /// failed; the click tool (ofs-vhe.18) wraps its click and settle the same way. Waits for nothing itself: how
     /// long the load is given is `body`'s (the settle after the action). A tab that closes while `body`
     /// runs reports a load that had begun as failed. Throws what `body` throws, and `unknownTab` for a tab
     /// that does not exist.

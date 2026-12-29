@@ -139,7 +139,7 @@ struct SettleAfterActionPageTests {
         await finish(rig)
     }
 
-    // MARK: A click-like action (the click tool, ofs-vhe.18, will run the same step)
+    // MARK: A click-like action (the click tool, ofs-vhe.18, runs the same step: ClickToolPageTests)
 
     /// `delayed.html` inserts `#late` from a page timer the click starts, with no request and no DOM change before it.
     /// The coordinator's revised acceptance (2026-12-28): a 300 ms timer is seen by a read right after the action with no

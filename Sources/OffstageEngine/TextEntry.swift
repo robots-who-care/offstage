@@ -67,6 +67,16 @@ public struct TextEntryReport: Sendable, Equatable {
         case unreadable = "the field could not be read back"
     }
 
+    /// The kind of field that took the text, as the private world judged it (ofs-vhe.19): the fill tool presses Enter to submit
+    /// only in an `input`, where Enter submits the form; in a text area or editable content it would add a line break.
+    public enum FieldKind: String, Sendable, Equatable, CaseIterable {
+        /// An `<input>`: a text field, or one box of a one-time-code group.
+        case input
+        case textArea = "text area"
+        /// Editable content: an editing host, or an element inside one.
+        case editable = "editable content"
+    }
+
     /// Why the field's value could not be read back after the input, so nothing was verified.
     public enum Unreadable: String, Sendable, Equatable, CaseIterable {
         /// A uid line the read's join did not reach: Offstage's private world cannot find the element, so it was filled by its
@@ -97,9 +107,12 @@ public struct TextEntryReport: Sendable, Equatable {
     /// after the input has often accepted it (a one-time-code widget that submits itself). A secret-carrying fill says so in
     /// its fixed summary too (`ActionOutcome.unverifiedFillSummary`), so an agent never takes it for a verified fill.
     public let unreadable: Unreadable?
+    /// The kind of field that took the text; nil when the private world could not judge it (a uid line the read's join did not
+    /// reach).
+    public let fieldKind: FieldKind?
 
     public init(entry: Entry, target: Target = .field, attempts: Int = 1, verified: Bool, mismatch: TextEntryMismatch? = nil,
-                noRetry: NoRetry? = nil, unreadable: Unreadable? = nil) {
+                noRetry: NoRetry? = nil, unreadable: Unreadable? = nil, fieldKind: FieldKind? = nil) {
         self.entry = entry
         self.target = target
         self.attempts = attempts
@@ -107,6 +120,7 @@ public struct TextEntryReport: Sendable, Equatable {
         self.mismatch = mismatch
         self.noRetry = noRetry
         self.unreadable = unreadable
+        self.fieldKind = fieldKind
     }
 }
 

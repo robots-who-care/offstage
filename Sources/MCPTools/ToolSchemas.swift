@@ -48,11 +48,11 @@ enum ToolSchemas {
 
     /// The element argument of the action tools (ofs-vhe.12, `TargetArgument`): exactly one of `ref`, `role` (with an
     /// optional `name`) or `text`, and `exact` for the name or text. Kept flat, with no `oneOf`: clients reject combinators
-    /// at a schema's top level, and the parser says which form was meant. Not yet in a tool's schema: the click and fill
-    /// tools (ofs-vhe.18, ofs-vhe.19) merge it in.
+    /// at a schema's top level, and the parser says which form was meant. The click tool (ofs-vhe.18) merges it in, and the
+    /// fill tool (ofs-vhe.19) into each field.
     static let targetProperties: [String: Value] = [
         "ref": string("An element ref from a snapshot read. Give one of ref, role or text."),
-        "role": string("The element's role as the snapshot shows it: button, link, textbox, checkbox, ..."),
+        "role": string("The role the snapshot shows: button, link, textbox, checkbox, ..."),
         "name": string("With role: the element's name, as a case-insensitive substring unless exact."),
         "text": string("Text the element shows or contains, as a case-insensitive substring unless exact."),
         "exact": boolean("Match name or text as the whole string, case-sensitively."),
@@ -77,15 +77,14 @@ enum ToolSchemas {
         "tab": tab,
     ])
 
-    private static let click = object([
-        "ref": ref,
-        "role": string("The element's accessibility role, with name."),
-        "name": string("The element's accessible name, with role."),
-        "text": string("The element's visible text."),
-        // Confirms only (`DialogPreAnswer.acceptDialogs`): a prompt needs text, so it stays held.
-        "acceptDialogs": boolean("Accept confirm dialogs the click opens. Without it they are held until answered with the dialog tool."),
+    /// The click tool (ofs-vhe.18): the target, `acceptDialogs` and `tab`. No `timeoutMs`: the click gets
+    /// `ClickTool.timeout`, then the settle every action gets (`SettleAfterAction`).
+    private static let click = object(targetProperties.merging([
+        // Confirms only (`DialogPreAnswer.acceptDialogs`): a prompt needs text, so it stays held. Held is the default
+        // (docs/decisions.md, 2026-12-23, "Agent policies").
+        "acceptDialogs": boolean("Accept confirms the click opens. Without it they are held until answered with the dialog tool."),
         "tab": tab,
-    ])
+    ]) { _, new in new })
 
     /// The dialog tool (ofs-vhe.27). No `timeoutMs`: the wait after an answer is the settle every
     /// action gets (`SettleAfterAction`, ofs-vhe.15), capped at 10 s.
@@ -95,16 +94,20 @@ enum ToolSchemas {
         "tab": tab,
     ], required: ["action"])
 
-    private static let fillField = object([
-        "ref": ref,
-        "label": string("The field's label, when there is no ref."),
-        "value": string("The text to enter, or the option to choose in a select."),
-    ], required: ["value"])
+    /// One field of the fill tool (ofs-vhe.19): the shared target, its value, and two switches. `perKey` sits on the field,
+    /// not the call, so a code group types per key beside fields that paste; `secret` keeps a password the agent was given
+    /// out of replies and logs (saved logins go through sign_in instead).
+    private static let fillField = object(targetProperties.merging([
+        "value": string("The text, or a select option's label or value."),
+        "perKey": boolean("Type one key per character, for code boxes and key-checking fields."),
+        "secret": boolean("A password or code: kept out of replies and logs."),
+    ]) { _, new in new }, required: ["value"])
 
+    /// The fill tool (ofs-vhe.19). No `timeoutMs`: each field gets `FillTool.fieldTimeout`, then the settle every action
+    /// gets (`SettleAfterAction`).
     private static let fill = object([
-        "fields": ["type": "array", "items": fillField, "minItems": 1, "description": "The fields to fill, in order."],
-        "perKey": boolean("Type each character as its own key event, for one-time-code boxes."),
-        "submit": boolean("Press Enter after the last field."),
+        "fields": ["type": "array", "items": fillField, "minItems": 1, "description": "In order; stops at the first that fails."],
+        "submit": boolean("Then press Enter in the last text input filled."),
         "tab": tab,
     ], required: ["fields"])
 

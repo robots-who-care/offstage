@@ -140,6 +140,11 @@ actor PageEngine: BrowserEngine {
 
     func waitForSettle(in tab: TabID, _ request: SettleRequest) async throws(EngineError) -> SettleOutcome {
         settles.append((tab, request))
+        settleScopes.append(preAnswers[tab]?.last)
+        if let dialog = dialogDuringNextSettle {
+            dialogDuringNextSettle = nil
+            _ = raise(dialog)
+        }
         if let title = titleDuringNextSettle, let index = position[tab], history[tab]?.indices.contains(index) == true {
             history[tab]?[index].title = title
             titleDuringNextSettle = nil
@@ -218,8 +223,106 @@ actor PageEngine: BrowserEngine {
         return PageContent(url: page.url, title: page.title, body: page.text, snapshot: page.snapshot)
     }
 
+    // MARK: Actions (the click tool, ofs-vhe.18)
+
+    /// What one scripted action does. With none queued, `perform` fails as an engine with no input route would.
+    struct ScriptedAction: Sendable {
+        var result: Result<ActionOutcome, EngineError>
+        /// The current page's text afterwards; nil keeps it.
+        var text: String? = nil
+        /// A served page the action loads, as a link would; the load watch around it reports the load.
+        var load: URL? = nil
+        /// A load the action starts that fails (the load watch reports it).
+        var failedLoad: EngineError? = nil
+        /// A confirm or prompt the page raises during the action: answered in advance under a pre-answer that covers its
+        /// kind, else held, and the outcome then names it (`openedDialog`), as the engine does.
+        var raises: PageDialog? = nil
+        /// A tab the page opens during the action (a popup).
+        var opensTab = false
+    }
+
+    /// One perform call as the engine received it, with the pre-answer in force on its tab then.
+    struct PerformCall: Sendable, Equatable {
+        var action: PageAction
+        var tab: TabID
+        var timeout: Duration
+        var preAnswer: DialogPreAnswer?
+        /// Whether the action carried a secret (the fill tool's secret fields, ofs-vhe.19).
+        var sensitivity: ActionSensitivity = .ordinary
+    }
+
+    private var scriptedActions: [ScriptedAction] = []
+    /// Every perform call, in order.
+    private(set) var performs: [PerformCall] = []
+    /// The pre-answer scopes open on each tab, innermost last (`answeringDialogs`).
+    private var preAnswers: [TabID: [DialogPreAnswer]] = [:]
+    /// The pre-answer in force on the tab at each settle wait, in order (nil: none).
+    private(set) var settleScopes: [DialogPreAnswer?] = []
+    /// A dialog the page raises at the start of the next settle wait, as a page timer after the click would.
+    private var dialogDuringNextSettle: PageDialog?
+
+    func script(_ actions: [ScriptedAction]) { scriptedActions += actions }
+    func raiseDuringNextSettle(_ dialog: PageDialog) { dialogDuringNextSettle = dialog }
+
+    func answeringDialogs<Value: Sendable>(
+        _ preAnswer: DialogPreAnswer, in tab: TabID,
+        during body: @Sendable () async throws(EngineError) -> Value
+    ) async throws(EngineError) -> Value {
+        preAnswers[tab, default: []].append(preAnswer)
+        defer { preAnswers[tab]?.removeLast() }
+        return try await body()
+    }
+
+    /// A dialog the page raises: answered in advance when a pre-answer on its tab covers its kind (a notice says so),
+    /// else held. Returns whether it is held.
+    private func raise(_ dialog: PageDialog) -> Bool {
+        if let answer = preAnswers[dialog.tab]?.last?.answer(for: dialog.kind) {
+            queuedNotices.events.append(.dialogClosed(dialog, .answeredInAdvance(answer)))
+            return false
+        }
+        heldDialogs[dialog.tab, default: []].append(dialog)
+        return true
+    }
+
     func perform(_ action: PageAction, in tab: TabID, timeout: Duration) async throws(EngineError) -> ActionOutcome {
-        throw .capabilityUnavailable("no input")
+        try await perform(action, sensitivity: .ordinary, in: tab, timeout: timeout)
+    }
+
+    /// As the engine does for a secret: the scripted outcome as it is (a script for a secret gives the engine's fixed
+    /// summary), and a failure reduced to its category (`SecretActionFailure.reduced`).
+    func perform(_ action: PageAction, sensitivity: ActionSensitivity, in tab: TabID,
+                 timeout: Duration) async throws(EngineError) -> ActionOutcome {
+        do {
+            return try performScripted(action, sensitivity: sensitivity, in: tab, timeout: timeout)
+        } catch {
+            guard sensitivity == .carriesSecret else { throw error }
+            throw SecretActionFailure.reduced(error)
+        }
+    }
+
+    private func performScripted(_ action: PageAction, sensitivity: ActionSensitivity, in tab: TabID,
+                                 timeout: Duration) throws(EngineError) -> ActionOutcome {
+        performs.append(PerformCall(action: action, tab: tab, timeout: timeout, preAnswer: preAnswers[tab]?.last, sensitivity: sensitivity))
+        if let held = heldDialogs[tab]?.first { throw .blockedByDialog(held) }
+        guard !scriptedActions.isEmpty else { throw .capabilityUnavailable("no input") }
+        let step = scriptedActions.removeFirst()
+        let outcome = try step.result.get()
+        if let text = step.text, let index = position[tab], history[tab]?.indices.contains(index) == true { history[tab]?[index].text = text }
+        if let address = step.load, let page = pages[address] {
+            history[tab] = Array((history[tab] ?? []).prefix(position[tab, default: -1] + 1)) + [page]
+            position[tab] = history[tab, default: []].count - 1
+            watchedLoad = .loaded(NavigationOutcome(url: page.url, title: page.title, statusCode: 200, redirectedFrom: page.redirectedFrom))
+        }
+        if let error = step.failedLoad { watchedLoad = .failed(error) }
+        if step.opensTab, let session = sessionTabs.first(where: { $0.value.contains(tab) })?.key {
+            counter += 1
+            sessionTabs[session]?.append(TabID("tab-\(counter)"))
+        }
+        if let dialog = step.raises, raise(dialog) {
+            return ActionOutcome(summary: nil, openedDialog: dialog, route: outcome.route, failedRoutes: outcome.failedRoutes,
+                                 resolvedTarget: outcome.resolvedTarget)
+        }
+        return outcome
     }
 
     // MARK: Scripts (the evaluate tool, ofs-5uz.7)

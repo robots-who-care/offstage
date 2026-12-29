@@ -75,6 +75,64 @@ struct ToolSurfaceTests {
         #expect(definition.annotations.idempotentHint != true)
     }
 
+    /// The click tool (ofs-vhe.18): the shared target fragment (`TargetArgument.schemaProperties`), `acceptDialogs` and `tab`.
+    /// Confirms are held by default (docs/decisions.md, 2026-12-23, "Agent policies"): the flag's text must say so, and
+    /// never that they are dismissed.
+    @Test("click takes the target (ref, role, name, text, exact), acceptDialogs and tab, nothing required; confirms are held unless acceptDialogs")
+    func clickDefinition() throws {
+        let definition = V1Tool.click.definition
+        let schema = try #require(definition.inputSchema.objectValue)
+        let properties = try #require(schema["properties"]?.objectValue)
+        #expect(Set(properties.keys) == ["ref", "role", "name", "text", "exact", "acceptDialogs", "tab"])
+        for (key, value) in TargetArgument.schemaProperties {
+            #expect(properties[key] == value, "\(key) is the shared target argument")
+        }
+        #expect(schema["required"] == nil, "the target is one of three forms, which the tool checks")
+        #expect(schema["additionalProperties"] == .bool(false))
+        let flag = try #require(properties["acceptDialogs"]?.objectValue)
+        #expect(flag["type"]?.stringValue == "boolean")
+        let text = try #require(flag["description"]?.stringValue)
+        #expect(text.contains("confirm") && text.contains("held until answered with the dialog tool"), "\(text)")
+        #expect(!text.lowercased().contains("dismiss"), "confirms are held by default, not dismissed: \(text)")
+        #expect(properties["tab"] == V1Tool.read.definition.inputSchema.objectValue?["properties"]?.objectValue?["tab"])
+        #expect(definition.description?.contains("settled") == true)
+        #expect(definition.annotations.readOnlyHint != true)
+    }
+
+    /// The fill tool (ofs-vhe.19): `fields` (each the shared target fragment, `value`, `perKey` and `secret`), `submit` and
+    /// `tab`. The frozen schema's call-wide `perKey` moved onto each field, and its `label` gave way to the target fragment.
+    @Test("fill takes fields (the target, value, perKey and secret each, value required), submit and tab; nothing else")
+    func fillDefinition() throws {
+        let definition = V1Tool.fill.definition
+        let schema = try #require(definition.inputSchema.objectValue)
+        let properties = try #require(schema["properties"]?.objectValue)
+        #expect(Set(properties.keys) == ["fields", "submit", "tab"])
+        #expect(schema["required"] == .array(["fields"]))
+        #expect(schema["additionalProperties"] == .bool(false))
+        let fields = try #require(properties["fields"]?.objectValue)
+        #expect(fields["type"]?.stringValue == "array" && fields["minItems"] == .int(1))
+        #expect(fields["description"]?.stringValue?.contains("stops at the first that fails") == true)
+        let field = try #require(fields["items"]?.objectValue)
+        let fieldProperties = try #require(field["properties"]?.objectValue)
+        #expect(Set(fieldProperties.keys) == ["ref", "role", "name", "text", "exact", "value", "perKey", "secret"])
+        for (key, value) in TargetArgument.schemaProperties {
+            #expect(fieldProperties[key] == value, "\(key) is the shared target argument")
+        }
+        #expect(field["required"] == .array(["value"]), "the target is one of three forms, which the tool checks")
+        #expect(field["additionalProperties"] == .bool(false))
+        let value = try #require(fieldProperties["value"]?.objectValue?["description"]?.stringValue)
+        #expect(value.contains("label") && value.contains("value"), "a select's option goes by its label or its value: \(value)")
+        #expect(fieldProperties["perKey"]?.objectValue?["type"]?.stringValue == "boolean")
+        let secret = try #require(fieldProperties["secret"]?.objectValue)
+        #expect(secret["type"]?.stringValue == "boolean")
+        #expect(secret["description"]?.stringValue?.contains("kept out of replies and logs") == true)
+        let submit = try #require(properties["submit"]?.objectValue?["description"]?.stringValue)
+        #expect(submit.contains("Enter"), "\(submit)")
+        #expect(properties["tab"] == V1Tool.read.definition.inputSchema.objectValue?["properties"]?.objectValue?["tab"])
+        #expect(definition.description?.contains("settled") == true)
+        #expect(definition.annotations.readOnlyHint != true)
+    }
+
     @Test("evaluate takes script, arguments, world (isolated by default, or page) and tab, nothing else; its result is untrusted")
     func evaluateDefinition() throws {
         let definition = V1Tool.evaluate.definition
@@ -116,21 +174,30 @@ struct ToolSurfaceTests {
     /// were 10,280 bytes when dialog shipped, dialog's own 708 (the 15 before it: 9,571). About 350 of
     /// dialog's bytes are fixed: the schema's frame, the shared `tab` argument and the annotations.
     /// The budget leaves room for the parameters the remaining tool tasks refine; a new tool needs a
-    /// decisions.md entry anyway.
-    @Test("tools/list stays inside its byte budget, and the dialog definition inside its own")
+    /// decisions.md entry anyway. Click (ofs-vhe.18) brought the total to 10,982; fill (ofs-vhe.19), whose
+    /// fields each carry the 558-byte target fragment, to 11,526.
+    @Test("tools/list stays inside its byte budget, and the dialog and fill definitions inside their own")
     func definitionSize() throws {
         let encoder = JSONEncoder()
         let total = try encoder.encode(V1Tool.definitions).count
         let dialog = try encoder.encode(V1Tool.dialog.definition).count
-        print("TOOL-DEFINITIONS bytes total=\(total) dialog=\(dialog)")
+        let click = try encoder.encode(V1Tool.click.definition).count
+        let fill = try encoder.encode(V1Tool.fill.definition).count
+        print("TOOL-DEFINITIONS bytes total=\(total) dialog=\(dialog) click=\(click) fill=\(fill)")
         #expect(total <= Self.definitionsBudget, "tools/list definitions are \(total) bytes")
         #expect(dialog <= Self.dialogBudget, "the dialog definition is \(dialog) bytes")
+        #expect(fill <= Self.fillBudget, "the fill definition is \(fill) bytes")
     }
 
-    /// The byte budget of all 16 definitions as JSON (`JSONEncoder`, default options).
-    static let definitionsBudget = 11_000
+    /// The byte budget of all 16 definitions as JSON (`JSONEncoder`, default options). Raised from 11,000 (a test guard
+    /// from ofs-vhe.27, not a user decision) to 13,000 when fill shipped (ofs-vhe.19; the coordinator's note of
+    /// 2026-12-28 on that bead): Claude Code defers MCP tool schemas until they are searched for, so the token cost is in
+    /// responses, not tool definitions (docs/feature-priorities.md, section 3, principle 5). The wording stays tight anyway.
+    static let definitionsBudget = 13_000
     /// The dialog definition's budget.
     static let dialogBudget = 750
+    /// The fill definition's budget: its fields carry the target fragment, as click does.
+    static let fillBudget = 1_700
 }
 
 @Suite("Tool call activity")

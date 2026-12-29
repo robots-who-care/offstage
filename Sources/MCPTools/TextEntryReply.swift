@@ -39,8 +39,9 @@ public enum TextEntryReply {
 
 extension ToolReply {
     /// The reply with the outcome's text entry report (`ActionOutcome.textEntry`), when it has one: Offstage's lines in the
-    /// details, the field's shown value (page text) in the page block after anything already there. The fill tool calls
-    /// it with its outcome, after `withInput(from:)`.
+    /// details, the field's shown value (page text) in the page block after anything already there. For a reply about one
+    /// field, after `withInput(from:)`; the fill tool builds its per-field lines from `details` and `pageBlock` directly, so
+    /// it can label each with its field.
     public func withTextEntry(from outcome: ActionOutcome) -> ToolReply {
         guard let report = outcome.textEntry else { return self }
         var reply = self

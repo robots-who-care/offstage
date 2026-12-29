@@ -11,14 +11,17 @@ public struct ToolRouter: ToolRunning {
         self.fallback = fallback
     }
 
-    /// The runners of the tools that exist so far: `navigate`, `read`, `dialog`, `evaluate`, `tabs` and `screenshot`. The session
-    /// registry is `tabs`: it finds tabs, names sessions and resolves each caller's profile policy.
+    /// The runners of the tools that exist so far: `navigate`, `read`, `click`, `dialog`, `fill`, `evaluate`, `tabs` and
+    /// `screenshot`.
+    /// The session registry is `tabs`: it finds tabs, names sessions and resolves each caller's profile policy.
     public static func standard(engine: any BrowserEngine,
                                 tabs: any TabManaging & SessionNaming & ProfilePolicyResolving) -> ToolRouter {
         ToolRouter([
             .navigate: NavigateTool(engine: engine, tabs: tabs),
             .read: ReadTool(engine: engine, tabs: tabs),
+            .click: ClickTool(engine: engine, tabs: tabs),
             .dialog: DialogTool(engine: engine, tabs: tabs),
+            .fill: FillTool(engine: engine, tabs: tabs),
             .evaluate: EvaluateTool(engine: engine, tabs: tabs, policies: tabs),
             .tabs: TabsTool(engine: engine, tabs: tabs),
             .screenshot: ScreenshotTool(engine: engine, tabs: tabs),

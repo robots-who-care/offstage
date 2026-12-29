@@ -233,7 +233,7 @@ struct TextEntryTests {
             try await rig.reset()
             let outcome = try await rig.fill("Digit 4", "123456")
             #expect(outcome.route == .spi)
-            #expect(outcome.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeGroup(boxes: 6), verified: true), "\(String(describing: outcome.textEntry))")
+            #expect(outcome.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeGroup(boxes: 6), verified: true, fieldKind: .input), "\(String(describing: outcome.textEntry))")
             let values = try await rig.values()
             #expect(values["otp"] as? String == "123456", "\(values)")
             #expect(try await rig.keydowns() == ["1", "2", "3", "4", "5", "6"])
@@ -248,12 +248,12 @@ struct TextEntryTests {
         try await exclusive {
             let rig = try await rig(.spiOnly)
             let outcome = try await rig.fill("One-time code", "482913")
-            #expect(outcome.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeField, verified: true))
+            #expect(outcome.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeField, verified: true, fieldKind: .input))
             #expect(try await rig.values()["otpField"] as? String == "482913")
             #expect(try await rig.keydowns().count == 6)
             try await rig.reset()
             let long = try await rig.fill("One-time code", "1234567890123")
-            #expect(long.textEntry == TextEntryReport(entry: .pasteStyle, verified: true), "past 12 characters it is no code")
+            #expect(long.textEntry == TextEntryReport(entry: .pasteStyle, verified: true, fieldKind: .input), "past 12 characters it is no code")
             #expect(try await rig.keydowns().isEmpty)
             await rig.stop()
         }
@@ -276,10 +276,10 @@ struct TextEntryTests {
             #expect(values["three1"] as? String == "" && values["split1"] as? String == "" && values["pair1"] as? String == "", "nothing typed past the box: \(values)")
             // Four boxes, each in its own wrapper: a group, typed from the first.
             let wrapped = try await rig.fill("Wrapped 2", "4321")
-            #expect(wrapped.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeGroup(boxes: 4), verified: true), "\(String(describing: wrapped.textEntry))")
+            #expect(wrapped.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeGroup(boxes: 4), verified: true, fieldKind: .input), "\(String(describing: wrapped.textEntry))")
             // Four size-1 boxes whose page never moves the focus: Offstage moves it after its wait.
             let sized = try await rig.fill("Sized 1", "9876")
-            #expect(sized.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeGroup(boxes: 4), verified: true), "\(String(describing: sized.textEntry))")
+            #expect(sized.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeGroup(boxes: 4), verified: true, fieldKind: .input), "\(String(describing: sized.textEntry))")
             values = try await rig.values()
             #expect(["wrapped0", "wrapped1", "wrapped2", "wrapped3"].map { values[$0] as? String ?? "?" } == ["4", "3", "2", "1"], "\(values)")
             #expect(["sized0", "sized1", "sized2", "sized3"].map { values[$0] as? String ?? "?" } == ["9", "8", "7", "6"], "\(values)")
@@ -298,10 +298,10 @@ struct TextEntryTests {
         try await exclusive {
             let rig = try await rig(.spiOnly)
             let keyed = try await rig.fill("Keyed field", "abc123")
-            #expect(keyed.textEntry == TextEntryReport(entry: .pasteStyleThenPerKey, attempts: 2, verified: true), "\(String(describing: keyed.textEntry))")
+            #expect(keyed.textEntry == TextEntryReport(entry: .pasteStyleThenPerKey, attempts: 2, verified: true, fieldKind: .input), "\(String(describing: keyed.textEntry))")
             #expect(keyed.summary?.contains("typed the text again per key") == true, "\(keyed.summary ?? "nil")")
             let nopaste = try await rig.fill("No paste field", "hello")
-            #expect(nopaste.textEntry == TextEntryReport(entry: .pasteStyleThenPerKey, attempts: 2, verified: true), "\(String(describing: nopaste.textEntry))")
+            #expect(nopaste.textEntry == TextEntryReport(entry: .pasteStyleThenPerKey, attempts: 2, verified: true, fieldKind: .input), "\(String(describing: nopaste.textEntry))")
             let values = try await rig.values()
             #expect(values["keyed"] as? String == "abc123" && values["nopaste"] as? String == "hello", "\(values)")
             let state = try await rig.state()
@@ -353,12 +353,12 @@ struct TextEntryTests {
         try await exclusive {
             let rig = try await rig(.spiOnly)
             let outcome = try await rig.fill("Replaced field", "abc")
-            #expect(outcome.textEntry == TextEntryReport(entry: .pasteStyle, verified: false, unreadable: .replaced), "\(String(describing: outcome.textEntry))")
+            #expect(outcome.textEntry == TextEntryReport(entry: .pasteStyle, verified: false, unreadable: .replaced, fieldKind: .input), "\(String(describing: outcome.textEntry))")
             #expect(try await rig.values()["replaced"] as? String == "abc", "the text went in")
             // A secret: not an error, but never the plain "filled" of a verified secret fill, and no value anywhere.
             let secret = try await rig.fill("Replaced password", "fx-Replaced-5", sensitivity: .carriesSecret)
             #expect(secret.summary == ActionOutcome.unverifiedFillSummary, "\(secret.summary ?? "nil")")
-            #expect(secret.textEntry == TextEntryReport(entry: .pasteStyle, verified: false, unreadable: .replaced), "\(String(describing: secret.textEntry))")
+            #expect(secret.textEntry == TextEntryReport(entry: .pasteStyle, verified: false, unreadable: .replaced, fieldKind: .input), "\(String(describing: secret.textEntry))")
             #expect(!String(describing: secret).contains("fx-Replaced"))
             #expect(try await rig.values()["replacedSecretLength"] as? Int == 13, "the secret went in")
             await rig.stop()
@@ -382,12 +382,12 @@ struct TextEntryTests {
             #expect(values["frameField"] as? String == "" && (values["frameKeys"] as? [Any])?.isEmpty == true, "\(values)")
             #expect(try await rig.log().allSatisfy { !($0["type"] as? String ?? "").hasPrefix("key") }, "no key reached the main page either")
             let pasted = try await rig.fill("Frame field", "frame-42")
-            #expect(pasted.textEntry == TextEntryReport(entry: .pasteStyle, verified: true), "\(String(describing: pasted.textEntry))")
+            #expect(pasted.textEntry == TextEntryReport(entry: .pasteStyle, verified: true, fieldKind: .input), "\(String(describing: pasted.textEntry))")
             values = try await rig.values()
             #expect(values["frameField"] as? String == "frame-42", "\(values)")
             let left = try await rig.fill("Leaving password", "fx-Leaving-8", sensitivity: .carriesSecret)
             #expect(left.summary == ActionOutcome.unverifiedFillSummary, "\(left.summary ?? "nil")")
-            #expect(left.textEntry == TextEntryReport(entry: .pasteStyle, verified: false, unreadable: .pageLeft), "\(String(describing: left.textEntry))")
+            #expect(left.textEntry == TextEntryReport(entry: .pasteStyle, verified: false, unreadable: .pageLeft, fieldKind: .input), "\(String(describing: left.textEntry))")
             #expect(!String(describing: left).contains("fx-Leaving"))
             values = try await rig.values()
             #expect(values["leavingFrameGone"] as? Bool == true, "\(values)")
@@ -493,7 +493,7 @@ struct TextEntryTests {
             #expect(seen.isEmpty, "nothing was typed or cleared: \(seen)")
             // Accented Latin-1 letters go in paste-style, verified.
             let accents = try await rig.fill("Plain field", "café año Straße")
-            #expect(accents.textEntry == TextEntryReport(entry: .pasteStyle, verified: true))
+            #expect(accents.textEntry == TextEntryReport(entry: .pasteStyle, verified: true, fieldKind: .input))
             #expect(try await rig.values()["plain"] as? String == "café año Straße")
             await rig.stop()
         }
@@ -508,7 +508,7 @@ struct TextEntryTests {
             #expect(TextSubstitution.isDisabled, "the product view's factory switches WebKit's text substitutions off for the process")
             let text = "Az09 !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ He said \"it's done\" -- 'ok'"
             let outcome = try await rig.fill("Plain field", text, entry: .perKey)
-            #expect(outcome.textEntry == TextEntryReport(entry: .perKey, verified: true), "\(String(describing: outcome.textEntry))")
+            #expect(outcome.textEntry == TextEntryReport(entry: .perKey, verified: true, fieldKind: .input), "\(String(describing: outcome.textEntry))")
             #expect(try await rig.values()["plain"] as? String == text)
             #expect(try await rig.keydowns().count == text.count)
             await rig.stop()
@@ -522,11 +522,11 @@ struct TextEntryTests {
         try await exclusive {
             let rig = try await rig(.spiOnly)
             let field = try await rig.fill("Prefilled field", " world", replacing: false)
-            #expect(field.textEntry == TextEntryReport(entry: .pasteStyle, verified: true), "\(String(describing: field.textEntry))")
+            #expect(field.textEntry == TextEntryReport(entry: .pasteStyle, verified: true, fieldKind: .input), "\(String(describing: field.textEntry))")
             #expect(try await rig.values()["prefilled"] as? String == "hello world")
             try await rig.fill("Editable", "first")
             let editable = try await rig.fill("Editable", " second", replacing: false)
-            #expect(editable.textEntry == TextEntryReport(entry: .perKey, verified: true), "typed after the content: \(String(describing: editable.textEntry))")
+            #expect(editable.textEntry == TextEntryReport(entry: .perKey, verified: true, fieldKind: .editable), "typed after the content: \(String(describing: editable.textEntry))")
             #expect(try await rig.values()["editable"] as? String == "first second")
             // An append whose value differs is not typed again: emptying the field would lose its old value.
             let phone = try await rig.fill("Phone", "555", replacing: false)
@@ -544,7 +544,7 @@ struct TextEntryTests {
             let secret = "fx-Secret-7Qz\"\\path"
             let outcome = try await rig.fill("Password", secret, sensitivity: .carriesSecret)
             #expect(outcome.summary == ActionOutcome.filledSummary)
-            #expect(outcome.textEntry == TextEntryReport(entry: .pasteStyle, verified: true))
+            #expect(outcome.textEntry == TextEntryReport(entry: .pasteStyle, verified: true, fieldKind: .input))
             #expect(!String(describing: outcome).contains("fx-Secret"))
             #expect(try await rig.values()["secretLength"] as? Int == secret.count)
             let failed = await rig.failure("Short password", secret, sensitivity: .carriesSecret)
@@ -553,12 +553,12 @@ struct TextEntryTests {
             #expect(!String(describing: try await rig.log()).contains("fx-Secret"), "the page's log holds lengths only")
             // Typed per key, verified the same way.
             let keyed = try await rig.fill("Password", "fx-Typed-42", entry: .perKey, sensitivity: .carriesSecret)
-            #expect(keyed.summary == ActionOutcome.filledSummary && keyed.textEntry == TextEntryReport(entry: .perKey, verified: true))
+            #expect(keyed.summary == ActionOutcome.filledSummary && keyed.textEntry == TextEntryReport(entry: .perKey, verified: true, fieldKind: .input))
             // Automatic mode retries a secret per key too: a password field that refuses pastes takes it on the retry. Both entries
             // go by the SPI route into the same field (one route, no route failed), and the page saw keys by length only.
             let blocked = try await rig.fill("No paste password", "fx-Blocked-31", sensitivity: .carriesSecret)
             #expect(blocked.summary == ActionOutcome.filledSummary)
-            #expect(blocked.textEntry == TextEntryReport(entry: .pasteStyleThenPerKey, attempts: 2, verified: true), "\(String(describing: blocked.textEntry))")
+            #expect(blocked.textEntry == TextEntryReport(entry: .pasteStyleThenPerKey, attempts: 2, verified: true, fieldKind: .input), "\(String(describing: blocked.textEntry))")
             #expect(blocked.route == .spi && blocked.failedRoutes.isEmpty, "\(blocked)")
             #expect(!String(describing: blocked).contains("fx-Blocked"))
             #expect(try await rig.values()["nopasteSecretLength"] as? Int == 13)
@@ -581,7 +581,7 @@ struct TextEntryTests {
             let code = "804317"
             let keyed = try await rig.fill("Digit 4", code, entry: .perKey, sensitivity: .carriesSecret)
             #expect(keyed.summary == ActionOutcome.filledSummary)
-            #expect(keyed.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeGroup(boxes: 6), verified: true), "\(String(describing: keyed.textEntry))")
+            #expect(keyed.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeGroup(boxes: 6), verified: true, fieldKind: .input), "\(String(describing: keyed.textEntry))")
             #expect(!String(describing: keyed).contains(code))
             #expect(try await rig.values()["otp"] as? String == code)
             #expect(try await rig.keydowns() == code.map(String.init), "six trusted keydowns, one per digit, from the first box")
@@ -590,7 +590,7 @@ struct TextEntryTests {
             try await rig.reset()
             let automatic = try await rig.fill("Digit 1", "590261", sensitivity: .carriesSecret)
             #expect(automatic.summary == ActionOutcome.filledSummary)
-            #expect(automatic.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeGroup(boxes: 6), verified: true), "\(String(describing: automatic.textEntry))")
+            #expect(automatic.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeGroup(boxes: 6), verified: true, fieldKind: .input), "\(String(describing: automatic.textEntry))")
             let automaticKeys = try await rig.keydowns()
             #expect(try await rig.values()["otp"] as? String == "590261" && automaticKeys.count == 6, "\(automaticKeys.count) keydowns")
             // A code longer than the group: refused before anything is typed, as a category only.
@@ -600,7 +600,7 @@ struct TextEntryTests {
             #expect(try await rig.values()["otp"] as? String == "590261" && refusedKeys.isEmpty, "\(refusedKeys.count) keydowns")
             // The single autocomplete=one-time-code field.
             let field = try await rig.fill("One-time code", "771205", sensitivity: .carriesSecret)
-            #expect(field.summary == ActionOutcome.filledSummary && field.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeField, verified: true))
+            #expect(field.summary == ActionOutcome.filledSummary && field.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeField, verified: true, fieldKind: .input))
             #expect(try await rig.values()["otpField"] as? String == "771205")
             await rig.stop()
         }
@@ -615,7 +615,7 @@ struct TextEntryTests {
             let rig = try await rig(.scriptOnly)
             try await rig.reset()
             let outcome = try await rig.fill("Plain field", "hello")
-            #expect(outcome.route == .scriptEditing && outcome.textEntry == TextEntryReport(entry: .pasteStyle, verified: true), "\(outcome)")
+            #expect(outcome.route == .scriptEditing && outcome.textEntry == TextEntryReport(entry: .pasteStyle, verified: true, fieldKind: .input), "\(outcome)")
             let log = try await rig.log().filter { $0["id"] as? String == "plain" }
             let inputs = log.filter { ["beforeinput", "input"].contains($0["type"] as? String ?? "") }
             #expect(inputs.count == 2 && inputs.allSatisfy { $0["trusted"] as? Bool == true && $0["inputType"] as? String == "insertText" }, "\(log)")

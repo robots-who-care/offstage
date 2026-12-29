@@ -734,9 +734,11 @@ final class ReaderBridge {
     }
 
     /// Chooses the option of the ref's `<select>` whose value, or else whose label, is `value`: the script finds it,
-    /// `_performInteraction` selects it by node id (never a click: no menu opens), and the script then dispatches
-    /// `input` and `change`, which the selection alone does not fire. What the input router may answer with the script
-    /// route (ofs-vhe.10): the SPI missing, a select with no uid, and WebKit refusing the selection.
+    /// `_performInteraction` selects it by node id with the option's value (never a click: no menu opens; WebKit matches
+    /// the text against option values, harness/fixtures/notes/select-change.md), and the script then dispatches `input`
+    /// and `change`, which the selection alone does not fire. The outcome says how the text matched (`OptionMatch`,
+    /// ofs-vhe.19). What the input router may answer with the script route (ofs-vhe.10): the SPI missing, a select with no
+    /// uid, and WebKit refusing the selection.
     func select(_ ref: String, value: String, redact: @Sendable (String) -> String = { $0 },
                 timeout: Duration = .seconds(10)) async throws(EngineError) -> ActionOutcome {
         guard SPIConfiguration.isTextExtractionSettingOn(in: webView.configuration.preferences) else {
@@ -759,12 +761,13 @@ final class ReaderBridge {
         try Self.throwIfStale(object, ref: ref)
         switch object["status"] as? String {
         case "ok": break
-        case "not-select": throw .invalidRequest("the element is not a <select>")
+        case "not-select": throw SelectRules.notASelect
         case "disabled": throw .actionFailed("the select is disabled")
         case "option-disabled": throw .actionFailed("that option is disabled")
         default: throw .actionFailed("the select has no option with that value or label")
         }
         guard let optionValue = object["value"] as? String else { throw .actionFailed("the select has no option with that value or label") }
+        let match = (object["by"] as? String).flatMap(OptionMatch.init(rawValue:))
         let summary: String?
         let sentBefore = InputAttempt.willSend()
         do {
@@ -777,7 +780,7 @@ final class ReaderBridge {
         }
         let announced = try await callInFrame(Script.announce, ["ref": scriptRef, "chosen": optionValue], frame: frame, ref: ref, timeout: timeout)
         guard announced as? Bool == true else { throw .actionFailed("the select did not take the option") }
-        return ActionOutcome(summary: summary.map(redact))
+        return ActionOutcome(summary: summary.map(redact), optionMatch: match)
     }
 
     // MARK: Helpers
@@ -874,10 +877,14 @@ final class ReaderBridge {
               if (el.localName !== 'select') return { status: 'not-select' };
               if (el.disabled) return { status: 'disabled' };
               const options = Array.from(el.options);
-              const match = options.find(o => o.value === wanted) || options.find(o => o.label.trim() === String(wanted).trim());
+              const label = String(wanted).trim();
+              const byValue = options.find(o => o.value === wanted);
+              const byLabel = options.find(o => o.label.trim() === label);
+              const match = byValue || byLabel;
               if (!match) return { status: 'no-option' };
               if (match.disabled) return { status: 'option-disabled' };
-              return { status: 'ok', value: match.value };
+              const by = !byValue || byValue.label.trim() === label ? 'label' : byLabel ? 'value over label' : 'value';
+              return { status: 'ok', value: match.value, by };
             })()
             """
 

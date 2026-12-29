@@ -29,7 +29,7 @@
 // The text of a fill arrives as a call argument only and never leaves this file: no result, error or log carries it.
 (() => {
   'use strict';
-  const VERSION = 2;
+  const VERSION = 3;
   const installed = globalThis.offstageScriptInput;
   if (installed && installed.version === VERSION) return VERSION;
   const reader = globalThis.offstageReader;
@@ -382,7 +382,9 @@
     if (disabledAt(el)) return { status: 'disabled' };
     const options = Array.from(el.options);
     const want = String(wanted);
-    const match = options.find(o => o.value === want) || options.find(o => o.label.trim() === want.trim());
+    const byValue = options.find(o => o.value === want);
+    const byLabel = options.find(o => o.label.trim() === want.trim());
+    const match = byValue || byLabel;
     if (!match) return { status: 'no-option' };
     if (match.disabled || (match.parentElement && match.parentElement.localName === 'optgroup' && match.parentElement.disabled)) {
       return { status: 'option-disabled' };
@@ -392,7 +394,10 @@
     else match.selected = true;
     el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
-    return { status: 'ok', index: options.indexOf(match), count: options.length };
+    // How the text matched (ofs-vhe.19): an option's label (also when its value is its label), else its value, noting when
+    // another option is labelled with the text.
+    const by = !byValue || byValue.label.trim() === want.trim() ? 'label' : byLabel ? 'value over label' : 'value';
+    return { status: 'ok', index: options.indexOf(match), count: options.length, by };
   };
 
   // MARK: Scroll

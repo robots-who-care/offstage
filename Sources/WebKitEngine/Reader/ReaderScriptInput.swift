@@ -10,7 +10,7 @@ import WebKit
 @MainActor
 enum ScriptInputScript {
     /// The script's `VERSION`. A test checks that the two agree.
-    static let version = 2
+    static let version = 3
     static let globalName = "offstageScriptInput"
     static var source: String { ScriptInputSource.text }
 
@@ -63,6 +63,11 @@ extension ReaderBridge {
                 return try await enterTextByScript(target, text: text, replacing: replacing, mode: entry, sensitivity: sensitivity,
                                                    redact: redact, timeout: timeout)
             }
+            if case .select(let target, let value) = action {
+                let (summary, match) = try await selectByScript(target, value: value, deadline: ScriptDeadline(timeout))
+                return ActionOutcome(summary: secret ? ActionOutcome.filledSummary : redact(summary), route: .script,
+                                     optionMatch: secret ? nil : match)
+            }
             let summary = try await runByScript(action, secret: secret, deadline: ScriptDeadline(timeout))
             return ActionOutcome(summary: secret ? ActionOutcome.filledSummary : redact(summary), route: .script)
         } catch {
@@ -84,11 +89,8 @@ extension ReaderBridge {
                                               frame: frame, ref: ref, timeout: try deadline.remaining())
             return try Self.fillSummary(reply, ref: ref, replacing: replacing)
         case .select(let target, let value):
-            let (ref, scriptRef, frame) = try await scriptTarget(target, action: "select", deadline: deadline)
-            InputAttempt.willSend()
-            let reply = try await callInFrame(ScriptInputScript.expression("select(ref, wanted)"), ["ref": scriptRef, "wanted": value],
-                                              frame: frame, ref: ref, timeout: try deadline.remaining())
-            return try Self.selectSummary(reply, ref: ref)
+            // `performByScript` takes selects before this (`selectByScript`, with how the option matched); kept for completeness.
+            return try await selectByScript(target, value: value, deadline: deadline).summary
         case .press:
             throw .capabilityUnavailable(Self.pressDetail, gap: .notOnRoute(.script))
         case .scroll(let target, let direction):
@@ -111,6 +113,21 @@ extension ReaderBridge {
                 return try Self.scrollSummary(reply, ref: ref, direction: direction)
             }
         }
+    }
+
+    // MARK: Select
+
+    /// A select at its element in its frame: the dispatcher finds the option by value, else by label, chooses it and sends
+    /// `input` and `change`. Returns the summary and how the text matched the option (`OptionMatch`, ofs-vhe.19).
+    private func selectByScript(_ target: ElementTarget, value: String,
+                                deadline: ScriptDeadline) async throws(EngineError) -> (summary: String, match: OptionMatch?) {
+        let (ref, scriptRef, frame) = try await scriptTarget(target, action: "select", deadline: deadline)
+        InputAttempt.willSend()
+        let reply = try await callInFrame(ScriptInputScript.expression("select(ref, wanted)"), ["ref": scriptRef, "wanted": value],
+                                          frame: frame, ref: ref, timeout: try deadline.remaining())
+        let summary = try Self.selectSummary(reply, ref: ref)
+        let match = ((reply as? [String: Any])?["by"] as? String).flatMap(OptionMatch.init(rawValue:))
+        return (summary, match)
     }
 
     // MARK: Click and hover
@@ -249,7 +266,7 @@ extension ReaderBridge {
         let object = try object(reply, ref: ref)
         switch object["status"] as? String {
         case "ok": break
-        case "not-select": throw .invalidRequest("the element is not a <select>")
+        case "not-select": throw SelectRules.notASelect
         case "disabled": throw .targetRefused(ref, reason: .disabled)
         case "option-disabled": throw .actionFailed("that option is disabled")
         case "no-option": throw .actionFailed("the select has no option with that value or label")

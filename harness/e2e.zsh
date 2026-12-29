@@ -14,8 +14,10 @@
 # --route pins each case's sessions to one input route, right after each helper's handshake, through the app's dev
 # hook (`offstage-mcp --dev-input-route`, dev-signed apps only; ofs-5uz.3): actions take that route alone, with no
 # fallthrough, and nsevent also treats the interaction SPI as missing. js is the app's script route. Each case's
-# results carry the app's answers (route_pins). No case sends input yet (the input tools' cases are ofs-vhe.18-20), so
-# for now a run with --route proves the pin, not the route.
+# results carry the app's answers (route_pins). The act suite's click cases (ofs-vhe.18) send input, and expect the
+# pinned route's input line and isTrusted (js: script events, untrusted); its fill cases (ofs-vhe.19) expect the SPI
+# route's lines or, with js, the script route's (per key and the submit's Enter refused), and skip with nsevent; the
+# press cases are ofs-vhe.20.
 #
 # --only runs just the named required cases; the rest of the suite is not run or reported. An id
 # that no selected suite requires is a usage error (exit 2), so a typo cannot pass vacuously.

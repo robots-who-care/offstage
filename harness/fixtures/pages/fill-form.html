@@ -1,0 +1,83 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}input,select,textarea,button{display:block;margin:6px 0;font-size:16px;min-width:220px}input,select,button{height:34px}textarea{height:60px}.box{display:inline-block;width:32px;min-width:0;text-align:center}</style><title>Fixture fill form</title></head><body>
+<!-- The fill tool (ofs-vhe.19; harness/suites/act.py fill-* and Tests/WebKitEngineTests/FillToolPageTests.swift).
+     Names come from aria-label only, so a text target ("Fx email address") matches the field and nothing else.
+     window.__ff counts each field's input and change events (and whether every one was trusted), and records each
+     submit: how many, the submitter, whether the submit event was trusted, and the non-secret values at that moment.
+     The password fields are never read back as values: only their length and a checksum leave the page. -->
+
+<form id="profile" onsubmit="return window.__ff.submitted(event, 'profile')">
+  <input id="fullName" aria-label="Full name">
+  <input id="email" aria-label="Fx email address">
+  <textarea id="message" aria-label="Message"></textarea>
+  <select id="country" aria-label="Country"><option value="">Choose a country</option><option value="ca">Canada</option><option value="fr">France</option><option value="jp">Japan</option></select>
+  <select id="size" aria-label="Size"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select>
+  <input id="password" type="password" aria-label="Profile password">
+  <button id="save" type="submit">Save profile</button>
+</form>
+
+<!-- A select whose option values are the other options' labels: "Top" is the first option's value and the second's label,
+     and a value matches first. -->
+<select id="shelf" aria-label="Shelf"><option value="Top">Bottom</option><option value="Bottom">Top</option></select>
+
+<!-- Fields that refuse input: read-only (one a password field), and one the page enables on a timer (enableLaterAfter). -->
+<input id="locked" aria-label="Locked field" readonly value="fixed">
+<input id="lockedSecret" type="password" aria-label="Locked password" readonly>
+<input id="later" aria-label="Later field" disabled>
+
+<!-- A six-box one-time code that moves the focus to the next box on input, as such widgets do for a person. -->
+<form id="codeForm" onsubmit="return window.__ff.submitted(event, 'code')">
+  <input id="code0" class="box" maxlength="1" inputmode="numeric" autocomplete="one-time-code" aria-label="Code digit 1"><input id="code1" class="box" maxlength="1" inputmode="numeric" aria-label="Code digit 2"><input id="code2" class="box" maxlength="1" inputmode="numeric" aria-label="Code digit 3"><input id="code3" class="box" maxlength="1" inputmode="numeric" aria-label="Code digit 4"><input id="code4" class="box" maxlength="1" inputmode="numeric" aria-label="Code digit 5"><input id="code5" class="box" maxlength="1" inputmode="numeric" aria-label="Code digit 6">
+</form>
+<span id="status" aria-label="FxFillStatus">idle</span>
+
+<script>
+(() => {
+  const byId = id => document.getElementById(id);
+  const fields = ['fullName', 'email', 'message', 'country', 'size', 'password', 'shelf', 'locked', 'lockedSecret', 'later',
+    'code0', 'code1', 'code2', 'code3', 'code4', 'code5'];
+  const secret = new Set(['password', 'lockedSecret']);
+  // A checksum of a value, so a case can check a password field without its value leaving the page.
+  const checksum = value => [...value].reduce((sum, ch) => (sum * 31 + ch.codePointAt(0)) % 1000000007, 7);
+  const values = () => Object.fromEntries(fields.filter(id => !secret.has(id)).map(id => [id, byId(id).value]));
+  let keydowns = [];
+  for (const id of fields) {
+    const el = byId(id);
+    for (const type of ['input', 'change']) {
+      el.addEventListener(type, event => {
+        __fixture.count(`${type}_${id}`);
+        const key = `${type}_${id}_trusted`;
+        __fixture.set(key, (__fixture.get(key) ?? true) && event.isTrusted);
+      });
+    }
+  }
+  // The code boxes' keydowns, trusted or not, with the box that took each (never a password field's).
+  document.addEventListener('keydown', event => {
+    const id = event.target && event.target.id;
+    if (id && id.startsWith('code')) keydowns.push({ id, trusted: event.isTrusted, key: event.key });
+  }, true);
+  // A digit moves the focus to the next box.
+  const boxes = [...document.querySelectorAll('#codeForm input')];
+  boxes.forEach((box, i) => box.addEventListener('input', () => { if (box.value && boxes[i + 1]) boxes[i + 1].focus(); }));
+
+  window.__ff = {
+    submitted(event, form) {
+      event.preventDefault();
+      __fixture.count(`submit_${form}`);
+      __fixture.set(`submit_${form}_trusted`, event.isTrusted);
+      __fixture.set(`submit_${form}_submitter`, event.submitter ? event.submitter.id : null);
+      __fixture.set(`submit_${form}_values`, values());
+      byId('status').textContent = `submitted ${form}`;
+      return false;
+    },
+    enableLaterAfter(ms) { setTimeout(() => { byId('later').disabled = false; }, ms); return true; },
+    keydowns: () => keydowns,
+    // Length and checksum of a password field: whether it holds what a case typed, without the value.
+    secretCheck: id => ({ length: byId(id).value.length, checksum: checksum(byId(id).value) }),
+  };
+  __fixture.onReset = () => { keydowns = []; byId('status').textContent = 'idle'; };
+  __fixture.liveState = () => ({ ...values(), passwordLength: byId('password').value.length,
+    lockedSecretLength: byId('lockedSecret').value.length, code: boxes.map(box => box.value).join(''),
+    later_enabled: !byId('later').disabled, status: byId('status').textContent, active: document.activeElement && document.activeElement.id });
+})();
+</script>
+</body></html>

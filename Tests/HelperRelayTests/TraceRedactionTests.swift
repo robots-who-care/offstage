@@ -3,7 +3,8 @@ import Testing
 @testable import HelperRelay
 
 /// The debug trace keeps the dialog tool's prompt_text by its length only (ofs-vhe.27): a page can
-/// prompt for anything, a password included. Every other frame stays byte for byte.
+/// prompt for anything, a password included; and a fill field marked secret the same (ofs-vhe.19). Every other frame stays
+/// byte for byte.
 @Suite("Trace redaction")
 struct TraceRedactionTests {
     private let secret = "fx-typed-hunter2"
@@ -48,6 +49,37 @@ struct TraceRedactionTests {
         let messages = try #require(try JSONSerialization.jsonObject(with: traced) as? [[String: Any]])
         #expect(messages.count == 3)
         #expect(((messages[1]["params"] as? [String: Any])?["arguments"] as? [String: Any])?["prompt_text"] as? String == "[prompt_text: not a string]")
+    }
+
+    /// ofs-vhe.19: a fill field marked secret keeps its value out of the trace; the call's other fields and arguments stay.
+    @Test("a fill call's secret field values become their lengths; ordinary fields, targets and flags are kept")
+    func fillSecretFields() throws {
+        let frame = call("fill", #"{"fields":[{"role":"textbox","name":"Email","value":"fx-ordinary-text"},"#
+            + #"{"ref":"14","value":"\#(secret)","secret":true},{"text":"Code","value":"\#(secret)-2","secret":"yes","perKey":true}],"submit":true}"#)
+        let traced = TraceRedaction.redacting(frame)
+        #expect(String(decoding: traced, as: UTF8.self).range(of: "hunter2") == nil)
+        let kept = try arguments(in: traced)
+        let fields = try #require(kept["fields"] as? [[String: Any]])
+        #expect(fields.count == 3)
+        #expect(fields[0]["value"] as? String == "fx-ordinary-text", "an ordinary field is kept")
+        #expect(fields[1]["value"] as? String == "[value: 16 characters]" && fields[1]["ref"] as? String == "14")
+        #expect(fields[2]["value"] as? String == "[value: 18 characters]", "a malformed secret flag still keeps the value out")
+        #expect(fields[2]["perKey"] as? Bool == true)
+        #expect(kept["submit"] as? Bool == true)
+    }
+
+    @Test("a fill call with no secret field, or secret false, is written byte for byte")
+    func fillWithoutSecrets() {
+        let frames = [
+            call("fill", #"{"fields":[{"ref":"12","value":"fx-plain"}]}"#),
+            call("fill", #"{"fields":[{"ref":"12","value":"fx-plain","secret":false}]}"#),
+            call("fill", #"{"fields":[{"ref":"12","value":"fx-plain","secret":null}]}"#),
+            // Another tool's "secret" argument is not a fill field's.
+            call("evaluate", #"{"script":"return secret","arguments":{"secret":"x"}}"#),
+        ]
+        for frame in frames {
+            #expect(TraceRedaction.redacting(frame) == frame, "\(String(decoding: frame, as: UTF8.self))")
+        }
     }
 
     @Test("frames without a dialog prompt_text are written byte for byte")

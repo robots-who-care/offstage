@@ -9,7 +9,8 @@ import OffstageEngine
 ///
 /// `parse` turns a call's arguments into an `ElementTarget`; `schemaProperties` is the JSON Schema fragment a tool merges
 /// into its own (a flat set of properties: the parser, not the schema, says which combination is wrong); `failureReply`
-/// renders the engine's ambiguous and no-match errors. The click and fill tools (ofs-vhe.18, ofs-vhe.19) wire them in.
+/// renders the engine's ambiguous and no-match errors. The click tool (ofs-vhe.18, `ClickTool`) uses them, and the fill tool
+/// (ofs-vhe.19, `FillTool`) for each field.
 public enum TargetArgument {
     /// The argument names the target takes, as a tool's schema lists them.
     public static let keys: Set<String> = ["ref", "role", "name", "text", "exact"]
@@ -130,7 +131,14 @@ public enum TargetArgument {
 
     /// One candidate as the untrusted block shows it.
     static func candidateLine(_ candidate: TargetCandidate) -> String {
-        var line = "- " + ResponseContract.singleLine(candidate.role)
+        "- " + elementLine(candidate)
+    }
+
+    /// An element in the snapshot's inline format, for the untrusted block only (its role and name are page text):
+    /// `button "Save" [ref=212] [in view]`, with `[frame=N]` and `[inside]` when they apply. The click tool shows the element
+    /// a role or text target resolved to this way.
+    static func elementLine(_ candidate: TargetCandidate) -> String {
+        var line = ResponseContract.singleLine(candidate.role)
         if !candidate.name.isEmpty { line += " " + SnapshotReply.quote(candidate.name) }
         var tags = ["[ref=\(ResponseContract.singleLine(candidate.ref))]"]
         if candidate.isInView { tags.append("[in view]") }
