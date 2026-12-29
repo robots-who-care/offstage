@@ -384,14 +384,12 @@ enum NSEventKeys {
     }
 
     /// Shortcuts Offstage never presses: the clipboard's (the page could reach the system pasteboard) and the app's and
-    /// window's (a main menu or AppKit could act on Offstage itself). The app has no main menu today; one added later needs
-    /// its key equivalents here, since WebKit hands an unhandled key back to `NSApp.sendEvent`.
-    static let refusedCommandKeys: Set<String> = ["c", "x", "v", "q", "w", "h", "m", "`", ",", "Tab", "Space"]
+    /// window's (a main menu or AppKit could act on Offstage itself). `KeyPress.refusedMetaKeys`, which the press tool checks
+    /// too, before anything is sent (ofs-vhe.20).
+    static var refusedCommandKeys: Set<String> { KeyPress.refusedMetaKeys }
 
     static func stroke(for chord: KeyChord) throws(EngineError) -> KeyStroke {
-        if chord.modifiers.contains(.meta), refusedCommandKeys.contains(chord.key.count == 1 ? chord.key.lowercased() : chord.key) {
-            throw .invalidRequest("Offstage never presses Meta+\(chord.key): it is a clipboard, app or window shortcut")
-        }
+        if let refusal = KeyPress.refusal(for: chord) { throw .invalidRequest(refusal) }
         var flags: NSEvent.ModifierFlags = []
         if chord.modifiers.contains(.meta) { flags.insert(.command) }
         if chord.modifiers.contains(.control) { flags.insert(.control) }

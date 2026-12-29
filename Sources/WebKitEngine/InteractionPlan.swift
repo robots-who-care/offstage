@@ -83,12 +83,9 @@ struct InteractionPlan: Equatable {
 
 /// Splits what to press into the single keys WebKit takes one interaction at a time.
 enum Keystrokes {
-    /// Key names WebKit's key press understands as one key. A string equal to one of these is a
-    /// single key press; anything else is typed character by character.
-    static let namedKeys: Set<String> = [
-        "Enter", "Return", "Tab", "Escape", "Backspace", "Delete", "Space",
-        "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown",
-    ]
+    /// Key names WebKit's key press understands as one key (`KeyPress.namedKeys`, shared with the press tool). A string
+    /// equal to one of these is a single key press; anything else is typed character by character.
+    static var namedKeys: Set<String> { KeyPress.namedKeySet }
 
     /// The one-key units of `keys`. WebKit's key press types only the printable ASCII characters (measured on macOS 27.3,
     /// ofs-vhe.11: all 95 from U+0020 to U+007E typed; all 96 Latin-1 characters from U+00A0 to U+00FF and a tab refused, with
@@ -105,50 +102,7 @@ enum Keystrokes {
     }
 }
 
-/// A key with modifiers, as the press tool takes it (`Meta+A`, `Shift+ArrowLeft`, `Control+Shift+Z`): one or more
-/// modifiers, each followed by `+`, then one key, a named key (`Keystrokes.namedKeys`) or one printable ASCII character.
-/// Modifier names: Meta, Command, Cmd; Control, Ctrl; Alt, Option; Shift, in any case. Only the NSEvent route presses a
-/// chord (ofs-5uz.3): WebKit's key press takes no modifier keys, so the SPI route rules a chord out before anything is sent.
-struct KeyChord: Equatable {
-    enum Modifier: Hashable {
-        case meta, control, alt, shift
-    }
-
-    let modifiers: Set<Modifier>
-    /// A named key, or one printable ASCII character as given.
-    let key: String
-
-    /// The chord `keys` spells, or nil when it is no chord (plain text or a lone named key).
-    static func parse(_ keys: String) -> KeyChord? {
-        var parts = keys.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
-        // A trailing "++" is the plus key itself.
-        if keys.hasSuffix("++") {
-            parts.removeLast(2)
-            parts.append("+")
-        }
-        guard parts.count >= 2, let key = parts.last else { return nil }
-        var modifiers: Set<Modifier> = []
-        for name in parts.dropLast() {
-            guard let modifier = modifier(named: name) else { return nil }
-            modifiers.insert(modifier)
-        }
-        if let named = Keystrokes.namedKeys.first(where: { $0.caseInsensitiveCompare(key) == .orderedSame }) {
-            return KeyChord(modifiers: modifiers, key: named)
-        }
-        guard key.count == 1, TextEntryRules.isTypeablePerKey(key), key != " " else { return nil }
-        return KeyChord(modifiers: modifiers, key: key)
-    }
-
-    private static func modifier(named name: String) -> Modifier? {
-        switch name.lowercased() {
-        case "meta", "command", "cmd": .meta
-        case "control", "ctrl": .control
-        case "alt", "option": .alt
-        case "shift": .shift
-        default: nil
-        }
-    }
-}
+// `KeyChord`, the chord grammar, is in OffstageEngine (`KeyPress.swift`), which the press tool shares (ofs-vhe.20).
 
 extension ScrollDirection {
     /// One viewport in this direction, in points; positive y scrolls down.

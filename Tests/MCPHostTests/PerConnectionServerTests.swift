@@ -72,6 +72,18 @@ struct PerConnectionServerTests {
         }
     }
 
+    @Test("a fixed-time wait is counted under wait_fixed instead of wait, so the session's total stays one per call (ofs-vhe.20)")
+    func fixedWaitCountedApart() async throws {
+        let fixture = HostFixture(handler: WhoAmIHandler())
+        let helper = try await connect(fixture, session: "delta")
+        _ = try await helper.request(id: 1, method: "tools/call", params: #"{"name":"wait","arguments":{"timeMs":500}}"#)
+        _ = try await helper.request(id: 2, method: "tools/call", params: #"{"name":"wait","arguments":{"text":"Saved"}}"#)
+        _ = try await helper.request(id: 3, method: "tools/call", params: #"{"name":"wait","arguments":{"timeMs":200,"tab":"tab-1"}}"#)
+        let calls = fixture.ledger.snapshot().sessions.first { $0.claudeSessionID == "delta" }?.calls
+        #expect(calls == ["wait_fixed": 2, "wait": 1])
+        #expect(calls?.values.reduce(0, +) == 3)
+    }
+
     @Test("the activity is held only while a call runs, once however many overlap")
     func activityOnlyDuringCalls() async throws {
         let counter = ActivityCounter()

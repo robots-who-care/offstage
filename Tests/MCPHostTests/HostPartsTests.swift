@@ -169,24 +169,70 @@ struct ToolSurfaceTests {
         #expect(definition.annotations.destructiveHint != true)
     }
 
+    /// The press tool (ofs-vhe.20): the frozen `key` and `tab`, key required; no target (the key goes to the focus).
+    @Test("press takes key (required) and tab, nothing else; the description says chords need a live tab and text goes to fill")
+    func pressDefinition() throws {
+        let definition = V1Tool.press.definition
+        let schema = try #require(definition.inputSchema.objectValue)
+        let properties = try #require(schema["properties"]?.objectValue)
+        #expect(Set(properties.keys) == ["key", "tab"])
+        #expect(schema["required"] == .array(["key"]))
+        #expect(schema["additionalProperties"] == .bool(false))
+        let key = try #require(properties["key"]?.objectValue?["description"]?.stringValue)
+        #expect(key.contains("Enter") && key.contains("Meta+ArrowRight"), "\(key)")
+        #expect(properties["tab"] == V1Tool.read.definition.inputSchema.objectValue?["properties"]?.objectValue?["tab"])
+        let description = try #require(definition.description)
+        #expect(description.contains("focused element") && description.contains("live") && description.contains("fill"))
+        #expect(description.contains("settled"))
+        #expect(definition.annotations.readOnlyHint != true)
+    }
+
+    /// The wait tool (ofs-vhe.20): the frozen conditions, `timeMs`, `timeoutMs` and `tab`, nothing required (the tool
+    /// checks that a condition or `timeMs` is given); read-only, since it sends no input.
+    @Test("wait takes text, textGone, urlMatches, timeMs, timeoutMs and tab, nothing required; read-only and closed-world")
+    func waitDefinition() throws {
+        let definition = V1Tool.wait.definition
+        let schema = try #require(definition.inputSchema.objectValue)
+        let properties = try #require(schema["properties"]?.objectValue)
+        #expect(Set(properties.keys) == ["text", "textGone", "urlMatches", "timeMs", "timeoutMs", "tab"])
+        #expect(schema["required"] == nil)
+        #expect(schema["additionalProperties"] == .bool(false))
+        for name in ["timeMs", "timeoutMs"] {
+            let property = try #require(properties[name]?.objectValue)
+            #expect(property["type"]?.stringValue == "integer" && property["minimum"] == .int(0), "\(name)")
+            #expect(property["description"]?.stringValue?.contains("60000") == true, "\(name) says its cap")
+        }
+        let url = try #require(properties["urlMatches"]?.objectValue?["description"]?.stringValue)
+        #expect(url.contains("/regex/") && url.contains("*") && url.contains("substring"), "\(url)")
+        #expect(properties["tab"] == V1Tool.read.definition.inputSchema.objectValue?["properties"]?.objectValue?["tab"])
+        let description = try #require(definition.description)
+        #expect(description.contains("all must hold at once") && description.contains("timeMs alone"))
+        #expect(definition.annotations.readOnlyHint == true)
+        #expect(definition.annotations.openWorldHint == false)
+    }
+
     /// The size check on the tool definitions (ofs-vhe.27). Every `tools/list` carries them, and the
     /// decision that added `dialog` put its cost at roughly 60 to 80 tokens. As JSON the 16 definitions
     /// were 10,280 bytes when dialog shipped, dialog's own 708 (the 15 before it: 9,571). About 350 of
     /// dialog's bytes are fixed: the schema's frame, the shared `tab` argument and the annotations.
     /// The budget leaves room for the parameters the remaining tool tasks refine; a new tool needs a
     /// decisions.md entry anyway. Click (ofs-vhe.18) brought the total to 10,982; fill (ofs-vhe.19), whose
-    /// fields each carry the 558-byte target fragment, to 11,526.
-    @Test("tools/list stays inside its byte budget, and the dialog and fill definitions inside their own")
+    /// fields each carry the 558-byte target fragment, to 11,526. Press and wait (ofs-vhe.20) refined their descriptions.
+    @Test("tools/list stays inside its byte budget, and the dialog, fill, press and wait definitions inside their own")
     func definitionSize() throws {
         let encoder = JSONEncoder()
         let total = try encoder.encode(V1Tool.definitions).count
         let dialog = try encoder.encode(V1Tool.dialog.definition).count
         let click = try encoder.encode(V1Tool.click.definition).count
         let fill = try encoder.encode(V1Tool.fill.definition).count
-        print("TOOL-DEFINITIONS bytes total=\(total) dialog=\(dialog) click=\(click) fill=\(fill)")
+        let press = try encoder.encode(V1Tool.press.definition).count
+        let wait = try encoder.encode(V1Tool.wait.definition).count
+        print("TOOL-DEFINITIONS bytes total=\(total) dialog=\(dialog) click=\(click) fill=\(fill) press=\(press) wait=\(wait)")
         #expect(total <= Self.definitionsBudget, "tools/list definitions are \(total) bytes")
         #expect(dialog <= Self.dialogBudget, "the dialog definition is \(dialog) bytes")
         #expect(fill <= Self.fillBudget, "the fill definition is \(fill) bytes")
+        #expect(press <= Self.pressBudget, "the press definition is \(press) bytes")
+        #expect(wait <= Self.waitBudget, "the wait definition is \(wait) bytes")
     }
 
     /// The byte budget of all 16 definitions as JSON (`JSONEncoder`, default options). Raised from 11,000 (a test guard
@@ -198,6 +244,10 @@ struct ToolSurfaceTests {
     static let dialogBudget = 750
     /// The fill definition's budget: its fields carry the target fragment, as click does.
     static let fillBudget = 1_700
+    /// The press definition's budget (ofs-vhe.20).
+    static let pressBudget = 750
+    /// The wait definition's budget (ofs-vhe.20): six arguments, each said in a few words.
+    static let waitBudget = 1_150
 }
 
 @Suite("Tool call activity")

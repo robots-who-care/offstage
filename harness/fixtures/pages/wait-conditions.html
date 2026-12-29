@@ -1,0 +1,40 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}iframe{width:320px;height:60px}</style><title>Fixture wait conditions</title></head><body>
+<!-- The wait tool's cases (ofs-vhe.20). Each button schedules one change ?ms= after the click (default 1500, longer than a
+     settle's 500 ms quiet window, so the click's reply comes back before it): FxShow adds "fx-wait-appeared", FxHide removes
+     "fx-wait-going", FxPush moves the address to ?step=pushed by history.pushState, FxGo navigates to nav-target.html?from=wait.
+     window.__wait.show() and the others do the same from a test's script. ?frame=1 adds a same-origin frame whose text
+     __wait.frameShow() changes to "fx-wait-frame-later". Each change records when it ran (<name>_after_ms). -->
+<button id="show" aria-label="FxShow">show</button>
+<button id="hide" aria-label="FxHide">hide</button>
+<button id="push" aria-label="FxPush">push</button>
+<button id="go" aria-label="FxGo">go</button>
+<p id="going">fx-wait-going</p>
+<div id="slot"></div>
+<script>
+const params = new URLSearchParams(location.search);
+const delayMs = Number(params.get('ms') || 1500);
+const later = (name, change) => () => {
+  const t0 = performance.now();
+  __fixture.set(name + '_scheduled', true);
+  setTimeout(() => { change(); __fixture.set(name + '_after_ms', Math.round(performance.now() - t0)); }, delayMs);
+};
+window.__wait = {
+  show: later('shown', () => { const p = document.createElement('p'); p.id = 'appeared'; p.textContent = 'fx-wait-appeared'; slot.appendChild(p); }),
+  hide: later('hidden', () => { const going = document.getElementById('going'); if (going) going.remove(); }),
+  push: later('pushed', () => history.pushState({ step: 'pushed' }, '', '?step=pushed')),
+  go: later('went', () => { location.href = '/nav-target.html?from=wait'; }),
+  frameShow: later('frame_shown', () => { const doc = document.getElementById('inner').contentDocument; doc.body.textContent = 'fx-wait-frame-later'; }),
+};
+show.onclick = () => __wait.show();
+hide.onclick = () => __wait.hide();
+push.onclick = () => __wait.push();
+go.onclick = () => __wait.go();
+if (params.get('frame') === '1') {
+  const frame = document.createElement('iframe');
+  frame.id = 'inner';
+  frame.title = 'Inner';
+  frame.srcdoc = '<!doctype html><body>fx-wait-frame-before</body>';
+  document.body.appendChild(frame);
+}
+</script>
+</body></html>

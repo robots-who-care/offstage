@@ -269,6 +269,10 @@ final class WebKitTab {
         TabSummary(tab: id, url: webView.url, title: webView.title)
     }
 
+    /// A main-frame load WebKit began for a navigation has not committed yet (`NavigationTracker.hasUncommittedLoad`): the
+    /// view's `url` is then the address being loaded, not the document's. The condition wait reads it (ofs-vhe.20).
+    var hasUncommittedLoad: Bool { navigationTracker.hasUncommittedLoad }
+
     // MARK: Navigation
 
     /// Starts the navigation and waits for it to finish. A page that committed but is still

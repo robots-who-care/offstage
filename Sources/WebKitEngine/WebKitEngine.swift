@@ -362,6 +362,37 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         }
     }
 
+    // MARK: Condition wait and focus (ofs-vhe.20)
+
+    /// The wait tool's engine half (`ConditionWait`): inside a page call like the settle, so a dialog that pauses the page
+    /// ends it at once (the wait's observations and lease released there and then) and a cancelled task ends it too.
+    public func waitForCondition(_ condition: PageCondition, in tab: TabID, timeout: Duration) async throws(EngineError) -> ConditionOutcome {
+        let (session, page) = try lookup(tab)
+        let wait = ConditionWait(tab: page, condition: condition, timeout: timeout)
+        if let dialog = session.blockingDialog(for: page) { return wait.outcome(endingWith: .heldDialog(dialog)) }
+        do {
+            return try await session.whileUnblocked(page, ifDialogOpens: { dialog in
+                wait.end(abortingSlices: false)
+                return .success(wait.outcome(endingWith: .heldDialog(dialog)))
+            }) { () async throws(EngineError) in
+                await wait.run()
+            }
+        } catch .blockedByDialog(let dialog) {
+            return wait.outcome(endingWith: .heldDialog(dialog))
+        } catch .unknownTab {
+            // The tab closed while a hosting switch it waited for ran.
+            return wait.outcome(endingWith: .tabClosed)
+        }
+    }
+
+    public func focusedElement(in tab: TabID) async throws(EngineError) -> FocusedElement? {
+        let (session, page) = try lookup(tab)
+        let webView = page.webView
+        return try await session.whileUnblocked(page, kind: .read) { () async throws(EngineError) -> FocusedElement? in
+            try await FocusedElementReader.read(in: webView)
+        }
+    }
+
     /// The tab's settle signals, for tests (the requests it saw, its count history).
     func settleSignals(of tab: TabID) throws(EngineError) -> SettleSignals {
         try self.tab(tab).settle

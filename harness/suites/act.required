@@ -15,6 +15,7 @@ click-actionability-covered
 click-actionability-waited
 click-actionability-disabled
 click-actionability-clipped
+click-actionability-hidden
 click-delayed-content
 dialog-tool-accept
 dialog-tool-dismiss

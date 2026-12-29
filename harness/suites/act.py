@@ -31,7 +31,15 @@ length and checksum). They run on the SPI route and on --route js, where per key
 the route's reasons (no key press) and selects are chosen by script events; on --route nsevent they skip. Options are
 chosen by the select action only: no case clicks or keys into a select, and no page here writes the clipboard.
 
-The other required ids (press, wait) have no function here yet and report as missing until their tasks add one.
+The press and wait tools (ofs-vhe.20): press-chord (press-keys.html: on hidden hosting Enter, Escape, Tab and the four
+arrows each reach the focused field as one trusted keydown with the right key and code and no modifier, with no window
+focus or blur; a chord on the hidden tab gives the documented refusal and Meta+q is refused, nothing sent; then the
+session made live with the dev hook, as the idle suite does, Meta+ArrowRight moves the caret to the end by one trusted
+keydown with metaKey, and back to hidden) and wait-4-conditions (wait-conditions.html: text appears, text disappears and
+the address by pushState, each about 1.5 s after a click, then a real navigation; timeMs 500; a text that never appears
+with timeoutMs 1000; the status's wait_fixed count). press-chord on --route js expects the script route's refusal for
+every press; both skip on --route nsevent. No case keys into a select, date, color or datalist control, and no page here
+writes the clipboard.
 """
 
 import json
@@ -555,6 +563,30 @@ def click_actionability_disabled(ctx):
     ctx.expect(ac_events(helper) == 0, "the page recorded an event: something was sent")
 
 
+def click_actionability_hidden(ctx):
+    """Two buttons hidden after the read, one by `visibility: hidden` and one by `display: none`: each click fails after
+    the 5 s cap naming the visible check, with the not-visible hint, and nothing reaches the page (M3 exit criterion 5)."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "actionability.html")
+    invisible, hidden = refs_in_one_read(ctx, helper, ("button", "Make me invisible"), ("button", "Hide me"))
+    page_value(helper, "return window.__ac.reset()")
+    ctx.expect(page_value(helper, "return window.__ac.invisible('toInvisible') && window.__ac.hide('toHide')") is True,
+               "the page did not hide the buttons")
+    timings = {}
+    for name, ref, because in (("visibility_hidden", invisible, "its computed visibility is hidden"),
+                               ("display_none", hidden, "it has no box with area (it is not rendered, collapsed, or empty)")):
+        started = time.monotonic()
+        reply = click(helper, ref=ref)
+        took = time.monotonic() - started
+        timings[f"{name}_seconds"] = round(took, 2)
+        outside, _ = expect_not_actionable(ctx, reply, took, ref, "visible", because)
+        ctx.expect(any(line.startswith("The element is not visible: read the page to see its state") for line in outside),
+                   f"no hint: {outside}")
+    ctx.expect(ac_events(helper) == 0, "the page recorded an event: something was sent")
+    ctx.record(**timings)
+
+
 def click_actionability_clipped(ctx):
     """A link that takes no pointer input (pointer-events: none): refused at once as clipped, without waiting."""
     ensure_fixture_server()
@@ -922,6 +954,190 @@ def fill_secret_nowhere(ctx):
     ctx.expect(rejected.is_error and rejected.outcome == "fill failed: value not accepted", f"outcome {rejected.outcome!r}")
     expect_secret_nowhere(ctx, helper, [reply, rejected])
 
+# The press and wait tools (ofs-vhe.20).
+
+PRESS_KEYS = ("Enter", "Escape", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight")
+PRESS_FOCUS = 'focus: textbox "Press field" (input)'
+CHORD_ON_HIDDEN = ("Nothing was sent: Meta+ArrowRight is a chord, and this tab cannot take one: a hidden tab takes keys through WebKit's key press, which "
+                   "takes no modifier keys, and no tool changes how a tab is hosted. Press a single key instead (End, Home, Tab, the "
+                   "arrows), use fill to replace a field's text, or click or fill a field by ref to move focus there (in place of "
+                   "Shift+Tab).")
+NO_PRESS_ROUTE = ("Nothing was sent: no input route here can press keys, and the script route cannot press keys at all (its "
+                  "synthetic key events type nothing, move no focus and submit no form). Use fill for text, or click for "
+                  "buttons and links.")
+META_Q = ("invalid request: Offstage never presses Meta+q: it is a clipboard, app or window shortcut, so nothing was sent. "
+          "Change the request and try again.")
+WINDOW_FOCUS_EVENTS = ("const e = __fixture.report().events; "
+                       "return (e['window-focus'] ? e['window-focus'].count : 0) + (e['window-blur'] ? e['window-blur'].count : 0);")
+
+
+def press(helper, key):
+    return call(helper, "press", key=key)
+
+
+def press_state(helper):
+    """press-keys.html's state: the keys the page saw (`keys`, each with key, code, isTrusted and modifier flags), the caret
+    and the field's length, and the focused element's id."""
+    return page_value(helper, "return __fixture.report().state")
+
+
+def keydowns(state):
+    return [key for key in (state or {}).get("keys", []) if key.get("type") == "keydown"]
+
+
+def dev_hosting(ctx, helper, mode):
+    """`--dev-hosting <mode>` for the helper's session, as the idle suite does."""
+    answer = ctx.scenarios.dev_hosting(helper.session, mode)
+    if "dev hooks are disabled" in answer.get("error", ""):
+        ctx.skip("the app is not signed for development, so the hosting hook is off")
+    ctx.expect("error" not in answer and answer.get("hosting") == mode, f"--dev-hosting {mode} answered {answer}")
+
+
+def expect_nothing_pressed(ctx, helper, label):
+    ctx.expect(not keydowns(press_state(helper)), f"{label}: a key reached the page")
+
+
+def press_chord(ctx):
+    """ofs-vhe.20's press acceptance on press-keys.html. Hidden hosting: Enter, Escape, Tab and the four arrows each reach the
+    focused field as one trusted keydown with the right key and code and no modifier (the SPI route), with no window focus
+    or blur. A chord on the hidden tab is refused with the documented line and nothing sent; Meta+q is refused with nothing
+    sent. Then the session is made live (the dev hook, as the idle suite does: the window parked at alpha 0, off every
+    display) and Meta+ArrowRight moves the caret to the end, by one trusted keydown with metaKey on the NSEvent route; then
+    back to hidden. On --route js every press is the script route's refusal; on --route nsevent the case skips."""
+    if ctx.route == "nsevent":
+        ctx.skip("the press cases cover the SPI and script routes (ofs-vhe.20), not --route nsevent")
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "press-keys.html")
+    if on_script_route(ctx):
+        for key in PRESS_KEYS + ("Meta+ArrowRight", "a"):
+            reset_fixture(helper)
+            reply = press(helper, key)
+            outside, _ = split(reply.text)
+            ctx.expect(reply.is_error and outside[0] == NO_PRESS_ROUTE, f"{key}: not the script route's refusal: {reply.text}")
+            ctx.expect(len(outside) > 1 and outside[1].startswith("why: "), f"{key}: no reason line: {outside}")
+            expect_nothing_pressed(ctx, helper, key)
+        return
+
+    for key in PRESS_KEYS:
+        reset_fixture(helper)
+        reply = press(helper, key)
+        outside, inside = split(reply.text)
+        ctx.expect(not reply.is_error and outside[0] == f"Pressed {key}.", f"{key}: {reply.text}")
+        ctx.expect(f"input: {expected_input(ctx)}" in outside, f"{key}: input line: {outside}")
+        ctx.expect(any(line.startswith("settled in ") for line in outside), f"{key}: no settle line: {outside}")
+        ctx.expect(PRESS_FOCUS in inside, f"{key}: the focus is not in the page block: {inside}")
+        downs = keydowns(press_state(helper))
+        ctx.expect(len(downs) == 1, f"{key}: {len(downs)} keydowns: {downs}")
+        down = downs[0] if downs else {}
+        ctx.expect(down.get("key") == key and down.get("code") == key, f"{key}: keydown {down}")
+        ctx.expect(down.get("isTrusted") is True, f"{key}: the keydown was not trusted: {down}")
+        ctx.expect(not any(down.get(flag) for flag in ("meta", "ctrl", "alt", "shift")), f"{key}: a modifier was down: {down}")
+        ctx.expect(down.get("target") == "field", f"{key}: the key went to {down.get('target')!r}")
+    ctx.expect(page_value(helper, WINDOW_FOCUS_EVENTS) == 0, "the page saw window focus or blur")
+
+    reset_fixture(helper)
+    refused = press(helper, "Meta+ArrowRight")
+    ctx.expect(refused.is_error and refused.text == CHORD_ON_HIDDEN, f"the chord on the hidden tab: {refused.text}")
+    expect_nothing_pressed(ctx, helper, "the chord on the hidden tab")
+    quit_hidden = press(helper, "Meta+q")
+    ctx.expect(quit_hidden.is_error and quit_hidden.text == META_Q, f"Meta+q: {quit_hidden.text}")
+    expect_nothing_pressed(ctx, helper, "Meta+q")
+
+    dev_hosting(ctx, helper, "live")
+    try:
+        reset_fixture(helper)
+        before = press_state(helper)
+        chord = press(helper, "Meta+ArrowRight")
+        after = press_state(helper)
+        arrows = [key for key in keydowns(after) if key.get("key") == "ArrowRight"]
+        if ctx.route == "spi":
+            # Pinned to the SPI route alone: WebKit's key press takes no modifiers, and nothing else may press.
+            ctx.expect(chord.is_error and chord.outcome == NO_PRESS_ROUTE, f"the live chord on --route spi: {chord.text}")
+            ctx.expect(not arrows, f"the refused chord reached the page: {arrows}")
+        else:
+            outside, inside = split(chord.text)
+            ctx.expect(not chord.is_error and outside[0] == "Pressed Meta+ArrowRight.", f"the live chord: {chord.text}")
+            ctx.expect("input: nsevent" in outside, f"the live chord's input line: {outside}")
+            ctx.expect(PRESS_FOCUS in inside, f"the focus is not in the page block: {inside}")
+            ctx.expect(before.get("caret") == 3 and after.get("caret") == after.get("length"),
+                       f"Meta+ArrowRight did not move the caret to the end: {before.get('caret')} -> {after.get('caret')} of {after.get('length')}")
+            ctx.expect(len(arrows) == 1 and arrows[0].get("isTrusted") is True and arrows[0].get("meta") is True,
+                       f"the page did not see one trusted ArrowRight with metaKey: {arrows}")
+        quit_live = press(helper, "Meta+q")
+        ctx.expect(quit_live.is_error and quit_live.text == META_Q, f"Meta+q on the live tab: {quit_live.text}")
+        ctx.record(live_chord={"caret_before": before.get("caret"), "caret_after": after.get("caret"), "length": after.get("length")})
+    finally:
+        dev_hosting(ctx, helper, "hidden")
+
+
+def wait(helper, **arguments):
+    """A wait call and how long it took, in seconds, as the case sees it."""
+    started = time.monotonic()
+    reply = Reply(helper.call("wait", arguments, timeout=90))
+    return reply, time.monotonic() - started
+
+
+def wait_4_conditions(ctx):
+    """ofs-vhe.20's wait acceptance on wait-conditions.html: text that appears, text that disappears and the address by
+    pushState, each made by a page timer about 1.5 s after a click (longer than the click's settle, so the click comes back
+    first), then a real navigation for urlMatches; each wait is met after the change. timeMs 500 takes 0.5 to 1.5 s; a text
+    that never appears, with timeoutMs 1000, is 'condition not met' in 1.0 to 2.5 s. The status counts the fixed wait under
+    tool_calls['wait_fixed'] and the others under 'wait', one per call. The clicks take the runner's --route (SPI or
+    script); the waits send no input. On --route nsevent the case skips (a hidden tab has no NSEvent route)."""
+    if ctx.route not in FILL_ROUTES:
+        ctx.skip(f"the wait case's clicks cover the SPI and script routes (ofs-vhe.20), not --route {ctx.route}")
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "wait-conditions.html")
+    timings = {}
+    steps = (
+        ("FxShow", {"text": "FX-WAIT-appeared"}, "the text is on the page", "shown_after_ms"),
+        ("FxHide", {"textGone": "fx-wait-going"}, "the textGone text is not on the page", "hidden_after_ms"),
+        ("FxPush", {"urlMatches": "*/wait-conditions.html?step=pushed"}, "the URL matches urlMatches", "pushed_after_ms"),
+    )
+    for button, condition, held, changed in steps:
+        clicked = click(helper, role="button", name=button)
+        ctx.expect(not clicked.is_error and f"input: {expected_input(ctx)}" in clicked.text, f"{button}: {clicked.text}")
+        ctx.expect(page_value(helper, f"return __fixture.get('{changed}') ?? null") is None,
+                   f"{button}: the change came before the click's reply, so the wait proves nothing")
+        reply, took = wait(helper, timeoutMs=10000, **condition)
+        ctx.expect(not reply.is_error and reply.outcome.startswith("condition met after ") and reply.outcome.endswith(f": {held}"),
+                   f"{button}: {reply.text}")
+        ctx.expect(not any(line.startswith(("input:", "pageChanged:")) for line in split(reply.text)[0]), f"{button}: a wait is no action: {reply.text}")
+        ctx.expect(page_value(helper, f"return __fixture.get('{changed}') ?? null") is not None, f"{button}: met before the page changed")
+        timings[button] = round(took, 2)
+    pushed = split(reply.text)[1]
+    ctx.expect(f"url: {ORIGIN}/wait-conditions.html?step=pushed" in pushed, f"the pushed address is not in the block: {pushed}")
+
+    clicked = click(helper, role="button", name="FxGo")
+    ctx.expect(not clicked.is_error, f"FxGo: {clicked.text}")
+    navigated, took = wait(helper, urlMatches=r"/nav-target\.html\?from=wait$/", timeoutMs=10000)
+    ctx.expect(not navigated.is_error and navigated.outcome.endswith(": the URL matches urlMatches"), f"navigation: {navigated.text}")
+    ctx.expect(f"url: {ORIGIN}/nav-target.html?from=wait" in split(navigated.text)[1], f"navigation: {navigated.text}")
+    timings["FxGo"] = round(took, 2)
+
+    fixed, took = wait(helper, timeMs=500)
+    ctx.expect(not fixed.is_error and fixed.outcome.startswith("waited "), f"timeMs 500: {fixed.text}")
+    ctx.expect(0.5 <= took < 1.5, f"timeMs 500 took {took:.2f} s")
+    timings["timeMs 500"] = round(took, 2)
+
+    never, took = wait(helper, text="fx-wait-never-there", timeoutMs=1000)
+    ctx.expect(never.is_error and never.outcome.startswith("condition not met after ")
+               and never.outcome.endswith(": the text is not on the page"), f"never: {never.text}")
+    ctx.expect(1.0 <= took <= 2.5, f"the 1 s timeout took {took:.2f} s")
+    timings["never, timeoutMs 1000"] = round(took, 2)
+
+    report = ctx.scenarios.status_report(windows=False)
+    ctx.expect(report is not None, "status --json was not answered")
+    record = next((s for s in (report or {}).get("sessions", []) if s.get("claude_session_id") == helper.session), None) or {}
+    calls = record.get("tool_calls", {})
+    ctx.expect(calls.get("wait_fixed") == 1, f"the fixed wait is not under wait_fixed: {calls}")
+    ctx.expect(calls.get("wait") == 5, f"the condition waits are not under wait: {calls}")
+    ctx.expect(record.get("tool_calls_total") == sum(calls.values()), f"tool_calls_total {record.get('tool_calls_total')} != {calls}")
+    ctx.record(wait_seconds=timings, tool_calls=calls)
+
+
 CASES = {
     "click-trusted-seq": click_trusted_seq,
     "dialog-confirm": dialog_confirm,
@@ -930,6 +1146,7 @@ CASES = {
     "click-actionability-waited": click_actionability_waited,
     "click-actionability-disabled": click_actionability_disabled,
     "click-actionability-clipped": click_actionability_clipped,
+    "click-actionability-hidden": click_actionability_hidden,
     "click-delayed-content": click_delayed_content,
     "dialog-tool-accept": dialog_tool_accept,
     "dialog-tool-dismiss": dialog_tool_dismiss,
@@ -946,4 +1163,6 @@ CASES = {
     "fill-phone-mask": fill_phone_mask,
     "fill-no-paste": fill_no_paste,
     "fill-secret-nowhere": fill_secret_nowhere,
+    "press-chord": press_chord,
+    "wait-4-conditions": wait_4_conditions,
 }

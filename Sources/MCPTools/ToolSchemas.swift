@@ -111,17 +111,20 @@ enum ToolSchemas {
         "tab": tab,
     ], required: ["fields"])
 
+    /// The press tool (ofs-vhe.20): one key or chord at the focus, no target. No `timeoutMs`: the key gets
+    /// `PressTool.timeout`, then the settle every action gets (`SettleAfterAction`).
     private static let press = object([
-        "key": string("A key or chord, such as Enter, Tab or Meta+A."),
+        "key": string("One key (Enter, Tab, Escape, ArrowDown, a) or chord (Meta+ArrowRight)."),
         "tab": tab,
     ], required: ["key"])
 
+    /// The wait tool (ofs-vhe.20): conditions combine; `timeMs` stands alone (`WaitTool.parse`).
     private static let wait = object([
-        "text": string("Wait until this text appears."),
-        "textGone": string("Wait until this text disappears."),
-        "urlMatches": string("Wait until the URL matches this pattern."),
-        "timeMs": integer("Wait this long, in milliseconds."),
-        "timeoutMs": timeout,
+        "text": string("Visible text to wait for: case-insensitive, spacing ignored."),
+        "textGone": string("Visible text to wait to disappear."),
+        "urlMatches": string("The URL to wait for: /regex/, a glob with *, or a substring."),
+        "timeMs": integer("A fixed wait in milliseconds, alone. At most 60000."),
+        "timeoutMs": integer("How long to wait for the condition, in milliseconds. Default 10000, at most 60000."),
         "tab": tab,
     ])
 

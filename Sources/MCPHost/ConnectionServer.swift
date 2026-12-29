@@ -50,7 +50,8 @@ struct ConnectionServerFactory: Sendable {
     private func run(_ original: ToolCall) async throws -> CallTool.Result {
         let call = withCurrentSession(original)
         let mode = await hostingMode?(call.caller.claudeSessionID) ?? SessionRegistry.noBrowserMode
-        ledger.recordCall(tool: call.tool.rawValue, mode: mode, connectionID: call.caller.connectionID)
+        // A fixed-time wait is counted as `wait_fixed` instead of `wait` (ofs-vhe.20), so the total stays one per call.
+        ledger.recordCall(tool: ToolCallCount.key(for: call), mode: mode, connectionID: call.caller.connectionID)
         return try await activity.hold(for: "\(call.tool.rawValue) call", session: call.caller.claudeSessionID) { _ in
             try await handler.handle(call)
         }

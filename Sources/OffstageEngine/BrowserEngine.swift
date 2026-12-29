@@ -145,6 +145,19 @@ public protocol BrowserEngine: AnyObject, Sendable {
     func watchingNextLoad<Value: Sendable>(
         in tab: TabID, during body: @Sendable () async throws(EngineError) -> Value
     ) async throws(EngineError) -> (value: Value, load: MainFrameLoad)
+
+    // MARK: Waiting for a condition (ofs-vhe.20)
+
+    /// Waits until every part of `condition` holds at once, or `timeout` passes, and says how it ended (`ConditionOutcome`).
+    /// An empty condition waits the whole `timeout` (the wait tool's fixed time), keeping the page awake. Never throws for a
+    /// condition that stays unmet: that is `.timedOut`. A held dialog ends the wait at once (`.heldDialog`), as does a tab
+    /// that closes (`.tabClosed`) and a cancelled task (`.cancelled`), which releases every observer the wait set. Throws
+    /// `unknownTab` for a tab that does not exist. Not an action: it sends no input and does not settle.
+    func waitForCondition(_ condition: PageCondition, in tab: TabID, timeout: Duration) async throws(EngineError) -> ConditionOutcome
+
+    /// The element that has the focus in the tab's main frame, for the press tool's reply; nil when the focus is on the
+    /// page itself (the body) or nowhere. Reads only, in the engine's own world.
+    func focusedElement(in tab: TabID) async throws(EngineError) -> FocusedElement?
 }
 
 extension BrowserEngine {
@@ -171,6 +184,14 @@ extension BrowserEngine {
     }
 
     public func takePageNotices(in session: SessionID) async throws(EngineError) -> PageNotices { PageNotices() }
+
+    /// An engine that cannot watch its pages has no condition wait.
+    public func waitForCondition(_ condition: PageCondition, in tab: TabID, timeout: Duration) async throws(EngineError) -> ConditionOutcome {
+        throw .capabilityUnavailable("this engine cannot wait for page conditions")
+    }
+
+    /// An engine that cannot see the focus reports none.
+    public func focusedElement(in tab: TabID) async throws(EngineError) -> FocusedElement? { nil }
 
     /// An engine that is never given secrets never holds a fill lock.
     public func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock? { nil }

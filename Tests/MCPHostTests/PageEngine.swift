@@ -3,7 +3,7 @@ import OffstageEngine
 
 /// A `BrowserEngine` that serves scripted pages: enough to run the navigate tool and the registry
 /// without a browser. Addresses without a script fail the way an unreachable host does.
-actor PageEngine: BrowserEngine {
+actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl {
     struct Page: Sendable, Equatable {
         var url: URL
         var title: String
@@ -323,6 +323,76 @@ actor PageEngine: BrowserEngine {
                                  resolvedTarget: outcome.resolvedTarget)
         }
         return outcome
+    }
+
+    // MARK: Hosting, route pins, condition waits and the focus (the press and wait tools, ofs-vhe.20)
+
+    /// Each tab's hosting; a tab not listed is hidden, as the engine's are by default.
+    private var tabHosting: [TabID: HostingMode] = [:]
+    private var pins: [SessionID: InputRoutePin] = [:]
+    /// What the next condition waits answer, in order. With none queued a condition wait is met at once (after 0 s) and a
+    /// fixed-time wait (an empty condition) times out after its whole timeout.
+    private var queuedConditions: [Result<ConditionOutcome, EngineError>] = []
+    /// Every condition wait, in order.
+    private(set) var conditionWaits: [(condition: PageCondition, tab: TabID, timeout: Duration)] = []
+    /// What `focusedElement` answers: nil is the page itself; a thrown error when `focusError` is set.
+    private var focus: FocusedElement?
+    private var focusError: EngineError?
+    private(set) var focusReads = 0
+
+    func host(_ tab: TabID, _ mode: HostingMode) { tabHosting[tab] = mode }
+    func queueConditions(_ results: [Result<ConditionOutcome, EngineError>]) { queuedConditions += results }
+    func focus(on element: FocusedElement?, failing error: EngineError? = nil) {
+        focus = element
+        focusError = error
+    }
+
+    func setHostingMode(_ mode: HostingMode, for session: SessionID) async throws(EngineError) {
+        guard let tabs = sessionTabs[session] else { throw .unknownSession(session) }
+        for tab in tabs { tabHosting[tab] = mode }
+    }
+
+    func hostingMode(of session: SessionID) async throws(EngineError) -> HostingMode {
+        guard let tabs = sessionTabs[session] else { throw .unknownSession(session) }
+        return tabs.contains { tabHosting[$0] == .live } ? .live : .hidden
+    }
+
+    func hostingMode(ofTab tab: TabID) async throws(EngineError) -> HostingMode {
+        guard sessionTabs.values.contains(where: { $0.contains(tab) }) else { throw .unknownTab(tab) }
+        return tabHosting[tab] ?? .hidden
+    }
+
+    func pinInputRoute(_ route: ActionRoute?, treatingAsMissing missing: [String],
+                       for session: SessionID) async throws(EngineError) -> InputRoutePin {
+        let pin = InputRoutePin(route: route, missing: missing)
+        pins[session] = pin
+        return pin
+    }
+
+    func inputRoutePin(of session: SessionID) async throws(EngineError) -> InputRoutePin {
+        pins[session] ?? InputRoutePin(route: nil, missing: [])
+    }
+
+    func waitForCondition(_ condition: PageCondition, in tab: TabID, timeout: Duration) async throws(EngineError) -> ConditionOutcome {
+        conditionWaits.append((condition, tab, timeout))
+        if !queuedConditions.isEmpty { return try queuedConditions.removeFirst().get() }
+        guard sessionTabs.values.contains(where: { $0.contains(tab) }) else { throw .unknownTab(tab) }
+        let page = current(of: tab)
+        if let held = heldDialogs[tab]?.first {
+            return ConditionOutcome(end: .heldDialog(held), elapsed: .zero, url: page?.url.absoluteString, title: page?.title)
+        }
+        guard !condition.isEmpty else {
+            return ConditionOutcome(end: .timedOut, elapsed: timeout, url: page?.url.absoluteString, title: page?.title)
+        }
+        return ConditionOutcome(end: .met, elapsed: .zero, textFound: condition.text.map { _ in true },
+                                textGoneAbsent: condition.textGone.map { _ in true }, urlMatched: condition.url.map { _ in true },
+                                url: page?.url.absoluteString, title: page?.title, framesRead: condition.readsText ? 1 : 0)
+    }
+
+    func focusedElement(in tab: TabID) async throws(EngineError) -> FocusedElement? {
+        focusReads += 1
+        if let focusError { throw focusError }
+        return focus
     }
 
     // MARK: Scripts (the evaluate tool, ofs-5uz.7)
