@@ -1,6 +1,7 @@
 """The invisibility suite: what live hosting leaves behind in the window server (M1 exit, M2).
 
-Implemented: live-close-no-window-leak (ofs-8sr, a regression guard for ofs-bls),
+Implemented: invisible-100-actions-3-sessions (ofs-5uz.17: 108 actions over 3 sessions at once, no Dock icon, every
+counter at 0, on every --route), live-close-no-window-leak (ofs-8sr, a regression guard for ofs-bls),
 live-windows-policy and live-session-one-window (ofs-ml8.2). Each switches sessions to live hosting
 with `offstage-mcp --dev-hosting live`, which only a dev-signed app answers. The runner's own invariants (no window on a display, no
 activation, no frontmost change) are checked around each case as for every suite.
@@ -10,6 +11,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -251,7 +253,124 @@ def live_session_one_window(ctx):
     ctx.expect(len(after) == len(baseline), f"back to hidden, the app still has host windows: {after}")
 
 
+# invisible-100-actions-3-sessions (ofs-5uz.17).
+
+CLICK_NAMES = ("Bravo", "Delta", "Echo", "Foxtrot", "Golf", "India", "Juliet")  # targeting.html's unique button names
+CLICKS_PER_SESSION = 16
+FILLS_PER_SESSION = 8
+PRESSES_PER_SESSION = 12
+PRESS_CYCLE = ("ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown")  # keys that keep the focus in the field
+SESSION_COUNT = 3
+
+
+def call(helper, tool, **arguments):
+    return Reply(helper.call(tool, arguments, timeout=90))
+
+
+def page_value(helper, script):
+    """A page-world value from evaluate's JSON body."""
+    reply = call(helper, "evaluate", script=script, world="page")
+    lines = reply.text.splitlines()
+    inside = lines[lines.index("<untrusted-page-content>") + 1:] if "<untrusted-page-content>" in lines else []
+    blank = inside.index("") if "" in inside else len(inside)
+    body = "\n".join(inside[blank + 1:-1])
+    try:
+        return json.loads(body) if body else None
+    except json.JSONDecodeError as error:
+        raise AssertionError(f"evaluate's body is not JSON ({error}): {reply.text[:600]!r}") from None
+
+
+def application_type(pid):
+    """LaunchServices' type for the app: UIElement for an agent app with no Dock icon, Foreground for one with a Dock
+    icon (`lsappinfo info -only ApplicationType <pid>`, read only)."""
+    out = subprocess.run(["lsappinfo", "info", "-only", "ApplicationType", str(pid)], capture_output=True, text=True,
+                         timeout=10).stdout
+    match = re.search(r'type="(\w+)"', out)
+    return match.group(1) if match else None
+
+
+def act_in_session(ctx, helper, number, route, errors, counts):
+    """One session's share: 16 clicks on targeting.html, then on press-keys.html 8 fills and 12 key presses (on --route js,
+    which presses no keys, 20 fills). Each action must go through and reach the page; on --route nsevent each page is made
+    live after it loads, as the act suite does. Problems go to `errors` instead of raising, since this runs in a thread."""
+    label = f"session {number}"
+    try:
+        def load(page):
+            reply = call(helper, "navigate", url=f"{ORIGIN}/{page}")
+            ctx.expect(not reply.is_error, f"{label}: {page} did not load: {reply.text[:200]}")
+            if route == "nsevent":
+                switch_hosting(ctx, helper, "live")
+
+        load(f"targeting.html?session={number}")
+        page_value(helper, "__fixture.reset(); return true")
+        for index in range(CLICKS_PER_SESSION):
+            name = CLICK_NAMES[index % len(CLICK_NAMES)]
+            reply = call(helper, "click", role="button", name=name, exact=True)
+            ctx.expect(not reply.is_error, f"{label}: click {index + 1} on {name}: {reply.text[:300]}")
+            counts["click"] += 1
+        tally = page_value(helper, "return __fixture.report().state.click_total ?? 0")
+        ctx.expect(tally == CLICKS_PER_SESSION, f"{label}: targeting.html counted {tally} clicks, wanted {CLICKS_PER_SESSION}")
+
+        load("press-keys.html")
+        fills = FILLS_PER_SESSION + (PRESSES_PER_SESSION if route == "js" else 0)
+        value = ""
+        for index in range(fills):
+            value = f"fx-s{number}-{index}"
+            reply = call(helper, "fill", fields=[{"role": "textbox", "name": "Press field", "value": value}])
+            ctx.expect(not reply.is_error, f"{label}: fill {index + 1}: {reply.text[:300]}")
+            counts["fill"] += 1
+        shown = page_value(helper, "return document.getElementById('field').value")
+        ctx.expect(shown == value, f"{label}: the field holds {shown!r}, wanted {value!r}")
+        if route != "js":
+            page_value(helper, "__fixture.reset(); return true")
+            for index in range(PRESSES_PER_SESSION):
+                key = PRESS_CYCLE[index % len(PRESS_CYCLE)]
+                reply = call(helper, "press", key=key)
+                ctx.expect(not reply.is_error, f"{label}: press {index + 1} ({key}): {reply.text[:300]}")
+                counts["press"] += 1
+            # Counted in the page: the whole key log is over the inline limit.
+            downs = page_value(helper, "const d = (__fixture.report().state.keys || []).filter(k => k.type === 'keydown'); "
+                                       "return { count: d.length, trusted: d.filter(k => k.isTrusted === true).length }") or {}
+            ctx.expect(downs.get("count") == PRESSES_PER_SESSION and downs.get("trusted") == PRESSES_PER_SESSION,
+                       f"{label}: the page saw {downs}, wanted {PRESSES_PER_SESSION} trusted keydowns")
+    except Exception as error:  # noqa: BLE001 - reported by the case after the join
+        errors.append(str(error))
+
+
+def invisible_100_actions_3_sessions(ctx):
+    """ofs-5uz.17, the 'truly invisible' decision as a test: 3 sessions act at once, 36 actions each (16 clicks on
+    targeting.html, then 8 fills and 12 key presses on press-keys.html; 20 fills on --route js, which presses no keys),
+    108 in all, each reaching its page. While they run the app stays an agent app with no Dock icon (LaunchServices'
+    type UIElement, read before, every second and after). The runner's invariants around the case check the rest: the
+    app's counters (no activation, no window on a display, no frontmost change, nothing active outside an injection)
+    stay at 0, and no unattributed frontmost change is seen. Runs on every --route; on nsevent each page is made live
+    (parked at alpha 0 off every display) after it loads."""
+    ensure_fixture_server()
+    route = ctx.route
+    helpers = [ctx.helper() for _ in range(SESSION_COUNT)]
+    pid = app_pid(ctx)
+    types = [application_type(pid)]
+    errors, counts = [], {"click": 0, "fill": 0, "press": 0}
+    started = time.monotonic()
+    threads = [threading.Thread(target=act_in_session, args=(ctx, helper, number, route, errors, counts))
+               for number, helper in enumerate(helpers, start=1)]
+    [thread.start() for thread in threads]
+    while any(thread.is_alive() for thread in threads):
+        types.append(application_type(pid))
+        time.sleep(1)
+    [thread.join() for thread in threads]
+    types.append(application_type(pid))
+    took = time.monotonic() - started
+    total = sum(counts.values())
+    ctx.record(actions=counts, total_actions=total, seconds=round(took, 1), application_types=sorted(set(map(str, types))),
+               type_samples=len(types))
+    ctx.expect(not errors, f"{len(errors)} session(s) failed: {errors}")
+    ctx.expect(total >= 100, f"only {total} actions ran: {counts}")
+    ctx.expect(all(kind == "UIElement" for kind in types), f"the app was not an agent app throughout (a Dock icon): {sorted(set(map(str, types)))}")
+
+
 CASES = {
+    "invisible-100-actions-3-sessions": invisible_100_actions_3_sessions,
     "live-close-no-window-leak": live_close_no_window_leak,
     "live-windows-policy": live_windows_policy,
     "live-session-one-window": live_session_one_window,

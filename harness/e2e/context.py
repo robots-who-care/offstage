@@ -72,6 +72,14 @@ class Context:
         raise CaseSkipped(reason)
 
     def close(self):
+        """Stops the case's helpers. On --route nsevent each helper's session is first put back to hidden hosting (the dev
+        hook): a session outlives its helper, and the cases make pages live there (NSEvents go only to a page's own host
+        window), so without this its parked window would stay for the next case to count (ofs-5uz.17)."""
         for helper in self._helpers:
+            if self.route == "nsevent" and helper.session:
+                try:
+                    self.scenarios.dev_hosting(helper.session, "hidden")
+                except Exception:  # noqa: BLE001 - best effort: the helper is stopped either way
+                    pass
             helper.stop()
         self._helpers = []
