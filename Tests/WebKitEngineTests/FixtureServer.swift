@@ -7,7 +7,7 @@ import Synchronization
 /// the pages expect. One origin per server; `startPair(serving:)` gives two on adjacent ports for
 /// pages that put a cross-origin frame on `localhost:<port + 1>`.
 ///
-/// Extra routes: `/delay/<ms>` answers after that long; `/see-other?to=` (303) and `/redirect?status=&to=` (301, 302, 303,
+/// Extra routes: `/delay/<ms>` answers after that long, and any request with `?serverDelayMs=<ms>` does too; `/see-other?to=` (303) and `/redirect?status=&to=` (301, 302, 303,
 /// 307 or 308) redirect to `to`, never stored; `/hold` takes the request and never answers (a long poll); `/events`
 /// answers with an event stream that stays open; `/auth/challenge?scheme=&realm=` answers 401 with a `WWW-Authenticate`
 /// challenge of that scheme and an HTML body (`authBodyMarker`), whatever credentials come, and logs whether the request
@@ -167,6 +167,9 @@ final class FixtureServer: Sendable {
             // `/delay/<milliseconds>` answers after that long, for pages that await a fetch; `/api/delay?ms=&tag=` is
             // harness/fixtures/server.py's form, which the delayed-XHR fixture (xhr.html) calls.
             var delayMilliseconds = path.hasPrefix("/delay/") ? Int(path.dropFirst("/delay/".count)) ?? 0 : 0
+            // `?serverDelayMs=<milliseconds>` on any request answers it that much later: a page load that stays provisional
+            // (uncommitted) that long (nav-retry.html, ofs-5uz.4).
+            if let late = query["serverDelayMs"].flatMap(Int.init), late > 0 { delayMilliseconds = late }
             if path == "/api/delay" {
                 delayMilliseconds = Int(query["ms"] ?? "500") ?? 500
                 let tag = query["tag"].map { "\"\($0)\"" } ?? "null"

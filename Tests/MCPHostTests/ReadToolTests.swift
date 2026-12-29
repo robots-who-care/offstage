@@ -132,6 +132,43 @@ struct ReadToolTests {
             try await rig.read(["mode": .string("html")])
         }
     }
+
+    @Test("a read the engine took again after the page loaded another document says so first among its details, in every mode (ofs-5uz.4)")
+    func readAgainLine() async throws {
+        let rig = Rig()
+        let snapshot = PageSnapshot(lines: [PageSnapshot.Line(depth: 0, role: "button", name: "Go", ref: "4",
+                                                              box: PageSnapshot.Box(x: 10, y: 10, width: 80, height: 20))],
+                                    frames: [PageSnapshot.Frame(url: page.url, path: [], isCrossOrigin: false)],
+                                    viewport: PageSnapshot.Box(x: 0, y: 0, width: 1280, height: 800))
+        await rig.engine.serve(PageEngine.Page(url: page.url, title: "One", text: "hello world", snapshot: snapshot, readAgainAfterNavigation: true))
+        try await rig.open("https://a.test/one")
+
+        for mode in ["text", "markdown", "snapshot"] {
+            let reply = try await rig.read(["mode": .string(mode)])
+            #expect(!reply.isError, "\(mode)")
+            #expect(reply.details.first == ReadTool.readAgainLine, "\(mode): \(reply.details)")
+            #expect(reply.details.filter { $0 == ReadTool.readAgainLine }.count == 1, "\(mode)")
+        }
+        #expect(ReadTool.readAgainLine == "retried: the page loaded another document during the read, so it was read again in the new one")
+
+        await rig.engine.serve(PageEngine.Page(url: URL(string: "https://a.test/two")!, title: "Two", text: "plain"))
+        try await rig.open("https://a.test/two")
+        #expect(try await rig.read().details.isEmpty, "a read taken once says nothing of a retry")
+    }
+
+    @Test("a page that kept navigating fails the read with Offstage's line and what to do")
+    func keptNavigating() async throws {
+        let rig = Rig()
+        await rig.engine.serve(page)
+        try await rig.open("https://a.test/one")
+        await rig.engine.failPageCalls(with: .pageKeptNavigating(operation: "read"))
+
+        let reply = try await rig.read(["mode": .string("snapshot")])
+
+        #expect(reply.isError)
+        #expect(reply.outcome == "the page kept navigating: it loaded another document during the read, and again during a second read in "
+            + "the new one, so nothing was read. Wait for the page it is going to (wait, with urlMatches or text), then try again.")
+    }
 }
 
 /// The read tool's snapshot mode (ofs-vhe.6) over scripted snapshots: what is inline, what is counted, what the file

@@ -148,13 +148,13 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         return outcome.withClipboardWrites(delivery.writes.map { $0.redacted(by: redactor) })
     }
 
-    /// Resolves a role or text target on `tab` as an action would (ofs-vhe.12, `ReaderBridge.locate`): a new read, which
+    /// Resolves a role or text target on `tab` as an action would (ofs-vhe.12, `WebKitTab.locate`): a new read, which
     /// becomes the tab's held read, then the one element the locator matches there. Runs like every call that needs the
     /// page. Internal: the tests, the targeting measurement and the actionability retries (ofs-vhe.13) call it.
     func resolveTarget(_ locator: ElementLocator, in tab: TabID, timeout: Duration) async throws(EngineError) -> ResolvedTarget {
         let (session, target) = try lookup(tab)
         return try await session.whileUnblocked(target) { () async throws(EngineError) in
-            try await target.reader.locate(locator, timeout: timeout)
+            try await target.locate(locator, timeout: timeout)
         }
     }
 

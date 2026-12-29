@@ -13,6 +13,10 @@ import OffstageEngine
 /// Snapshot mode (ofs-vhe.6, `SnapshotReply`) returns the title, the URL and the interactive
 /// elements in view with their refs inline, and saves the full snapshot to the session's spill
 /// folder on every call. The read is the one the engine resolves refs against from then on.
+///
+/// In every mode, a read during which the page loads another document is read again, once, in the new one, and the reply
+/// says so first among its details (`readAgainLine`); a page that loads yet another during the second read fails the call
+/// as one that kept navigating (`EngineError.pageKeptNavigating`, ofs-5uz.4).
 public struct ReadTool: ToolRunning {
     /// How long a read may take when the call gives no `timeoutMs`.
     public static let defaultTimeout: Duration = .seconds(15)
@@ -35,17 +39,17 @@ public struct ReadTool: ToolRunning {
             case .snapshot:
                 let content = try await engine.read(tab.tab, as: .snapshot, timeout: Self.defaultTimeout)
                 guard let snapshot = content.snapshot else { throw EngineError.capabilityUnavailable("this engine returned no snapshot") }
-                reply = SnapshotReply.make(content, snapshot: snapshot)
+                reply = SnapshotReply.make(content, snapshot: snapshot).readAgain(content.readAgainAfterNavigation)
             case .markdown:
                 let content = try await engine.read(tab.tab, as: .markdown, timeout: Self.defaultTimeout)
                 var markdown = ToolReply.content(Self.sentence(for: content.body, as: "markdown"), url: content.url?.absoluteString,
                                                  title: content.title, body: content.body)
                 if !content.body.isEmpty { markdown.details = [Self.linkTargetsLine] }
-                reply = markdown
+                reply = markdown.readAgain(content.readAgainAfterNavigation)
             case .text:
                 let content = try await engine.read(tab.tab, as: .text, timeout: Self.defaultTimeout)
-                reply = .content(Self.sentence(for: content.body), url: content.url?.absoluteString,
-                                 title: content.title, body: content.body)
+                reply = ToolReply.content(Self.sentence(for: content.body), url: content.url?.absoluteString,
+                                          title: content.title, body: content.body).readAgain(content.readAgainAfterNavigation)
             }
         } catch {
             reply = .failure(EngineToolCall.message(for: error))
@@ -73,4 +77,18 @@ public struct ReadTool: ToolRunning {
     /// The markdown reply's line about its link targets: relative ones resolve against the page's URL (the block's url
     /// line), or in a frame's section against the address after `--- frame`.
     public static let linkTargetsLine = "links: a relative target resolves against the url below; in a \"--- frame <url> ---\" section, against that frame's url"
+
+    /// The line every mode's reply puts first among its details when the engine read the page a second time, because the
+    /// page loaded another document during the first read (`PageContent.readAgainAfterNavigation`, ofs-5uz.4).
+    public static let readAgainLine = "retried: the page loaded another document during the read, so it was read again in the new one"
+}
+
+private extension ToolReply {
+    /// The reply with `ReadTool.readAgainLine` first among its details when `readAgain` is true.
+    func readAgain(_ readAgain: Bool) -> ToolReply {
+        guard readAgain else { return self }
+        var reply = self
+        reply.details.insert(ReadTool.readAgainLine, at: 0)
+        return reply
+    }
 }

@@ -478,7 +478,21 @@ final class WebKitTab {
     /// reads (ofs-5uz.5). Snapshot: the reader bridge's read (ofs-vhe.3), which the bridge then holds, so refs from this
     /// read are the ones actions resolve against (ofs-vhe.6). Each lone surrogate in the page's text becomes U+FFFD
     /// (`LoneSurrogates`, ofs-285.17): text and markdown here, the snapshot's lines as the extraction's JSON is parsed.
+    ///
+    /// A read is a pure read, so one that loses its document to a navigation the page makes is read again, once, in the
+    /// document that replaced it, within the same timeout (`readingAcrossNavigation`, ofs-5uz.4); the content says so
+    /// (`PageContent.readAgainAfterNavigation`).
     func read(as mode: ReadMode, timeout: Duration) async throws(EngineError) -> PageContent {
+        var (content, readAgain) = try await readingAcrossNavigation("read", timeout: timeout) {
+            (left: Duration) async throws(EngineError) -> PageContent in
+            try await readOnce(as: mode, timeout: left)
+        }
+        content.readAgainAfterNavigation = readAgain
+        return content
+    }
+
+    /// One attempt of `read(as:timeout:)`.
+    private func readOnce(as mode: ReadMode, timeout: Duration) async throws(EngineError) -> PageContent {
         switch mode {
         case .text:
             let body = try await FrameTextReader(webView: webView).readText(timeout: timeout)
@@ -520,9 +534,9 @@ final class WebKitTab {
     /// route when it does not or when the SPI route could not do the action and sent nothing. The outcome names the route
     /// that ran and any that failed first. `attempt` records the way as it goes, for a caller that may end the call early.
     ///
-    /// A role or text target is resolved first, once (ofs-vhe.12, `ReaderBridge.locate`): a new read, which becomes the
-    /// held read, and the one element the locator matches there, or `ambiguousTarget` / `targetNotFound` before anything is
-    /// sent. The action then goes on at that ref, with what is left of the timeout; the outcome names the ref
+    /// A role or text target is resolved first, once (ofs-vhe.12, `locate`): a new read, which becomes the held read, and
+    /// the one element the locator matches there, or `ambiguousTarget` / `targetNotFound` before anything is sent. The
+    /// action then goes on at that ref, with what is left of the timeout; the outcome names the ref
     /// (`ActionOutcome.resolvedTarget`).
     ///
     /// An action at a ref waits for its element to be actionable first (ofs-vhe.13, `performChecked`): visible, enabled,
@@ -540,7 +554,7 @@ final class WebKitTab {
         var action = action
         var resolved: ResolvedTarget?
         if let locator = action.target?.locator {
-            let found = try await reader.locate(locator, timeout: timeout)
+            let found = try await locate(locator, timeout: timeout)
             attempt.resolved = found
             resolved = found
             action = action.retargeted(to: .ref(found.ref))
@@ -678,6 +692,14 @@ final class WebKitTab {
     /// Tests only (nil in the product): awaited at each `ScreenshotStage` of a capture, so a test can engage the fill lock
     /// while one runs.
     var screenshotProbe: (@MainActor (ScreenshotStage) async -> Void)?
+
+    // MARK: Reads lost to a navigation (ofs-5uz.4, `NavigationRetry.swift`)
+
+    /// Tests only (nil in the product): awaited after each attempt of a read that may be read again
+    /// (`readingAcrossNavigation`), with the attempt's number from 1 and its error (nil when it returned), before the check
+    /// of whether the page loaded another document meanwhile, so a test can let a navigation land inside a read and see how
+    /// each attempt ended.
+    var readAttemptHook: (@MainActor (Int, EngineError?) async -> Void)?
 
     // MARK: Fill lock (the seam, ofs-5uz.7)
 

@@ -267,13 +267,18 @@ public struct ResolvedTarget: Sendable, Equatable {
     /// What the read left out: a match there could not count, so the action went ahead on the one match the read held.
     /// Nil when the read was complete. The tools say it (`TargetArgument.resolvedDetails`).
     public let incompleteRead: IncompleteRead?
+    /// The page loaded another document during the read taken for the target, so the engine read it again, once, and the
+    /// target was found in the document that replaced it (ofs-5uz.4). The tools say it (`TargetArgument.resolvedDetails`).
+    public var readAgainAfterNavigation: Bool
     /// The ref the target resolved to: good for the next action, while its element stays in the page.
     public var ref: String { element.ref }
 
-    public init(locator: ElementLocator, element: TargetCandidate, incompleteRead: IncompleteRead? = nil) {
+    public init(locator: ElementLocator, element: TargetCandidate, incompleteRead: IncompleteRead? = nil,
+                readAgainAfterNavigation: Bool = false) {
         self.locator = locator
         self.element = element
         self.incompleteRead = incompleteRead
+        self.readAgainAfterNavigation = readAgainAfterNavigation
     }
 }
 

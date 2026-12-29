@@ -1,0 +1,65 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}</style><title>Fixture nav retry</title></head><body>
+
+<!--
+  A page that loads another document by itself (ofs-5uz.4; Tests/WebKitEngineTests/NavigationRetryTests.swift and
+  NavigationRetryMeasureTests.swift).
+  - ?doc=N (default 1) names the document: the title is "Fixture nav retry N", the heading "Navigation retry document N"
+    and the two buttons "Doc N first" and "Doc N second", so a read says which document it saw.
+  - ?hops=K&after=MS: MS ms (default 300) after its load event the page loads the next document, the same page with
+    doc=N+1 and hops=K-1, so K documents follow this one; K=0 (the default) stays. ?via=assign (the default) loads it
+    with location.assign, ?via=form by submitting a GET form, ?via=meta by adding a meta refresh to the head.
+  - ?cross=1: the next document is on the other origin (`__fixture.otherOrigin()`, localhost:<port + 1>): a cross-site
+    load. Only for that one hop: the next document drops the parameter.
+  - ?serverDelayMs=MS stays on every next address: the Swift tests' server answers such a request MS ms late, so the
+    next document's load stays provisional (uncommitted) that long.
+  - window.__navRetry: { doc, next, go() }, go() loading the next document at once whatever hops says.
+  No select, picker, dialog or clipboard.
+-->
+<h1 id="heading"></h1>
+<button id="first" type="button"></button>
+<button id="second" type="button"></button>
+<form id="next-form" method="get" action="nav-retry.html"></form>
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const doc = Number(params.get('doc') || '1');
+  const hops = Number(params.get('hops') || '0');
+  const after = Number(params.get('after') || '300');
+  const via = params.get('via') || 'assign';
+  document.title = 'Fixture nav retry ' + doc;
+  document.getElementById('heading').textContent = 'Navigation retry document ' + doc;
+  document.getElementById('first').textContent = 'Doc ' + doc + ' first';
+  document.getElementById('second').textContent = 'Doc ' + doc + ' second';
+  const nextParams = new URLSearchParams(params);
+  nextParams.set('doc', String(doc + 1));
+  nextParams.set('hops', String(Math.max(0, hops - 1)));
+  nextParams.delete('cross');
+  const base = params.get('cross') === '1' ? __fixture.otherOrigin() : location.origin;
+  const next = base + '/nav-retry.html?' + nextParams.toString();
+  const go = () => {
+    if (via === 'form') {
+      const form = document.getElementById('next-form');
+      form.action = base + '/nav-retry.html';
+      for (const [name, value] of nextParams) {
+        const field = document.createElement('input');
+        field.type = 'hidden';
+        field.name = name;
+        field.value = value;
+        form.appendChild(field);
+      }
+      form.submit();
+    } else if (via === 'meta') {
+      const meta = document.createElement('meta');
+      meta.httpEquiv = 'refresh';
+      meta.content = '0;url=' + next;
+      document.head.appendChild(meta);
+    } else {
+      location.assign(next);
+    }
+  };
+  window.__navRetry = { doc, next, go };
+  __fixture.set('doc', doc);
+  if (hops > 0) addEventListener('load', () => setTimeout(go, after));
+})();
+</script>
+</body></html>

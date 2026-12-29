@@ -101,14 +101,20 @@ public enum TargetArgument {
     }
 
     /// Offstage's lines for an action whose role or text target resolved (`ActionOutcome.resolvedTarget`), for the click
-    /// and fill tools' details: the query and the ref it went to (only if ref-shaped), and what the read left out when it
-    /// was incomplete. The element's role and name are page text: a tool that shows them puts them in the untrusted block.
+    /// and fill tools' details: the query and the ref it went to (only if ref-shaped), that the read was taken again in a
+    /// document the page loaded during the first (ofs-5uz.4), and what the read left out when it was incomplete. The
+    /// element's role and name are page text: a tool that shows them puts them in the untrusted block.
     public static func resolvedDetails(_ resolved: ResolvedTarget) -> [String] {
         let element = isRefShaped(resolved.ref) ? "ref \(resolved.ref)" : "one element"
         var details = ["target: \(resolved.locator) resolved to \(element) in a new read of the page, now the read refs resolve against"]
+        if resolved.readAgainAfterNavigation { details.append(readAgainLine) }
         if let gap = resolved.incompleteRead { details.append(incompleteDetail(gap)) }
         return details
     }
+
+    /// The details line for a target found in a second read, after the page loaded another document during the first.
+    public static let readAgainLine = "retried: the page loaded another document during the read for the target, so the target was "
+        + "found in a read of the new one"
 
     /// The details line for an incomplete read (`IncompleteRead`): nothing it left out was matched, so nothing there could
     /// be the target or make it ambiguous.

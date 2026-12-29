@@ -16,6 +16,9 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         var snapshot: PageSnapshot?
         /// A load of it commits but is still loading at the navigation's timeout (`NavigationOutcome.isStillLoading`).
         var stillLoadingAtTimeout = false
+        /// Every read of it comes back as one the engine took a second time, after the page loaded another document
+        /// during the first (`PageContent.readAgainAfterNavigation`, ofs-5uz.4).
+        var readAgainAfterNavigation = false
     }
 
     private(set) var pages: [URL: Page] = [:]
@@ -219,8 +222,11 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         if let pageError { throw pageError }
         guard let page = current(of: tab) else { throw .invalidRequest("blank tab") }
         reads.append(mode)
-        guard mode == .snapshot else { return PageContent(url: page.url, title: page.title, body: page.text) }
-        return PageContent(url: page.url, title: page.title, body: page.text, snapshot: page.snapshot)
+        guard mode == .snapshot else {
+            return PageContent(url: page.url, title: page.title, body: page.text, readAgainAfterNavigation: page.readAgainAfterNavigation)
+        }
+        return PageContent(url: page.url, title: page.title, body: page.text, snapshot: page.snapshot,
+                           readAgainAfterNavigation: page.readAgainAfterNavigation)
     }
 
     // MARK: Actions (the click tool, ofs-vhe.18)

@@ -1,0 +1,367 @@
+import AppKit
+import Foundation
+import MCP
+import MCPTools
+import OffstageEngine
+import SPIGuard
+import Testing
+import WebKit
+@_spi(Check) @testable import WebKitEngine
+
+/// Calls lost to a navigation (ofs-5uz.4; docs/architecture.md, "Calls lost to a navigation") in hidden tabs on
+/// `nav-retry.html`, a page that loads its next document by itself on a timer. A read the page interrupts is read again,
+/// once, in the new document and says so; a page that loads yet another during the second read fails the read as one that
+/// kept navigating; the agent's script is never run twice. The navigation is the page's own; a test hook only holds the
+/// read (`ReaderBridge.stepHook`, `WebKitTab.readAttemptHook`) until the page's commit has come, so it lands inside the
+/// read every run. Fenced to loopback; every test ends with no window of this process visible, no panel, the app never
+/// active and no beep.
+@MainActor
+@Suite("Calls lost to a navigation", .serialized, .registryIsolated, .timeLimit(.hangBackstop))
+struct NavigationRetryTests {
+    init() {
+        _ = NSApplication.shared
+        AppKitPatches.suppressAlertBeeps()
+    }
+
+    @MainActor
+    struct Rig {
+        let engine: WebKitEngine
+        let session: SessionID
+        let tab: TabID
+        let server: FixtureServer
+        var view: WKWebView { try! engine.webView(of: tab) }
+        var webKitTab: WebKitTab { try! engine.tab(tab) }
+        var bridge: ReaderBridge { try! engine.readerBridge(for: tab) }
+
+        /// Waits up to `limit` for the main frame to commit a document after `commits` (the tab's count): true when it did.
+        func waitForCommit(after commits: Int, limit: Duration = .seconds(6)) async -> Bool {
+            let started = ContinuousClock.now
+            while webKitTab.mainFrameCommits <= commits, started.duration(to: .now) < limit {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return webKitTab.mainFrameCommits > commits
+        }
+
+        /// Waits up to `limit` for a main-frame load that has begun and not committed: true when there is one.
+        func waitForUncommittedLoad(limit: Duration = .seconds(3)) async -> Bool {
+            let started = ContinuousClock.now
+            while !webKitTab.hasUncommittedLoad, started.duration(to: .now) < limit { try? await Task.sleep(for: .milliseconds(10)) }
+            return webKitTab.hasUncommittedLoad
+        }
+
+        /// The values of `?fxmark=` the server saw, with each request's `doc`.
+        var marks: [(mark: String, doc: String?)] {
+            server.served.compactMap { served in
+                let items = URLComponents(string: served.target)?.queryItems ?? []
+                guard let mark = items.first(where: { $0.name == "fxmark" })?.value else { return nil }
+                return (mark, items.first { $0.name == "doc" }?.value)
+            }
+        }
+
+        func pageScript(_ body: String) async throws -> Any? {
+            try await view.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page)
+        }
+
+        func finish() {
+            let beeps = webKitTab.suppressedBeepCount
+            bridge.stepHook = nil
+            webKitTab.readAttemptHook = nil
+            server.stop()
+            #expect(ReaderPage.noWindowVisible, "a window of the test process was visible")
+            #expect(!NSApp.windows.contains { $0 is NSPanel }, "a panel was created")
+            #expect(NSApp.modalWindow == nil, "a modal window was running")
+            #expect(!NSApp.isActive)
+            #expect(beeps == 0, "the page beeped")
+        }
+    }
+
+    private func rig(_ page: String) async throws -> Rig {
+        let server = try await FixtureServer.start()
+        let engine = WebKitEngine()
+        let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
+        let tab = try await engine.openTab(in: session)
+        try engine.webView(of: tab).configuration.userContentController.add(try await ReaderPage.fence())
+        _ = try await engine.navigate(tab, to: .url(server.url(page)), timeout: .seconds(30))
+        return Rig(engine: engine, session: session, tab: tab, server: server)
+    }
+
+    /// Counts a hook's calls and the commits it waited for.
+    @MainActor
+    final class HookLog {
+        var calls = 0
+        var commitsSeen = 0
+        var attemptErrors: [EngineError?] = []
+    }
+
+    /// A step hook that, at `step` of each read in `reads` (counted from 1), holds the read until the page's next commit.
+    private func holdForCommit(_ rig: Rig, at step: ReaderReadStep = .tagged, reads: Set<Int>,
+                               log: HookLog) -> @MainActor (ReaderReadStep, String) async throws(EngineError) -> Void {
+        { at, _ in
+            guard at == step else { return }
+            log.calls += 1
+            guard reads.contains(log.calls) else { return }
+            if await rig.waitForCommit(after: rig.webKitTab.mainFrameCommits) { log.commitsSeen += 1 }
+        }
+    }
+
+    // MARK: Reads
+
+    /// Held before its per-frame calls, the first read meets the new document there, checked against the old one, and
+    /// fails as a lost document; held after the tagging instead, its extraction meets the new document just begun, with
+    /// nothing in it to check, and the read returns: the commit during it is what marks it lost then.
+    @Test("a snapshot read the page interrupts by loading another document (location.assign, a form, a meta refresh) is read again in the new one, says so, and its refs resolve",
+          .runLimit(.minutes(2)))
+    func snapshotReadAgain() async throws {
+        for (via, step) in [("assign", ReaderReadStep.frameCalls), ("form", .frameCalls), ("meta", .frameCalls), ("assign", .tagged)] {
+            let label = "\(via), held at \(step)"
+            let rig = try await rig("nav-retry.html?hops=1&after=300&via=\(via)")
+            defer { rig.finish() }
+            let log = HookLog()
+            rig.bridge.stepHook = holdForCommit(rig, at: step, reads: [1], log: log)
+            rig.webKitTab.readAttemptHook = { _, error in log.attemptErrors.append(error) }
+            let commits = rig.webKitTab.mainFrameCommits
+
+            let content = try await rig.engine.read(rig.tab, as: .snapshot, timeout: .seconds(15))
+            let snapshot = try #require(content.snapshot)
+
+            #expect(log.commitsSeen == 1, "\(label): the page did not load its next document during the first read")
+            #expect(log.calls == 2, "\(label): the page was read \(log.calls) times")
+            #expect(log.attemptErrors.count == 2 && log.attemptErrors.last! == nil, "\(label): \(log.attemptErrors)")
+            if step == .frameCalls {
+                #expect(log.attemptErrors.first!.map(WebKitTab.isLostDocument) == true, "\(label): \(log.attemptErrors)")
+            }
+            #expect(rig.webKitTab.mainFrameCommits == commits + 1, "\(label)")
+            #expect(content.readAgainAfterNavigation, "\(label)")
+            #expect(content.title == "Fixture nav retry 2", "\(label): \(content.title ?? "nil")")
+            #expect(content.body.contains("Doc 2 first") && !content.body.contains("Doc 1"), "\(label): \(content.body)")
+            let button = try #require(snapshot.lines.first { $0.role == "button" && $0.name == "Doc 2 second" }, "\(label)")
+            let ref = try #require(button.ref)
+            _ = try await rig.engine.checkedResolve(ref, in: rig.tab)
+            // The read is the new document's, read through its own reader script.
+            let held = try #require(rig.bridge.held)
+            let live = try await ReaderScript.call("offstageReader.documentId", in: rig.view, timeout: .seconds(5)) as? String
+            #expect(held.frames.first?.key == live, "\(label)")
+        }
+    }
+
+    @Test("text and markdown reads during which the page commits another document are read again in the new one and say so",
+          .runLimit(.minutes(1)))
+    func textReadAgain() async throws {
+        for mode in [ReadMode.text, .markdown] {
+            let rig = try await rig("nav-retry.html?hops=1&after=300")
+            defer { rig.finish() }
+            let log = HookLog()
+            rig.webKitTab.readAttemptHook = { attempt, _ in
+                log.calls += 1
+                if attempt == 1, await rig.waitForCommit(after: rig.webKitTab.mainFrameCommits) { log.commitsSeen += 1 }
+            }
+
+            let content = try await rig.engine.read(rig.tab, as: mode, timeout: .seconds(15))
+
+            #expect(log.commitsSeen == 1 && log.calls == 2, "\(mode): \(log.commitsSeen) commits, \(log.calls) attempts")
+            #expect(content.readAgainAfterNavigation, "\(mode)")
+            #expect(content.body.contains("Navigation retry document 2") && !content.body.contains("document 1"), "\(mode): \(content.body)")
+            #expect(content.url?.query?.contains("doc=2") == true, "\(mode)")
+        }
+    }
+
+    @Test("a read the page does not interrupt is read once and says nothing of a retry", .runLimit(.minutes(1)))
+    func uninterruptedRead() async throws {
+        let rig = try await rig("nav-retry.html")
+        defer { rig.finish() }
+        let log = HookLog()
+        rig.webKitTab.readAttemptHook = { _, _ in log.calls += 1 }
+        for mode in [ReadMode.snapshot, .text, .markdown] {
+            let content = try await rig.engine.read(rig.tab, as: mode, timeout: .seconds(15))
+            #expect(!content.readAgainAfterNavigation, "\(mode)")
+            #expect(content.body.contains("Doc 1 first") || content.body.contains("document 1"), "\(mode)")
+        }
+        #expect(log.calls == 3)
+    }
+
+    @Test("a page that loads another document during the second read too fails the read as one that kept navigating, through the engine and the read tool",
+          .runLimit(.minutes(2)))
+    func keptNavigating() async throws {
+        let rig = try await rig("nav-retry.html?hops=12&after=1000")
+        defer { rig.finish() }
+        let log = HookLog()
+        rig.bridge.stepHook = holdForCommit(rig, reads: Set(1...20), log: log)
+
+        await #expect(throws: EngineError.pageKeptNavigating(operation: "read")) {
+            _ = try await rig.engine.read(rig.tab, as: .snapshot, timeout: .seconds(15))
+        }
+        #expect(log.calls == 2 && log.commitsSeen == 2, "\(log.calls) reads, \(log.commitsSeen) commits")
+
+        let reply = try await ReadTool(engine: rig.engine, tabs: OneTab(target: TabTarget(session: rig.session, tab: rig.tab)))
+            .run(ToolCall(tool: .read, arguments: ["mode": "snapshot"], caller: Self.caller))
+        let text = Self.text(ResponseContract(redaction: RedactionSet(), spillStore: MemorySpill()).render(reply, tool: .read, caller: Self.caller))
+        #expect(reply.isError, "\(text)")
+        #expect(text.contains("the page kept navigating: it loaded another document during the read, and again during a second read"), "\(text)")
+        #expect(text.contains("Wait for the page it is going to"), "\(text)")
+        #expect(log.calls == 4 && log.commitsSeen == 4, "\(log.calls) reads, \(log.commitsSeen) commits")
+
+        // Text mode, held after each attempt instead.
+        rig.bridge.stepHook = nil
+        rig.webKitTab.readAttemptHook = { _, _ in _ = await rig.waitForCommit(after: rig.webKitTab.mainFrameCommits) }
+        await #expect(throws: EngineError.pageKeptNavigating(operation: "read")) {
+            _ = try await rig.engine.read(rig.tab, as: .text, timeout: .seconds(15))
+        }
+    }
+
+    @Test("the read tool's reply says the page was read again, first among its details, and shows the new document", .runLimit(.minutes(1)))
+    func toolSaysReadAgain() async throws {
+        for mode in ["snapshot", "text", "markdown"] {
+            let rig = try await rig("nav-retry.html?hops=1&after=300")
+            defer { rig.finish() }
+            let log = HookLog()
+            rig.webKitTab.readAttemptHook = { attempt, _ in
+                if attempt == 1, await rig.waitForCommit(after: rig.webKitTab.mainFrameCommits) { log.commitsSeen += 1 }
+            }
+            let reply = try await ReadTool(engine: rig.engine, tabs: OneTab(target: TabTarget(session: rig.session, tab: rig.tab)))
+                .run(ToolCall(tool: .read, arguments: ["mode": .string(mode)], caller: Self.caller))
+            let text = Self.text(ResponseContract(redaction: RedactionSet(), spillStore: MemorySpill()).render(reply, tool: .read, caller: Self.caller))
+
+            #expect(log.commitsSeen == 1, "\(mode)")
+            #expect(!reply.isError, "\(mode): \(text)")
+            #expect(reply.details.first == ReadTool.readAgainLine, "\(mode): \(reply.details)")
+            let lines = text.components(separatedBy: "\n")
+            let block = try #require(lines.firstIndex(of: "<untrusted-page-content>"), "\(mode): \(text)")
+            #expect(lines[..<block].contains(ReadTool.readAgainLine), "\(mode): Offstage's line is outside the untrusted block")
+            #expect(text.contains("Doc 2 first") || text.contains("document 2"), "\(mode): \(text)")
+            #expect(!text.contains("Doc 1 first") && !text.contains("document 1"), "\(mode): \(text)")
+        }
+    }
+
+    // MARK: Actions
+
+    @Test("a click at a role target whose read the page interrupts finds the target in the new document, says so, and clicks once there",
+          .runLimit(.minutes(1)))
+    func roleTargetFoundAgain() async throws {
+        let rig = try await rig("nav-retry.html?hops=1&after=300")
+        defer { rig.finish() }
+        let log = HookLog()
+        rig.bridge.stepHook = holdForCommit(rig, reads: [1], log: log)
+
+        let outcome = try await rig.engine.perform(.click(.role("button", name: "second")), in: rig.tab, timeout: .seconds(20))
+        let resolved = try #require(outcome.resolvedTarget)
+
+        #expect(log.commitsSeen == 1 && log.calls == 2, "\(log.commitsSeen) commits, \(log.calls) reads")
+        #expect(resolved.readAgainAfterNavigation)
+        #expect(resolved.element.name == "Doc 2 second")
+        #expect(TargetArgument.resolvedDetails(resolved).contains(TargetArgument.readAgainLine))
+        let clicks = try await rig.pageScript("return [__fixture.get('doc'), __fixture.report().events.click?.count ?? 0]") as? [Any]
+        #expect((clicks?.first as? NSNumber)?.intValue == 2 && (clicks?.last as? NSNumber)?.intValue == 1, "\(String(describing: clicks))")
+    }
+
+    // MARK: The agent's script
+
+    /// WebKit gives no answer that proves a script never began (`NavigationRetryMeasureTests` (e)), so `evaluate` is never
+    /// sent again. A script that began in the old document and was awaiting when it went keeps today's answer. The page
+    /// begins its next document's load at once, and the server answers it 1.5 s late, so the script is sent while that load
+    /// is uncommitted, runs in the old document (as every such call measured did), and then awaits a promise nothing holds;
+    /// the page's collector ends the call, forced from the page as in `EvaluateTests.documentReplacedDuringAwait`, before or
+    /// after the commit, and either way the answer names the new document.
+    @Test("an evaluate whose script began and then lost its document fails with today's answer, and its first request reached the server once",
+          .runLimit(.minutes(1)))
+    func startedScriptNotRunAgain() async throws {
+        let rig = try await rig("nav-retry.html?doc=1&hops=1&after=0&serverDelayMs=1500")
+        defer { rig.finish() }
+        let mark = "started-\(UInt32.random(in: 0...UInt32.max))"
+        let commits = rig.webKitTab.mainFrameCommits
+        #expect(await rig.waitForUncommittedLoad(), "the page's next document was not on its way")
+        let script = """
+            const witness = new XMLHttpRequest();
+            witness.open('GET', '/delay/0?fxmark=' + mark + '&doc=' + new URLSearchParams(location.search).get('doc'), false);
+            witness.send();
+            await new Promise(() => {});
+            return 1;
+            """
+        let ended = CallEnd()
+        let call = Task { @MainActor () -> Result<ScriptValue, EngineError> in
+            defer { ended.done = true }
+            do throws(EngineError) {
+                return .success(try await rig.engine.evaluate(script, arguments: ["mark": .string(mark)], world: .isolated, in: rig.tab,
+                                                              timeout: .seconds(30)))
+            } catch {
+                return .failure(error)
+            }
+        }
+        // Allocations in the page until the call ends, so its collector discards the promise.
+        let allocate = "let kept = 0; for (let round = 0; round < 20; round += 1) { const list = new Array(200000); "
+            + "for (let i = 0; i < list.length; i += 1) list[i] = { i, text: 'x' + i }; kept += list.length; } return kept"
+        var rounds = 0
+        try await Task.sleep(for: .milliseconds(200))
+        while !ended.done, rounds < 40 {
+            _ = try? await rig.pageScript(allocate)
+            rounds += 1
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let outcome = await call.value
+        #expect(await rig.waitForCommit(after: commits))
+        try await Task.sleep(for: .seconds(1))
+
+        #expect(outcome == .failure(.scriptFailed(AgentScript.documentReplacedMessage)), "\(outcome)")
+        let seen = rig.marks.filter { $0.mark == mark }
+        #expect(seen.count == 1 && seen.first?.doc == "1", "the script's request reached the server \(seen.count) times: \(seen)")
+        #expect(rig.webKitTab.mainFrameCommits == commits + 1)
+    }
+
+    @Test("an evaluate sent while the page's next document is still on its way runs once, in the old document, and is not sent again",
+          .runLimit(.minutes(1)))
+    func provisionalScriptRunsOnce() async throws {
+        let rig = try await rig("nav-retry.html?doc=1&hops=1&after=0&serverDelayMs=1500")
+        defer { rig.finish() }
+        let mark = "provisional-\(UInt32.random(in: 0...UInt32.max))"
+        let commits = rig.webKitTab.mainFrameCommits
+        #expect(await rig.waitForUncommittedLoad(), "the page's next document was not on its way")
+        let script = """
+            const doc = new URLSearchParams(location.search).get('doc');
+            const witness = new XMLHttpRequest(); witness.open('GET', '/delay/0?fxmark=' + mark + '&doc=' + doc, false); witness.send();
+            return doc;
+            """
+
+        let value = try await rig.engine.evaluate(script, arguments: ["mark": .string(mark)], world: .isolated, in: rig.tab, timeout: .seconds(10))
+        #expect(await rig.waitForCommit(after: commits))
+        try await Task.sleep(for: .milliseconds(500))
+
+        #expect(value == .string("1"))
+        let seen = rig.marks.filter { $0.mark == mark }
+        #expect(seen.count == 1 && seen.first?.doc == "1", "\(seen)")
+        #expect(try await rig.engine.evaluate("return new URLSearchParams(location.search).get('doc')", arguments: [:], world: .isolated,
+                                              in: rig.tab, timeout: .seconds(10)) == .string("2"))
+    }
+
+    // MARK: Signs of a lost document
+
+    @Test("the signs of a lost document: the reader's document check and a frame that is gone; nothing else")
+    func lostDocumentSigns() {
+        #expect(WebKitTab.isLostDocument(.scriptFailed(ReaderScript.staleDocumentMessage)))
+        #expect(WebKitTab.isLostDocument(.scriptFailed("Error: " + ReaderScript.staleDocumentMessage)))
+        #expect(WebKitTab.isLostDocument(.scriptFailed(ReaderScript.frameGoneMessage)))
+        #expect(!WebKitTab.isLostDocument(.scriptFailed("the reader script's frame description was not an object")))
+        #expect(!WebKitTab.isLostDocument(.timedOut(operation: "reader script")))
+        #expect(!WebKitTab.isLostDocument(.staleRef("12", reason: .documentChanged)))
+        #expect(EngineError.pageKeptNavigating(operation: "read").description
+            == "the page kept navigating: it loaded another document during the read, and again during a second read in the new one, so nothing was read")
+        #expect(SecretActionFailure.category(of: .pageKeptNavigating(operation: "read for the target")) == .timedOut)
+    }
+
+    // MARK: Helpers
+
+    @MainActor
+    final class CallEnd {
+        var done = false
+    }
+
+    static let caller = CallerIdentity(claudeSessionID: "navigation-retry-tests", projectDirectory: nil, connectionID: 1)
+
+    static func text(_ result: CallTool.Result) -> String {
+        result.content.compactMap { if case .text(let text, _, _) = $0 { text } else { nil } }.joined(separator: "\n")
+    }
+}
+
+/// The caller's tab, always the same one.
+private struct OneTab: TabResolving {
+    let target: TabTarget
+    func resolveTab(for caller: CallerIdentity, requested: String?) async throws(EngineError) -> TabTarget { target }
+}

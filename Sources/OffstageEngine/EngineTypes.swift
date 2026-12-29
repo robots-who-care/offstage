@@ -108,12 +108,16 @@ public struct PageContent: Sendable, Equatable {
     public let body: String
     /// The structured snapshot (`ReadMode.snapshot`); nil for other modes.
     public let snapshot: PageSnapshot?
+    /// The page loaded another document during the read, so the engine read it again, once, in the document that replaced
+    /// it (ofs-5uz.4): everything here is the new document's.
+    public var readAgainAfterNavigation: Bool
 
-    public init(url: URL?, title: String?, body: String, snapshot: PageSnapshot? = nil) {
+    public init(url: URL?, title: String?, body: String, snapshot: PageSnapshot? = nil, readAgainAfterNavigation: Bool = false) {
         self.url = url
         self.title = title
         self.body = body
         self.snapshot = snapshot
+        self.readAgainAfterNavigation = readAgainAfterNavigation
     }
 }
 
@@ -515,6 +519,9 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
     /// several matched with different values. Nothing was selected. The description quotes only the agent's text: the
     /// options it carries are page text, which a tool lists only in the untrusted block.
     case optionMismatch(OptionMismatch)
+    /// The page loaded another document while a read ran, and again while the engine read it a second time in the document
+    /// that replaced it (ofs-5uz.4), so nothing was read. `operation` names the read ("read", "read for the target").
+    case pageKeptNavigating(operation: String)
 
     public var description: String {
         switch self {
@@ -565,6 +572,9 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
                     + (miss.incompleteRead.map { "; " + $0.clause } ?? "")
             }
         case .optionMismatch(let miss): miss.description
+        case .pageKeptNavigating(let operation):
+            "the page kept navigating: it loaded another document during the \(operation), and again during a second \(operation) "
+                + "in the new one, so nothing was read"
         }
     }
 
@@ -891,7 +901,7 @@ public enum SecretActionFailure: String, Sendable, CaseIterable {
 
     public static func category(of error: EngineError) -> SecretActionFailure {
         switch error {
-        case .timedOut: .timedOut
+        case .timedOut, .pageKeptNavigating: .timedOut
         case .capabilityUnavailable: .unavailable
         case .invalidRequest: .invalidRequest
         case .unknownTab, .unknownSession, .staleRef, .targetNotFound: .targetNotFound
