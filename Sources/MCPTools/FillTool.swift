@@ -14,11 +14,13 @@ import OffstageEngine
 /// - **Selects.** The tool needs no field kind from the agent: a fill at a `<select>` is refused before anything is typed
 ///   (`SelectRules.notTyped`), and the tool then sends `PageAction.select` with the same target and value; a role target
 ///   whose role is a select's (combobox, listbox) tries the select first and falls back to the fill on
-///   `SelectRules.notASelect`. The engine matches the value to an option's value first, then to its label
-///   (`OptionMatch`), chooses it through WebKit's `selectMenuItem` with the option's value (measured: it matches values,
-///   not labels; harness/fixtures/notes/select-change.md), then dispatches `input` and `change` from script, which the
-///   page sees as untrusted (selectMenuItem fires none); the select is never clicked or keyed, so no native menu can open
-///   (ofs-vhe.24). The reply's `option:` line says which matched, and an `events:` line says the events were untrusted.
+///   `SelectRules.notASelect`. The engine matches the value to the options' values first and, only when none is, to their
+///   trimmed labels (`OptionMatch`, ofs-pel), chooses the option through WebKit's `selectMenuItem` with its value (measured:
+///   it matches values, not labels; harness/fixtures/notes/select-change.md) and then by its index, then dispatches
+///   `input` and `change` from script, which the page sees as untrusted (selectMenuItem fires none); the select is never
+///   clicked or keyed, so no native menu can open (ofs-vhe.24). The reply's `option:` line says which matched, and an
+///   `events:` line says the events were untrusted. A text that names no option, only a disabled one, or several with
+///   different values chooses nothing, and the reply lists the options in the untrusted block (`OptionReply`, ofs-6kw).
 /// - **Stop at the first failure.** A field that fails (a target that matches no element or several, an element that did
 ///   not become actionable, a refusal, a secret the field did not keep) ends the call: the fields after it are reported as
 ///   not attempted, and nothing is submitted. A form half-filled past a failure, then submitted, is worse than one the
@@ -28,13 +30,15 @@ import OffstageEngine
 /// - **Submit.** With `submit`, once every field went in, Enter is pressed (`PageAction.press`, trusted on the SPI route)
 ///   in the last field the call filled that is a single-line `<input>` (`TextEntryReport.FieldKind.input`): the form's
 ///   implicit submission, as a person's Enter. Never in a select (it would open its native menu), a text area or
-///   editable content (a line break); with no such field the submit is refused, before any key. The script route has no
-///   key press, so there the submit fails with the route's refusal.
+///   editable content (a line break); with no such field the submit is refused, before any key, and when a field's kind
+///   could not be told (the reader could not reach it, ofs-ci7), the refusal says so. The script route has no key press,
+///   so there the submit fails with the route's refusal.
 /// - **Secrets.** A field with `secret` goes to the engine as `.carriesSecret`: its value crosses as an argument only, it
 ///   is never put in the reply (the engine's summaries and errors for it are fixed categories, and the field never has a
 ///   shown value: a value it did not keep fails "fill failed: value not accepted", and one that could not be read back
-///   succeeds "not verified"), its failures say only their category (`SecretActionFailure`), and the reply's page text
-///   is redacted of it. The helper's debug trace writes its length only (`HelperRelay.TraceRedaction`). A secret field is
+///   succeeds "not verified"), its failures say only their category (`SecretActionFailure`), and the reply is redacted of
+///   it in page text and in the spans of Offstage's lines that quote page or agent text, never in refs, field numbers or
+///   timings (`CallSecretRedaction`, ofs-if3). The helper's debug trace writes its length only (`HelperRelay.TraceRedaction`). A secret field is
 ///   never treated as a select.
 /// - **Settle.** After the last field, or after the submit, the tab settles like every action (`SettleAfterAction`,
 ///   ofs-vhe.15), inside the load watch around the whole call (`watchingNextLoad`), so the reply can say the call loaded a
@@ -181,6 +185,9 @@ public struct FillTool: ToolRunning {
             case noInput
             /// The page left the document after field N's input (a widget that submits itself).
             case pageLeft(field: Int)
+            /// The call filled no field known to be a single-line input, and field N's kind could not be told: the reader could
+            /// not reach it after the fill, and the read did not say either (ofs-ci7).
+            case kindUnknown(field: Int)
         }
 
         var outcome: ActionOutcome? {
@@ -285,13 +292,19 @@ public struct FillTool: ToolRunning {
     /// The snapshot roles of a `<select>`: a menu is a combobox, a list box (`size` or `multiple`) a listbox.
     static let selectRoles: Set<String> = ["combobox", "listbox"]
 
-    /// Enter in the last single-line input the call filled, unless the page left the document after it.
+    /// Enter in the last single-line input the call filled, unless the page left the document after it. With none, a field
+    /// whose kind could not be told (`TextEntryReport.Unreadable.unreachable` with no field kind, ofs-ci7) refuses the submit
+    /// for that reason, not as if no text input had been filled.
     static func submit(after results: [FieldResult], fields: [Field], in tab: TabID, using engine: any BrowserEngine) async -> SubmitResult {
-        let candidate = results.indices.last { index in
-            guard case .done(let outcome, .text) = results[index] else { return false }
-            return outcome.textEntry?.fieldKind == .input
+        func report(_ index: Int) -> TextEntryReport? {
+            guard case .done(let outcome, .text) = results[index] else { return nil }
+            return outcome.textEntry
         }
-        guard let index = candidate, let outcome = results[index].outcome else { return .notSent(.noInput) }
+        let candidate = results.indices.last { report($0)?.fieldKind == .input }
+        guard let index = candidate, let outcome = results[index].outcome else {
+            let unknown = results.indices.last { report($0).map { $0.fieldKind == nil && $0.unreadable == .unreachable } ?? false }
+            return .notSent(unknown.map { .kindUnknown(field: $0 + 1) } ?? .noInput)
+        }
         if outcome.textEntry?.unreadable == .pageLeft { return .notSent(.pageLeft(field: index + 1)) }
         // The ref the field resolved to; else the field's own target, resolved again for the key.
         var ref = outcome.resolvedTarget?.ref
@@ -403,6 +416,13 @@ public struct FillTool: ToolRunning {
             sentences.append("Did not submit: the page left the document after \(single ? "the field" : "field \(field)") went in, "
                 + "as a form that submits itself does; read the page to see where it is.")
             submitDetails.append("submit: not sent: the page had already moved on")
+        case .notSent(.kindUnknown(let field))?:
+            let subject = single ? "the field's" : "field \(field)'s"
+            sentences.append("Did not submit: \(subject) kind could not be read back after the fill, so Offstage cannot tell whether it "
+                + "is a single-line text input; press Enter in it with press, or click the form's submit button.")
+            submitDetails.append("submit: not sent: Enter goes only into a single-line input, where it submits the form; in a text area "
+                + "or editable content it adds a line break, and the reader could not reach \(single ? "the field" : "field \(field)") to tell")
+            isError = true
         }
         var body: [String] = []
         if done == 0 {
@@ -532,10 +552,11 @@ public struct FillTool: ToolRunning {
     }
 
     /// The failure reply for a field's error: an ambiguous or unmatched target, an element that did not become actionable or
-    /// was refused, or any other engine error with its recovery hint.
+    /// was refused, an option text that chose nothing (`OptionReply`), or any other engine error with its recovery hint.
     static func failureReply(for error: EngineError) -> ToolReply {
         TargetArgument.failureReply(for: error)
             ?? ActionabilityReply.failureReply(for: error)
+            ?? OptionReply.failureReply(for: error)
             ?? .failure(EngineToolCall.message(for: error))
     }
 
@@ -635,32 +656,22 @@ public struct FillTool: ToolRunning {
 }
 
 extension ToolReply {
-    /// The reply with every value in `secrets` replaced wherever it could appear, for the fill tool's secret fields
-    /// (ofs-vhe.19): the page text (URL, title, body, the notices' page text, clipboard writes), where a page that echoes a
-    /// field or puts it in an address (a form sent by GET) would show it, and Offstage's lines, which quote engine errors
-    /// that can carry an address. The response contract then applies the process-wide `RedactionSet` as for every reply.
+    /// The reply with every value in `secrets` redacted from what came from the page or the agent, for the fill tool's secret
+    /// fields (ofs-vhe.19, ofs-if3): the page text (URL, title, body, the notices' page text, clipboard writes), where a page
+    /// that echoes a field or puts it in an address (a form sent by GET) would show it, and the spans of Offstage's lines that
+    /// quote page or agent text (a quoted name, an engine error's free text). Offstage's structural text (refs, field
+    /// numbers, counts, timings, the settle line) is left alone, so a short secret garbles none of it
+    /// (`CallSecretRedaction`). The response contract then applies the process-wide `RedactionSet` as for every reply.
     ///
-    /// Each secret is also registered as a page can re-spell it: percent-encoded (query and strict forms), form-encoded
-    /// (`+` for a space) and HTML-escaped. A very short secret still replaces every occurrence in the reply, refs and
-    /// timings included: the result is garbled but safe.
+    /// Each secret is also redacted as a page or a quote can re-spell it: percent-encoded (query and strict forms),
+    /// form-encoded (`+` for a space), HTML-escaped and JSON-escaped.
     func redacting(_ secrets: [String]) -> ToolReply {
-        let set = RedactionSet()
-        for secret in secrets { for spelling in Self.spellings(of: secret) { set.register(spelling) } }
-        guard !set.isEmpty else { return self }
-        var reply = self
-        reply.outcome = set.redact(reply.outcome)
-        reply.details = reply.details.map(set.redact)
-        if let page = reply.page {
-            reply.page = PageContent(url: page.url.map(set.redact), title: page.title.map(set.redact), body: page.body.map(set.redact))
-        }
-        reply.notices = reply.notices.map { ReplyNotice(line: set.redact($0.line), pageText: $0.pageText.map(set.redact)) }
-        reply.clipboard.writes = reply.clipboard.writes.map { $0.redacted(by: set.redact) }
-        return reply
+        CallSecretRedaction(secrets: secrets)?.reply(self) ?? self
     }
 }
 
 extension ToolReply {
-    /// The raw secret and the spellings a page or address would carry.
+    /// The raw secret and the spellings a page, an address or a quote would carry.
     static func spellings(of secret: String) -> [String] {
         var out = [secret]
         let strict = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
@@ -671,6 +682,26 @@ extension ToolReply {
         out.append(secret.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "'", with: "&#39;"))
+        out.append(jsonEscaped(secret))
+        return out
+    }
+
+    /// The text as a quoted span holds it (`ElementLocator.quoted`, `SnapshotReply.quote`): a quote, a backslash and a line
+    /// break escaped with a backslash, other control characters as `\u` escapes.
+    static func jsonEscaped(_ text: String) -> String {
+        var out = ""
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\"": out += "\\\""
+            case "\\": out += "\\\\"
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            case _ where ResponseContract.breaksLines(scalar) || scalar.properties.generalCategory == .format:
+                out += String(format: "\\u%04x", scalar.value)
+            default: out.unicodeScalars.append(scalar)
+            }
+        }
         return out
     }
 }

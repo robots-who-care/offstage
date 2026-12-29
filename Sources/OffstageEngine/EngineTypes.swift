@@ -166,10 +166,14 @@ public enum PageAction: Sendable, Equatable {
     /// Real key presses into the focused element, or into `target` after clicking it. Each key is
     /// its own interaction, so a six-box code advances between them.
     case press(keys: String, target: ElementTarget?)
-    /// Chooses the option of a `<select>` whose value is `value`, or else whose label is (`OptionMatch`: values first). The
+    /// Chooses the option of a `<select>` that `value` names, in two tiers (ofs-pel): the options whose value is `value`
+    /// exactly, or, when none is, those whose trimmed label is `value` trimmed. Matches in that tier with different values
+    /// choose nothing (`OptionMismatch`, ambiguous); matches that share one value choose the first that is enabled. The
     /// option's value goes to WebKit's `selectMenuItem` (measured: it matches by value, not by label;
-    /// harness/fixtures/notes/select-change.md), and the page is told with `input` and `change` events afterwards; the
-    /// select is never clicked. At a ref the outcome says how the option matched (`ActionOutcome.optionMatch`).
+    /// harness/fixtures/notes/select-change.md), the option is then made the selected one by its index when WebKit chose
+    /// another with the same value, and the page is told with `input` and `change` events afterwards; the select is never
+    /// clicked. At a ref the outcome says how the option matched (`ActionOutcome.optionMatch`); a text that chooses nothing
+    /// fails with `EngineError.optionMismatch`, which lists the options.
     case select(ElementTarget, value: String)
     /// Scrolls the scrollable area at `target` by `direction`.
     case scroll(ElementTarget, direction: ScrollDirection)
@@ -507,6 +511,10 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
     /// matched, or every match lacks a ref and an ancestor with one. Nothing was sent. The description quotes only the
     /// agent's query, and says when the read was incomplete (`IncompleteRead`), since a match could be in what it left out.
     case targetNotFound(TargetNotFound)
+    /// A select action's text chose no option (ofs-6kw, ofs-pel): no option matched, the one that matched is disabled, or
+    /// several matched with different values. Nothing was selected. The description quotes only the agent's text: the
+    /// options it carries are page text, which a tool lists only in the untrusted block.
+    case optionMismatch(OptionMismatch)
 
     public var description: String {
         switch self {
@@ -556,6 +564,7 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
                     + "element with a ref or inside one, so there is nothing to act on and nothing was sent"
                     + (miss.incompleteRead.map { "; " + $0.clause } ?? "")
             }
+        case .optionMismatch(let miss): miss.description
         }
     }
 
@@ -887,7 +896,7 @@ public enum SecretActionFailure: String, Sendable, CaseIterable {
         case .invalidRequest: .invalidRequest
         case .unknownTab, .unknownSession, .staleRef, .targetNotFound: .targetNotFound
         case .ambiguousTarget: .ambiguousTarget
-        case .actionFailed, .scriptFailed, .scriptException, .navigationFailed, .httpStatus, .downloadBlocked: .rejected
+        case .actionFailed, .scriptFailed, .scriptException, .navigationFailed, .httpStatus, .downloadBlocked, .optionMismatch: .rejected
         case .blockedByDialog: .dialogOpen
         case .targetRefused, .notActionable: .notActionable
         case .fillLocked: .fillLocked

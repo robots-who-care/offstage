@@ -22,8 +22,8 @@ public final class RedactionSet: @unchecked Sendable {
         base = nil
     }
 
-    /// A set that redacts `secrets` as well as every value `base` holds, now and later. The steps tool (ofs-5uz.10) runs
-    /// its steps with one, so a secret a fill step was given is kept out of every step's reply, not only the fill's.
+    /// A set that redacts `secrets` as well as every value `base` holds, now and later. A call's own secrets (a fill's, a
+    /// steps call's) do not use one: they go through `CallSecretRedaction`, which leaves Offstage's structural text alone.
     public init(adding secrets: [String], to base: RedactionSet) {
         self.base = base
         for secret in secrets { register(secret) }

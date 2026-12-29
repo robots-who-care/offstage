@@ -47,7 +47,7 @@ enum ReaderSource: Equatable, Sendable {
 @MainActor
 enum DOMReaderScript {
     /// The script's `VERSION`. A test checks that the two agree.
-    static let version = 1
+    static let version = 2
     static let globalName = "offstageDOMReader"
     static var source: String { DOMReaderSource.text }
 
@@ -217,6 +217,10 @@ private struct DOMLine {
     let controlType: String?
     let readOnly: Bool
     let disabled: Bool
+    /// A select's options, in the extraction's form (`value`, `label`, `selected`), passed on to the line (ofs-6kw).
+    let options: [Any]
+    /// How many options the select has when the script listed only some (`optionCount`); nil when it listed all.
+    let optionCount: Int?
 
     init?(_ value: Any) {
         guard let object = value as? [String: Any] else { return nil }
@@ -243,6 +247,8 @@ private struct DOMLine {
         controlType = object["controlType"] as? String
         readOnly = object["readonly"] as? Bool ?? false
         disabled = object["disabled"] as? Bool ?? false
+        options = object["options"] as? [Any] ?? []
+        optionCount = (object["optionCount"] as? NSNumber)?.intValue
     }
 
     /// The states the script names: checked, selected, expanded, disabled, pressed, or level=<n>.
@@ -264,6 +270,8 @@ private struct DOMLine {
         if let controlType { json["controlType"] = controlType }
         if readOnly { json["readonly"] = true }
         if disabled { json["disabled"] = true }
+        if !options.isEmpty { json["options"] = options }
+        if let optionCount { json["optionCount"] = optionCount }
         let element = ExtractionNode(json: json).map { ReaderLine.Element($0) }
         var line = ReaderLine(depth: depth, role: role, extractionName: "", name: name, inline: inline, url: role == "link" ? url : nil,
                               states: states, element: element, frameKey: frameKey)

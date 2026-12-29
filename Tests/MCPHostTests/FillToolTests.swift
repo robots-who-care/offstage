@@ -545,6 +545,206 @@ struct FillToolTests {
         #expect(outside.contains("field 2: fill failed: target not actionable"))
         #expect(outside.contains("field 2: The field did not become visible, enabled and editable within 5 s: read the page to see its state, then try again."))
     }
+
+    // MARK: Options (ofs-6kw, ofs-pel)
+
+    private static let countryOptions = [
+        SelectOption(label: "Choose a country", value: "", isSelected: true), SelectOption(label: "Canada", value: "ca"),
+        SelectOption(label: "France", value: "fr"), SelectOption(label: "Japan", value: "jp", isDisabled: true),
+    ]
+
+    /// The block's lines from the first option on.
+    private func optionLines(_ inside: [String]) -> [String] {
+        Array(inside.drop { !$0.contains("- option ") }.prefix { $0 != "</untrusted-page-content>" })
+    }
+
+    @Test("an option text that matches nothing: the outcome names the option asked for, the details how options match, the block the options")
+    func noOption() async throws {
+        let (rig, _) = try await rig()
+        let miss = OptionMismatch(wanted: "Atlantis", reason: .noMatch, optionCount: 4, listed: Self.countryOptions, pool: .all)
+        await rig.engine.script([Self.failure(SelectRules.notTyped), Self.failure(.optionMismatch(miss))])
+        let (text, isError) = try await rig.rendered(["fields": [Self.field(["ref": "18"], "Atlantis")]])
+        #expect(isError)
+        let (outside, inside) = split(text)
+        #expect(outside == [
+            "The select has no option \"Atlantis\", so nothing was chosen.",
+            "options: the select's 4 options, in the page block in page order as label and value; [selected] marks the selected one, "
+                + "[disabled] one that cannot be chosen",
+            "An option matches when its value is the text exactly or, if no option's value is, when its label is, once surrounding "
+                + "spaces are trimmed: give one of the options by its value or its label.",
+        ], "\(text)")
+        #expect(optionLines(inside) == [
+            "- option \"Choose a country\" value \"\" [selected]",
+            "- option \"Canada\" value \"ca\"",
+            "- option \"France\" value \"fr\"",
+            "- option \"Japan\" value \"jp\" [disabled]",
+        ], "\(text)")
+    }
+
+    @Test("a long select lists its first 30 options, each label cut at 80 characters, then +N more; or the ones that contain the text")
+    func longOptionList() async throws {
+        let (rig, _) = try await rig()
+        let long = String(repeating: "x", count: 97)
+        let all = (1...30).map { SelectOption(label: $0 == 12 ? long : "Airport \($0)", value: "a\($0)") }
+        let first = OptionMismatch(wanted: "Atlantis", reason: .noMatch, optionCount: 40, listed: all, pool: .all)
+        let near = OptionMismatch(wanted: "Airport 3", reason: .noMatch, optionCount: 40, listed: Array(all[2..<3]), pool: .containing(1))
+        await rig.engine.script([Self.failure(.optionMismatch(first)), Self.failure(.optionMismatch(near))])
+        let (text, _) = try await rig.rendered(["fields": [Self.field(["role": "combobox", "name": "Airport"], "Atlantis")]])
+        let (outside, inside) = split(text)
+        #expect(outside[1].hasPrefix("options: the first 30 of the select's 40 options, in the page block"), "\(outside)")
+        let lines = optionLines(inside)
+        #expect(lines.count == 31 && lines.last == "+10 more", "\(lines)")
+        #expect(lines[11] == "- option \"" + String(repeating: "x", count: 79) + "…\" value \"a12\"")
+
+        let (nearText, _) = try await rig.rendered(["fields": [Self.field(["role": "combobox", "name": "Airport"], "Airport 3")]])
+        let (nearOutside, nearInside) = split(nearText)
+        #expect(nearOutside[1].hasPrefix("options: the 1 of the select's 40 options whose label or value contains the text, in the page block"),
+                "\(nearOutside)")
+        #expect(optionLines(nearInside) == ["- option \"Airport 3\" value \"a3\""])
+    }
+
+    @Test("a matching option that is disabled fails saying so; an ambiguous text lists its matches and asks for the value")
+    func disabledAndAmbiguous() async throws {
+        let (rig, _) = try await rig()
+        let disabled = OptionMismatch(wanted: "Japan", reason: .disabled(.label), optionCount: 4, listed: Self.countryOptions, pool: .all)
+        let matches = [SelectOption(label: "Springfield", value: "il"), SelectOption(label: "  Springfield ", value: "mo")]
+        let ambiguous = OptionMismatch(wanted: "Springfield", reason: .ambiguous(.label, matches: 2), optionCount: 4, listed: matches,
+                                       pool: .matching)
+        await rig.engine.script([
+            Self.failure(.optionMismatch(disabled)),
+            Self.success(Self.filled()), Self.failure(.optionMismatch(ambiguous)),
+        ])
+        let (text, isError) = try await rig.rendered(["fields": [Self.field(["role": "combobox", "name": "Country"], "Japan")]])
+        let (outside, _) = split(text)
+        #expect(isError)
+        #expect(outside.first == "The select's option \"Japan\" is disabled, so nothing was chosen.")
+        #expect(outside.last == "A disabled option cannot be chosen: choose another option, or read the page to see what enables this one.")
+
+        // Mid-call: the field's lines carry its number, the matches in the block.
+        let (several, severalError) = try await rig.rendered([
+            "fields": [Self.field(["ref": "12"], "fx-name"), Self.field(["role": "listbox", "name": "City"], "Springfield")],
+        ])
+        #expect(severalError)
+        let (lines, inside) = split(several)
+        #expect(lines.first == "Filled 1 of 2 fields: field 2 failed.")
+        #expect(lines.contains("field 2: failed: 2 options of the select match \"Springfield\" by label and their values differ, so nothing was chosen"))
+        #expect(lines.contains("field 2 matches: the 2 options that match, in the page block in page order as label and value; "
+            + "[selected] marks the selected one, [disabled] one that cannot be chosen"), "\(lines)")
+        #expect(lines.contains("field 2: Give the value of the option you mean: values are matched before labels, so a value names one option."))
+        #expect(optionLines(inside) == ["field 2: - option \"Springfield\" value \"il\"", "field 2: - option \"  Springfield \" value \"mo\""])
+    }
+
+    // MARK: Submit after an unreachable field (ofs-ci7)
+
+    @Test("submit after a fill the reader could not reach: the read's field kind decides; with none, the submit is refused saying the kind could not be read back")
+    func submitAfterUnreachable() async throws {
+        let (rig, _) = try await rig()
+        let unknown = ActionOutcome(summary: "filled", route: .spi,
+                                    textEntry: TextEntryReport(entry: .pasteStyle, verified: false, unreadable: .unreachable))
+        await rig.engine.script([Self.success(unknown)])
+        let refused = try await rig.call(["fields": [Self.field(["ref": "12"], "fx-name")], "submit": true])
+        #expect(refused.isError)
+        #expect(refused.outcome == "Filled the field at ref 12, not verified. Did not submit: the field's kind could not be read back after "
+            + "the fill, so Offstage cannot tell whether it is a single-line text input; press Enter in it with press, or click the form's "
+            + "submit button.", "\(refused.outcome)")
+        #expect(refused.details.contains("submit: not sent: Enter goes only into a single-line input, where it submits the form; in a "
+            + "text area or editable content it adds a line break, and the reader could not reach the field to tell"), "\(refused.details)")
+        #expect(!(await rig.engine.performs.contains { if case .press = $0.action { true } else { false } }))
+
+        await rig.engine.script([Self.success(Self.filled(.textArea)), Self.success(unknown)])
+        let several = try await rig.call(["fields": [Self.field(["ref": "16"], "fx note"), Self.field(["ref": "12"], "fx-name")], "submit": true])
+        #expect(several.isError && several.outcome.contains("Did not submit: field 2's kind could not be read back after the fill"), "\(several.outcome)")
+
+        // A known single-line input that the reader could not reach is pressed as any other.
+        let known = ActionOutcome(summary: "filled", route: .spi,
+                                  textEntry: TextEntryReport(entry: .pasteStyle, verified: false, unreadable: .unreachable, fieldKind: .input))
+        await rig.engine.script([Self.success(known), Self.success(Self.pressed())])
+        let sent = try await rig.call(["fields": [Self.field(["ref": "12"], "fx-name")], "submit": true])
+        #expect(!sent.isError && sent.outcome == "Filled the field at ref 12, not verified. Pressed Enter in it to submit.", "\(sent.outcome)")
+        #expect(await rig.engine.performs.last?.action == .press(keys: "Enter", target: .ref("12")))
+    }
+
+    // MARK: Short secrets (ofs-if3)
+
+    @Test("a short secret is redacted from page text and quoted spans only: field numbers, refs, the settle line and Offstage's words stay",
+          arguments: ["1", "12", "600"])
+    func shortSecret(_ secret: String) async throws {
+        let (rig, _) = try await rig()
+        let welcome = PageEngine.Page(url: URL(string: "\(Self.origin)/welcome.html?pin=\(secret)")!, title: "Welcome \(secret)", text: "fx-welcome")
+        await rig.engine.serve(welcome)
+        let code = TargetCandidate(ref: "12", role: "textbox", name: "Code \(secret)", frame: nil, isInView: true)
+        let resolved = ActionOutcome(summary: "filled", route: .spi,
+                                     resolvedTarget: ResolvedTarget(locator: .role("textbox", name: "Code \(secret)", exact: false), element: code),
+                                     textEntry: TextEntryReport(entry: .pasteStyle, verified: true, fieldKind: .input))
+        var press = Self.success(Self.pressed())
+        press.load = welcome.url
+        await rig.engine.script([Self.success(resolved), Self.success(Self.filled(secret: true)), press])
+        let (text, isError) = try await rig.rendered([
+            "fields": [Self.field(["role": "textbox", "name": .string("Code \(secret)")], "fx-user"), Self.field(["ref": "13"], secret, secret: true)],
+            "submit": true,
+        ])
+        #expect(!isError, "\(text)")
+        let (outside, inside) = split(text)
+        #expect(outside == [
+            "Filled 2 fields. Pressed Enter in field 2 to submit. The page then loaded a new page.",
+            "pageChanged: true",
+            "input: spi",
+            "field 1: filled the field at ref 12",
+            "field 1 target: role textbox named \"Code [redacted]\" resolved to ref 12 in a new read of the page, now the read refs resolve against",
+            "field 1 entry: paste-style",
+            "field 1 verified: yes, the field's value read back is what the fill should have produced",
+            "field 2: filled the field at ref 13",
+            "field 2 entry: paste-style",
+            "field 2 verified: yes, the field's value read back is what the fill should have produced",
+            "submit: pressed Enter in field 2 (ref 13), the form's implicit submission, as a person's Enter",
+            "settled in 600 ms",
+        ], "\(text)")
+        #expect(inside.contains("title: Welcome [redacted]"), "\(inside)")
+        #expect(inside.contains { $0.hasPrefix("url: ") && $0.hasSuffix("pin=[redacted]") }, "\(inside)")
+        #expect(!inside.contains { $0.contains(secret) }, "the secret is in the page block: \(inside)")
+
+        // An engine error that quotes the page: redacted from its free text on, the field's number kept.
+        await rig.engine.script([Self.success(Self.filled(secret: true)), Self.failure(.actionFailed("the page said \(secret) is taken"))])
+        let (failed, _) = try await rig.rendered(["fields": [Self.field(["ref": "13"], secret, secret: true), Self.field(["ref": "14"], "fx-b")]])
+        let (failedLines, _) = split(failed)
+        #expect(failedLines.first == "Filled 1 of 2 fields: field 2 failed.")
+        #expect(failedLines.contains("field 1: filled the field at ref 13"), "\(failedLines)")
+        let line = try #require(failedLines.first { $0.hasPrefix("field 2: failed: action failed: the page said [redacted] is taken") }, "\(failedLines)")
+        #expect(!line.dropFirst("field 2: failed: ".count).contains(secret))
+    }
+
+    @Test("call secrets: quoted spans are redacted inside (escapes respected, an unclosed one to the end), free text from its marker on, nothing else")
+    func callSecretLines() throws {
+        let redaction = try #require(CallSecretRedaction(secrets: ["12"]))
+        #expect(redaction.line("field 12: ref 12 named \"a 12 \\\" 12\" at 12 ms") == "field 12: ref 12 named \"a [redacted] \\\" [redacted]\" at 12 ms")
+        #expect(redaction.line("ref 12 named \"unclosed 12 and 12") == "ref 12 named \"unclosed [redacted] and [redacted]")
+        #expect(redaction.line("field 12: failed: action failed: page 12 said 12") == "field 12: failed: action failed: page [redacted] said [redacted]")
+        #expect(redaction.line("field 12: failed: Navigation Failed: 12") == "field 12: failed: Navigation Failed: [redacted]")
+        #expect(redaction.line("settled in 12 ms") == "settled in 12 ms")
+        #expect(CallSecretRedaction(secrets: ["", ""]) == nil)
+        // A secret that needs escaping is found as a quoted span spells it.
+        let quote = try #require(CallSecretRedaction(secrets: ["a\"b"]))
+        #expect(quote.line("named \"x a\\\"b\"") == "named \"x [redacted]\"")
+    }
+
+    @Test("every engine error whose description carries page or WebKit text has it after a free-text marker")
+    func freeTextMarkers() throws {
+        let payload = "fx-payload-7"
+        let redaction = try #require(CallSecretRedaction(secrets: [payload]))
+        let url = URL(string: "http://127.0.0.1/\(payload)")
+        let errors: [EngineError] = [
+            .capabilityUnavailable(payload), .navigationFailed(payload), .httpStatus(500, url: url, message: payload),
+            .downloadBlocked(url: url, filename: payload, mimeType: payload), .scriptFailed(payload), .actionFailed(payload),
+            .invalidRequest(payload),
+            .scriptException(ScriptException(name: payload, message: payload, line: 1, column: 2, didRun: true)),
+            .scriptException(ScriptException(name: payload, message: payload, line: nil, column: nil, didRun: false)),
+        ]
+        for error in errors {
+            #expect(!redaction.line(error.description).contains(payload), "\(error.description)")
+            #expect(!redaction.line(EngineToolCall.message(for: error)).contains(payload), "\(error)")
+        }
+        #expect(!redaction.line("the page's text could not be read (\(payload))").contains(payload))
+    }
 }
 
 private extension SecretActionFailure {

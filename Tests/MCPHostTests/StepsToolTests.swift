@@ -376,6 +376,45 @@ struct StepsToolTests {
         #expect(!cut.contains("fx-click-detail"))
     }
 
+    @Test("a fill step's short secret (1, 12, 600) is redacted from every step's page text and quoted spans; refs, field numbers, step headers and settle lines stay",
+          arguments: ["1", "12", "600"])
+    func shortSecret(_ secret: String) async throws {
+        let rig = Rig()
+        let echoing = PageEngine.Page(url: URL(string: "\(Self.origin)/steps.html?pin=\(secret)")!, title: "Fixture steps \(secret)",
+                                      text: "fx-steps-a pin \(secret)")
+        await rig.engine.serve(echoing)
+        let code = TargetCandidate(ref: "12", role: "textbox", name: "Code \(secret)", frame: nil, isInView: true)
+        let entry = TextEntryReport(entry: .pasteStyle, verified: true, fieldKind: .input)
+        let resolved = ActionOutcome(summary: "filled", route: .spi,
+                                     resolvedTarget: ResolvedTarget(locator: .role("textbox", name: "Code \(secret)", exact: false), element: code),
+                                     textEntry: entry)
+        await rig.engine.script([
+            PageEngine.ScriptedAction(result: .success(resolved)),
+            PageEngine.ScriptedAction(result: .success(ActionOutcome(summary: ActionOutcome.filledSummary, route: .spi, textEntry: entry))),
+        ])
+        let (text, isError) = try await rig.steps([
+            Self.step("navigate", ["url": .string(echoing.url.absoluteString)]),
+            Self.step("fill", ["fields": [["role": "textbox", "name": .string("Code \(secret)"), "value": "fx-user"],
+                                          ["ref": "13", "value": .string(secret), "secret": true]]]),
+            Self.step("read"),
+        ])
+        #expect(!isError, "\(text)")
+        #expect(Self.headers(text) == ["step 1 of 3: navigate", "step 2 of 3: fill", "step 3 of 3: read"])
+        let lines = text.components(separatedBy: "\n")
+        for line in ["Filled 2 fields.", "field 1: filled the field at ref 12", "field 2: filled the field at ref 13", "settled in 600 ms",
+                     "field 1 target: role textbox named \"Code [redacted]\" resolved to ref 12 in a new read of the page, now the read refs resolve against"] {
+            #expect(lines.contains(line), "\(line) is not in the reply: \(text)")
+        }
+        // Every line in a page block: the secret is in none of them, though the page shows it in its address, title and text.
+        var inBlock = false
+        var blockLines: [String] = []
+        for line in lines {
+            if line == "<untrusted-page-content>" { inBlock = true } else if line == "</untrusted-page-content>" { inBlock = false } else if inBlock { blockLines.append(line) }
+        }
+        #expect(blockLines.contains { $0.contains("fx-steps-a pin [redacted]") }, "\(blockLines)")
+        #expect(!blockLines.contains { $0.contains(secret) }, "the secret is in a page block: \(blockLines)")
+    }
+
     // MARK: Cancels and thrown errors
 
     /// How a held click ends once its task is cancelled.

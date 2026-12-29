@@ -10,7 +10,7 @@ import WebKit
 @MainActor
 enum ScriptInputScript {
     /// The script's `VERSION`. A test checks that the two agree.
-    static let version = 4
+    static let version = 5
     static let globalName = "offstageScriptInput"
     static var source: String { ScriptInputSource.text }
 
@@ -117,15 +117,16 @@ extension ReaderBridge {
 
     // MARK: Select
 
-    /// A select at its element in its frame: the dispatcher finds the option by value, else by label, chooses it and sends
-    /// `input` and `change`. Returns the summary and how the text matched the option (`OptionMatch`, ofs-vhe.19).
+    /// A select at its element in its frame: the dispatcher finds the option by the rule every route shares (by value, else
+    /// by trimmed label; `offstageReader.matchOption`, ofs-6kw, ofs-pel), chooses it by its index and sends `input` and
+    /// `change`. Returns the summary and how the text matched the option (`OptionMatch`, ofs-vhe.19).
     private func selectByScript(_ target: ElementTarget, value: String,
                                 deadline: ScriptDeadline) async throws(EngineError) -> (summary: String, match: OptionMatch?) {
         let (ref, scriptRef, frame) = try await scriptTarget(target, action: "select", deadline: deadline)
         InputAttempt.willSend()
         let reply = try await callInFrame(ScriptInputScript.expression("select(ref, wanted)"), ["ref": scriptRef, "wanted": value],
                                           frame: frame, ref: ref, timeout: try deadline.remaining())
-        let summary = try Self.selectSummary(reply, ref: ref)
+        let summary = try Self.selectSummary(reply, ref: ref, wanted: value)
         let match = ((reply as? [String: Any])?["by"] as? String).flatMap(OptionMatch.init(rawValue:))
         return (summary, match)
     }
@@ -262,16 +263,16 @@ extension ReaderBridge {
         return text
     }
 
-    static func selectSummary(_ reply: Any?, ref: String) throws(EngineError) -> String {
+    /// The summary of a select's reply, or its error: a text that chose nothing fails with the `optionMismatch` the SPI route
+    /// gives for the same select and text (`ReaderOptionMatch`).
+    static func selectSummary(_ reply: Any?, ref: String, wanted: String) throws(EngineError) -> String {
         let object = try object(reply, ref: ref)
         switch object["status"] as? String {
-        case "ok": break
         case "not-select": throw SelectRules.notASelect
         case "disabled": throw .targetRefused(ref, reason: .disabled)
-        case "option-disabled": throw .actionFailed("that option is disabled")
-        case "no-option": throw .actionFailed("the select has no option with that value or label")
-        default: throw .scriptFailed("the script input's reply had no status")
+        default: break
         }
+        _ = try ReaderOptionMatch.require(object, wanted: wanted)
         let index = ((object["index"] as? NSNumber)?.intValue ?? 0) + 1
         let count = (object["count"] as? NSNumber)?.intValue ?? 0
         return "Chose option \(index) of \(count) and told the page with input and change, with \(ActionRoute.script.summary)."

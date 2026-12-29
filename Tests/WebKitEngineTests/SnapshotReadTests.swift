@@ -234,6 +234,29 @@ struct SnapshotReadTests {
         #expect(try #require(lines.first { $0.uid == "71" }).depth == 1, "a nested button under a button keeps its own line")
     }
 
+    @Test("the read gives a field's kind for a fill the reader cannot reach (ofs-ci7), and a select's options for its line (ofs-6kw)")
+    func fieldKindAndOptionsFromTheRead() throws {
+        let json = #"""
+            {"type":"root","version":2,"children":[
+              {"type":"input","nodeName":"input","uid":"1","rect":{"x":0,"y":0,"width":80,"height":20},"aria-label":"Plain"},
+              {"type":"input","nodeName":"input","uid":"2","rect":{"x":0,"y":30,"width":80,"height":20},"aria-label":"Mail","controlType":"email"},
+              {"type":"input","nodeName":"input","uid":"3","rect":{"x":0,"y":60,"width":80,"height":20},"aria-label":"When","controlType":"date"},
+              {"type":"textarea","nodeName":"textarea","uid":"4","rect":{"x":0,"y":90,"width":80,"height":40},"aria-label":"Note"},
+              {"type":"contentEditable","nodeName":"div","uid":"5","rect":{"x":0,"y":140,"width":80,"height":40},"aria-label":"Editor"},
+              {"type":"select","nodeName":"select","uid":"6","rect":{"x":0,"y":190,"width":80,"height":20},"aria-label":"Pick",
+               "options":[{"value":"a","label":"Alpha","selected":false},{"value":"b","label":"Bravo","selected":true}]},
+              {"type":"button","nodeName":"button","uid":"7","rect":{"x":0,"y":220,"width":80,"height":20},"children":[{"type":"text","content":"Go"}]}]}
+            """#
+        let document = try #require(ExtractionDocument.parse(json))
+        let lines = ReaderRenderer.lines(of: document, mainFrameKey: nil, framePrefixes: [:], dropsEmptyRects: false)
+        let kinds = ["1", "2", "3", "4", "5", "6", "7"].map { uid in lines.first { $0.uid == uid }?.element?.fieldKind }
+        #expect(kinds == [.input, .input, nil, .textArea, .editable, nil, nil], "\(kinds)")
+        let pick = try #require(lines.first { $0.uid == "6" })
+        #expect(pick.element?.options == [SelectOption(label: "Alpha", value: "a"), SelectOption(label: "Bravo", value: "b", isSelected: true)])
+        #expect(ReaderRenderer.format(pick, page: nil) == "- combobox \"Pick\" options: \"Alpha\", \"Bravo\" [selected]")
+        #expect(pick.inline.isEmpty, "an option's label is not the select's text")
+    }
+
     // MARK: Helpers
 
     static let caller = CallerIdentity(claudeSessionID: "snapshot-tests", projectDirectory: nil, connectionID: 1)

@@ -74,7 +74,8 @@ enum SnapshotReply {
         return format(line, indent: true, tags: tags)
     }
 
-    /// The reader's line format (`ReaderRenderer.format`), with `extra` tags after the states.
+    /// The reader's line format (`ReaderRenderer.format`), with `extra` tags after the states, and a select's options at the
+    /// end (`SelectOption.snapshotText`, ofs-6kw).
     /// Page-derived parts stay on the line whatever the engine handed over: the name is quoted, and the role, URL
     /// and inline text pass `ResponseContract.singleLine` (the reader already collapses whitespace and keeps only
     /// a role made of letters and hyphens).
@@ -91,6 +92,8 @@ enum SnapshotReply {
         if !tags.isEmpty { text += " " + tags.joined(separator: " ") }
         if let url = line.url { text += " -> " + ResponseContract.singleLine(url) }
         if !inline.isEmpty { text += ": " + inline }
+        let options = SelectOption.snapshotText(line.options, total: line.optionTotal, quote: quote)
+        if !options.isEmpty { text += " " + options }
         return text
     }
 
@@ -139,7 +142,8 @@ enum SnapshotReply {
             header.append("# reader: " + fallback.sentence + ". Every ref is a script ref (s1x2.3).")
         }
         header += [
-            "# format: - <role> \"<name>\" [ref=<ref>] [<state>]... [in view] [frame=N] [name=script:<step>,<reason>] [script-name=\"...\"] [-> <url>][: <text>]",
+            "# format: - <role> \"<name>\" [ref=<ref>] [<state>]... [in view] [frame=N] [name=script:<step>,<reason>] [script-name=\"...\"] [-> <url>][: <text>][ options: \"<label>\" [selected], ...]",
+            "# A select's line lists its first \(SelectOption.snapshotLimit) options by label, then +N more; a fill naming an option the line does not list shows them.",
             "# A ref is a node id (177, 5_1_361) or a script ref (s1x2.3); it stays good while its element is in the latest read of the page, and goes stale when the page loads another document.",
             "# [name=script:...] marks a name Offstage's reader script chose over WebKit's: from aria-labelledby, a label, CSS content, visually hidden text, or with aria-hidden text left out.",
             "",

@@ -40,7 +40,7 @@
 // Rects are viewport coordinates of this frame (CSS pixels); the bridge adds the frame's offset in the main frame.
 (() => {
   'use strict';
-  const VERSION = 1;
+  const VERSION = 2;
   const installed = globalThis.offstageDOMReader;
   if (installed && installed.version === VERSION) return VERSION;
   const reader = globalThis.offstageReader;
@@ -67,6 +67,10 @@
     'treeitem']);
   /** Roles whose line folds what is inside, keeping nested actionable elements only (ReaderRenderer's inputRoles). */
   const INPUT_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'slider', 'spinbutton']);
+  /** How many options of a select its line shows (SelectOption.snapshotLimit), and how much of each label. */
+  const SELECT_LINE_OPTIONS = 10;
+  const SELECT_LABEL_LENGTH = 60;
+
   /** Native controls whose inside is the control's own (options, the text area's text): never walked. */
   const NATIVE_CONTROLS = new Set(['input', 'select', 'textarea']);
   const FRAME_TAGS = new Set(['iframe', 'frame', 'object']);
@@ -269,6 +273,25 @@
       if (el.localName === 'input' && el.type) line.controlType = el.type;
       if (el.localName === 'input' || el.localName === 'textarea') line.readonly = el.readOnly === true;
       if (el.matches && el.matches(':disabled')) line.disabled = true;
+      // A select's options, as WebKit's extraction lists them (ofs-6kw): shown on the select's line.
+      if (el.localName === 'select') {
+        // Only what the line shows: the first SELECT_LINE_OPTIONS and as many selected ones past them, labels cut to
+        // SELECT_LABEL_LENGTH; `optionCount` is the total when some are left out.
+        const all = el.options;
+        const kept = [];
+        for (let i = 0; i < all.length && kept.length < 2 * SELECT_LINE_OPTIONS; i++) {
+          const o = all[i];
+          if (i >= SELECT_LINE_OPTIONS && o.selected !== true) continue;
+          const label = String(o.label);
+          kept.push({
+            value: String(o.value).slice(0, SELECT_LABEL_LENGTH),
+            label: label.length > SELECT_LABEL_LENGTH ? label.slice(0, SELECT_LABEL_LENGTH - 1) + '\u2026' : label,
+            selected: o.selected === true,
+          });
+        }
+        line.options = kept;
+        if (all.length > kept.length) line.optionCount = all.length;
+      }
       out.push(line);
       return line;
     };

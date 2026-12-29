@@ -76,7 +76,7 @@ struct FillToolPageTests {
         func reset() async { _ = await pageJSON("(__fixture.reset(), true)") }
     }
 
-    private func rig(router: InputRouter? = nil) async throws -> Rig {
+    private func rig(router: InputRouter? = nil, page: String = "fill-form.html") async throws -> Rig {
         let server = try await FixtureServer.start()
         let engine = WebKitEngine()
         if let router { engine.inputRouter = router }
@@ -84,7 +84,7 @@ struct FillToolPageTests {
         let tab = try await engine.openTab(in: session)
         let view = try engine.webView(of: tab)
         view.configuration.userContentController.add(try await ReaderPage.fence())
-        _ = try await engine.navigate(tab, to: .url(server.url("fill-form.html")), timeout: .seconds(30))
+        _ = try await engine.navigate(tab, to: .url(server.url(page)), timeout: .seconds(30))
         let tool = FillTool(engine: engine, tabs: FillTestTab(target: TabTarget(session: session, tab: tab)))
         return Rig(engine: engine, session: session, tab: tab, view: view, server: server, tool: tool)
     }
@@ -188,9 +188,125 @@ struct FillToolPageTests {
         #expect(state["change_country"] as? Int == 2 && state["change_country_trusted"] as? Bool == false, "dispatched by script: \(state)")
 
         let missing = try await rig.fill([Self.field(["ref": .string(country)], "Atlantis")])
-        #expect(missing.isError && missing.outcome.hasPrefix("action failed: the select has no option with that value or label"), "\(missing.outcome)")
+        #expect(missing.isError && missing.outcome == "The select has no option \"Atlantis\", so nothing was chosen.", "\(missing.outcome)")
+        #expect(missing.page?.body == """
+            - option "Choose a country" value ""
+            - option "Canada" value "ca" [selected]
+            - option "France" value "fr"
+            - option "Japan" value "jp"
+            """, "\(String(describing: missing.page?.body))")
         #expect(try await rig.state()["country"] as? String == "ca", "nothing was chosen")
         #expect(NativePopupSuppression.suppressedMenuCount == menus, "no menu began to open")
+        await finish(rig)
+    }
+
+    // MARK: Option matching (ofs-6kw, ofs-pel)
+
+    /// What the option cases leave behind on `fill-options.html`, for comparing the routes.
+    private struct OptionRun: Equatable {
+        var replies: [String] = []
+        var indices: [String] = []
+    }
+
+    /// Runs the option cases on `fill-options.html` with `router` (nil: the product's, SPI first) and returns every reply as
+    /// text (outcome, details, page block) with the select indices after each choice. Expects each choice to end on the
+    /// matched option's index and each refusal to change nothing.
+    private func optionCases(router: InputRouter?) async throws -> OptionRun {
+        let rig = try await rig(router: router, page: "fill-options.html")
+        try #require(NativePopupSuppression.menuRoute == .menuGate, "the menu gate must be in place before a select is chosen")
+        let menus = NativePopupSuppression.suppressedMenuCount
+        await rig.reset()
+        var run = OptionRun()
+        func record(_ reply: ToolReply) {
+            run.replies.append(([reply.outcome] + reply.details + [reply.page?.body ?? ""]).joined(separator: "\n"))
+        }
+        func choose(_ name: String, _ value: String, index: Int, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            let reply = try await rig.fill([Self.field(["role": "combobox", "name": .string(name)], value)])
+            #expect(!reply.isError, "\(name) \(value): \(reply)", sourceLocation: sourceLocation)
+            let id = name.lowercased()
+            let state = try await rig.state()
+            #expect(state["\(id)_index"] as? Int == index, "\(name) \(value): \(state)", sourceLocation: sourceLocation)
+            run.indices.append("\(id)=\(state["\(id)_index"] as? Int ?? -1)")
+            // The outcome names the select's ref, which each tab numbers itself: only how the option matched is compared.
+            record(ToolReply(outcome: "chose", details: reply.details.filter { $0.hasPrefix("option:") }))
+        }
+        func refuse(_ name: String, _ value: String, sourceLocation: SourceLocation = #_sourceLocation) async throws -> ToolReply {
+            let id = name.lowercased()
+            let before = try await rig.state()
+            let reply = try await rig.fill([Self.field(["role": "combobox", "name": .string(name)], value)])
+            #expect(reply.isError, "\(name) \(value): \(reply)", sourceLocation: sourceLocation)
+            let after = try await rig.state()
+            #expect(after["\(id)_index"] as? Int == before["\(id)_index"] as? Int, "nothing was chosen: \(after)", sourceLocation: sourceLocation)
+            #expect(after["change_\(id)"] as? Int == before["change_\(id)"] as? Int, "no change event: \(after)", sourceLocation: sourceLocation)
+            record(reply)
+            return reply
+        }
+
+        // Duplicate values: Standard's label names index 2, whose value std Basic (index 1) shares.
+        try await choose("Plan", "Standard", index: 2)
+        // The value std names both, with one value: the first.
+        try await choose("Plan", "std", index: 1)
+        // Duplicate labels with one value, after another option with that value: the first Downtown.
+        try await choose("Branch", "Downtown", index: 2)
+        var state = try await rig.state()
+        #expect(state["change_plan"] as? Int == 2 && state["change_branch"] as? Int == 1, "\(state)")
+
+        let ambiguous = try await refuse("City", "Springfield")
+        #expect(ambiguous.outcome == "2 options of the select match \"Springfield\" by label and their values differ, so nothing was chosen.")
+        // An option's label is its text with spaces stripped and collapsed (HTMLOptionElement.label), so both read Springfield.
+        #expect(ambiguous.page?.body == "- option \"Springfield\" value \"il\"\n- option \"Springfield\" value \"mo\"", "\(ambiguous)")
+
+        let missing = try await refuse("Airport", "Atlantis")
+        let lines = missing.page?.body?.components(separatedBy: "\n") ?? []
+        #expect(missing.details.first?.hasPrefix("options: the first 30 of the select's 40 options") == true, "\(missing.details)")
+        #expect(lines.count == 31 && lines.last == "+10 more", "\(lines)")
+        #expect(lines.contains("- option \"Airport 07\" value \"a07\" [disabled]") && lines.contains("- option \"Airport 25\" value \"a25\" [selected]"))
+        #expect(lines.contains { $0.hasPrefix("- option \"Airport 12, the long way") && $0.hasSuffix("…\" value \"a12\"") }, "\(lines)")
+
+        let near = try await refuse("Airport", "Airport 3")
+        #expect(near.details.first?.hasPrefix("options: the 10 of the select's 40 options whose label or value contains the text") == true,
+                "\(near.details)")
+        #expect(near.page?.body?.components(separatedBy: "\n").first == "- option \"Airport 30\" value \"a30\"")
+
+        let disabled = try await refuse("Airport", "Airport 07")
+        #expect(disabled.outcome == "The select's option \"Airport 07\" is disabled, so nothing was chosen.")
+
+        // The agent's text is trimmed for the label tier.
+        try await choose("City", "  New York ", index: 3)
+        state = try await rig.state()
+        #expect(state["city_index"] as? Int == 3 && state["airport_index"] as? Int == 24, "\(state)")
+        #expect(NativePopupSuppression.suppressedMenuCount == menus, "no menu began to open")
+        await finish(rig)
+        return run
+    }
+
+    @Test("option matching on both routes: by value, else trimmed label; the matched option ends selected even when another shares its value; ambiguous, missing and disabled texts choose nothing and both routes say the same",
+          .runLimit(.minutes(3)))
+    func optionMatching() async throws {
+        let spi = try await optionCases(router: nil)
+        let script = try await optionCases(router: .scriptOnly)
+        #expect(spi.indices == ["plan=2", "plan=1", "branch=2", "city=3"])
+        #expect(spi.indices == script.indices)
+        // The choices say how they matched in the same words; the refusals are the same replies.
+        #expect(spi.replies == script.replies, "SPI:\n\(spi.replies.joined(separator: "\n---\n"))\nscript:\n\(script.replies.joined(separator: "\n---\n"))")
+    }
+
+    @Test("a snapshot read shows each select's options: at most 10, labels cut at 60, then +N more, and the selected one even past them",
+          .runLimit(.minutes(2)))
+    func snapshotOptions() async throws {
+        let rig = try await rig(page: "fill-options.html")
+        let content = try await rig.engine.read(rig.tab, as: .snapshot, timeout: .seconds(20))
+        let body = content.body ?? ""
+        let line = { (name: String) in body.components(separatedBy: "\n").first { $0.contains("combobox \"\(name)\"") } ?? "" }
+        #expect(line("City").hasSuffix(" options: \"Choose a city\" [selected], \"Springfield\", \"Springfield\", \"New York\""), "\(line("City"))")
+        #expect(line("Airport").hasSuffix(", \"Airport 10\" +30 more (a fill naming one that is not listed shows them); selected: \"Airport 25\""),
+                "\(line("Airport"))")
+        #expect(!line("Airport").contains("Airport 11") && !line("Airport").contains("Airport 12"), "past the first 10: \(line("Airport"))")
+        let snapshot = try #require(content.snapshot)
+        let airport = try #require(snapshot.lines.first { $0.name == "Airport" })
+        #expect(airport.options.count == 40 && airport.options[24].isSelected)
+        // An option's label is not the select's text: a text target never finds a select by it.
+        #expect(!snapshot.lines.contains { $0.role == "combobox" && $0.inline.contains("Springfield") })
         await finish(rig)
     }
 

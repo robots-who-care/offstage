@@ -29,11 +29,12 @@
 // The text of a fill arrives as a call argument only and never leaves this file: no result, error or log carries it.
 (() => {
   'use strict';
-  const VERSION = 4;
+  const VERSION = 5;
   const installed = globalThis.offstageScriptInput;
   if (installed && installed.version === VERSION) return VERSION;
   const reader = globalThis.offstageReader;
-  if (!reader || typeof reader.hitAt !== 'function' || typeof reader.isDisabled !== 'function' || typeof reader.hitReaches !== 'function') {
+  if (!reader || typeof reader.hitAt !== 'function' || typeof reader.isDisabled !== 'function' || typeof reader.hitReaches !== 'function'
+      || typeof reader.matchOption !== 'function') {
     throw new Error('offstage-script-input: the reader script is missing');
   }
 
@@ -382,24 +383,18 @@
     const el = target.element;
     if (el.localName !== 'select') return { status: 'not-select' };
     if (disabledAt(el)) return { status: 'disabled' };
+    // The option the text names, by the rule every route shares (the reader's `matchOption`, ofs-6kw, ofs-pel): a text
+    // that names none, only a disabled one, or several with different values chooses nothing, and the answer says why.
+    const found = reader.matchOption(el, wanted);
+    if (found.status !== 'ok') return found;
     const options = Array.from(el.options);
-    const want = String(wanted);
-    const byValue = options.find(o => o.value === want);
-    const byLabel = options.find(o => o.label.trim() === want.trim());
-    const match = byValue || byLabel;
-    if (!match) return { status: 'no-option' };
-    if (match.disabled || (match.parentElement && match.parentElement.localName === 'optgroup' && match.parentElement.disabled)) {
-      return { status: 'option-disabled' };
-    }
+    const match = options[found.index];
     if (deepActive(el.ownerDocument) !== el) el.focus({ preventScroll: true });
     if (el.multiple) for (const option of options) option.selected = option === match;
-    else match.selected = true;
+    else el.selectedIndex = found.index;
     el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
-    // How the text matched (ofs-vhe.19): an option's label (also when its value is its label), else its value, noting when
-    // another option is labelled with the text.
-    const by = !byValue || byValue.label.trim() === want.trim() ? 'label' : byLabel ? 'value over label' : 'value';
-    return { status: 'ok', index: options.indexOf(match), count: options.length, by };
+    return { status: 'ok', index: found.index, count: options.length, by: found.by, value: found.value, selectedBefore: found.selectedBefore };
   };
 
   // MARK: Scroll

@@ -649,8 +649,13 @@ struct ScriptInputTests {
             #expect(values["select"] as? String == "d" && values["selectedIndex"] as? Int == 3)
             let seen = try await rig.events()
             #expect(seen == ["focusin@select", "input@select!", "change@select!", "input@select!", "change@select!"], "\(seen)")
-            #expect(await failure(rig, .select(.ref(choice), value: "c")) == .actionFailed("that option is disabled"))
-            #expect(await failure(rig, .select(.ref(choice), value: "Zulu")) == .actionFailed("the select has no option with that value or label"))
+            // The same answers as the SPI route (ofs-6kw): the option asked for, and the select's options.
+            let options = [SelectOption(label: "Alpha", value: "a"), SelectOption(label: "Bravo", value: "b"),
+                           SelectOption(label: "Charlie", value: "c", isDisabled: true), SelectOption(label: "Delta", value: "d", isSelected: true)]
+            #expect(await failure(rig, .select(.ref(choice), value: "c"))
+                == .optionMismatch(OptionMismatch(wanted: "c", reason: .disabled(.value), optionCount: 4, listed: options, pool: .all)))
+            #expect(await failure(rig, .select(.ref(choice), value: "Zulu"))
+                == .optionMismatch(OptionMismatch(wanted: "Zulu", reason: .noMatch, optionCount: 4, listed: options, pool: .all)))
             await rig.stop()
         }
     }

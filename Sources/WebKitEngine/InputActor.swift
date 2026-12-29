@@ -108,7 +108,9 @@ final class InputActor {
     /// Picks the option with `selectMenuItem`, then tells the page with `input` and `change` from
     /// the agent's isolated world. `selectMenuItem` alone changes the value and fires nothing
     /// (harness/fixtures/notes/select-change.md), and the select is never clicked: a click
-    /// would open the native menu. `value` may also be the option's visible label.
+    /// would open the native menu. The option is found by the reader's rule (`offstageReader.matchOption`: by value, else
+    /// by trimmed label; ofs-6kw, ofs-pel), so a text that names none, a disabled one or several fails as at a ref, and the
+    /// matched option is made the selected one by its index when WebKit took another with its value.
     private func select(_ target: ElementTarget, value: String, deadline: ContinuousClock.Instant) async throws(EngineError) -> String? {
         let request = try InteractionPlan.make(for: .select(target, value: value), viewport: webView.bounds.size).requests[0]
         let marker = try await markElement(node: request.nodeIdentifier)
@@ -124,13 +126,16 @@ final class InputActor {
 
     private func choose(_ wanted: String, with request: InteractionRequest, marker: String,
                         deadline: ContinuousClock.Instant) async throws(EngineError) -> String? {
-        guard let optionValue = try await script(Script.optionValue, ["marker": marker, "wanted": wanted]) as? String else {
-            throw .actionFailed("the select has no option with that value or label")
+        guard let answer = try await script(Script.findOption, ["marker": marker, "wanted": wanted]) as? [String: Any] else {
+            throw .actionFailed("the select is not in the page's current snapshot")
         }
+        if answer["status"] as? String == "not-select" { throw SelectRules.notASelect }
+        let option = try ReaderOptionMatch.require(answer, wanted: wanted)
         var chosen = request
-        chosen.text = optionValue
+        chosen.text = option.value
         let summary = try await send(chosen, deadline: deadline)
-        _ = try await script(Script.announceChange, ["marker": marker])
+        _ = try await script(Script.announceChange, ["marker": marker, "chosen": option.value, "index": option.index,
+                                                     "before": option.selectedBefore])
         return summary
     }
 
@@ -145,14 +150,33 @@ final class InputActor {
     }
 
     private enum Script {
-        static let optionValue = """
-            if (!element || element.tagName !== 'SELECT') return null;
-            const options = Array.from(element.options);
-            const match = options.find(o => o.value === wanted) ?? options.find(o => o.label.trim() === wanted.trim());
-            return match ? match.value : null;
+        /// The reader's answer for the marked select (the reader installed first in a frame that lacks it): null when the
+        /// mark is gone, `not-select` for another element.
+        @MainActor static var findOption: String {
             """
+            if (!element) return null;
+            if (element.tagName !== 'SELECT') return { status: 'not-select' };
+            if (!(globalThis.\(ReaderScript.globalName) && globalThis.\(ReaderScript.globalName).version === \(ReaderScript.version))) {
+            \(ReaderScript.source)
+            }
+            return \(ReaderScript.globalName).matchOption(element, wanted);
+            """
+        }
 
+        /// After WebKit's choice by value: the option at `index` made the selected one when WebKit took another with the
+        /// same value (as `ReaderBridge.Script.announce` does), then `input` and `change`.
         static let announceChange = """
+            const match = element.options[index];
+            if (match && match.value === chosen) {
+              if (!element.multiple) {
+                if (element.selectedIndex !== index) element.selectedIndex = index;
+              } else if (!match.selected) {
+                for (const option of Array.from(element.options)) {
+                  if (option !== match && option.selected && option.value === chosen && !before.includes(option.index)) option.selected = false;
+                }
+                match.selected = true;
+              }
+            }
             element.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
             element.dispatchEvent(new Event('change', { bubbles: true }));
             return true;
@@ -171,6 +195,7 @@ extension EngineError {
         case .invalidRequest(let message): .invalidRequest(redact(message))
         case .capabilityUnavailable(let message, let gap): .capabilityUnavailable(redact(message), gap: gap)
         case .scriptException(let exception): .scriptException(exception.redacted(by: redact))
+        case .optionMismatch(let miss): .optionMismatch(miss.redacted(by: redact))
         default: self
         }
     }

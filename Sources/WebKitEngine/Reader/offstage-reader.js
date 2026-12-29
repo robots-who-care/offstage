@@ -36,7 +36,7 @@
 // lazily, in a frame the user script missed (docs/architecture.md, "Reader world and frames").
 (() => {
   'use strict';
-  const VERSION = 9;
+  const VERSION = 10;
   const installed = globalThis.offstageReader;
   if (installed && installed.version === VERSION) return VERSION;
 
@@ -1218,6 +1218,68 @@
     return !!host && host !== el && attr(host, 'aria-readonly') === 'true';
   };
 
+  // MARK: Select options (ofs-6kw, ofs-pel)
+  //
+  // Which option of a <select> an agent's text names, for every route that chooses one (ReaderBridge.Script.findOption,
+  // the input actor's node path, the script input route's select): one rule, read here, so every route gives the same
+  // answer. It only reads.
+
+  /** The most options an answer that chose nothing lists (OptionMismatch.listLimit). */
+  const OPTION_LIST_LIMIT = 30;
+
+  /** The longest label or value an answer lists (OptionMismatch.listTextLength); longer text is cut with an ellipsis. */
+  const OPTION_LIST_TEXT = 80;
+  const cutListText = text => (text.length > OPTION_LIST_TEXT ? text.slice(0, OPTION_LIST_TEXT - 1) + '\u2026' : text);
+
+  /** An option as an answer lists it: its label and value (page text), and whether it is selected or cannot be chosen. */
+  const optionEntry = option => ({
+    label: cutListText(String(option.label)), value: cutListText(String(option.value)), selected: option.selected === true,
+    disabled: typeof option.matches === 'function' && option.matches(':disabled'),
+  });
+
+  /**
+   * The option of `select` that `wanted` names, in two tiers: the options whose value is the text exactly; only when none
+   * is, the options whose label, trimmed, is the text trimmed. Matches in that tier with more than one value leave the text
+   * ambiguous; matches that share one value name the first of them that is enabled (the form sends the same value).
+   * Returns `{status: 'ok', index, value, by, selectedBefore}` (`by` as OptionMatch names it: 'label', 'value' or
+   * 'value over label'; `selectedBefore` the indices selected now), or, choosing nothing, `{status: 'no-option' |
+   * 'option-disabled' | 'ambiguous', tier, matches, count, pool, poolCount, options}`: `count` the select's options and
+   * `options` at most OPTION_LIST_LIMIT entries of the pool, in page order. The pool is the select's options (`all`); for a
+   * text that matches nothing in a select with more options than the limit, those whose label or value contains the text
+   * ignoring case (`containing`), when some do; for an ambiguous text, the matches themselves (`matching`).
+   */
+  const matchOption = (select, wanted) => {
+    const options = Array.from(select.options);
+    const want = String(wanted);
+    const trimmed = want.trim();
+    let tier = 'value';
+    let matches = options.filter(o => o.value === want);
+    if (!matches.length) {
+      tier = 'label';
+      matches = options.filter(o => o.label.trim() === trimmed);
+    }
+    const listing = (pool, poolName, extra) => Object.assign({
+      count: options.length, pool: poolName, poolCount: pool.length, options: pool.slice(0, OPTION_LIST_LIMIT).map(optionEntry),
+    }, extra);
+    if (!matches.length) {
+      const none = { status: 'no-option', tier: null, matches: 0 };
+      if (options.length > OPTION_LIST_LIMIT && trimmed) {
+        const needle = trimmed.toLowerCase();
+        const near = options.filter(o => o.label.toLowerCase().includes(needle) || o.value.toLowerCase().includes(needle));
+        if (near.length) return listing(near, 'containing', none);
+      }
+      return listing(options, 'all', none);
+    }
+    if (new Set(matches.map(o => o.value)).size > 1) return listing(matches, 'matching', { status: 'ambiguous', tier, matches: matches.length });
+    const match = matches.find(o => !(typeof o.matches === 'function' && o.matches(':disabled')));
+    // Every match is disabled: the select's options, so the agent can see what else it can choose.
+    if (!match) return listing(options, 'all', { status: 'option-disabled', tier, matches: matches.length });
+    const by = tier === 'label' || match.label.trim() === trimmed ? 'label'
+      : options.some(o => o.label.trim() === trimmed) ? 'value over label' : 'value';
+    return { status: 'ok', index: match.index, value: match.value, by,
+             selectedBefore: options.filter(o => o.selected).map(o => o.index) };
+  };
+
   /**
    * The actionability state of the ref's element for the checks `wanted` names (`typeable`, `visible`, `enabled`,
    * `editable`), in that order, stopping at the first that fails: `{status: 'ok'}`, `{status: 'untypeable', kind, role}`
@@ -1569,6 +1631,8 @@
     isReadOnly,
     typingKind,
     editingHostOf,
+    /** The option of a `<select>` an agent's text names, or why none (ofs-6kw, ofs-pel; see `matchOption`). */
+    matchOption,
     /**
      * For the DOM reader (offstage-dom-reader.js, ofs-xqd.23), which walks the page when WebKit's text extraction is
      * unusable: the composed-tree children of an element (a slot's assigned nodes, an author shadow root, a closed

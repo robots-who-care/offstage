@@ -733,12 +733,14 @@ final class ReaderBridge {
                                        redact: redact, timeout: timeout)
     }
 
-    /// Chooses the option of the ref's `<select>` whose value, or else whose label, is `value`: the script finds it,
-    /// `_performInteraction` selects it by node id with the option's value (never a click: no menu opens; WebKit matches
-    /// the text against option values, harness/fixtures/notes/select-change.md), and the script then dispatches `input`
-    /// and `change`, which the selection alone does not fire. The outcome says how the text matched (`OptionMatch`,
-    /// ofs-vhe.19). What the input router may answer with the script route (ofs-vhe.10): the SPI missing, a select with no
-    /// uid, and WebKit refusing the selection.
+    /// Chooses the option of the ref's `<select>` that `value` names: the reader script finds it by value, else by trimmed
+    /// label (`offstageReader.matchOption`, `ReaderOptionMatch`; a text that names none, only a disabled one, or several with
+    /// different values fails with `optionMismatch` before anything is selected), `_performInteraction` selects it by node
+    /// id with the option's value (never a click: no menu opens; WebKit matches the text against option values,
+    /// harness/fixtures/notes/select-change.md), and the script then makes it the selected option by its index, when WebKit
+    /// took another option with the same value (ofs-pel), and dispatches `input` and `change`, which the selection alone
+    /// does not fire. The outcome says how the text matched (`OptionMatch`, ofs-vhe.19). What the input router may answer
+    /// with the script route (ofs-vhe.10): the SPI missing, a select with no uid, and WebKit refusing the selection.
     func select(_ ref: String, value: String, redact: @Sendable (String) -> String = { $0 },
                 timeout: Duration = .seconds(10)) async throws(EngineError) -> ActionOutcome {
         guard SPIConfiguration.isTextExtractionSettingOn(in: webView.configuration.preferences) else {
@@ -760,27 +762,26 @@ final class ReaderBridge {
         guard let object = found as? [String: Any] else { throw .scriptFailed("the reader script returned nothing for the select") }
         try Self.throwIfStale(object, ref: ref)
         switch object["status"] as? String {
-        case "ok": break
         case "not-select": throw SelectRules.notASelect
         case "disabled": throw .actionFailed("the select is disabled")
-        case "option-disabled": throw .actionFailed("that option is disabled")
-        default: throw .actionFailed("the select has no option with that value or label")
+        default: break
         }
-        guard let optionValue = object["value"] as? String else { throw .actionFailed("the select has no option with that value or label") }
-        let match = (object["by"] as? String).flatMap(OptionMatch.init(rawValue:))
+        let chosen = try ReaderOptionMatch.require(object, wanted: value)
         let summary: String?
         let sentBefore = InputAttempt.willSend()
         do {
-            summary = try await SPIWebView(webView).perform(InteractionRequest(action: .selectMenuItem, nodeIdentifier: uid, text: optionValue),
+            summary = try await SPIWebView(webView).perform(InteractionRequest(action: .selectMenuItem, nodeIdentifier: uid, text: chosen.value),
                                                             timeout: timeout).summary
         } catch {
             let failure = Self.redacting(EngineError(error), redact)
             guard case .webKitFailure = error else { throw failure }
             throw InputAttempt.routeCannot(.refusedByWebKit, failure, afterSending: sentBefore)
         }
-        let announced = try await callInFrame(Script.announce, ["ref": scriptRef, "chosen": optionValue], frame: frame, ref: ref, timeout: timeout)
+        let announced = try await callInFrame(Script.announce, ["ref": scriptRef, "chosen": chosen.value, "index": chosen.index,
+                                                                "before": chosen.selectedBefore],
+                                              frame: frame, ref: ref, timeout: timeout)
         guard announced as? Bool == true else { throw .actionFailed("the select did not take the option") }
-        return ActionOutcome(summary: summary.map(redact), optionMatch: match)
+        return ActionOutcome(summary: summary.map(redact), optionMatch: chosen.match)
     }
 
     // MARK: Helpers
@@ -805,6 +806,7 @@ final class ReaderBridge {
         switch error {
         case .actionFailed(let message): .actionFailed(redact(message))
         case .scriptFailed(let message): .scriptFailed(redact(message))
+        case .optionMismatch(let miss): .optionMismatch(miss.redacted(by: redact))
         default: error
         }
     }
@@ -876,22 +878,28 @@ final class ReaderBridge {
               const el = offstageReader.element({ ref });
               if (el.localName !== 'select') return { status: 'not-select' };
               if (el.disabled) return { status: 'disabled' };
-              const options = Array.from(el.options);
-              const label = String(wanted).trim();
-              const byValue = options.find(o => o.value === wanted);
-              const byLabel = options.find(o => o.label.trim() === label);
-              const match = byValue || byLabel;
-              if (!match) return { status: 'no-option' };
-              if (match.disabled) return { status: 'option-disabled' };
-              const by = !byValue || byValue.label.trim() === label ? 'label' : byLabel ? 'value over label' : 'value';
-              return { status: 'ok', value: match.value, by };
+              return offstageReader.matchOption(el, wanted);
             })()
             """
 
+        /// After WebKit's choice: WebKit took an option whose value is `chosen` (else false); when that is not the option at
+        /// `index` (duplicate values, ofs-pel: WebKit takes the first with the value), the one at `index` is made the
+        /// selected option instead, for a multiple select by undoing only what WebKit added (`before`: the indices selected
+        /// before). Then `input` and `change`.
         static let announce = """
             (() => {
               const el = offstageReader.element({ ref });
               if (!el || !Array.from(el.selectedOptions).some(o => o.value === chosen)) return false;
+              const match = el.options[index];
+              if (!match || match.value !== chosen) return false;
+              if (!el.multiple) {
+                if (el.selectedIndex !== index) el.selectedIndex = index;
+              } else if (!match.selected) {
+                for (const option of Array.from(el.options)) {
+                  if (option !== match && option.selected && option.value === chosen && !before.includes(option.index)) option.selected = false;
+                }
+                match.selected = true;
+              }
               el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
               el.dispatchEvent(new Event('change', { bubbles: true }));
               return true;

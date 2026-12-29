@@ -254,9 +254,13 @@ struct InputActorTests {
         let rig = try await rig(page: "select.html")
         defer { finish(rig) }
         let uid = try await node(labeled: "FxCoded", in: rig.view)
-        await #expect(throws: EngineError.self) {
+        let error = await #expect(throws: EngineError.self) {
             try await rig.engine.perform(.select(.node(uid), value: "Durian"), in: rig.tab, timeout: .seconds(10))
         }
+        // The node path matches by the reader's rule too (ofs-6kw): the error lists the select's options.
+        guard case .optionMismatch(let miss)? = error else { Issue.record("\(String(describing: error))"); return }
+        #expect(miss.reason == .noMatch && miss.wanted == "Durian" && miss.pool == .all, "\(miss)")
+        #expect(miss.listed.map(\.value) == ["a1", "b2", "c3"] && miss.optionCount == 3, "\(miss)")
         #expect(state(try await report(rig.view))["handler_coded_change"] == nil)
     }
 

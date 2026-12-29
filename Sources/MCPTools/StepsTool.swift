@@ -23,8 +23,9 @@ import OffstageEngine
 ///   touched. The combined reply is an error then (`StepsReport`). A cancel also ends the call, as a cancel before the next
 ///   step or, when the step running when it lands replies with an error, as a cancel during that step, not its failure.
 /// - **Secrets.** A fill step's secret fields are redacted from every step's reply, the spill files of later steps
-///   included, not only from the fill's own (`ResponseContract.redactingAlso`). The helper's trace writes their lengths
-///   only, as for a fill on its own (`HelperRelay.TraceRedaction`).
+///   included, not only from the fill's own (`ResponseContract.redactingAlso`): from what came from the page or the agent,
+///   as the fill redacts its own, so a short secret leaves later steps' refs and timings alone (`CallSecretRedaction`,
+///   ofs-if3). The helper's trace writes their lengths only, as for a fill on its own (`HelperRelay.TraceRedaction`).
 /// - **Bound.** A step's bound is its tool's own timeouts (`StepBound`), so a whole call takes at most the sum of its
 ///   steps' bounds. A step after the first starts only while its bound still fits in `callLimit` from the call's start;
 ///   otherwise the call stops before it and the reply names it. The helper puts no timeout on a call; the limit keeps a
@@ -67,7 +68,7 @@ public struct StepsToolHandler: ToolHandling {
             return await refused(refusal.message, for: call)
         }
         let stepHandler = ContractToolHandler(
-            runner: handler.runner, contract: handler.contract.redactingAlso(plan.secrets.flatMap(ToolReply.spellings(of:))),
+            runner: handler.runner, contract: handler.contract.redactingAlso(plan.secrets),
             gate: handler.gate)
         var report = StepsReport(planned: plan.steps.map(\.tool))
         let started = ContinuousClock.now

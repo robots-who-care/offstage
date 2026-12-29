@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import OffstageEngine
 
 /// One line of a read: what the renderer builds from the JSON, then what the merge adds (the script's name, refs and
 /// frame). Internal: the read tool's output is ofs-vhe.6's.
@@ -60,6 +61,15 @@ struct ReaderLine {
         /// What the read says of the element's state, for a line the join did not reach (ofs-vhe.13): the actionability
         /// checks judge such a line from it, since no script can find its element.
         let readState: ReadState
+        /// A `<select>`'s options as the JSON lists them (ofs-6kw), shown on its line; empty for every other node. The
+        /// extraction does not say which are disabled.
+        let options: [SelectOption]
+        /// How many options the select has, which is more than `options` lists when the script cut the list short.
+        let optionTotal: Int
+        /// The kind of text field the read says the element is (`TextEntryReport.FieldKind`), for a fill whose field cannot
+        /// be judged from script (ofs-ci7): a single-line text input (`controlType` empty or one of the text types), a text
+        /// area, or editable content; nil for anything else, a date, time, color or range input included.
+        let fieldKind: TextEntryReport.FieldKind?
         /// A form control: its name comes from label keys only.
         var isControl: Bool { ReaderRenderer.controlTypes.contains(type) }
 
@@ -75,6 +85,23 @@ struct ReaderLine {
             let isOrphan = node.uid == nil && (node.nodeName == "summary" || ReaderRenderer.actionableRoles.contains(node.role ?? ""))
             orphanText = isOrphan ? ReaderRenderer.subtreeText(of: node) : nil
             readState = ReadState(node, context: context)
+            options = node.type == "select"
+                ? node.options.map { SelectOption(label: $0.label, value: $0.value, isSelected: $0.isSelected) } : []
+            optionTotal = node.type == "select" ? max(options.count, Int(node.string("optionCount")) ?? 0) : 0
+            fieldKind = Self.fieldKind(node, typing: readState.typing)
+        }
+
+        /// Input types that take one line of typed text (`offstageReader`'s TYPING_TEXT_TYPES).
+        static let singleLineTypes: Set<String> = ["text", "search", "email", "url", "tel", "password", "number"]
+
+        private static func fieldKind(_ node: ExtractionNode, typing: ReadState.Typing) -> TextEntryReport.FieldKind? {
+            switch node.type {
+            case "textarea": return .textArea
+            case "input":
+                let kind = node.string("controlType").lowercased()
+                return kind.isEmpty || singleLineTypes.contains(kind) ? .input : nil
+            default: return typing == .editable ? .editable : nil
+            }
         }
     }
 
@@ -472,6 +499,8 @@ enum ReaderRenderer {
         if !tags.isEmpty { text += " " + tags.joined(separator: " ") }
         if let url = line.url { text += " -> " + shortURL(url, page: page) }
         if !line.inline.isEmpty { text += ": " + line.inline }
+        let options = SelectOption.snapshotText(line.element?.options ?? [], total: line.element?.optionTotal, quote: quote)
+        if !options.isEmpty { text += " " + options }
         return text
     }
 

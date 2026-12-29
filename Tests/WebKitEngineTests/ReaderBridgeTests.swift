@@ -143,7 +143,7 @@ struct ReaderBridgeTests {
         "- button \"Push\" [ref=uid]",
         "- textbox \"Your city\" [ref=uid]",
         "- checkbox \"Agree\" [ref=uid] [checked]",
-        "- combobox \"Pick\" [ref=uid]",
+        "- combobox \"Pick\" [ref=uid] options: \"One\", \"Two\" [selected]",
         "- button \"Search\" [ref=uid]",
         "- button \"More\" [ref=s]",
         "- tab \"Shadow tab\" [ref=s] [selected]",
@@ -592,8 +592,14 @@ struct ReaderBridgeTests {
         #expect(NativePopupSuppression.safetyNetCancellationCount == catches)
 
         let gems = try #require(try line(read, "combobox", "FxGems").ref)
-        await #expect(throws: EngineError.actionFailed("that option is disabled")) { _ = try await rig.bridge.select(gems, value: "Quartz") }
-        await #expect(throws: EngineError.actionFailed("the select has no option with that value or label")) {
+        let options = [SelectOption(label: "Ruby", value: "Ruby", isSelected: true), SelectOption(label: "Quartz", value: "Quartz", isDisabled: true),
+                       SelectOption(label: "Sapphire", value: "Sapphire")]
+        await #expect(throws: EngineError.optionMismatch(OptionMismatch(wanted: "Quartz", reason: .disabled(.value), optionCount: 3,
+                                                                       listed: options, pool: .all))) {
+            _ = try await rig.bridge.select(gems, value: "Quartz")
+        }
+        await #expect(throws: EngineError.optionMismatch(OptionMismatch(wanted: "Opal", reason: .noMatch, optionCount: 3, listed: options,
+                                                                       pool: .all))) {
             _ = try await rig.bridge.select(gems, value: "Opal")
         }
         let before = try #require(try line(read, "textbox", "FxBeforeSelect").ref)

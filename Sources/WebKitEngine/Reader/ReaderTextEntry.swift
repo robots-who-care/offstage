@@ -115,12 +115,14 @@ extension ReaderBridge {
         let deadline = ScriptDeadline(timeout)
         let target = try await resolve(ref, timeout: try deadline.remaining())
         guard let scriptRef = target.scriptRef, let frame = target.frame else {
-            // A uid line the read's join did not reach: the private world cannot judge, focus or read the element back.
+            // A uid line the read's join did not reach: the private world cannot judge, focus or read the element back. The read
+            // still says what kind of field it is, when it can (ofs-ci7): the fill tool's submit needs a single-line input.
             if mode == .perKey { throw .targetRefused(ref, reason: .unreachable) }
             let outcome = try await pasteByNode(ref, uid: target.line.uid, text: text, replacing: replacing, sensitivity: sensitivity,
                                                 redact: redact, deadline: deadline)
             return ActionOutcome(summary: secret ? ActionOutcome.unverifiedFillSummary : outcome.summary,
-                                 textEntry: TextEntryReport(entry: .pasteStyle, verified: false, unreadable: .unreachable))
+                                 textEntry: TextEntryReport(entry: .pasteStyle, verified: false, unreadable: .unreachable,
+                                                            fieldKind: target.line.element?.fieldKind))
         }
         let place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
         let judgement = try await judge(place, text: text, replacing: replacing, deadline: deadline)

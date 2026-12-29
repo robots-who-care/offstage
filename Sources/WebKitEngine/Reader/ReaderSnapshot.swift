@@ -22,7 +22,8 @@ extension PageSnapshot {
                 depth: line.depth, role: line.role, name: line.name, ref: line.ref, states: line.states,
                 url: line.url.map { ReaderRenderer.shortURL($0, page: page) }, inline: line.inline, frame: frame,
                 box: line.rect.map { PageSnapshot.Box(x: $0.origin.x, y: $0.origin.y, width: $0.width, height: $0.height) },
-                nameSource: source, scriptName: line.scriptName)
+                nameSource: source, scriptName: line.scriptName, options: line.element?.options ?? [],
+                optionTotal: line.element?.optionTotal ?? 0)
         }
         self.init(lines: lines,
                   frames: read.frames.map { PageSnapshot.Frame(url: $0.url, path: $0.path, isCrossOrigin: $0.isCrossOrigin) },

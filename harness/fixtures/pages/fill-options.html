@@ -1,0 +1,46 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}select{display:block;margin:6px 0;font-size:16px;min-width:220px;height:34px}</style><title>Fixture fill options</title></head><body>
+<!-- Option matching for the fill tool's selects (ofs-6kw, ofs-pel; Tests/WebKitEngineTests/FillToolPageTests.swift). An
+     option matches by its value first; only when no value is the text, by its label with surrounding spaces trimmed.
+     City: two options labelled Springfield (one with spaces around it) whose values differ, so the label is ambiguous.
+     Plan: two options share the value std (Basic, Standard); WebKit's selectMenuItem takes the first option with a value,
+     so choosing Standard by its label tests that the matched option, not Basic, ends up selected.
+     Branch: two options labelled Downtown share the value main, after an Uptown option with that value too.
+     Airport: 40 options (values a01 to a40, labelled Airport 01 to Airport 40), Airport 07 disabled, Airport 12 with a label
+     longer than 80 characters, and Airport 25 selected, for the option lists' caps.
+     Each select's input and change are counted with whether every one was trusted (input_<id>, input_<id>_trusted), and the
+     state gives each select's value and selectedIndex (<id>, <id>_index). Selects are only ever chosen with the select
+     action, never clicked or keyed. -->
+<select id="city" aria-label="City"><option value="">Choose a city</option><option value="il">Springfield</option><option value="mo">  Springfield </option><option value="nyc">New York</option></select>
+<select id="plan" aria-label="Plan"><option value="free">Free</option><option value="std">Basic</option><option value="std">Standard</option><option value="pro">Premium</option></select>
+<select id="branch" aria-label="Branch"><option value="hq">Head office</option><option value="main">Uptown</option><option value="main">Downtown</option><option value="main">Downtown</option></select>
+<select id="airport" aria-label="Airport"></select>
+
+<script>
+(() => {
+  const byId = id => document.getElementById(id);
+  const airport = byId('airport');
+  for (let n = 1; n <= 40; n++) {
+    const code = String(n).padStart(2, '0');
+    const label = n === 12 ? 'Airport 12, the long way round past the harbour, the old mill and the railway bridge to the north'
+      : `Airport ${code}`;
+    const option = new Option(label, `a${code}`);
+    if (n === 7) option.disabled = true;
+    if (n === 25) option.selected = true;
+    airport.add(option);
+  }
+  const ids = ['city', 'plan', 'branch', 'airport'];
+  for (const id of ids) {
+    for (const type of ['input', 'change']) {
+      byId(id).addEventListener(type, event => {
+        __fixture.count(`${type}_${id}`);
+        const key = `${type}_${id}_trusted`;
+        __fixture.set(key, (__fixture.get(key) ?? true) && event.isTrusted);
+      });
+    }
+  }
+  const initial = Object.fromEntries(ids.map(id => [id, byId(id).selectedIndex]));
+  __fixture.onReset = () => { for (const id of ids) byId(id).selectedIndex = initial[id]; };
+  __fixture.liveState = () => Object.fromEntries(ids.flatMap(id => [[id, byId(id).value], [`${id}_index`, byId(id).selectedIndex]]));
+})();
+</script>
+</body></html>

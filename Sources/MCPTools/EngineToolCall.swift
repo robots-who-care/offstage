@@ -46,6 +46,7 @@ public enum EngineToolCall {
         case .scriptException: "Fix the script and run it again."
         case .ambiguousTarget: TargetArgument.ambiguityHint
         case .targetNotFound(let miss): TargetArgument.hint(for: miss.reason)
+        case .optionMismatch(let miss): OptionReply.hint(for: miss.reason)
         }
     }
 

@@ -113,10 +113,17 @@ public struct PageSnapshot: Sendable, Equatable {
         /// The reader script's name for the element, when the read asked for one, whether or not it was shown.
         public var scriptName: String?
         public var isText: Bool
+        /// A `<select>`'s options in page order, as the read found them (ofs-6kw): the line shows some of them, so an agent
+        /// can choose one without guessing (`SelectOption.snapshotText`). Kept apart from `inline`, so a text target never
+        /// matches a select by an option's label. Empty for every other line.
+        public var options: [SelectOption]
+        /// How many options the select has, when the read listed only some of them (at least `options.count`).
+        public var optionTotal: Int
 
         public init(depth: Int, role: String, name: String, ref: String?, states: [String] = [], url: String? = nil,
                     inline: String = "", frame: Int? = 0, box: Box? = nil, nameSource: NameSource = .extraction,
-                    scriptName: String? = nil, isText: Bool = false) {
+                    scriptName: String? = nil, isText: Bool = false, options: [SelectOption] = [],
+                    optionTotal: Int = 0) {
             self.depth = depth
             self.role = role
             self.name = name
@@ -129,6 +136,8 @@ public struct PageSnapshot: Sendable, Equatable {
             self.nameSource = nameSource
             self.scriptName = scriptName
             self.isText = isText
+            self.options = options
+            self.optionTotal = max(optionTotal, options.count)
         }
 
         /// A line of text between elements.

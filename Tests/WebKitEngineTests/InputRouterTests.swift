@@ -569,8 +569,12 @@ struct InputRouterTests {
                 Issue.record("a point was filled"); return
             }
             let choice = try rig.ref("Choice")
-            #expect(await failure(rig, .select(.ref(choice), value: "Zulu")) == .actionFailed("the select has no option with that value or label"))
-            #expect(await failure(rig, .select(.ref(choice), value: "c")) == .actionFailed("that option is disabled"))
+            let options = [SelectOption(label: "Alpha", value: "a", isSelected: true), SelectOption(label: "Bravo", value: "b"),
+                           SelectOption(label: "Charlie", value: "c", isDisabled: true), SelectOption(label: "Delta", value: "d")]
+            #expect(await failure(rig, .select(.ref(choice), value: "Zulu"))
+                == .optionMismatch(OptionMismatch(wanted: "Zulu", reason: .noMatch, optionCount: 4, listed: options, pool: .all)))
+            #expect(await failure(rig, .select(.ref(choice), value: "c"))
+                == .optionMismatch(OptionMismatch(wanted: "c", reason: .disabled(.value), optionCount: 4, listed: options, pool: .all)))
             let noFocus = try rig.ref("No focus")
             _ = try await rig.page("document.getElementById('noFocus').remove(); return true")
             #expect(await failure(rig, .click(.ref(noFocus))) == .staleRef(noFocus, reason: .elementGone))

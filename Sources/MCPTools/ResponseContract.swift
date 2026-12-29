@@ -56,6 +56,9 @@ public struct ResponseContract: Sendable {
     public var redaction: RedactionSet
     /// Nil means nothing can be spilled: an oversized body then becomes an error.
     public var spillStore: (any SpillStoring)?
+    /// The secrets of the call being rendered (a steps call's fill steps, ofs-5uz.10): redacted from what came from the page
+    /// or the agent, but not from Offstage's structural text (`CallSecretRedaction`, ofs-if3). Nil when there are none.
+    var callSecrets: CallSecretRedaction?
 
     public init(
         spillLimit: Int = ResponseContract.defaultSpillLimit,
@@ -67,11 +70,13 @@ public struct ResponseContract: Sendable {
         self.spillStore = spillStore
     }
 
-    /// The same contract, with `secrets` redacted as well as everything `redaction` holds (`RedactionSet.init(adding:to:)`).
+    /// The same contract, with `secrets` (and every spelling of them, `ToolReply.spellings(of:)`) redacted as well as
+    /// everything `redaction` holds: from what came from the page or the agent, as a fill redacts its own secret fields, so a
+    /// short secret leaves refs, counts and timings alone (`CallSecretRedaction`, ofs-if3).
     func redactingAlso(_ secrets: [String]) -> ResponseContract {
-        guard !secrets.isEmpty else { return self }
+        guard let added = CallSecretRedaction(secrets: (callSecrets?.secrets ?? []) + secrets) else { return self }
         var contract = self
-        contract.redaction = RedactionSet(adding: secrets, to: redaction)
+        contract.callSecrets = added
         return contract
     }
 
@@ -117,7 +122,7 @@ public struct ResponseContract: Sendable {
     // MARK: Redaction
 
     private func redacted(_ reply: ToolReply) -> ToolReply {
-        var reply = reply
+        var reply = callSecrets?.reply(reply) ?? reply
         reply.outcome = redaction.redact(reply.outcome)
         if let page = reply.page {
             reply.page = PageContent(

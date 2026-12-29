@@ -427,6 +427,28 @@ struct SnapshotReadToolTests {
         let reply = try await Rig(nil).read()
         #expect(reply.isError && reply.outcome.hasPrefix("capability unavailable: this engine returned no snapshot."))
     }
+
+    @Test("a select's line ends with its options: at most 10, each label quoted and cut at 60, then +N more, and the selected one past them")
+    func selectOptions() async throws {
+        let long = String(repeating: "y", count: 70)
+        let few = [SelectOption(label: "Choose", value: ""), SelectOption(label: "Say \"hi\"", value: "hi", isSelected: true),
+                   SelectOption(label: long, value: "l")]
+        let many = (1...14).map { SelectOption(label: "Item \($0)", value: "i\($0)", isSelected: $0 == 13) }
+        let snapshot = PageSnapshot(lines: [
+            PageSnapshot.Line(depth: 0, role: "combobox", name: "Few", ref: "30", box: Self.box(10, 10), options: few),
+            PageSnapshot.Line(depth: 0, role: "listbox", name: "Many", ref: "31", box: Self.box(10, 40), options: many),
+        ], frames: Self.mixed.frames, viewport: Self.viewport)
+        let (reply, text) = try await Rig(snapshot).rendered()
+        #expect(reply.page?.body?.components(separatedBy: "\n") == [
+            "- combobox \"Few\" [ref=30] options: \"Choose\", \"Say \\\"hi\\\"\" [selected], \"" + String(repeating: "y", count: 59) + "…\"",
+            "- listbox \"Many\" [ref=31] options: " + (1...10).map { "\"Item \($0)\"" }.joined(separator: ", ")
+                + " +4 more (a fill naming one that is not listed shows them); selected: \"Item 13\"",
+        ], "\(text)")
+        let file = try #require(reply.attachment?.text)
+        #expect(file.contains("[: <text>][ options: \"<label>\" [selected], ...]"))
+        #expect(file.contains("\n- combobox \"Few\" [ref=30] [in view] options: \"Choose\", "), "\(file)")
+    }
+
 }
 
 /// Spilled text kept in memory, with the session and label of each call.

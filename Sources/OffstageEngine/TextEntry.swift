@@ -107,8 +107,9 @@ public struct TextEntryReport: Sendable, Equatable {
     /// after the input has often accepted it (a one-time-code widget that submits itself). A secret-carrying fill says so in
     /// its fixed summary too (`ActionOutcome.unverifiedFillSummary`), so an agent never takes it for a verified fill.
     public let unreadable: Unreadable?
-    /// The kind of field that took the text; nil when the private world could not judge it (a uid line the read's join did not
-    /// reach).
+    /// The kind of field that took the text; for a uid line the read's join did not reach (`unreadable == .unreachable`), the
+    /// kind the read itself gives (ofs-ci7). Nil for a field of no text kind (a date or color input), and when neither the
+    /// private world nor the read could tell.
     public let fieldKind: FieldKind?
 
     public init(entry: Entry, target: Target = .field, attempts: Int = 1, verified: Bool, mismatch: TextEntryMismatch? = nil,
