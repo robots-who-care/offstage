@@ -1,4 +1,5 @@
 import AppKit
+import Credentials
 import Foundation
 import HostShell
 import MCPHost
@@ -25,6 +26,7 @@ import WebKitEngine
 /// | `dev-force-activation` | `{"posted":true}` after posting the did-become-active notification once |
 /// | `dev-silent-sound` | `{"played":true,"sound_id":4097}` after asking the system sound server to play a sound of all-zero samples, which it logs as a request from the app (dev builds only; ofs-285.15, `SilentSystemSound`) |
 /// | `dev-opbridge-self-test` | the 1Password SDK core's self-test run inside this app: `{"self_test":{...},"status":0,"process_hardened":true,"archive_api_version":2,...}`; it creates no client and contacts nothing (dev builds only; ofs-57v.2) |
+/// | `dev-credential-provider=<1password\|fixture>` | `{"provider":"fixture","previous":"1password","state":"ready","available":["1password","fixture"]}` (plus `detail` when the state has one) after the app's credential provider was switched until it quits; in a build without the fixture provider, `fixture` answers `{"error":"this build has no fixture provider: ..."}` and changes nothing (dev builds only; ofs-57v.3) |
 ///
 /// `dev-force-activation` is the e2e runner's `OFFSTAGE_TEST_ACTIVATE=1` hook (harness/e2e.zsh). It
 /// takes the same counting path as `Offstage --shell-report --force-activation`: the notification
@@ -42,6 +44,7 @@ final class AppHostCommands: HostCommandAnswering {
     private static let quitReasonPrefix = "dev-quit-reason="
     private static let inputRoutePrefix = "dev-input-route="
     private static let spiDisablePrefix = "dev-spi-disable="
+    private static let credentialProviderPrefix = "dev-credential-provider="
 
     /// Switches a Claude session's hosting and returns what each tab's switch did; throws what went wrong. Runs off the
     /// main actor.
@@ -74,12 +77,20 @@ final class AppHostCommands: HostCommandAnswering {
     /// Adds names to the SPI disable list (`SPIRegistry.disable(adding:)`, which runs on the main actor; a stub in tests,
     /// which must not change the process's registry).
     private let disableSPI: @Sendable (_ names: [String]) -> SPIRegistry.DisableOutcome
-    /// The credential provider behind `app-status` and `dev-opbridge-self-test` (ofs-57v.2).
+    /// The credential provider behind `app-status`, `dev-opbridge-self-test` (ofs-57v.2) and `dev-credential-provider`
+    /// (ofs-57v.3).
     struct CredentialHooks: Sendable {
         /// The provider's state for `status`, read without creating a client or asking the password manager anything.
         var status: @Sendable () -> CredentialStatus?
         /// The SDK core's self-test, as JSON.
         var selfTest: @Sendable () -> String
+        /// The providers this build carries, by name, the default first.
+        var available: [String] = []
+        /// Makes the named provider the app's until it quits or another is selected, and returns the name of the one it
+        /// replaced; throws, changing nothing, when the build carries no provider by that name.
+        var select: @Sendable (_ name: String) throws(CredentialSelectionError) -> String = { name throws(CredentialSelectionError) in
+            throw .notInThisBuild(name: name, available: [])
+        }
 
         static let unavailable = CredentialHooks(status: { nil }, selfTest: { #"{"error":"this app has no credential provider"}"# })
     }
@@ -123,6 +134,8 @@ final class AppHostCommands: HostCommandAnswering {
         case _ where command.hasPrefix(Self.endSessionPrefix): endSession(String(command.dropFirst(Self.endSessionPrefix.count)))
         case _ where command.hasPrefix(Self.spiDisablePrefix): disableSPI(String(command.dropFirst(Self.spiDisablePrefix.count)))
         case _ where command.hasPrefix(Self.inputRoutePrefix): pinInputRoute(String(command.dropFirst(Self.inputRoutePrefix.count)))
+        case _ where command.hasPrefix(Self.credentialProviderPrefix):
+            selectCredentialProvider(String(command.dropFirst(Self.credentialProviderPrefix.count)))
         case "dev-gate-status": gateHook { $0.statusJSON() }
         case _ where command.hasPrefix(Self.gateRunPrefix):
             gateHook { [shell] in $0.start(requestJSON: String(command.dropFirst(Self.gateRunPrefix.count)), scopes: shell.counters.scopes) }
@@ -156,6 +169,40 @@ final class AppHostCommands: HostCommandAnswering {
     private func opbridgeSelfTest() -> String {
         guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
         return credentials.selfTest()
+    }
+
+    /// Switches the app's credential provider (ofs-57v.3): the e2e runner's `--provider fixture` selects the fixture
+    /// provider at the start of a run and `1password` again at the end. It takes the build's providers' names and
+    /// `fixture`; `fixture` in a build without it says so, so a run against the formula's build fails with the reason
+    /// instead of reaching 1Password.
+    private func selectCredentialProvider(_ name: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        let known = Self.knownCredentialProviders(available: credentials.available)
+        guard known.contains(name) else {
+            return Self.encode(["error": "dev-credential-provider takes one of \(known.joined(separator: ", "))"])
+        }
+        let previous: String
+        do throws(CredentialSelectionError) {
+            previous = try credentials.select(name)
+        } catch {
+            if name == DevCredentialProviders.fixtureName {
+                return Self.encode(["error": Self.noFixtureProvider])
+            }
+            return Self.encode(["error": "\(error)"])
+        }
+        let status = credentials.status()
+        return Self.encode(DevCredentialProviderAnswer(
+            provider: status?.provider ?? name, previous: previous, state: status?.state ?? "unknown", detail: status?.detail,
+            available: credentials.available))
+    }
+
+    /// What `dev-credential-provider=fixture` answers in a build without the fixture provider.
+    static let noFixtureProvider = "this build has no fixture provider: only dev builds carry it (scripts/swiftpm.zsh build enables the DevFixtureProvider trait; the Homebrew formula's build does not)"
+
+    /// The names the hook takes: the build's providers (1Password's first), and the fixture provider's even in a build
+    /// without it, so asking for it gets the reason.
+    static func knownCredentialProviders(available: [String]) -> [String] {
+        available.contains(DevCredentialProviders.fixtureName) ? available : available + [DevCredentialProviders.fixtureName]
     }
 
     /// `auto` hands the icon back to the registry; any other value must name a state.
@@ -419,6 +466,16 @@ private struct DevInputRouteAnswer: Encodable {
     var route: String
     var missing: [String]
     var applied: String
+}
+
+/// What `dev-credential-provider=` answers (ofs-57v.3): the provider now selected, the one it replaced, its state and
+/// the providers this build carries. `detail` is left out when the state has none.
+private struct DevCredentialProviderAnswer: Encodable {
+    var provider: String
+    var previous: String
+    var state: String
+    var detail: String?
+    var available: [String]
 }
 
 private struct DevQuitAnswer: Encodable {

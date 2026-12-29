@@ -202,6 +202,25 @@ public enum HelperCommands {
         AppStatusQuery.run(command: "dev-opbridge-self-test")
     }
 
+    /// `--dev-credential-provider <name>`: in a dev-signed app, makes the named credential provider (`1password`, or
+    /// `fixture` in a dev build, ofs-57v.3) the app's until it quits. The e2e runner's `--provider fixture` sends
+    /// `fixture` at the start of a run and `1password` at the end. The app checks the name. Prints its answer as JSON.
+    public static func credentialProviderForTests(_ name: String) -> Int32 {
+        guard let command = credentialProviderCommand(name: name) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-credential-provider takes a provider name, such as 1password or fixture\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-credential-provider`, or nil for an empty name or one with a character no provider
+    /// name has (lowercase letters, digits and `-`).
+    static func credentialProviderCommand(name: String) -> String? {
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-")
+        guard !name.isEmpty, name.count <= 64, name.allSatisfy(allowed.contains) else { return nil }
+        return "dev-credential-provider=\(name)"
+    }
+
     /// `--dev-gate <command>`: sends `dev-gate-run=<json>` or `dev-gate-status` to a dev-signed app
     /// (harness/gate.zsh --bundle). Anything else is refused here, so the flag is no general channel.
     public static func gateCommandForTests(_ command: String) -> Int32 {

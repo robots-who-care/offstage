@@ -58,6 +58,22 @@
       "where": "true",
       "sha": "null",
       "max_age_days": null
+    },
+    "e2e_attended": {
+      "about": "e2e results judged by age alone (ofs-57v.3): the weekly attended --provider 1password credentials run, which needs the person and so cannot follow every bundle as the e2e source's newer_than does",
+      "glob": "e2e/*.json",
+      "prelude": ".[0]",
+      "where": "true",
+      "sha": "null",
+      "max_age_days": 7
+    },
+    "release": {
+      "about": "release checks (ofs-57v.3): scripts/check-no-fixture-provider.zsh --record; sha_paths must equal that script's identity_paths",
+      "glob": "release/no-fixture-provider-*.json",
+      "prelude": ".[0]",
+      "where": "true",
+      "sha": ".git_sha",
+      "sha_paths": ["Package.swift", "Sources", "scripts/swiftpm.zsh", "scripts/check-no-fixture-provider.zsh", "harness/fixtures/creds.json"]
     }
   },
   "metrics": [
@@ -115,6 +131,21 @@
       "describe": "failed cases plus unattributed invariant violations in the e2e leaks suite (stored by harness/e2e.zsh --suite leaks --json)",
       "where": ".suite == \"leaks\"",
       "value": ".counts.fail + .counts.missing + .invariants.unattributed", "unit": "count", "rule": "absolute", "baseline": 0, "ceiling": 0, "tighten_only": true
+    },
+    {
+      "id": "credentials_1password_run", "enforce_from": "M4", "status": "measured", "source": "e2e_attended",
+      "describe": "the newest attended credentials run against the real 1Password provider, at most 7 days old (ofs-57v.3): failed, skipped, missing and unimplemented cases, unattributed invariant violations and sound-request failures, plus 1 for a run with no case; unattended runs use --provider fixture",
+      "where": ".suite == \"credentials\" and .provider == \"1password\"",
+      "value": "[.counts.fail, .counts.skipped, .counts.missing, .counts.unimplemented, .invariants.unattributed, ((.sound_request_failures // []) | length), (if .cases == 0 then 1 else 0 end)] | add",
+      "unit": "count", "rule": "absolute", "baseline": 0, "ceiling": 0, "tighten_only": true,
+      "hint": "run, attended: harness/e2e.zsh --suite credentials --provider 1password --json > harness/results/e2e/credentials-1password-$(date +%Y%m%d).json"
+    },
+    {
+      "id": "fixture_provider_in_formula_build", "enforce_from": "M4", "status": "measured", "source": "release",
+      "describe": "fixture provider strings (FixtureCredentialProvider, FixtureCredentials, creds.json's marker) found in the Homebrew formula configuration's binaries, plus 1 when the control search over the dev build failed (ofs-57v.3)",
+      "value": ".hits + (if .control.status == \"fail\" then 1 else 0 end)",
+      "unit": "hits", "rule": "absolute", "baseline": 0, "ceiling": 0, "tighten_only": true,
+      "hint": "run scripts/check-no-fixture-provider.zsh --record"
     },
     {
       "id": "five_idle_5tabs_fp_mb", "enforce_from": "M8", "status": "measured", "source": "bench", "min_reps": 3,

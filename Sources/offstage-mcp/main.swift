@@ -24,6 +24,8 @@
 //                                              CLAUDE_CODE_SESSION_ID's input route (dev-signed apps only; ofs-5uz.3)
 //        offstage-mcp --dev-opbridge-self-test test hook: the 1Password SDK core's self-test inside the app, which
 //                                              contacts nothing (dev-signed apps only; ofs-57v.2)
+//        offstage-mcp --dev-credential-provider <1password|fixture>  test hook: switch the app's credential provider
+//                                              until it quits; fixture exists in dev builds only (dev-signed apps only; ofs-57v.3)
 //
 // Debug environment: OFFSTAGE_MCP_HELPER_LOG=<path> (event log) and OFFSTAGE_MCP_TRACE=<path>
 // (every frame, verbatim).
@@ -78,6 +80,9 @@ func printUsage() -> Never {
                                                 treated as missing; auto clears it (dev builds only)
            offstage-mcp --dev-opbridge-self-test  run the 1Password SDK core's self-test inside the app; it creates no
                                                 client and contacts nothing (dev builds only)
+           offstage-mcp --dev-credential-provider <1password|fixture>
+                                                switch the app's credential provider until it quits; the fixture provider
+                                                (harness/fixtures/creds.json) is compiled into dev builds only (dev builds only)
 
     """.utf8))
     exit(64)  // EX_USAGE
@@ -124,6 +129,8 @@ case ["--dev-end-session"]:
     exit(HelperCommands.endSessionForTests())
 case ["--dev-opbridge-self-test"]:
     exit(HelperCommands.opbridgeSelfTestForTests())
+case _ where arguments.count == 2 && arguments[0] == "--dev-credential-provider":
+    exit(HelperCommands.credentialProviderForTests(arguments[1]))
 case _ where arguments.first == "--dev-input-route" && (arguments.count == 2 || arguments.count == 4):
     exit(HelperCommands.inputRouteForTests(Array(arguments.dropFirst())))
 case ["--identifiers"]:

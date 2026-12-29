@@ -16,12 +16,15 @@ APP_ROUTES = {"spi": "spi", "nsevent": "nsevent", "js": "script"}
 class Context:
     """Passed to every case function. Owns the helpers the case starts and stops them afterwards."""
 
-    def __init__(self, scenarios, route=None, provider="fixture", on_app_will_quit=None):
+    def __init__(self, scenarios, route=None, provider="fixture", on_app_will_quit=None, ensure_provider=None):
         self.scenarios = scenarios  # scripts/e2e/mcp_relay_scenarios, the shared client code
         self.route = route
+        # The run's credential provider, "fixture" or "1password" (ofs-57v.3). The runner has already switched the app to it
+        # before the case starts (harness/e2e/provider.py).
         self.provider = provider
         self._helpers = []
         self._on_app_will_quit = on_app_will_quit
+        self._ensure_provider = ensure_provider
         # The app's answer to each route pin this case set, one per helper session (ofs-5uz.3).
         self.route_pins = []
         # What the case measured, by name, for its result (`record`).
@@ -56,6 +59,14 @@ class Context:
         pass as a callback (`before_quit=ctx.app_will_quit`); does nothing when the app is not running."""
         if self._on_app_will_quit:
             self._on_app_will_quit()
+
+    def ensure_provider(self):
+        """A case that restarted the app and then needs credentials calls this: the app keeps its credential provider in
+        memory, so a new process starts on 1password, and with `--provider fixture` this switches it to the fixture provider
+        again (the runner does it before every case by itself). Fails the case when the app refuses."""
+        if self._ensure_provider:
+            problem = self._ensure_provider()
+            self.expect(not problem, f"--provider {self.provider}: {problem}")
 
     def record(self, **values):
         """Adds measurements to the case's result (`measurements` in --json, one line in the text output), whether it

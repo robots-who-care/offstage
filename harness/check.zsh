@@ -23,9 +23,13 @@
 # baseline * (1 + max(2 * spread_rel, memory_margin_floor)); see harness/bench.md).
 #
 # Result files are read under --results (default harness/results): gate/, bench/<run>/native.jsonl
-# with its meta.json, e2e/ (harness/e2e.zsh --json output saved by the caller), tokens/, idle/ and
-# exit-M<n>.json. A thresholds file may "extends" another and change entries by id in "overrides"
-# (harness/test/violate.json does).
+# with its meta.json, e2e/ (harness/e2e.zsh --json output saved by the caller; the attended
+# `--provider 1password` credentials run is judged by age alone, at most 7 days, from M4), tokens/,
+# idle/, release/ (scripts/check-no-fixture-provider.zsh --record: the Homebrew formula's build carries
+# no fixture credential provider, from M4) and exit-M<n>.json. A results folder that does not exist yet
+# reads as no result file (MISSING). A metric's optional "hint", the command that produces its result,
+# is added to a MISSING or STALE line. A thresholds file may "extends" another and change entries by
+# id in "overrides" (harness/test/violate.json does).
 zmodload zsh/datetime
 zmodload zsh/stat
 set -uo pipefail
@@ -251,13 +255,15 @@ main() {
   default_max_age=$(jq -r .default_max_age_days <<<$doc)
   local loosened; loosened=("${(@f)$(loosened_metrics $doc)}")
 
-  local metric_json id enforce_from verdict raw failed=0 report='[]' enforced
+  local metric_json id enforce_from verdict raw hint failed=0 report='[]' enforced
   for metric_json in "${(@f)$(jq -c '.metrics[]' <<<$doc)}"; do
     id=$(jq -r .id <<<$metric_json)
     enforce_from=$(milestone_number "$(jq -r .enforce_from <<<$metric_json)")
     evaluate_metric $doc $metric_json $results
     raw=$m_status
     if (( ${loosened[(Ie)$id]} )); then raw=FAIL m_detail="ceiling is looser than the committed one (tighten-only)"; fi
+    hint=$(jq -r '.hint // empty' <<<$metric_json)
+    [[ -n $hint && $raw == (MISSING|STALE) ]] && m_detail="${m_detail:+$m_detail; }$hint"
     enforced=$(( enforce_from <= current ))
     verdict=$raw
     if (( ! enforced )); then

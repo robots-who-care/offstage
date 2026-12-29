@@ -4,6 +4,13 @@
 # Usage: scripts/swiftpm.zsh build [swift build args...]   (adds -c release --disable-sandbox)
 #        scripts/swiftpm.zsh test  [swift test args...]
 #
+# The dev build (ofs-57v.3): both commands pass `--traits DevFixtureProvider`, which links the fixture credential
+# provider (Sources/FixtureCredentials, harness/fixtures/creds.json) into the app and compiles the app's
+# `#if DevFixtureProvider` code: the dev hook `offstage-mcp --dev-credential-provider` that switches to it. This wrapper
+# is the only command that asks for the trait. The package has no default traits, so any build that does not ask (the
+# Homebrew formula's plain `swift build`, a hand-run `swift build`) carries no fixture code; the formula configuration
+# is checked by scripts/check-no-fixture-provider.zsh. Never pass `--enable-all-traits` to a build meant for users.
+#
 # Two Command Line Tools workarounds (Swift 6.4, seen 2026-12-17):
 #   - The scratch path is always passed. A `.build -> build/swiftpm` symlink would let a plain
 #     `swift build` land in build/, but with it `swift test` cannot find the swift-testing
@@ -32,7 +39,10 @@ command=${1:?usage: swiftpm.zsh build|test [args...]}
 shift
 
 toolchain=${$(xcode-select -p)}
-common=(--package-path $root --scratch-path $root/build/swiftpm -j ${SWIFTPM_JOBS:-2})
+# The dev configuration's trait; one scratch path keeps one configuration, so a build without it would rebuild every
+# module and replace the dev binaries.
+dev_traits=(--traits DevFixtureProvider)
+common=(--package-path $root --scratch-path $root/build/swiftpm -j ${SWIFTPM_JOBS:-2} $dev_traits)
 testing_macros=$toolchain/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib
 
 run_tests() {

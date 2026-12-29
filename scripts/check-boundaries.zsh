@@ -18,6 +18,9 @@
 #   8. The credential providers (ofs-57v.2): only OnePasswordCredentials (and the bridge's and its own tests) imports
 #      OnePasswordBridge; only the app (and the provider's tests) imports OnePasswordCredentials; the Credentials module
 #      names no password manager; the app links the bridge and offstage-mcp does not (nm on the release binaries).
+#   9. The fixture provider (ofs-57v.3): only the app, right under `#if DevFixtureProvider`, and the fixture provider's
+#      own tests import FixtureCredentials, which imports no password manager's module. Whether the formula's build
+#      carries it is scripts/check-no-fixture-provider.zsh's question (it builds that configuration).
 #
 # Needs a release build first: scripts/swiftpm.zsh build
 set -uo pipefail
@@ -134,6 +137,16 @@ hits=$(rg -n '^\s*@_exported\s+import\s+(OnePasswordBridge|COnePasswordBridge)\b
 [[ -n $hits ]] && report_violation "OnePasswordCredentials re-exports the bridge" "$hits"
 hits=$(rg -n -i '1password|one[-_ ]?password' Sources/Credentials)
 [[ -n $hits ]] && report_violation "the Credentials interface names a password manager" "$hits"
+
+# 9. The fixture provider stays a dev build's (ofs-57v.3).
+hits=$(rg -n '^\s*(@_exported\s+)?(@testable\s+)?import\s+FixtureCredentials\b' Sources Tests Plugins --glob '*.swift' \
+  --glob '!Sources/Offstage/**' --glob '!Tests/FixtureCredentialsTests/**')
+[[ -n $hits ]] && report_violation "FixtureCredentials imported outside the app and its own tests" "$hits"
+hits=$(awk 'FNR == 1 { previous = "" } /^[[:space:]]*(@_exported[[:space:]]+)?import[[:space:]]+FixtureCredentials([^[:alnum:]_]|$)/ && previous !~ /^#if DevFixtureProvider$/ { print FILENAME ":" FNR ": " $0 } { previous = $0 }' Sources/Offstage/*.swift)
+[[ -n $hits ]] && report_violation "the app imports FixtureCredentials outside a line-above #if DevFixtureProvider" "$hits"
+hits=$(rg -n '^\s*import\s+(OnePassword\w*|COnePasswordBridge)\b' Sources/FixtureCredentials)
+[[ -n $hits ]] && report_violation "the fixture provider imports a password manager's module" "$hits"
+
 helper=build/swiftpm/release/offstage-mcp
 if [[ -x $helper ]]; then
   hits=$(nm -U $helper 2>/dev/null | rg '\b_(opbridge_|copbridge_|_cgo_|x_cgo_)\w*' | head -5)

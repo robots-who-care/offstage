@@ -197,6 +197,20 @@ def dev_spi_disable(names, binary=HELPER):
     return json.loads(result.stdout)
 
 
+def dev_credential_provider(name, binary=HELPER):
+    """Makes `name` (1password, or fixture in a dev build) the app's credential provider until it quits, in a dev-signed app,
+    through `offstage-mcp --dev-credential-provider` (ofs-57v.3). Returns the app's JSON answer (`provider`, `previous`,
+    `state`, `detail` when the state has one, `available`), or {"error": ...}; a build without the fixture provider answers
+    fixture with an error and changes nothing."""
+    result = subprocess.run([str(binary), "--dev-credential-provider", name], capture_output=True, text=True, timeout=60)
+    if result.returncode != 0 or not result.stdout.strip():
+        return {"error": f"exit {result.returncode}: {result.stderr.strip()}"}
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return {"error": f"not JSON: {result.stdout[:200]!r}"}
+
+
 def status_report(windows=True, binary=HELPER):
     """`offstage-mcp status --json [--windows]` as a dict, or None when the app did not answer."""
     arguments = ["status", "--json"] + (["--windows"] if windows else [])

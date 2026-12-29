@@ -2,8 +2,11 @@
 //
 // The Offstage product package. Build and test with the Command Line Tools only:
 //
-//   scripts/swiftpm.zsh build    # swift build -c release --disable-sandbox --scratch-path build/swiftpm
-//   scripts/swiftpm.zsh test     # swift test, plus a workaround for a swift-testing plugin flake
+//   scripts/swiftpm.zsh build    # swift build -c release --disable-sandbox --scratch-path build/swiftpm --traits DevFixtureProvider
+//   scripts/swiftpm.zsh test     # swift test, the same trait, plus a workaround for a swift-testing plugin flake
+//
+// The wrapper is the dev build: it enables the DevFixtureProvider trait (below). The Homebrew formula runs a plain
+// `swift build` with no trait, so its app carries no fixture provider (scripts/check-no-fixture-provider.zsh).
 //
 // docs/architecture.md describes the targets and the module boundaries this manifest enforces.
 import PackageDescription
@@ -19,6 +22,15 @@ let package = Package(
         .executable(name: "Offstage", targets: ["Offstage"]),
         .executable(name: "offstage-mcp", targets: ["offstage-mcp"]),
     ],
+    // The dev build's switch (ofs-57v.3). With DevFixtureProvider on, the app links FixtureCredentials, the fixture
+    // credential provider, and compiles the code under `#if DevFixtureProvider`. There are no default traits, so a build
+    // that does not ask for it (the formula's `swift build`, any plain `swift build`) has none of it: fail safe.
+    // scripts/swiftpm.zsh asks for it in every build and test run; `--enable-all-traits` would too, so the formula
+    // must never pass that.
+    traits: [
+        .trait(name: "DevFixtureProvider",
+               description: "Dev builds only: compile the fixture credential provider (harness/fixtures/creds.json) into the app."),
+    ],
     dependencies: [
         // Exactly 1.0.0, as spike 5b ran it (docs/decisions.md, host plumbing). Package.resolved
         // pins every transitive dependency.
@@ -31,11 +43,12 @@ let package = Package(
 
         /// The LSUIElement AppKit app: hosts sessions, the SPI guard and (later) the MCP servers. It links the 1Password
         /// bridge through OnePasswordCredentials (ofs-57v.2), so its process starts a Go runtime; nothing else runs at
-        /// launch (no client, no SDK call).
+        /// launch (no client, no SDK call). FixtureCredentials only with the DevFixtureProvider trait (ofs-57v.3).
         .executableTarget(
             name: "Offstage",
             dependencies: ["SPIGuard", "WebKitEngine", "MCPTools", "MCPHost", "History", "OffstageIdentity", "LaunchAgent", "HostShell", "OffstageEngine", "ToolSpill", "RelayWire",
-                           "Credentials", "OnePasswordCredentials"]
+                           "Credentials", "OnePasswordCredentials",
+                           .target(name: "FixtureCredentials", condition: .when(traits: ["DevFixtureProvider"]))]
         ),
         /// The stdio relay Claude Code starts. Links neither WebKit nor the MCP SDK.
         .executableTarget(
@@ -166,6 +179,14 @@ let package = Package(
         .target(
             name: "OnePasswordCredentials",
             dependencies: ["Credentials", "OnePasswordBridge"]
+        ),
+        /// The fixture provider (ofs-57v.3): deterministic test items from harness/fixtures/creds.json, loopback pages
+        /// only, RFC 6238 codes from the injected clock. Linked into the app only with the DevFixtureProvider trait, so
+        /// the formula's app never carries it; a plain `swift build` still compiles this module (it builds every target)
+        /// but links it into nothing.
+        .target(
+            name: "FixtureCredentials",
+            dependencies: ["Credentials"]
         ),
 
         // MARK: Engine seam
@@ -335,6 +356,12 @@ let package = Package(
         .testTarget(
             name: "OnePasswordCredentialsTests",
             dependencies: ["OnePasswordCredentials", "Credentials", "OnePasswordBridge"]
+        ),
+        // The fixture provider against temporary fixture files and the checkout's creds.json, with a fixed clock. Links
+        // no bridge and contacts nothing.
+        .testTarget(
+            name: "FixtureCredentialsTests",
+            dependencies: ["FixtureCredentials", "Credentials"]
         ),
     ]
 )

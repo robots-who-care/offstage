@@ -1,7 +1,8 @@
 /// The credential-provider interface (docs/decisions.md 2026-12-17, "Credentials scope, with room for other password
 /// managers"; ofs-57v.2). The tools (`sign_in`, `fill_totp`) and the fill lock talk only to this protocol, and this
-/// module names no password manager: each provider is its own module (one today; a dev-only fixture provider later,
-/// ofs-57v.3), so another password manager is a new module with no change to the tools. scripts/check-boundaries.zsh
+/// module names no password manager: each provider is its own module (the password manager's, and the fixture provider
+/// that dev builds alone compile in, ofs-57v.3), so another password manager is a new module with no change to the tools.
+/// `SelectableCredentialProvider` lets a build that carries more than one switch between them. scripts/check-boundaries.zsh
 /// keeps password managers' names out of this module.
 ///
 /// Every operation is bound by deadlines the provider enforces itself, and fails with a `CredentialError` whose text

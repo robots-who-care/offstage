@@ -23,9 +23,10 @@ final class AppController: NSObject, NSApplicationDelegate {
     private let serviceListener: ServiceListener
     private let shell: HostShell?
     private let engine: WebKitEngine
-    /// The credential provider (ofs-57v.2): 1Password, the one place the app names it. Constructing it creates no
-    /// client and calls nothing; the first credential call does (the tools come with ofs-57v.8 and .9).
-    private let credentials: any CredentialProvider
+    /// The credential provider (ofs-57v.2): 1Password, the one place the app names it, behind a selection that a dev
+    /// build's hook can switch to the fixture provider (ofs-57v.3, `DevCredentialProviders`). Constructing them creates no
+    /// client and reads nothing; the first credential call does (the tools come with ofs-57v.8 and .9).
+    private let credentials: SelectableCredentialProvider
     private var quit = QuitState()
     private var terminateRequests = 0
     /// When NSWorkspace last announced a logout, restart or shutdown (`followPowerOff`).
@@ -70,9 +71,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         let engine = WebKitEngine(redactingWith: { RedactionSet.shared.redact($0) })
         self.engine = engine
         LaunchClock.mark("engine made")
-        let credentials = OnePasswordProvider(
+        let onePassword = OnePasswordProvider(
             stateFolder: (shell?.stateDirectory ?? .standard()).root, appVersion: Self.bundleVersion,
             events: { HostLog.credentials.info("\($0, privacy: .public)") })
+        let credentials = SelectableCredentialProvider(default: onePassword, alternatives: DevCredentialProviders.alternatives())
         self.credentials = credentials
         LaunchClock.mark("credentials made")
         // The stored settings (ofs-ml8.19) are read lazily: nothing touches settings.json until a tool call, a detach or
@@ -99,10 +101,17 @@ final class AppController: NSObject, NSApplicationDelegate {
                     pinInputRoute: { pin, claudeSessionID in try await registry.pinDevInputRoute(pin, forClaudeSession: claudeSessionID) }),
                 credentials: AppHostCommands.CredentialHooks(
                     status: {
-                        let state = credentials.state()
-                        return CredentialStatus(provider: credentials.name, state: state.name, detail: state.detail)
+                        let provider = credentials.selected
+                        let state = provider.state()
+                        return CredentialStatus(provider: provider.name, state: state.name, detail: state.detail)
                     },
-                    selfTest: { OnePasswordProvider.sdkCoreSelfTestJSON() }))
+                    selfTest: { OnePasswordProvider.sdkCoreSelfTestJSON() },
+                    available: credentials.availableNames,
+                    select: { name throws(CredentialSelectionError) in
+                        let previous = try credentials.select(name)
+                        HostLog.credentials.notice("credential provider: \(name, privacy: .public) selected through the dev hook (was \(previous, privacy: .public))")
+                        return previous
+                    }))
         })
         LaunchClock.mark("listener made")
     }

@@ -76,6 +76,23 @@ struct DevInputRouteCommandTests {
     }
 }
 
+@Suite("offstage-mcp --dev-credential-provider")
+struct DevCredentialProviderCommandTests {
+    @Test("the wire command carries the provider's name; the app checks it")
+    func buildsCommand() {
+        #expect(HelperCommands.credentialProviderCommand(name: "fixture") == "dev-credential-provider=fixture")
+        #expect(HelperCommands.credentialProviderCommand(name: "1password") == "dev-credential-provider=1password")
+    }
+
+    @Test("an empty name or one with a character no provider name has builds nothing, and the command exits 64")
+    func refusesBadInput() {
+        for name in ["", "Fixture", "fix ture", "fixture=1password", "a/b", String(repeating: "a", count: 65)] {
+            #expect(HelperCommands.credentialProviderCommand(name: name) == nil, "\(name)")
+        }
+        #expect(HelperCommands.credentialProviderForTests("") == 64)
+    }
+}
+
 @Suite("offstage-mcp --dev-store and --dev-end-session")
 struct DevSessionCommandTests {
     @Test("the wire commands carry the store (upper case) and this process's Claude session id")

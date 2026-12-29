@@ -1,0 +1,43 @@
+{
+  "marker": "offstage-fixture-credentials-v1: test data for dev builds; no value here is a real secret",
+  "version": 1,
+  "note": "The fixture credential provider's items (ofs-57v.3; Sources/FixtureCredentials). Fake, deterministic test data for loopback pages only; see harness/fixtures/README.md, 'creds.json'.",
+  "items": [
+    {
+      "id": "login-a",
+      "title": "Fixture login A (127.0.0.1)",
+      "websites": [{"url": "http://127.0.0.1:*", "autofill": "anywhereOnWebsite"}],
+      "username": "fixture-user-a",
+      "password": "OfsFixturePwA-4f7c2e91"
+    },
+    {
+      "id": "login-b",
+      "title": "Fixture login B (127.0.0.1)",
+      "websites": [{"url": "http://127.0.0.1:*", "autofill": "anywhereOnWebsite"}],
+      "username": "fixture-user-b",
+      "password": "OfsFixturePwB-8d1a6b30"
+    },
+    {
+      "id": "totp",
+      "title": "Fixture login with a one-time code (localhost)",
+      "websites": [{"url": "http://localhost:*", "autofill": "anywhereOnWebsite"}],
+      "username": "fixture-totp-user",
+      "password": "OfsFixturePwT-2c9e5f47",
+      "totp": {"secret": "OFFSTAGEFIXTURETOTPTESTDATA23456", "algorithm": "SHA1", "digits": 6, "period": 30}
+    },
+    {
+      "id": "port-18999",
+      "title": "Fixture login for localhost:18999 only",
+      "websites": [{"url": "http://localhost:18999", "autofill": "exactDomain"}],
+      "username": "fixture-port-user",
+      "password": "OfsFixturePwP-6b3d0a85"
+    },
+    {
+      "id": "never",
+      "title": "Fixture login never filled (localhost)",
+      "websites": [{"url": "http://localhost:*", "autofill": "never"}],
+      "username": "fixture-never-user",
+      "password": "OfsFixturePwN-1e8f4c62"
+    }
+  ]
+}

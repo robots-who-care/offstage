@@ -21,6 +21,17 @@
 # makes each page live after it loads (the hosting dev hook, the window parked at alpha 0 off every display) and expects
 # the NSEvent route's lines: per-key text, the chord sent, a select refused as the route's gap.
 #
+# --provider picks the app's credential provider for the run (ofs-57v.3; harness/e2e/provider.py). fixture, the default,
+# switches the app to the fixture provider (harness/fixtures/creds.json: fake, deterministic items for loopback pages,
+# nothing to approve) at the start through the dev hook `offstage-mcp --dev-credential-provider fixture`, again before
+# a case when the app restarted (the selection lives in the app's memory), and puts 1password back at the end. Only a
+# dev-signed build from scripts/swiftpm.zsh carries the fixture provider: against any other build the start fails with
+# the app's reason (exit 2), so the run never reaches 1Password by mistake. 1password sends nothing, except to put back
+# an app that an earlier, killed run left on fixture. The switches and the app's answers are in the report
+# (provider_switches); failing to put 1password back fails the run. The attended weekly run is
+#   harness/e2e.zsh --suite credentials --provider 1password --json > harness/results/e2e/credentials-1password-<date>.json
+# which harness/check.zsh requires to be at most 7 days old from M4 (metric credentials_1password_run).
+#
 # --only runs just the named required cases; the rest of the suite is not run or reported. An id
 # that no selected suite requires is a usage error (exit 2), so a typo cannot pass vacuously.
 #
@@ -33,8 +44,8 @@
 #   missing   required ids absent from an existing scenario file: fails the run
 #
 # Exit 0 only if every required case passed and no invariant was violated without attribution.
-# Exit 1 otherwise. Exit 2: usage, the bundle or probe could not be set up, or the running app is
-# older than the bundle's executable (ofs-ueh).
+# Exit 1 otherwise. Exit 2: usage, the bundle or probe could not be set up, the running app is
+# older than the bundle's executable (ofs-ueh), or the app would not switch to the --provider asked for.
 #
 # Invariants, checked around every case (harness/e2e/invariants.py): Offstage never becomes
 # active, no Offstage window is on a display, and Offstage does not take the front. They are

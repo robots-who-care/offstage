@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "harness/lib/python"))
 import invariants  # noqa: E402
 import sound_requests  # noqa: E402
 from context import CaseFailure, CaseSkipped, Context  # noqa: E402
+from provider import ProviderSwitch  # noqa: E402
 
 PASSING = "pass"
 STATUSES_NOT_RUN = ("unimplemented", "missing")
@@ -29,7 +30,9 @@ def parse_arguments(argv):
     parser.add_argument("--suite", required=True, help="a suite name, or 'all'")
     parser.add_argument("--route", choices=["spi", "nsevent", "js"],
                         help="pin each case's sessions to one input route, through the app's dev hook (ofs-5uz.3)")
-    parser.add_argument("--provider", choices=["fixture", "1password"], default="fixture", help="credential provider")
+    parser.add_argument("--provider", choices=["fixture", "1password"], default="fixture",
+                        help="credential provider: fixture switches the app to it for the run through its dev hook (dev builds "
+                             "only) and puts 1password back at the end; 1password sends nothing (ofs-57v.3)")
     parser.add_argument("--json", action="store_true", help="print one JSON document instead of text")
     parser.add_argument("--only", help="comma-separated case ids: run just these cases of the suite (others are neither run nor reported)")
     parser.add_argument("--suites-dir", default=str(ROOT / "harness/suites"), help="where <name>.required and <name>.py live")
@@ -82,6 +85,10 @@ class Session:
         # For the sound invariant: the app's launchd pids seen around each case (it also matches by name).
         self.agent_label = invariants.run_helper_command(self.helper_binary, "--identifiers").get("launchAgentLabel", "")
         self.app_pids = set()
+        # The run's credential provider (ofs-57v.3): switched at the start, again after the app restarts, back at the end.
+        self.provider = ProviderSwitch(arguments.provider, select=lambda name: scenarios.dev_credential_provider(name),
+                                       status=lambda: scenarios.status_report(windows=False),
+                                       pid=lambda: invariants.app_pid(self.agent_label))
 
     def note_app_pid(self):
         pid = invariants.app_pid(self.agent_label)
@@ -94,7 +101,7 @@ class Session:
         self.note_app_pid()
         segments = invariants.CounterSegments(before, invariants.app_pid(self.agent_label))
         context = Context(self.scenarios, route=self.arguments.route, provider=self.arguments.provider,
-                          on_app_will_quit=lambda: self.announce_quit(segments))
+                          on_app_will_quit=lambda: self.announce_quit(segments), ensure_provider=self.provider.before_case)
         self.sampler.wait_for_first_sample()
         mark = self.sampler.mark()
         started = time.monotonic()
@@ -132,6 +139,9 @@ class Session:
         self.app_pids.add(pid)
 
     def execute(self, context, function):
+        problem = self.provider.before_case()
+        if problem:
+            return "fail", f"--provider {self.arguments.provider}: {problem}"
         if self.activates_for_test:
             problem = invariants.force_activation(self.helper_binary)
             if problem:
@@ -225,7 +235,8 @@ def fail_case(result, name, detail):
 # MARK: Report
 
 
-def summarize(results, requested_suite, arguments, sound_reading=None, sound_failures=()):
+def summarize(results, requested_suite, arguments, sound_reading=None, sound_failures=(), provider_switches=(),
+              provider_problem=""):
     ran = [r for r in results if r["status"] not in STATUSES_NOT_RUN]
     findings = [f for r in results for f in r["invariants"]]
     required_total = sum(1 for r in results if r["required"])
@@ -234,11 +245,14 @@ def summarize(results, requested_suite, arguments, sound_reading=None, sound_fai
     unattributed = sum(1 for f in findings if f["status"] == "violated")
     attributed = sum(1 for f in findings if f["status"] == "attributed")
     logged = sum(1 for f in findings if f["status"] == "logged")
-    ok = all(r["status"] == PASSING for r in results) and unattributed == 0 and not sound_failures
+    ok = all(r["status"] == PASSING for r in results) and unattributed == 0 and not sound_failures and not provider_problem
     line = (f"cases={len(ran)} required={required_total} skipped={counts['skipped']} passed={counts[PASSING]} "
             f"failed={counts['fail']} unimplemented={counts['unimplemented']} missing={counts['missing']} "
             f"invariants_unattributed={unattributed} invariants_attributed={attributed} invariants_logged={logged}")
     return {"suite": requested_suite, "route": arguments.route, "provider": arguments.provider, "ok": ok,
+            # Every switch of the app's credential provider and the app's answer (ofs-57v.3), and a failure to put 1password
+            # back at the end, which fails the run: the app would otherwise stay on fixture data.
+            "provider_switches": list(provider_switches), "provider_problem": provider_problem,
             # Read by the persistence suite's cookie-quit alone, which stubs those symbols in the app that writes the
             # cookie (harness/suites/persistence.py); named here so a red demonstration run is labelled.
             "spi_disable": os.environ.get("OFFSTAGE_SPI_DISABLE", ""),
@@ -248,9 +262,11 @@ def summarize(results, requested_suite, arguments, sound_reading=None, sound_fai
             "sound_requests": sound_reading, "sound_request_failures": list(sound_failures)}
 
 
-def print_text(report):
+def print_text(report, provider_line=""):
     if report["route"]:
         print(f"route: {report['route']} (each case's sessions pinned through the app's dev-input-route hook)")
+    if provider_line:
+        print(provider_line)
     for result in report["results"]:
         mark = {PASSING: "PASS"}.get(result["status"], result["status"].upper())
         pins = result.get("route_pins")
@@ -265,6 +281,8 @@ def print_text(report):
         print(f"spi_disable={report['spi_disable']} (sent to the app by the cookie-quit case only, through --dev-spi-disable)")
     if report.get("cookie_quit_variants"):
         print(f"cookie_quit_variants={report['cookie_quit_variants']}")
+    if report.get("provider_problem"):
+        print(f"provider: {report['provider_problem']}")
     print(report["summary"])
     if report.get("sound_requests") is not None:
         print(sound_requests.summary_line(report["sound_requests"]))
@@ -295,22 +313,33 @@ def main(argv):
             return 2
     session = Session(scenarios, arguments, activates, plays_silent_sound)
     results = []
+    provider_problem = ""
     try:
+        problem = session.provider.start()
+        if problem:
+            print(f"e2e.zsh: --provider {arguments.provider}: {problem}", file=sys.stderr)
+            if arguments.provider == "fixture":
+                print("e2e.zsh: the fixture provider needs a dev-signed build of scripts/swiftpm.zsh build and scripts/bundle.zsh dev; "
+                      "run a build without it with --provider 1password", file=sys.stderr)
+            return 2
         for name in names:
             required = set(required_ids(suites_dir, name))
             for result in run_suite(session, suites_dir, name, only):
                 result["required"] = result["id"] in required
                 results.append(result)
     finally:
+        provider_problem = session.provider.finish()
+        if provider_problem:
+            print(f"e2e.zsh: could not put 1password back: {provider_problem}", file=sys.stderr)
         session.close()
         shutil.rmtree(scenarios.SCRATCH, ignore_errors=True)
     sound_reading = sound_requests.collect(run_start, pids=session.app_pids)
     sound_failures = apply_sound_requests(results, sound_reading)
-    report = summarize(results, arguments.suite, arguments, sound_reading, sound_failures)
+    report = summarize(results, arguments.suite, arguments, sound_reading, sound_failures, session.provider.events, provider_problem)
     if arguments.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
-        print_text(report)
+        print_text(report, session.provider.summary())
     return 0 if report["ok"] else 1
 
 
