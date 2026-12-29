@@ -10,6 +10,9 @@ public enum SessionRegistryError: Error, Equatable, CustomStringConvertible, Sen
     case unknownSession(String)
     /// Offstage refused to choose the session's profile (ofs-5mq.1); the problem says why and who fixes it.
     case profileRefused(ProfileProblem)
+    /// A call named no tab while the session has this many open tabs the agent opened, more than one
+    /// (ofs-5uz.28). `resolveTab` turns it into a `TabRequiredRefusal` that lists the tabs.
+    case tabRequired(agentTabs: Int)
     case engine(EngineError)
 
     public var description: String {
@@ -17,6 +20,7 @@ public enum SessionRegistryError: Error, Equatable, CustomStringConvertible, Sen
         case .anonymousCaller: "the caller has no Claude session id"
         case .unknownSession(let id): "no Offstage session for Claude session \(id)"
         case .profileRefused(let problem): problem.message
+        case .tabRequired(let agentTabs): "\(agentTabs) agent tabs are open, so the call must name its tab"
         case .engine(let error): String(describing: error)
         }
     }

@@ -7,6 +7,10 @@ import OffstageEngine
 /// session; they show up in `list` with the tab that opened them. The current tab, which calls
 /// that name no tab act on, is defined by `TabManaging`. `list` also gives the session's name, when
 /// the agent has set one with `navigate`'s `session_name`.
+///
+/// `new` leads its reply with the new tab's id, so a subagent that opens its own tab can pass it on
+/// every call: once the agent has more than one tab open, a call that names none is refused
+/// (`TabRequiredRefusal`, ofs-5uz.28).
 public struct TabsTool: ToolRunning {
     private let engine: any BrowserEngine
     private let tabs: any TabManaging & SessionNaming
@@ -42,18 +46,24 @@ public struct TabsTool: ToolRunning {
     private func open(for caller: CallerIdentity, url: String?) async throws -> ToolReply {
         let address = try url.map(NavigateTool.url(from:))
         let tab = try await tabs.openNewTab(for: caller)
-        guard let address else { return .note("Opened tab \(tab.tab) and made it current.") }
+        let opened = Self.openedSentence(for: tab.tab)
+        guard let address else { return .note(opened) }
         do {
             let outcome = try await engine.navigate(tab.tab, to: .url(address), timeout: NavigateTool.defaultTimeout)
             // Opening with an address is an action like navigate: settle before the reply (ofs-vhe.15).
             let settle = await SettleAfterAction.wait(in: tab.tab, using: engine)
             let settled = try? await PageFingerprint.capture(of: tab, using: engine, includingText: false)
-            return ToolReply.action("Opened tab \(tab.tab) and made it current.", url: (settled?.url ?? outcome.url)?.absoluteString,
+            return ToolReply.action(opened, url: (settled?.url ?? outcome.url)?.absoluteString,
                                     title: settled?.title ?? outcome.title, pageChanged: true)
                 .withSettle(settle)
         } catch {
-            return .failure("Opened tab \(tab.tab) and made it current, but it did not load: \(EngineToolCall.message(for: error))")
+            return .failure("\(opened) It did not load: \(EngineToolCall.message(for: error))")
         }
+    }
+
+    /// The first line of `new`'s reply: the tab's id leads it (ofs-5uz.28).
+    static func openedSentence(for tab: TabID) -> String {
+        "\(tab): opened this tab and made it current. Pass this id as tab on your calls."
     }
 
     private func select(for caller: CallerIdentity, tab: String) async throws -> ToolReply {
@@ -75,12 +85,17 @@ public struct TabsTool: ToolRunning {
         return tab
     }
 
-    /// One tab as a line of the untrusted block: its id and role, then the page's address and title.
-    private static func line(for entry: TabEntry) -> String {
+    /// One tab as a line of the untrusted block: its id and role, then the page's address and title. The tab
+    /// refusal (`TabRequiredRefusal`) lists tabs with it too.
+    static func line(for entry: TabEntry) -> String {
+        "\(heading(for: entry))\n  url: \(entry.url ?? "about:blank")\n  title: \(oneLine(entry.title ?? ""))"
+    }
+
+    /// A tab's id and role, with nothing a page controls: `<id>`, `<id> (current)` or `<id> (opened by <id>)`.
+    static func heading(for entry: TabEntry) -> String {
         var flags = entry.isCurrent ? ["current"] : []
         if let opener = entry.openedBy { flags.append("opened by \(opener)") }
-        let heading = ([entry.id] + (flags.isEmpty ? [] : ["(\(flags.joined(separator: ", ")))"])).joined(separator: " ")
-        return "\(heading)\n  url: \(entry.url ?? "about:blank")\n  title: \(oneLine(entry.title ?? ""))"
+        return ([entry.id] + (flags.isEmpty ? [] : ["(\(flags.joined(separator: ", ")))"])).joined(separator: " ")
     }
 
     private static func oneLine(_ text: String) -> String {

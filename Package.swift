@@ -260,9 +260,10 @@ let package = Package(
             name: "ToolSpillTests",
             dependencies: ["ToolSpill", "MCPTools", "OffstageEngine", "HostShell", .product(name: "MCP", package: "swift-sdk")]
         ),
+        // MCPHost and RelayWire for the session registry over the real engine (TabRequiredPageTests, ofs-5uz.28).
         .testTarget(
             name: "WebKitEngineTests",
-            dependencies: ["WebKitEngine", "OffstageEngine", "SPIGuard", "offstage-webview-check", "MCPTools",
+            dependencies: ["WebKitEngine", "OffstageEngine", "SPIGuard", "offstage-webview-check", "MCPTools", "MCPHost", "RelayWire",
                            .product(name: "MCP", package: "swift-sdk")]
         ),
         // Its own target, so its own process: WebKitEngineTests' suites stub the SPI registry and count timer leases

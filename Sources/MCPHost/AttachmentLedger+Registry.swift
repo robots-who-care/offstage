@@ -26,15 +26,14 @@ extension AttachmentLedger {
         }
     }
 
-    /// Appends a tab the agent opened in `session` and makes it the current one. A tab already
-    /// recorded (the engine's own event can win the race) is not added twice. False when the
-    /// session is unknown or its browser is no longer `session` (closed by a profile change).
+    /// Appends a tab the agent opened in `session`, marked as the agent's, and makes it the current
+    /// one (`SessionRecord.addAgentTab`). False when the session is unknown or its browser is no
+    /// longer `session` (closed by a profile change).
     @discardableResult
     func addTab(_ tab: TabID, in session: SessionID, for claudeSessionID: String) -> Bool {
         state.withLock { state in
             guard var record = state.sessions[claudeSessionID], record.engineSessionID == session else { return false }
-            record.addTabIfMissing(TabRecord(tab: tab, url: nil, title: nil))
-            record.currentTab = tab
+            record.addAgentTab(tab)
             state.sessions[claudeSessionID] = record
             return true
         }

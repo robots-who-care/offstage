@@ -8,8 +8,12 @@ extension AttachmentLedger {
         var tab: TabID
         var url: URL?
         var title: String?
-        /// The tab whose page opened this one (a popup); nil for tabs the agent opened.
+        /// The tab whose page opened this one (a popup); nil for tabs the agent opened, and for a popup
+        /// recorded from the engine's list before its event arrived.
         var openedBy: TabID? = nil
+        /// Whether the agent opened the tab: the session's first tab or one from `tabs new`, never a
+        /// popup. Only these count toward the rule that a call must name its tab (ofs-5uz.28).
+        var openedByAgent: Bool = false
     }
 
     /// Everything Offstage knows about one Claude session: how it attaches, which browser session
@@ -47,7 +51,9 @@ extension AttachmentLedger {
         /// request) or the menubar can move it later, never earlier.
         var keepUntil: Date?
         /// The tab calls act on when they name none: the one last opened or selected through the
-        /// tools. A popup a page opens never takes it over; the agent selects the popup.
+        /// tools. A popup a page opens never takes it over; the agent selects the popup. While more
+        /// than one open tab was opened by the agent, a call that names no tab is refused instead
+        /// (`requiresNamedTab`, ofs-5uz.28).
         var currentTab: TabID? = nil
         /// The name the agent gave the session (`navigate`'s `session_name`), already sanitised;
         /// nil until it sets one. Unique among the records ignoring case (`assignName`), kept
@@ -77,6 +83,21 @@ extension AttachmentLedger {
 }
 
 extension AttachmentLedger.SessionRecord {
+    /// How many open tabs the agent opened (`TabRecord.openedByAgent`); popups are left out.
+    var agentTabCount: Int { tabs.count(where: \.openedByAgent) }
+
+    /// Whether a call must name its tab (ofs-5uz.28): subagents share the session and Offstage cannot tell
+    /// them apart, so once the agent has more than one tab open, the current tab may be another agent's.
+    var requiresNamedTab: Bool { agentTabCount > 1 }
+
+    /// Records a tab the agent opened and makes it current. A tab already recorded (the engine's own
+    /// list can win the race) is not added twice, but is marked as the agent's.
+    mutating func addAgentTab(_ tab: TabID) {
+        addTabIfMissing(AttachmentLedger.TabRecord(tab: tab, url: nil, title: nil))
+        if let index = tabs.firstIndex(where: { $0.tab == tab }) { tabs[index].openedByAgent = true }
+        currentTab = tab
+    }
+
     /// Takes the profile chosen at an attach. A browser never changes profile: when the session has one on another
     /// profile (or the new choice was refused), the browser's state leaves the record, the next reply says so once,
     /// and the switch names the engine session for the registry to close. Without a browser the record just changes.

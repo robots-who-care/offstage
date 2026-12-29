@@ -58,7 +58,8 @@ enum ToolSchemas {
         "exact": boolean("Match name or text as the whole string, case-sensitively."),
     ]
 
-    private static let tab = string("The tab to act on. Defaults to the session's current tab.")
+    /// Every tab-scoped tool's `tab`. Required while more than one tab the agents opened is open (ofs-5uz.28).
+    private static let tab = string("The tab to act on. Required while several tabs you opened are open; else the current tab.")
     private static let timeout = integer("How long to wait, in milliseconds, before giving up.")
     private static let ref = string("An element ref from a snapshot read.")
 
@@ -156,9 +157,10 @@ enum ToolSchemas {
         ],
     ], required: ["steps"])
 
+    /// The tabs tool. Its `tab` is the one to select or close, which needs it; the shared `tab` text is for tools that act in a tab.
     private static let tabs = object([
         "action": string("What to do. Defaults to list.", options: ["list", "new", "select", "close"]),
-        "tab": tab,
+        "tab": string("The tab to select or close."),
         "url": string("The address to open, for a new tab."),
     ])
 

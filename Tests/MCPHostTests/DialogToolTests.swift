@@ -174,8 +174,9 @@ struct DialogToolTests {
 
         let other = try await rig.registry.openNewTab(for: rig.caller).tab
         await rig.engine.hold(dialog(4, .confirm, "fx-elsewhere?", on: other))
-        _ = try await rig.registry.selectTab(try await rig.registry.listTabs(for: rig.caller)[0].id, for: rig.caller)
-        let elsewhere = try await rig.call(.dialog, ["action": "accept"])
+        // Two agent tabs: a call must name its tab (ofs-5uz.28).
+        let first = try await rig.registry.listTabs(for: rig.caller)[0].id
+        let elsewhere = try await rig.call(.dialog, ["action": "accept", "tab": .string(first)])
         #expect(elsewhere.isError)
         #expect(elsewhere.notices.map(\.line) == [
             "Dialog 4: a confirm is open on tab \(other), and its page is paused until it is answered. Answer it with the dialog tool, or close tab \(other) (tabs, action close) to dismiss it; unanswered, it is dismissed after 10 minutes. Its text is in the page block as dialog 4.",

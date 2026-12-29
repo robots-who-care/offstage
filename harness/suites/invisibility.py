@@ -42,9 +42,10 @@ def switch_hosting(ctx, helper, mode):
 
 
 def open_tab(ctx, helper):
+    """Opens a blank tab; tabs new leads its reply with the new tab's id (ofs-5uz.28)."""
     reply = helper.call("tabs", {"action": "new"}, timeout=60)
     text = ((reply or {}).get("result", {}).get("content") or [{}])[0].get("text", "")
-    match = re.search(r"Opened tab (\S+) and made it current", text)
+    match = re.match(r"([0-9a-f-]{36}): opened this tab and made it current", text)
     ctx.expect(match is not None, f"tabs new did not open a tab: {text[:200]!r}")
     return match.group(1)
 
@@ -212,11 +213,12 @@ def live_session_one_window(ctx):
         check_parked_policy(ctx, listed, "two live sessions")
 
         # Session A: a second tab opens as the live one (the first leaves the window, in place), then its page opens a
-        # popup, which joins the window.
+        # popup, which joins the window. With two agent tabs every call names its tab (ofs-5uz.28).
         first = page_tabs(a)
         second = Reply(a.call("tabs", {"action": "new", "url": OPENER_PAGE}, timeout=60))
         ctx.expect(not second.is_error and second.title == OPENER_TITLE, f"the second tab did not load: {second.text[:300]}")
-        clicked = evaluate(a, "document.getElementById('open').click(); return true")
+        second_tab = second.outcome.split(":", 1)[0]
+        clicked = evaluate(a, "document.getElementById('open').click(); return true", tab=second_tab)
         ctx.expect(not clicked.is_error, f"clicking the opener's button failed: {clicked.text[:300]}")
         deadline = time.monotonic() + 15
         while len(page_tabs(a)) < len(first) + 2 and time.monotonic() < deadline:
@@ -233,7 +235,7 @@ def live_session_one_window(ctx):
         # The tab that stopped being live kept its page: the same script state, so no navigation.
         selected = Reply(a.call("tabs", {"action": "select", "tab": first[0]["id"]}, timeout=60))
         ctx.expect(not selected.is_error, f"selecting the first tab failed: {selected.text[:300]}")
-        kept = evaluate(a, "return [window.__mark, document.visibilityState]")
+        kept = evaluate(a, "return [window.__mark, document.visibilityState]", tab=first[0]["id"])
         ctx.record(first_tab_after_live_change=kept.body)
         ctx.expect(not kept.is_error and parsed(kept.body) == ["kept", "hidden"],
                    f"the tab that stopped being live lost its page or is not hidden: {kept.body!r}")

@@ -68,7 +68,8 @@ struct NavigateToolTests {
         #expect(await rig.engine.settleRequests == [SettleAfterAction.request])
         #expect(reply.details == ["settled in 600 ms"])
         #expect(reply.page == PageContent(url: "https://a.test/one", title: "One, loaded"))
-        #expect(reply.outcome.hasPrefix("Opened tab ") && !reply.isError)
+        let tab = try #require(try await rig.registry.listTabs(for: rig.caller).last?.id)
+        #expect(reply.outcome == "\(tab): opened this tab and made it current. Pass this id as tab on your calls." && !reply.isError)
     }
 
     @Test("redirects are named in the outcome and the final URL is the page's")

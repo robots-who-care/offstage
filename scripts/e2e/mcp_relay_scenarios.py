@@ -58,7 +58,10 @@ def clean_environment(session, project):
 class Helper:
     """The relay helper as Claude Code runs it, driven over its stdio. `arguments` are the relay's own
     (`--profile <name>`), `environment` adds variables (`OFFSTAGE_PROFILE`), and `project` replaces the
-    default project folder (the scratch folder named after the session, which also holds the logs)."""
+    default project folder (the scratch folder named after the session, which also holds the logs).
+
+    Requests may come from several threads at once, as subagents share their parent's connection: each takes the
+    next id and writes its line under one lock, and waits for the response with its own id."""
 
     def __init__(self, binary=HELPER, session=None, trace=False, arguments=(), environment=None, project=None):
         self.session = session or f"e2e-{uuid.uuid4().hex[:12]}"
@@ -77,6 +80,7 @@ class Helper:
         self.lines = []
         self.sent = []
         self._condition = threading.Condition()
+        self._sending = threading.RLock()
         threading.Thread(target=self._read, daemon=True).start()
         self._next_id = 0
 
@@ -88,14 +92,16 @@ class Helper:
 
     def send(self, message):
         raw = message if isinstance(message, bytes) else json.dumps(message, separators=(",", ":")).encode()
-        self.sent.append(raw)
-        self.process.stdin.write(raw + b"\n")
-        self.process.stdin.flush()
+        with self._sending:
+            self.sent.append(raw)
+            self.process.stdin.write(raw + b"\n")
+            self.process.stdin.flush()
 
     def request(self, method, params=None, timeout=15):
-        self._next_id += 1
-        request_id = self._next_id
-        self.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}})
+        with self._sending:
+            self._next_id += 1
+            request_id = self._next_id
+            self.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}})
         return self.wait_for_response(request_id, timeout)
 
     def wait_for_response(self, request_id, timeout=15):

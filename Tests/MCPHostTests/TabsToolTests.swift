@@ -35,7 +35,7 @@ struct TabsToolTests {
         let ids = try await rig.ids()
 
         #expect(ids.count == 1)
-        #expect(reply.outcome == "Opened tab \(ids[0]) and made it current.")
+        #expect(reply.outcome == "\(ids[0]): opened this tab and made it current. Pass this id as tab on your calls.")
         #expect(try await rig.current() == ids[0])
     }
 
@@ -53,7 +53,9 @@ struct TabsToolTests {
         let select = try await rig.call(["action": .string("select"), "tab": .string(ids[0])])
         #expect(select.outcome == "Tab \(ids[0]) is now current.")
         #expect(try await rig.current() == ids[0])
-        #expect(try await rig.fixture.registry.resolveTab(for: rig.caller, requested: nil).tab.rawValue == ids[0])
+        #expect(try await rig.fixture.registry.currentTab(of: rig.caller)?.rawValue == ids[0])
+        // Three agent tabs: a call that names none is refused rather than sent to the current one (ofs-5uz.28).
+        await #expect(throws: TabRequiredRefusal.self) { try await rig.fixture.registry.resolveTab(for: rig.caller, requested: nil) }
 
         let close = try await rig.call(["action": .string("close"), "tab": .string(ids[0])])
         #expect(close.outcome == "Closed tab \(ids[0]). Tab \(ids[2]) is current.")

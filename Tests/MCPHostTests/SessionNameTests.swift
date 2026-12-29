@@ -515,7 +515,7 @@ struct SessionNameReadersTests {
 private struct FailingNaming: TabResolving, SessionNaming {
     let registry: SessionRegistry
 
-    func resolveTab(for caller: CallerIdentity, requested: String?) async throws(EngineError) -> TabTarget {
+    func resolveTab(for caller: CallerIdentity, requested: String?) async throws -> TabTarget {
         try await registry.resolveTab(for: caller, requested: requested)
     }
 

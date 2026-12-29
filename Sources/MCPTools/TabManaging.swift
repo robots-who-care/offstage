@@ -24,13 +24,14 @@ public struct TabEntry: Sendable, Equatable {
 /// The current tab is the one a call acts on when it names none. A tab the agent opens becomes
 /// current; selecting makes one current; a popup the page opens does not (it is listed, with
 /// `openedBy`, and the agent selects it); when the current tab closes, the tab that opened it
-/// becomes current, else the newest remaining.
+/// becomes current, else the newest remaining. While more than one open tab was opened by the agent
+/// (popups aside), a call that names no tab is refused instead (`TabRequiredRefusal`, ofs-5uz.28).
 public protocol TabManaging: TabResolving {
     /// The caller's tabs, oldest first, including popups the engine opened that the registry has
     /// not been told about yet. A caller with no browser session yet has none.
     func listTabs(for caller: CallerIdentity) async throws(EngineError) -> [TabEntry]
 
-    /// Opens a blank tab and makes it current.
+    /// Opens a blank tab and makes it current. It counts as one the agent opened.
     func openNewTab(for caller: CallerIdentity) async throws(EngineError) -> TabTarget
 
     /// Makes the named tab current.

@@ -5,7 +5,8 @@ import OffstageEngine
 /// it cannot skip the response contract.
 public protocol ToolRunning: Sendable {
     /// Runs one call. Throw an `EngineError` for a failure the agent can act on; it becomes an
-    /// error reply with a hint. A `ProfilePolicyRefusal` becomes an error reply with its own text.
+    /// error reply with a hint. A `ProfilePolicyRefusal` becomes an error reply with its own text,
+    /// and a `TabRequiredRefusal` (from `TabResolving`) one that lists the session's tabs.
     func run(_ call: ToolCall) async throws -> ToolReply
 }
 
@@ -37,6 +38,8 @@ public struct ContractToolHandler: ToolHandling {
             reply = .failure(refusal.description)
         } catch let refusal as SessionRefusal {
             reply = .failure(refusal.message)
+        } catch let refusal as TabRequiredRefusal {
+            reply = refusal.reply
         }
         if let gate { reply.details += await gate.takeNotices(for: call.caller) }
         return contract.render(reply, tool: call.tool, caller: call.caller)

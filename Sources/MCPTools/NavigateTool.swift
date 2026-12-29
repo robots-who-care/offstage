@@ -46,9 +46,15 @@ public struct NavigateTool: ToolRunning {
         let tab: TabTarget
         do {
             tab = try await tabs.resolveTab(for: call.caller, requested: requestedTab)
-        } catch where nameNote != nil {
+        } catch let error as EngineError where nameNote != nil {
             // The name was settled before the page failed; the agent must still hear about it.
             return .failure(Self.joined(EngineToolCall.message(for: error), nameNote))
+        } catch let refusal as TabRequiredRefusal {
+            // Several agent tabs and no tab named (ofs-5uz.28): no page was touched, but a name was settled first.
+            guard let nameNote else { throw refusal }
+            var reply = refusal.reply
+            reply.details.append(nameNote)
+            return reply
         }
         let reply: ToolReply
         do {

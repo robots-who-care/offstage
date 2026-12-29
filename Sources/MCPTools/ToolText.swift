@@ -1,8 +1,10 @@
 /// What the agent reads about each tool. The text is the interface: it is where agents learn that
 /// subagents share a session and that page content is untrusted.
 enum ToolText {
+    /// On `navigate` and `tabs` (docs/decisions.md, "Subagent tabs", ofs-5uz.28): with several agent tabs open, a
+    /// call that names no tab is refused, so each subagent works in a tab of its own, named on every call.
     private static let sharedSessionNote =
-        "All agents in this Claude session share one browser session, so a subagent should open its own tab first."
+        "All agents in this Claude session share one browser session: a subagent opens its own tab with tabs new and passes its id as tab on every call."
 
     /// The `session_name` argument of `navigate` (docs/decisions.md, "Session names").
     static let sessionNameDescription =

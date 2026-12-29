@@ -23,6 +23,11 @@ that is not the control's label is still refused naming it). The click cases fol
 those of the pinned route (js: script events, untrusted). No click case touches a select, date, color or
 datalist control, and no page here writes the clipboard.
 
+Subagent tabs (ofs-5uz.28): tabs-several-require-tab. One helper, as subagents share their parent's connection, opens two
+tabs on targeting.html with tabs new (each reply leads with the tab's id); two threads then call concurrently on that one
+helper, each clicking its own button on its own page and naming its tab, and each page counts only its own clicks. A
+click that names no tab is refused before anything is sent, naming both tabs, and neither page counts it.
+
 The fill tool (ofs-vhe.19), on fill-form.html and text-entry.html: fill-5-fields (the acceptance case: one call sets
 two inputs, a text area, a select by option label and a select by option value, by role and name, by text and by ref;
 each field's outcome line; input and change events; submit's Enter submits the form; then per key into a six-box code
@@ -48,6 +53,7 @@ import json
 import re
 import statistics
 import sys
+import threading
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -697,6 +703,77 @@ def click_labelled_controls(ctx):
     ctx.record(click_seconds=timings, covered_seconds=round(took, 2))
 
 
+# Subagent tabs (ofs-5uz.28).
+
+REQUIRE_TAB_REFUSAL = "Nothing was sent: 2 tabs that agents opened are open in this session, so a call must name its tab."
+# Each tab's page query, the button its caller clicks, that button's id and how many clicks it sends.
+REQUIRE_TAB_PAGES = {"a": ("tab=a", "Bravo", "b2", 6), "b": ("tab=b", "Juliet", "b10", 4)}
+
+
+def click_tally(helper, tab):
+    """targeting.html's click count, last clicked button and pointerdown count, read from the named tab."""
+    return page_value(helper, "const r = __fixture.report(); return { total: r.state.click_total ?? 0, clicked: r.state.clicked ?? null, "
+                      "pointerdowns: (r.events.pointerdown || {}).count ?? 0 }", tab=tab)
+
+
+def tabs_several_require_tab(ctx):
+    """ofs-5uz.28: subagents share their parent's connection and browser session, and Offstage cannot tell them apart.
+    One helper opens two tabs with tabs new, each reply leading with the new tab's id; two threads then call at once on
+    that one helper, each clicking its own button on its own page (6 and 4 clicks) and naming its tab: every click goes
+    through, and each page counts exactly its own clicks on its own button, so no call acted in the other tab. Then a
+    click that names no tab is refused before anything is sent: the reply names both tab ids outside the untrusted block,
+    their addresses and titles inside it, tells subagents to open their own tab, and neither page counted it."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    tabs = {}
+    for name, (query, _, _, _) in REQUIRE_TAB_PAGES.items():
+        reply = call(helper, "tabs", action="new", url=f"{ORIGIN}/targeting.html?{query}")
+        tab = reply.outcome.split(":", 1)[0]
+        ctx.expect(not reply.is_error and re.fullmatch(r"[0-9a-f-]{36}", tab) is not None
+                   and reply.outcome == f"{tab}: opened this tab and made it current. Pass this id as tab on your calls.",
+                   f"tabs new for page {name} did not lead with the tab's id: {reply.text}")
+        tabs[name] = tab
+    for tab in tabs.values():
+        page_value(helper, "__fixture.reset(); return true", tab=tab)
+
+    replies, windows = {}, {}
+
+    def clicker(name):
+        _, button, _, clicks = REQUIRE_TAB_PAGES[name]
+        started = time.monotonic()
+        replies[name] = [click(helper, role="button", name=button, tab=tabs[name]) for _ in range(clicks)]
+        windows[name] = (started, time.monotonic())
+
+    threads = [threading.Thread(target=clicker, args=(name,)) for name in REQUIRE_TAB_PAGES]
+    [thread.start() for thread in threads]
+    [thread.join() for thread in threads]
+    for name, (_, button, element_id, clicks) in REQUIRE_TAB_PAGES.items():
+        failed = [reply.text[:300] for reply in replies.get(name, [])
+                  if reply.is_error or reply.facts.get("input") != expected_input(ctx)]
+        ctx.expect(len(replies.get(name, [])) == clicks and not failed, f"page {name}: clicks on {button} failed: {failed}")
+        tally = click_tally(helper, tabs[name]) or {}
+        ctx.expect(tally == {"total": clicks, "clicked": element_id, "pointerdowns": clicks},
+                   f"page {name} counted {tally}, wanted its own {clicks} clicks on {element_id} and nothing from the other tab")
+    overlapped = len(windows) == 2 and max(start for start, _ in windows.values()) < min(end for _, end in windows.values())
+    ctx.expect(overlapped, f"the two callers did not overlap: {windows}")
+
+    refused = click(helper, role="button", name="Bravo")
+    outside, inside = split(refused.text)
+    ctx.expect(refused.is_error and refused.outcome == REQUIRE_TAB_REFUSAL, f"a click naming no tab was not refused: {refused.text}")
+    ctx.expect(any(line.startswith("tabs: ") and tabs["a"] in line and tabs["b"] in line for line in outside),
+               f"the refusal does not name both tabs outside the block: {outside}")
+    ctx.expect(any("tabs new" in line and "subagent" in line.lower() for line in outside), f"the refusal does not tell subagents what to do: {outside}")
+    for name, (query, _, _, _) in REQUIRE_TAB_PAGES.items():
+        ctx.expect(f"  url: {ORIGIN}/targeting.html?{query}" in inside, f"page {name}'s address is not in the block: {inside}")
+    ctx.expect(inside.count("  title: Fixture targeting") == 2, f"the titles are not in the block: {inside}")
+    ctx.expect(not any("targeting.html" in line or "Fixture targeting" in line for line in outside), f"page text outside the block: {outside}")
+    for name, (_, _, element_id, clicks) in REQUIRE_TAB_PAGES.items():
+        tally = click_tally(helper, tabs[name]) or {}
+        ctx.expect(tally == {"total": clicks, "clicked": element_id, "pointerdowns": clicks}, f"page {name} saw the refused click: {tally}")
+    ctx.record(clicks={name: len(replies.get(name, [])) for name in REQUIRE_TAB_PAGES},
+               caller_seconds={name: round(end - start, 2) for name, (start, end) in windows.items()})
+
+
 # The fill tool (ofs-vhe.19).
 
 # The input line of a fill on each --route. On the script route text goes in by WebKit's editing command (js-edit: trusted
@@ -1205,6 +1282,7 @@ CASES = {
     "click-actionability-hidden": click_actionability_hidden,
     "click-delayed-content": click_delayed_content,
     "click-labelled-controls": click_labelled_controls,
+    "tabs-several-require-tab": tabs_several_require_tab,
     "dialog-tool-accept": dialog_tool_accept,
     "dialog-tool-dismiss": dialog_tool_dismiss,
     "dialog-tool-prompt": dialog_tool_prompt,

@@ -2,6 +2,9 @@
 
 Implemented: tool-tabs (ofs-5uz.6), tool-evaluate (ofs-5uz.7) and tool-screenshot (ofs-5uz.11). The other required ids
 (fetch, steps) have no function here yet and report as missing until their tasks add one.
+
+While a session has more than one open tab the agent opened, a call that names no tab is refused (ofs-5uz.28), so
+tool-tabs names its tab once it has opened a second one, and checks the refusal on the way.
 """
 
 import json
@@ -84,13 +87,22 @@ def check_three_tab_list(ctx, helper, ids):
 
 
 def check_select_and_close(ctx, helper, ids):
+    """Select makes a tab current; with three agent tabs a navigate that names none is refused and loads nothing
+    (ofs-5uz.28), and one that names the tab acts on it alone; close forgets a tab; closing back to one agent tab lets
+    calls name none again."""
     selected = tabs(helper, action="select", tab=ids[0])
     ctx.expect(not selected.is_error and "is now current" in selected.outcome, f"select failed: {selected.text}")
-    stamped = f"{ORIGIN}/reload-stamp.html"
-    landed = navigate(helper, url=stamped)
-    ctx.expect(not landed.is_error and landed.title == STAMP_TITLE, f"navigate after select failed: {landed.text}")
     _, entries = listing(helper)
-    ctx.expect(entries[0]["url"] == stamped, f"navigate did not act on the selected tab: {entries}")
+    ctx.expect([e["id"] for e in entries if e["current"]] == [ids[0]], f"select did not make the tab current: {entries}")
+    stamped = f"{ORIGIN}/reload-stamp.html"
+    refused = navigate(helper, url=stamped)
+    ctx.expect(refused.is_error and refused.outcome.startswith("Nothing was sent: 3 tabs that agents opened are open"),
+               f"a navigate naming no tab with three agent tabs was not refused: {refused.text}")
+    ctx.expect(all(tab in refused.text.split(MARKER_OPEN)[0] for tab in ids), f"the refusal does not name every tab: {refused.text}")
+    landed = navigate(helper, url=stamped, tab=ids[0])
+    ctx.expect(not landed.is_error and landed.title == STAMP_TITLE, f"navigate naming the selected tab failed: {landed.text}")
+    _, entries = listing(helper)
+    ctx.expect(entries[0]["url"] == stamped, f"navigate did not act on the named tab: {entries}")
     ctx.expect(entries[1]["url"] == f"{ORIGIN}/states.html", f"navigate touched another tab: {entries}")
 
     closed = tabs(helper, action="close", tab=ids[1])
@@ -99,18 +111,21 @@ def check_select_and_close(ctx, helper, ids):
     ctx.expect([e["id"] for e in entries] == [ids[0], ids[2]], f"close left {entries}")
     gone = tabs(helper, action="select", tab=ids[1])
     ctx.expect(gone.is_error, f"a closed tab could be selected: {gone.text}")
+    closed = tabs(helper, action="close", tab=ids[2])
+    ctx.expect(not closed.is_error and f"Tab {ids[0]} is current" in closed.outcome, f"closing the blank tab failed: {closed.text}")
 
 
-def press_sign_in(ctx, helper):
+def press_sign_in(ctx, helper, **arguments):
     """Clicks the opener's button, whose handler opens the popup. A page's own script gets null from window.open
     (ofs-deg), so the click comes from evaluate, whose call carries a user gesture (measured in ofs-5uz.7). The click
     tool (ofs-vhe.18) could do this with a trusted click; this case keeps evaluate's, the path it measured."""
-    clicked = evaluate(helper, "document.getElementById('open').click()", world="page")
+    clicked = evaluate(helper, "document.getElementById('open').click()", world="page", **arguments)
     ctx.expect(not clicked.is_error, f"clicking the opener's button failed: {clicked.text}")
 
 
 def check_popup_becomes_hidden_tab(ctx, helper):
-    """A page opens a popup: it is a tab, tied to its opener, and does not take over."""
+    """A page opens a popup: it is a tab, tied to its opener, and does not take over. With one agent tab and the popup,
+    calls that name no tab still work (popups do not count toward ofs-5uz.28's rule) and act on the opener."""
     _, before = listing(helper)
     current = next(e["id"] for e in before if e["current"])
     opened = navigate(helper, url=f"{ORIGIN}/tabs-opener.html?mode=stay")
@@ -121,6 +136,8 @@ def check_popup_becomes_hidden_tab(ctx, helper):
     ctx.expect(popup["opened_by"] == current, f"the popup should name its opener {current}: {popup}")
     ctx.expect([e["id"] for e in entries if e["current"]] == [current], f"the popup took over: {entries}")
     entries = wait_for_tabs(ctx, helper, lambda found: found[-1]["title"] == POPUP_TITLE, "the popup to load")
+    read = ReadReply(helper.call("read", {}, timeout=60))
+    ctx.expect(not read.is_error and read.title == OPENER_TITLE, f"with one agent tab and a popup, a read naming no tab failed: {read.text[:400]}")
     tabs(helper, action="select", tab=popup["id"])
     closed = tabs(helper, action="close", tab=popup["id"])
     ctx.expect(not closed.is_error and f"Tab {current} is current" in closed.outcome,
@@ -128,11 +145,14 @@ def check_popup_becomes_hidden_tab(ctx, helper):
 
 
 def check_oauth_popup(ctx, helper):
-    """An OAuth-style popup posts to its opener and closes itself; only the opener is left."""
-    tabs(helper, action="new")
-    opened = navigate(helper, url=f"{ORIGIN}/tabs-opener.html?mode=oauth")
+    """An OAuth-style popup posts to its opener and closes itself; only the opener is left. It runs in a second agent
+    tab, so each call names it (ofs-5uz.28), by the id that leads tabs new's reply."""
+    new = tabs(helper, action="new")
+    tab = new.outcome.split(":", 1)[0]
+    ctx.expect(not new.is_error and re.fullmatch(r"[0-9a-f-]{36}", tab), f"tabs new did not lead with the tab's id: {new.text}")
+    opened = navigate(helper, url=f"{ORIGIN}/tabs-opener.html?mode=oauth", tab=tab)
     ctx.expect(not opened.is_error, f"the opener did not load: {opened.text}")
-    press_sign_in(ctx, helper)
+    press_sign_in(ctx, helper, tab=tab)
     entries = wait_for_tabs(ctx, helper, lambda found: any(e["title"] == "Fixture tabs opener got oauth-done" for e in found),
                             "the opener to hear from the popup")
     entries = wait_for_tabs(ctx, helper, lambda found: not any(e["opened_by"] for e in found), "the popup to close")

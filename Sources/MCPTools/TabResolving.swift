@@ -16,5 +16,9 @@ public struct TabTarget: Sendable, Equatable {
 public protocol TabResolving: Sendable {
     /// The caller's tab: the one named by `requested` when given (it must belong to the caller),
     /// otherwise the session's current tab, opened first when the session has none.
-    func resolveTab(for caller: CallerIdentity, requested: String?) async throws(EngineError) -> TabTarget
+    ///
+    /// With no `requested` while the session has more than one open tab the agent opened, it throws
+    /// a `TabRequiredRefusal` instead (ofs-5uz.28), before anything reaches a page. Every other
+    /// failure is an `EngineError`.
+    func resolveTab(for caller: CallerIdentity, requested: String?) async throws -> TabTarget
 }
