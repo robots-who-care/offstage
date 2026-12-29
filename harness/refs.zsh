@@ -4,12 +4,11 @@
 #   harness/refs.zsh --route js|spi|nsevent [--corpus local] [--sample N] [--seed N] [--out <file>] [--json]
 #
 # For each of the 5 corpus pages (harness/corpus, replayed on loopback) the dev-only driver
-# offstage-refs opens a hidden tab of the real WebKitEngine, reads it through the engine's snapshot
-# read (read(.snapshot), the production reader bridge: the refs the read tool's snapshot mode hands
-# out; a page whose snapshot refs are not the held read's, in order, fails), draws --sample refs
-# (default 20) with a seeded SplitMix64 (--seed, default 1; same seed and same page bytes give the
-# same sample), clicks each and
-# judges where the click landed. A recorder in Offstage's private content world, in every frame,
+# offstage-refs opens a tab of the real WebKitEngine (hidden; hosted live on nsevent, below), reads
+# it through the engine's snapshot read (read(.snapshot), the production reader bridge: the refs the
+# read tool's snapshot mode hands out; a page whose snapshot refs are not the held read's, in order,
+# fails), draws --sample refs (default 20) with a seeded SplitMix64 (--seed, default 1; same seed and
+# same page bytes give the same sample), clicks each and judges where the click landed. A recorder in Offstage's private content world, in every frame,
 # cancels each click before the page sees it and records its innermost target (composedPath, which
 # reaches into open and closed shadow roots there). Hit: the target is the ref's element or inside it.
 #
@@ -20,13 +19,31 @@
 #            element, a point from Offstage's private world (scrolled in when needed), that world's hit
 #            test at it in the element's frame and in every frame above, then _performInteraction at
 #            the point. Orphans (script refs with no uid) are clicked the same way.
-#   nsevent  not built yet (ofs-5uz.3): refused with exit 2, nothing is measured.
+#   nsevent  the same production click at a ref, perform(.click(.ref(ref))), on the NSEvent route
+#            (ofs-5uz.3): the session pinned to that route alone with _performInteraction: treated as
+#            missing (pinInputRoute(_:treatingAsMissing:for:), the pin the e2e runner's --route nsevent
+#            sets), so the point route's checked point gets a mouse-down and a mouse-up sent to the tab's
+#            own host window (-[NSWindow sendEvent:], never the system event stream). It measures whether
+#            those NSEvents land on the ref's element. The route needs a tab hosted live, so after every
+#            load (and every reload after a navigation, before the preparation steps and the read) the
+#            driver moves the tab live with the engine's hosting switch (switchHosting(.live, ofTab:),
+#            what the app's dev-hosting hook runs), into the session's host window, which stays parked
+#            off every display at alpha 0, click-through and never key or front; a tab that is not
+#            live there afterwards fails the page (exit 2). Closing the tab takes the window down. Each
+#            row carries live_hosting (switches by method, longest, lowest probe fps, the window).
+#            Without the native menu gate nothing is clicked in a live tab (the page fails, exit 2).
 #
-# Refused (spi): the point route sends nothing when something covers the element at every point it
-# found (a consent dialog, a banner, a sticky header that scrolling did not clear) and names the cover
-# (role, short name, tag). It never clicks through. Such a sample is its own outcome, `refused`, with
+# Refused (spi, nsevent): the point route sends nothing when something covers the element at every
+# point it found (a consent dialog, a banner, a sticky header that scrolling did not clear) and names
+# the cover (role, short name, tag). It never clicks through. Such a sample is its own outcome, `refused`, with
 # the cover in the record (refusal, cover) and per page in refused_by; it is not a hit and not a miss.
 # Other refusals (no box, out of view, identity mismatch, frame unmapped) are unresolved.
+#
+# Route gap (nsevent): the route does not take a click whose point is in a menu-style <select> (its
+# native menu would open) and sends nothing. Such a sample is its own outcome, `route-gap`, with the
+# route's reason in the record (route_gap) and per page in route_gaps and route_gaps_by. Like a
+# refusal it counts against the rate and is left out of rate_excluding_refusals. With the same seed
+# the nsevent sample is the spi sample (the population does not depend on the route).
 #
 # Preparation steps (decision 2026-12-24, ofs-vhe.31): a page of harness/corpus/pages.json may list
 # steps under "prepare" (those naming "refs" in "harnesses" apply here). BBC's removes the Sourcepoint
@@ -42,14 +59,15 @@
 #
 # Per page: refs available, excluded (with reasons), sampled, hits, misses, unresolved, navigated
 # (a click the recorder could not stop changed the page; it is reloaded, and prepared again), popups,
-# refused, and two rates: rate = hits/sampled (refusals count against it) and
-# rate_excluding_refusals = hits/(sampled - refused). The gate (pass, pages_below_threshold, the exit
-# status and thresholds.json's ref_hit_pages_below_95) is the first rate over the gated rows (pages,
-# overall); the second is reported beside it, in the table and the JSON (pass_excluding_refusals,
-# overall.pages_passing_excluding_refusals), and never gated.
+# refused, route gaps, and two rates: rate = hits/sampled (refusals and route gaps count against it)
+# and rate_excluding_refusals = hits/(sampled - refused - route gaps). The gate (pass,
+# pages_below_threshold, the exit status and thresholds.json's ref_hit_pages_below_95) is the first
+# rate over the gated rows (pages, overall); the second is reported beside it, in the table and the
+# JSON (pass_excluding_refusals, overall.pages_passing_excluding_refusals), and never gated.
 # Non-hits keep a short record (ref, role, name, cause, where the click landed, the cover).
-# The spi line under the table counts samples that started out of view or covered at their first
-# point before any scroll, and how many of those still hit (out_of_view, covered_before, ... per page).
+# The spi (or nsevent) line under the table counts samples that started out of view or covered at
+# their first point before any scroll, and how many of those still hit (out_of_view, covered_before,
+# ... per page).
 # The cost line gives, per page, the median and max milliseconds of WebKit's identity check alone (run
 # and timed just before each uid sample's click: identity_ms, identity_passed per record;
 # identity_samples_ms, identity_ms_median, identity_ms_max per page) and of the whole click at the ref
@@ -62,13 +80,19 @@
 # per-page rows with run plain or prepared and their preparation evidence, overall, and as_is with
 # its own rows and overall) in harness/results/refs/<UTC timestamp>.json (or --out), and a table on
 # stdout. Exit 0 when every gated page's hit rate is at least 95%; 1 when any is below; 2 on usage or
-# setup failure (unknown corpus, nsevent, build, corpus server, a page that would not load, prepare
-# or read); 3 when a window of the driver reached a display (it stops at once). The as-is runs never
-# change the exit status.
+# setup failure (unknown corpus or route, build, corpus server, a page that would not load, prepare
+# or read, on nsevent a tab that would not go live in its parked host window or no native menu
+# gate); 3 when a window of the driver could be seen on screen (it stops at once). The as-is runs
+# never change the exit status. thresholds.json reads only --route spi results, so an nsevent run
+# changes no gate.
 #
-# Silent and invisible: windowless views with the product's native popup suppression, beep
-# suppression, activation policy prohibited, a loopback-only content rule list. Needs no app and no
-# app lock. Starts the corpus server if it is not running and stops it again at exit.
+# Silent and invisible: windowless views (on nsevent, the session's host window parked off every
+# display at alpha 0) with the product's native popup suppression, beep suppression, activation
+# policy prohibited, a loopback-only content rule list. The driver's guard (RunGuard, every 100 ms
+# and at every sample) exits 3 on any window of the driver the window server lists on screen,
+# below the status bar level and not transparent, wherever it is: the parked live window (alpha 0)
+# never counts, as in the app's own_windows_on_display and the gate. Needs no app and no app lock.
+# Starts the corpus server if it is not running and stops it again at exit.
 #
 # Interrupting: SIGINT, SIGTERM or SIGHUP stop the driver at once (SIGTERM, SIGKILL after 5 s) and then
 # the corpus server, and write nothing (exit 130, 143, 129). Killed outright (SIGKILL), the script
@@ -101,10 +125,7 @@ done
 
 [[ $corpus == local ]] || { print -u2 "refs.zsh: unknown corpus '$corpus' (only 'local', the replayed pages of harness/corpus)"; exit 2 }
 case $route in
-  js|spi) ;;
-  nsevent)
-    print -u2 "refs.zsh: route nsevent is not available yet: the NSEvent input route is ofs-5uz.3 (M5). Nothing was measured."
-    exit 2 ;;
+  js|spi|nsevent) ;;
   "") print -u2 "refs.zsh: --route js|spi|nsevent is required"; exit 2 ;;
   *) print -u2 "refs.zsh: unknown route '$route' (js, spi or nsevent)"; exit 2 ;;
 esac

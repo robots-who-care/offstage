@@ -33,18 +33,26 @@ struct PageRow: Codable, Sendable {
     var unresolved = 0
     var navigated = 0
     var popups = 0
-    /// SPI route: samples the point route refused because something covers the element, naming it (ofs-vhe.8).
+    /// SPI and NSEvent routes: samples the point route refused because something covers the element, naming it (ofs-vhe.8).
     var refused = 0
-    /// `hits / sampled`, refusals counted against it; nil when nothing was sampled. The gate (`pass`, the run's
-    /// `pages_below_threshold` and its exit status) is this rate.
+    /// Samples the pinned route does not take on their target, found before anything was sent (`ClickOutcome.routeGap`:
+    /// on nsevent, a click whose point is in a menu-style `<select>`). Always 0 on js and spi so far.
+    var routeGaps = 0
+    /// `hits / sampled`, refusals and route gaps counted against it; nil when nothing was sampled. The gate (`pass`, the
+    /// run's `pages_below_threshold` and its exit status) is this rate.
     var rate: Double?
     var pass = false
-    /// `hits / (sampled - refused)`: the rate with refusals left out of the denominator, reported beside `rate` and never
-    /// gated; nil when every sample was refused or nothing was sampled.
+    /// `hits / (sampled - refused - routeGaps)`: the rate over the clicks the route attempted, refusals and route gaps left
+    /// out of the denominator, reported beside `rate` and never gated; nil when nothing was attempted.
     var rateExcludingRefusals: Double?
     var passExcludingRefusals = false
     /// Refused samples by what covers them (`role "name" (tag)`), for checking that each refusal is a real overlay.
     var refusedBy: [String: Int] = [:]
+    /// Route gaps by the route's reason (`ClickRecord.routeGap`).
+    var routeGapsBy: [String: Int] = [:]
+    /// NSEvent route: how the tab was hosted live after each load, and its window after the last switch. Nil on the
+    /// routes whose tabs stay hidden.
+    var liveHosting: LiveHosting?
     var frames = 0
     var omittedFrames = 0
     var lines = 0
@@ -143,6 +151,9 @@ struct PageRow: Codable, Sendable {
         case .refused:
             refused += 1
             refusedBy[record.cover ?? "unnamed", default: 0] += 1
+        case .routeGap:
+            routeGaps += 1
+            routeGapsBy[record.routeGap ?? "unnamed", default: 0] += 1
         }
         if record.inViewport == false {
             outOfView += 1
@@ -176,7 +187,7 @@ struct PageRow: Codable, Sendable {
     mutating func finish(threshold: Double) {
         rate = sampled > 0 ? Double(hits) / Double(sampled) : nil
         pass = sampled > 0 && Double(hits) + 1e-9 >= threshold * Double(sampled)
-        let attempted = sampled - refused
+        let attempted = sampled - refused - routeGaps
         rateExcludingRefusals = attempted > 0 ? Double(hits) / Double(attempted) : nil
         passExcludingRefusals = attempted > 0 && Double(hits) + 1e-9 >= threshold * Double(attempted)
         identityMsMedian = Self.median(identitySamplesMs)
@@ -219,10 +230,17 @@ struct SafetyReport: Codable, Sendable {
     var childWindowsRefused = 0
     var popupsClosed = 0
     var dialogsDismissed = 0
+    /// NSEvent route: injection spans opened (each NSEvent send runs inside one, `InjectionScope.injecting`: a click is two,
+    /// its mouse-down and its mouse-up) and refused (a send while a session was revealed; should stay 0). 0 on the other
+    /// routes.
+    var injectionSpansOpened = 0
+    var injectionSpansRefused = 0
 
     @MainActor
     static func baseline() -> SafetyReport {
         var counts = SafetyReport()
+        counts.injectionSpansOpened = InjectionScope.spanCounts.opened
+        counts.injectionSpansRefused = InjectionScope.spanCounts.refused
         counts.beepsSuppressed = AppKitPatches.suppressedBeepCount
         counts.menusSuppressed = NativePopupSuppression.suppressedMenuCount
         counts.safetyNetCancellations = NativePopupSuppression.safetyNetCancellationCount
@@ -238,7 +256,10 @@ struct SafetyReport: Codable, Sendable {
         var counts = SafetyReport()
         counts.menuRoute = NativePopupSuppression.menuRoute?.rawValue
         counts.windowsOnScreen = RunGuard.ownWindowsOnScreen().count
-        counts.visibleWindows = NSApp.windows.filter(\.isVisible).count
+        // A live tab's parked session window is ordered in, so AppKit counts it visible; it is not one a person could see.
+        counts.visibleWindows = NSApp.windows.filter { $0.isVisible && !RunGuard.isParkedHostWindow($0) }.count
+        counts.injectionSpansOpened = now.injectionSpansOpened - baseline.injectionSpansOpened
+        counts.injectionSpansRefused = now.injectionSpansRefused - baseline.injectionSpansRefused
         counts.activations = RunGuard.activations
         counts.beepsSuppressed = now.beepsSuppressed - baseline.beepsSuppressed
         counts.menusSuppressed = now.menusSuppressed - baseline.menusSuppressed
@@ -274,9 +295,10 @@ struct RefReport: Codable, Sendable {
         var rate: Double?
         var minRate: Double?
         var ok = false
-        /// SPI route: refusals (a named cover), and the same page counts and rates with refusals left out of each
-        /// page's denominator. Reported, never gated: `ok` and the exit status use the rates above.
+        /// SPI and NSEvent routes: refusals (a named cover) and route gaps, and the same page counts and rates with both
+        /// left out of each page's denominator. Reported, never gated: `ok` and the exit status use the rates above.
         var refused = 0
+        var routeGaps = 0
         var pagesPassingExcludingRefusals = 0
         var rateExcludingRefusals: Double?
         var minRateExcludingRefusals: Double?
@@ -293,8 +315,9 @@ struct RefReport: Codable, Sendable {
             rate = sampled > 0 ? Double(hits) / Double(sampled) : nil
             minRate = measured.compactMap(\.rate).min()
             refused = measured.map(\.refused).reduce(0, +)
+            routeGaps = measured.map(\.routeGaps).reduce(0, +)
             pagesPassingExcludingRefusals = measured.filter(\.passExcludingRefusals).count
-            let attempted = sampled - refused
+            let attempted = sampled - refused - routeGaps
             rateExcludingRefusals = attempted > 0 ? Double(hits) / Double(attempted) : nil
             minRateExcludingRefusals = measured.compactMap(\.rateExcludingRefusals).min()
             ok = pagesWithErrors == 0 && pagesBelowThreshold == 0 && !measured.isEmpty
@@ -364,28 +387,34 @@ struct RefReport: Codable, Sendable {
         var lines = ["refs: route \(route) (ran \(routeRan)), corpus \(corpus), seed \(seed), sample \(sample), threshold "
             + String(format: "%.0f%%", threshold * 100) + "; gated rows (a page with preparation steps: its prepared run)"]
         let header = [pad("page", 10, right: false), pad("refs", 6), pad("excl", 5), pad("sampled", 8), pad("hit", 5), pad("miss", 5),
-                      pad("unres", 6), pad("nav", 4), pad("popup", 6), pad("refused", 8), pad("rate", 8), pad("excl.ref", 9),
+                      pad("unres", 6), pad("nav", 4), pad("popup", 6), pad("refused", 8), pad("gap", 4), pad("rate", 8), pad("excl.ref", 9),
                       "  verdict"].joined()
         func row(_ page: PageRow) -> String {
             var verdict = page.status != "measured" ? "ERROR: \(page.error ?? "")" : page.sampled == 0 ? "ERROR: no refs" : page.pass ? "PASS" : "BELOW"
             if !page.gated { verdict += ", not gated" }
-            let both = page.status == "measured" && page.sampled > 0 && page.refused > 0
+            let both = page.status == "measured" && page.sampled > 0 && page.refused + page.routeGaps > 0
                 ? " (\(page.passExcludingRefusals ? "PASS" : "BELOW") with refusals excluded)" : ""
             let run = page.run == "plain" ? "" : " [\(page.run)]"
             return [pad(page.id, 10, right: false), pad("\(page.refsAvailable)", 6), pad("\(page.excluded)", 5), pad("\(page.sampled)", 8),
                     pad("\(page.hits)", 5), pad("\(page.misses)", 5), pad("\(page.unresolved)", 6), pad("\(page.navigated)", 4),
-                    pad("\(page.popups)", 6), pad("\(page.refused)", 8), pad(percent(page.rate), 8),
+                    pad("\(page.popups)", 6), pad("\(page.refused)", 8), pad("\(page.routeGaps)", 4), pad(percent(page.rate), 8),
                     pad(percent(page.rateExcludingRefusals), 9), "  \(verdict)\(both)\(run)"].joined()
         }
         func refusals(_ rows: [PageRow], _ overall: Overall, label: String) {
-            guard overall.refused > 0 else { return }
-            let attempted = overall.sampled - overall.refused
-            lines.append("\(label)with refusals excluded (reported, not gated): \(overall.pagesPassingExcludingRefusals)/\(overall.pages) pages at or "
+            guard overall.refused + overall.routeGaps > 0 else { return }
+            let attempted = overall.sampled - overall.refused - overall.routeGaps
+            let excluded = overall.routeGaps > 0 ? "refusals and route gaps" : "refusals"
+            lines.append("\(label)with \(excluded) excluded (reported, not gated): \(overall.pagesPassingExcludingRefusals)/\(overall.pages) pages at or "
                 + "above the threshold; \(overall.hits)/\(attempted) hits (\(percent(overall.rateExcludingRefusals).trimmingCharacters(in: .whitespaces)))")
+            func counted(_ counts: [String: Int]) -> String {
+                counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: "; ")
+            }
             for page in rows where page.refused > 0 {
-                let covers = page.refusedBy.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-                    .map { "\($0.key) \($0.value)" }.joined(separator: "; ")
-                lines.append("refused on \(page.id)\(page.gated ? "" : " (as-is)"), by cover: \(covers)")
+                lines.append("refused on \(page.id)\(page.gated ? "" : " (as-is)"), by cover: \(counted(page.refusedBy))")
+            }
+            for page in rows where page.routeGaps > 0 {
+                lines.append("route gaps on \(page.id)\(page.gated ? "" : " (as-is)") (the route does not take the click; nothing sent), by reason: "
+                    + counted(page.routeGapsBy))
             }
         }
         lines.append(header)
@@ -416,9 +445,10 @@ struct RefReport: Codable, Sendable {
             let top = causes.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(6)
             lines.append("not hits, by cause: " + top.map { "\($0.key) \($0.value)" }.joined(separator: "; "))
         }
-        if routeRan == RefRoute.spi.rawValue {
+        if let route = RefRoute(rawValue: routeRan), route.usesPointRoute {
             func total(_ count: KeyPath<PageRow, Int>) -> Int { pages.map { $0[keyPath: count] }.reduce(0, +) }
-            lines.append("spi clicks by the point route (hit-tested in Offstage's world, scrolled in when needed): "
+            let sent = route == .nsevent ? ", sent as NSEvents to the tab's parked host window" : ""
+            lines.append("\(routeRan) clicks by the point route (hit-tested in Offstage's world, scrolled in when needed\(sent)): "
                 + "\(total(\.outOfView)) samples started out of view (\(total(\.outOfViewHits)) hit), "
                 + "\(total(\.coveredBefore)) covered at their first point before any scroll (\(total(\.coveredHits)) hit)")
             func ms(_ value: Double?) -> String { value.map { String(format: "%.1f", $0) } ?? "-" }
@@ -431,13 +461,29 @@ struct RefReport: Codable, Sendable {
                     + costs.joined(separator: "; "))
             }
         }
+        let hosted = (pages + (asIs?.pages ?? [])).compactMap { page in page.liveHosting.map { (page, $0) } }
+        if !hosted.isEmpty {
+            let switches = hosted.map(\.1.switches).reduce(0, +)
+            var methods: [String: Int] = [:]
+            for (_, hosting) in hosted { for (method, count) in hosting.byMethod { methods[method, default: 0] += count } }
+            let byMethod = methods.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+            let slowest = hosted.compactMap(\.1.msMax).max().map { String(format: "%.0f", $0) } ?? "-"
+            let slowestFrames = hosted.compactMap(\.1.framesPerSecondMin).min().map { String(format: "%.1f", $0) } ?? "-"
+            let unparked = hosted.filter { !($0.1.window ?? "").hasPrefix("parked host window") }.map(\.0.id)
+            lines.append("live hosting (both runs): \(switches) switches by the engine's hosting switch after each load (\(byMethod)), longest "
+                + "\(slowest) ms, lowest probe \(slowestFrames) fps; the tab's window after its last switch: "
+                + (unparked.isEmpty ? "the parked host window on every page (alpha 0, click-through, never key, off every display)"
+                    : "NOT parked on \(unparked.joined(separator: ", "))"))
+        }
         let checked = pages.filter { $0.snapshotRefsMatch != nil }
         lines.append("refs from the snapshot read (the read tool's call): \(checked.filter { $0.snapshotRefsMatch == true }.count)/\(pages.count) pages "
             + "with the held read's refs in order (\(pages.map(\.snapshotRefs).reduce(0, +)) refs)")
         let excluded = pages.map(\.excluded).reduce(0, +)
         if excluded > 0 { lines.append("excluded from sampling: \(excluded) (see excluded_reasons)") }
+        let spans = routeRan == RefRoute.nsevent.rawValue
+            ? ", injection spans \(safety.injectionSpansOpened) opened, \(safety.injectionSpansRefused) refused" : ""
         lines.append("safety (both runs): windows on screen \(safety.windowsOnScreen), activations \(safety.activations), popups closed \(safety.popupsClosed), "
-            + "dialogs dismissed \(safety.dialogsDismissed), menu route \(safety.menuRoute ?? "none"), safety-net menus \(safety.safetyNetCancellations)")
+            + "dialogs dismissed \(safety.dialogsDismissed), menu route \(safety.menuRoute ?? "none"), safety-net menus \(safety.safetyNetCancellations)\(spans)")
         return lines.joined(separator: "\n")
     }
 }

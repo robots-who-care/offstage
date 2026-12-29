@@ -1,5 +1,6 @@
 import CorpusPreparation
 import Foundation
+import OffstageEngine
 
 /// The click route a run uses.
 enum RefRoute: String, CaseIterable, Sendable {
@@ -8,19 +9,27 @@ enum RefRoute: String, CaseIterable, Sendable {
     /// The production trusted click at a ref: `perform(.click(.ref(ref)))`, the point route (ofs-vhe.8) through the
     /// input actor (ofs-vhe.7).
     case spi
-    /// The NSEvent fallback route (ofs-5uz.3, M5). Not wired here yet (the route needs a live-hosted tab and this driver
-    /// hosts its tabs hidden): refused, never measured.
+    /// The production click at a ref on the NSEvent route (ofs-5uz.3): `perform(.click(.ref(ref)))` with the session pinned
+    /// to that route alone and the interaction SPI treated as missing, so the point route's checked point gets a mouse-down
+    /// and a mouse-up sent to the tab's own host window. The route needs a tab hosted live, so each tab is moved live by
+    /// the engine's hosting switch after every load (`RefOracle.hostLive`), into the session's host window, which stays
+    /// parked off every display, transparent and click-through.
     case nsevent
 
-    /// Why the route cannot run, or nil when it can.
-    var unavailableReason: String? {
-        switch self {
-        case .js, .spi: nil
-        case .nsevent:
-            "route nsevent is not available yet in offstage-refs: the NSEvent input route (ofs-5uz.3) takes only a "
-                + "live-hosted tab, and this driver hosts its tabs hidden; nothing was measured"
-        }
-    }
+    /// The engine route the oracle's sessions are pinned to, alone and with no fallthrough (`InputRouter.Mode.only`). The
+    /// js route sends no input through the engine, so it keeps the SPI pin it always had.
+    var engineRoute: ActionRoute { self == .nsevent ? .nsevent : .spi }
+
+    /// The private symbols the oracle's sessions treat as missing (`pinInputRoute(_:treatingAsMissing:for:)`): on the
+    /// nsevent route the interaction SPI, so nothing can reach the page by the SPI route, as the end-to-end runner's
+    /// `--route nsevent` and the in-app gate's NSEvent cells pin it. None on the other routes.
+    var symbolsTreatedAsMissing: [String] { self == .nsevent ? ["_performInteraction:"] : [] }
+
+    /// Whether the oracle hosts each tab live before its read: only the NSEvent route needs the page's own host window.
+    var hostsTabsLive: Bool { self == .nsevent }
+
+    /// Whether the click goes through `perform` at the ref, and so through the point route's checks (spi and nsevent).
+    var usesPointRoute: Bool { self != .js }
 }
 
 /// One page to measure: its id, a loopback URL, and the preparation steps declared for it in
@@ -49,14 +58,16 @@ struct RefArguments: Sendable {
                          applied after every load, before the read (the gated run); such a page is also measured
                          without them (the as-is run, reported for information, never gated)
           --route        js: script click on the resolved node; spi: the production trusted click at a ref, the
-                         point route (a covered element is refused, never clicked through); nsevent: refused
+                         point route (a covered element is refused, never clicked through); nsevent: the same click
+                         at a ref on the NSEvent route, each tab hosted live in its session's host window (parked
+                         off every display, alpha 0, click-through), the interaction SPI treated as missing
           --sample N     refs per page (default 20); --seed N: the sampler's seed (default 1)
           --out FILE     the JSON result (default: stdout only gets the table)
 
         Exit 0 when every gated page's hit rate is at least the threshold, 1 when one is below it, 2 on usage or
-        setup failure (bad arguments, a route that is not available, a page that would not load or read, a
-        preparation step whose target is missing or whose overlay remains), 3 when a window of this process reached
-        a display (the run stops at once). It also stops (2) when the process that started it is gone.
+        setup failure (bad arguments, a page that would not load or read, a tab that would not go live on the nsevent
+        route, a preparation step whose target is missing or whose overlay remains), 3 when a window of this process
+        could be seen on screen (the run stops at once). It also stops (2) when the process that started it is gone.
         """
 
     var pagesFile = ""
@@ -116,8 +127,6 @@ struct RefArguments: Sendable {
             index += 1
         }
         if parsed.help { return parsed }
-        // The route check comes first: a route that does not exist is refused before anything is loaded.
-        if let reason = parsed.route.unavailableReason { throw Failure(message: "offstage-refs: \(reason)") }
         guard !parsed.pagesFile.isEmpty else { throw Failure(message: "offstage-refs: --pages is required\n\(usage)") }
         return parsed
     }

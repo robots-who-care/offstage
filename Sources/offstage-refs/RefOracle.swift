@@ -19,12 +19,18 @@ enum ClickOutcome: String, Codable, Sendable, CaseIterable {
     case navigated
     /// The page opened a tab; it was closed at once and the page reloaded.
     case popup
-    /// SPI route (the point route, ofs-vhe.8): no input was sent because the element is covered at every point Offstage
-    /// found for it, and the refusal names what covers it (`TargetRefusal.covered`, or `.intercepted` when the cover
-    /// arrived as the input was sent). Not a hit, and not a miss: the route did what it must do when an overlay is on
-    /// top. It counts against the rate like a miss; the rate with refusals left out of the denominator is reported
-    /// beside it (`PageRow.rateExcludingRefusals`), and the gate is the first.
+    /// SPI and NSEvent routes (the point route, ofs-vhe.8, which both take): no input was sent because the element is
+    /// covered at every point Offstage found for it, and the refusal names what covers it (`TargetRefusal.covered`, or
+    /// `.intercepted` when the cover arrived as the input was sent). Not a hit, and not a miss: the route did what it must
+    /// do when an overlay is on top. It counts against the rate like a miss; the rate with refusals left out of the
+    /// denominator is reported beside it (`PageRow.rateExcludingRefusals`), and the gate is the first.
     case refused
+    /// The pinned route does not take this click on this target, found once the target was looked at and before anything
+    /// was sent (`capabilityUnavailable` with the gap `notOnRoute`): on the NSEvent route, a click whose point is in a
+    /// menu-style `<select>`, whose native menu it would open (ofs-5uz.3). The record names the route's reason in
+    /// Offstage's words (`ClickRecord.routeGap`). Not a hit and not a miss: the route is built not to send it. It counts
+    /// against the rate like a refusal, and is left out of the rate with refusals excluded.
+    case routeGap = "route-gap"
 }
 
 /// One sampled ref and what its click did. Short on purpose: tags, ids and classes, never page text beyond the
@@ -50,8 +56,8 @@ struct ClickRecord: Codable, Sendable, Equatable {
     /// Where the press (`mousedown`) landed, when it differs from the click's target.
     var pressTarget: String?
     var trusted: Bool?
-    /// SPI route: before the click, whether the element had a point in its frame's viewport, and whether the frame's
-    /// hit test at that point reached it (no scrolling).
+    /// SPI and NSEvent routes: before the click, whether the element had a point in its frame's viewport, and whether the
+    /// frame's hit test at that point reached it (no scrolling).
     var inViewport: Bool?
     var hitTestOk: Bool?
     /// The ref's frame scrolled during the click.
@@ -60,28 +66,36 @@ struct ClickRecord: Codable, Sendable, Equatable {
     /// element, as the engine named it: role, short name, tag, and where it is.
     var refusal: String?
     var cover: String?
-    /// SPI route: WebKit's identity check alone on the ref's element (a uid line), run and timed just before the click
-    /// (`checkedIdentity`), in milliseconds, and whether it passed; and the whole click at the ref (resolution,
+    /// A route gap (`ClickOutcome.routeGap`): the route's reason, its first clause, in Offstage's fixed words (never page
+    /// text).
+    var routeGap: String?
+    /// SPI and NSEvent routes: WebKit's identity check alone on the ref's element (a uid line), run and timed just before
+    /// the click (`checkedIdentity`), in milliseconds, and whether it passed; and the whole click at the ref (resolution,
     /// identity, point, frames above, guard, input), in milliseconds.
     var identityMs: Double?
     var identityPassed: Bool?
     var clickMs: Double?
-    /// SPI route: the actionability checks' share of `clickMs` (ofs-vhe.13: the element's state and the stable check, one
-    /// pass), in milliseconds, for a click that went out.
+    /// SPI and NSEvent routes: the actionability checks' share of `clickMs` (ofs-vhe.13: the element's state and the stable
+    /// check, one pass), in milliseconds, for a click that went out.
     var checksMs: Double?
     var note: String?
 }
 
-/// The oracle: a hidden `WebKitEngine` session whose tabs carry the loopback fence and the click recorder; it reads a
-/// page through the reader bridge, samples its refs and clicks each one by the chosen route.
+/// The oracle: a `WebKitEngine` session whose tabs carry the loopback fence and the click recorder; it reads a page
+/// through the reader bridge, samples its refs and clicks each one by the chosen route. Its tabs are hidden and
+/// windowless, except on the nsevent route, which hosts each one live after every load (`hostLive`).
 ///
 /// Miss, unresolved and refused causes:
 /// - resolution (`resolve: stale <reason>`, `no-script-ref`, `gone`): the bridge refused the ref, or the element left;
 /// - `action: ...`: the route itself failed (the engine's error kind), including a point-route refusal for another
 ///   reason than a cover (`action: refused (no-box)`, `out-of-view`, `identity-mismatch`, ...), which is unresolved;
-/// - `covered` / `intercepted` (outcome `refused`): SPI route, the point route refused because something covers the
-///   element, and named it (`ClickRecord.cover`); its own outcome. A refusal because the element is clipped at its
-///   place (`action: refused (clipped)`) is unresolved: nothing covers it, a user could not click it either;
+/// - `covered` / `intercepted` (outcome `refused`): SPI and NSEvent routes, the point route refused because something
+///   covers the element, and named it (`ClickRecord.cover`); its own outcome. A refusal because the element is clipped
+///   at its place (`action: refused (clipped)`) is unresolved: nothing covers it, a user could not click it either;
+/// - `not-on-route` (outcome `routeGap`): the pinned route does not take the click on this target (the NSEvent route
+///   clicks no menu-style `<select>`), with the route's reason (`ClickRecord.routeGap`); its own outcome;
+/// - `action: no input route`: the router ruled the route out before anything was sent; on the NSEvent route that means
+///   the tab was not hosted live at the click, which `hostLive` checks before every read, so it should not happen;
 /// - `out-of-view`, `covered`, `landed-on-ancestor`, `elsewhere`: the click landed on another node, and before it the
 ///   element was out of its frame's viewport, covered at its point, or neither;
 /// - `other-frame`: the click landed in another frame; `no-click`: no frame the read listed saw one.
@@ -144,19 +158,26 @@ final class RefOracle {
     }
 
     /// One ephemeral session, in a new engine or in `engine` (the as-is runs take a session of their own, so nothing the
-    /// gated run's pages stored is seen by their second load).
-    static func make(engine existing: WebKitEngine? = nil) async throws -> RefOracle {
+    /// gated run's pages stored is seen by their second load), pinned to `route`'s engine route.
+    static func make(engine existing: WebKitEngine? = nil, route: RefRoute = .spi) async throws -> RefOracle {
         let engine = existing ?? WebKitEngine()
         // `--route spi` measures the SPI route alone: the input router's fallthrough (ofs-vhe.10) must never turn a failed
         // SPI click into a script click here. Pinned whichever engine it is, before the session is made (a session takes the
-        // engine's router when it is created). `--route js` sends no input through the engine.
-        engine.pinInputRoute(.spi)
+        // engine's router when it is created). `--route js` sends no input through the engine. `--route nsevent` pins the
+        // NSEvent route the same way, and its session below.
+        engine.pinInputRoute(route.engineRoute)
         // One pass of the actionability checks (ofs-vhe.13) and no wait: the oracle asks where a click on a still page
         // lands, which waiting does not change, and a sample under an overlay that never goes (BBC as is) would otherwise
         // spend the 5 s cap for the same refusal. Every check still runs once, so `click_ms` includes their cost and
         // `checks_ms` gives it alone.
         engine.setActionabilityCap(.zero)
         let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
+        // The NSEvent route alone, with the interaction SPI treated as missing in a capability record of the session's own
+        // (`SessionInputRouteControl`, the pin the end-to-end runner sets through `dev-input-route`), so nothing can reach the
+        // page by the SPI route whatever the router's mode. The process-wide registry is left alone.
+        if !route.symbolsTreatedAsMissing.isEmpty {
+            _ = try await engine.pinInputRoute(route.engineRoute, treatingAsMissing: route.symbolsTreatedAsMissing, for: session)
+        }
         return RefOracle(engine: engine, session: session, events: try await engine.events(for: session))
     }
 
@@ -190,10 +211,11 @@ final class RefOracle {
 
     // MARK: A page
 
-    /// Loads the page in a new tab, prepares it (its declared steps, unless `applyPreparation` is false), reads it,
-    /// samples its refs and clicks each sample. A navigation or popup reloads the page, prepares it again and reads it
-    /// again; the remaining samples are found again by role, tag, name and occurrence. A preparation step that fails
-    /// (its target missing, or the overlay still there) fails the page as an error.
+    /// Loads the page in a new tab, hosts it live on the nsevent route (`hostLive`), prepares it (its declared steps,
+    /// unless `applyPreparation` is false), reads it, samples its refs and clicks each sample. A navigation or popup
+    /// reloads the page, hosts it live again, prepares it again and reads it again; the remaining samples are found again
+    /// by role, tag, name and occurrence. A preparation step that fails (its target missing, or the overlay still there),
+    /// or a tab that does not go live, fails the page as an error.
     func measure(_ page: CorpusPage, options: Options) async -> PageRow {
         let started = ContinuousClock.now
         var row = PageRow(id: page.id, url: page.url.absoluteString)
@@ -209,8 +231,17 @@ final class RefOracle {
             row.fail("tab: \(error)")
             return row
         }
+        // A live tab's native menu would open on a real display, so the NSEvent route clicks nothing without the menu gate
+        // (CLAUDE.md; the gate is in place once the product's first web view is made). The route also refuses a select
+        // click by itself (a route gap), and the recorder cancels every press.
+        if options.route.hostsTabsLive, NativePopupSuppression.menuRoute != .menuGate {
+            row.fail("the native menu gate is not in place, so nothing is clicked in a live tab (ofs-b29)")
+            try? await engine.closeTab(tab)
+            return row
+        }
         do {
             try await load(page.url, in: tab, options: options)
+            try await hostLive(tab, options: options, row: &row)
             try await prepare(steps, in: tab, row: &row)
             var read = try await snapshotRead(tab, row: &row)
             row.note(read)
@@ -237,6 +268,7 @@ final class RefOracle {
                 guard reload else { continue }
                 row.reloads += 1
                 try await load(page.url, in: tab, options: options)
+                try await hostLive(tab, options: options, row: &row)
                 try await prepare(steps, in: tab, row: &row)
                 read = try await snapshotRead(tab, row: &row)
                 var ignored = PageRow(id: page.id, url: page.url.absoluteString)
@@ -254,6 +286,38 @@ final class RefOracle {
         let elapsed = started.duration(to: .now).components
         row.seconds = ((Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18) * 10).rounded() / 10
         return row
+    }
+
+    /// NSEvent route (`RefRoute.hostsTabsLive`): moves the tab live through the engine's hosting switch, after a load and
+    /// before the preparation and the read whose refs are sampled, and checks that its view is in the session's host
+    /// window. Nothing on the other routes, whose tabs stay hidden and windowless.
+    ///
+    /// The switch is `switchHosting(.live, ofTab:)`, the one the app's `dev-hosting live` hook reaches through the session
+    /// level (`WebKitSession.switchHosting(_:of:)`): the same view moves into the session window, parked at
+    /// `SessionWindow.parkedOrigin` off every display, alpha 0 and click-through, ordered to the back and never front or
+    /// key; a view that does not render live in place is replaced by one made for live hosting and its page restored. A tab
+    /// that is live already (a reload after a navigation keeps its view) is only brought to the front of the window. After a
+    /// switch that changed anything the page gets the settle wait again (a replacement loaded it again, and an in-place
+    /// move changes its visibility). Undone by closing the tab: its view leaves the window, which closes with its last
+    /// view; no switch back to hidden, which would replace the view for nothing.
+    ///
+    /// A tab that is not live afterwards, or whose window is not the parked host window, fails the page (`notLive`, exit 2).
+    func hostLive(_ tab: TabID, options: Options, row: inout PageRow) async throws {
+        guard options.route.hostsTabsLive else { return }
+        let reports = try await engine.switchHosting(.live, ofTab: tab)
+        var hosting = row.liveHosting ?? LiveHosting()
+        hosting.note(reports.filter { $0.tab == tab })
+        let window = try engine.webView(of: tab).window
+        let parked = (window as? NativePopupSuppression.HostWindow).map(LiveHosting.parkedState)
+        hosting.window = parked?.description ?? window.map { "not the host window: \(type(of: $0))" } ?? "no window"
+        row.liveHosting = hosting
+        guard try await engine.hostingMode(ofTab: tab) == .live, let parked, parked.isParked else {
+            let reason = reports.last(where: { $0.tab == tab })?.reason ?? "the switch gave no reason"
+            throw OracleFailure.notLive(window: hosting.window ?? "no window", reason: reason)
+        }
+        if reports.contains(where: { $0.tab == tab && $0.method != .unchanged }), let settle = options.settle {
+            _ = try await engine.waitForSettle(in: tab, settle)
+        }
     }
 
     /// Applies the page's preparation steps to the tab's main frame (`PagePreparation`) and records what they did: the
@@ -334,9 +398,9 @@ final class RefOracle {
             if reply["installedNow"] as? Bool == true { lateInstalls.insert(frame.key) }
             if reply["relistened"] as? Bool == true { relistens += 1 }
         }
-        // 3. Before an SPI click: is the element in view, and does its frame's hit test reach it?
+        // 3. Before a click by the point route (spi, nsevent): is the element in view, and does its frame's hit test reach it?
         var scrollBefore: (Double, Double)?
-        if case .route(.spi) = action,
+        if case .route(let route) = action, route.usesPointRoute,
            let geometry = try? await engine.checkedScript(OracleScript.geometry, arguments: ["ref": scriptRef], inFrame: frameKey, of: tab)
             as? [String: Any], geometry["status"] as? String == "ok" {
             record.inViewport = geometry["inViewport"] as? Bool
@@ -359,9 +423,11 @@ final class RefOracle {
                 record.cause = Self.cause(of: error, step: "dispatch")
                 return (record, false)
             }
-        case .route(.spi):
-            // The point route (ofs-vhe.8), as the click tool takes it: the ref as the snapshot showed it. First the
-            // identity check alone, timed, for its cost (the click runs it again).
+        case .route(.spi), .route(.nsevent):
+            // The point route (ofs-vhe.8), as the click tool takes it: the ref as the snapshot showed it, on the route the
+            // session is pinned to (`make`): `_performInteraction` at the point on spi, a mouse-down and a mouse-up sent to
+            // the tab's parked host window on nsevent. First the identity check alone, timed, for its cost (the click runs
+            // it again).
             if resolved.uid != nil, let timed = try? await engine.checkedIdentity(item.ref, in: tab) {
                 record.identityMs = Self.rounded(timed.milliseconds)
                 record.identityPassed = timed.checked
@@ -375,25 +441,10 @@ final class RefOracle {
                 if outcome.openedDialog != nil { record.note = "a dialog opened" }
             } catch {
                 record.clickMs = Self.rounded(Self.milliseconds(clock.now - start))
-                // A cover is refused at once with the zero cap: `notActionable` after one pass (ofs-vhe.13), or
-                // `targetRefused` for what waiting cannot clear.
-                if let reason = error.refusal, let cover = Self.cover(of: reason) {
-                    record.outcome = .refused
-                    record.refusal = reason.check
-                    record.cover = cover.description
-                    record.cause = reason.check
-                    // An intercepted click was sent and stopped by the guard; read what the recorder saw of it.
-                    if case .intercepted = reason { record.note = "the guard stopped the input after it was sent" }
-                    await dismissDialogs(in: tab)
-                    return (record, false)
-                }
-                record.cause = Self.cause(of: error, step: "action")
+                Self.failure(of: error).apply(to: &record)
                 await dismissDialogs(in: tab)
                 return (record, false)
             }
-        case .route(.nsevent):
-            record.cause = "route-unavailable"
-            return (record, false)
         case .script(let expression):
             _ = try? await engine.checkedScript(expression, inFrame: frameKey, of: tab)
         }
@@ -587,6 +638,44 @@ final class RefOracle {
         }
     }
 
+    /// How a click at a ref that `perform` did not make is counted, on either route that takes the point route (spi and
+    /// nsevent share its checks, so the same error gives the same outcome on both):
+    /// - a refusal that names a cover (`covered`, `intercepted`; `targetRefused`, or `notActionable` after the one pass the
+    ///   zero cap allows) is `refused`, with the check and the cover;
+    /// - `capabilityUnavailable` with the gap `notOnRoute` is `routeGap`, with the route's reason (its first clause);
+    /// - `capabilityUnavailable` with the gap `noInputRoute` is unresolved, `action: no input route`: the router ruled the
+    ///   pinned route out before anything was sent (on nsevent, a tab not hosted live);
+    /// - anything else is unresolved, with the error's short category (`cause(of:step:)`).
+    static func failure(of error: EngineError) -> ClickFailure {
+        if let reason = error.refusal, let cover = cover(of: reason) {
+            var failure = ClickFailure(outcome: .refused, cause: reason.check)
+            failure.refusal = reason.check
+            failure.cover = cover.description
+            // An intercepted click was sent and stopped by the guard; read what the recorder saw of it.
+            if case .intercepted = reason { failure.note = "the guard stopped the input after it was sent" }
+            return failure
+        }
+        switch error {
+        case .capabilityUnavailable(let detail, gap: .notOnRoute):
+            var failure = ClickFailure(outcome: .routeGap, cause: "not-on-route")
+            failure.routeGap = gapReason(detail)
+            return failure
+        case .capabilityUnavailable(let detail, gap: .noInputRoute):
+            var failure = ClickFailure(outcome: .unresolved, cause: "action: no input route")
+            failure.note = String(detail.prefix(200))
+            return failure
+        default:
+            return ClickFailure(outcome: .unresolved, cause: cause(of: error, step: "action"))
+        }
+    }
+
+    /// A route gap's reason for counting: the detail's first clause (up to the first semicolon), cut to 100 characters.
+    /// The detail is Offstage's fixed words (`NSEventInput`), never the page's.
+    static func gapReason(_ detail: String) -> String {
+        let clause = detail.split(separator: ";", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? detail
+        return clause.count > 100 ? String(clause.prefix(99)) + "~" : clause
+    }
+
     /// What covers the element, for a refusal that names a cover (`covered`, `intercepted`); nil for any other.
     static func cover(of reason: TargetRefusal) -> CoveringElement? {
         switch reason {
@@ -606,6 +695,96 @@ final class RefOracle {
     static func rounded(_ milliseconds: Double) -> Double { (milliseconds * 10).rounded() / 10 }
 }
 
+/// What became of a click at a ref that the route did not make (`RefOracle.failure(of:)`): the outcome and its cause, and
+/// for a refusal its check and cover, for a route gap the route's reason.
+struct ClickFailure: Equatable, Sendable {
+    var outcome: ClickOutcome
+    var cause: String
+    var refusal: String?
+    var cover: String?
+    var routeGap: String?
+    var note: String?
+
+    init(outcome: ClickOutcome, cause: String) {
+        self.outcome = outcome
+        self.cause = cause
+    }
+
+    /// Writes the failure into `record`; a note already there is kept unless the failure has its own.
+    func apply(to record: inout ClickRecord) {
+        record.outcome = outcome
+        record.cause = cause
+        record.refusal = refusal
+        record.cover = cover
+        record.routeGap = routeGap
+        if let note { record.note = note }
+    }
+}
+
+/// NSEvent route: how a page's tab was hosted live (`RefOracle.hostLive`), one switch after each load of the page, and
+/// what its window was after the last one. Offstage's words only, never page text.
+struct LiveHosting: Codable, Sendable, Equatable {
+    /// The window's state that the route relies on and the run's invisibility needs.
+    struct ParkedState: Equatable, CustomStringConvertible {
+        var alpha: Double
+        var ignoresMouse: Bool
+        var isKey: Bool
+        var canBecomeKey: Bool
+        /// Where the window server has the window (its coordinates, origin at the top left of the main display), and
+        /// whether that meets an online display, asleep ones included (`DisplayGeometry`). Nil bounds: not listed.
+        var bounds: CGRect?
+        var onDisplay: Bool
+
+        /// Parked: transparent, click-through, not key and unable to become key, and listed by the window server as off
+        /// every display. A window the server does not list could be anywhere, so it is not parked.
+        var isParked: Bool { alpha == 0 && ignoresMouse && !isKey && !canBecomeKey && bounds != nil && !onDisplay }
+
+        var description: String {
+            let place = bounds.map { "at (\(Int($0.minX)), \(Int($0.minY))) \(Int($0.width))x\(Int($0.height))" } ?? "not listed by the window server"
+            return isParked ? "parked host window: alpha 0, click-through, never key, off every display, \(place)"
+                : "host window not parked: alpha \(alpha), click-through \(ignoresMouse), key \(isKey), can become key "
+                    + "\(canBecomeKey), on a display \(onDisplay), \(place)"
+        }
+    }
+
+    /// Switches made: one after each load (the first and every reload).
+    var switches = 0
+    /// Switches by how they went: `in-place` (the same view moved into the window), `replaced` (a view made for live
+    /// hosting, the page restored), `unchanged` (live already, brought to the front).
+    var byMethod: [String: Int] = [:]
+    /// The longest switch, in milliseconds.
+    var msMax: Double?
+    /// The lowest animation-frame rate the switch's rendering probe read, when it ran.
+    var framesPerSecondMin: Double?
+    /// The switches' reasons, in Offstage's words, each once (cut to 160 characters).
+    var reasons: [String] = []
+    /// The tab's window after the last switch (`ParkedState`).
+    var window: String?
+
+    /// Adds the reports of one switch for the tab (the target's own report; a switch of one tab in a one-tab session
+    /// moves no other).
+    mutating func note(_ reports: [HostingSwitchReport]) {
+        for report in reports {
+            switches += 1
+            byMethod[report.method.rawValue, default: 0] += 1
+            msMax = max(msMax ?? 0, (report.elapsedMilliseconds * 10).rounded() / 10)
+            if let fps = report.framesPerSecond { framesPerSecondMin = min(framesPerSecondMin ?? fps, (fps * 10).rounded() / 10) }
+            if let reason = report.reason {
+                let short = reason.count > 160 ? String(reason.prefix(159)) + "~" : reason
+                if !reasons.contains(short) { reasons.append(short) }
+            }
+        }
+    }
+
+    @MainActor
+    static func parkedState(_ window: NSWindow) -> ParkedState {
+        let bounds = RunGuard.windowServerBounds(of: window.windowNumber)
+        return ParkedState(alpha: window.alphaValue, ignoresMouse: window.ignoresMouseEvents, isKey: window.isKeyWindow,
+                           canBecomeKey: window.canBecomeKey, bounds: bounds,
+                           onDisplay: bounds.map { DisplayGeometry.isOnDisplay($0, displays: DisplayGeometry.frames()) } ?? false)
+    }
+}
+
 /// A frame and its document id carried across WebKit's completion handlers; only touched on the main actor.
 private struct HeldFrame: @unchecked Sendable {
     struct Key: Sendable { let value: String? }
@@ -616,11 +795,16 @@ private struct HeldFrame: @unchecked Sendable {
 enum OracleFailure: Error, CustomStringConvertible {
     /// The snapshot read's refs are not the held read's refs.
     case snapshotMismatch(shown: Int, held: Int)
+    /// NSEvent route: after the hosting switch the tab was not live in its parked host window, so the route could not be
+    /// measured on it. The window as found and the switch's reason, in Offstage's words.
+    case notLive(window: String, reason: String)
 
     var description: String {
         switch self {
         case .snapshotMismatch(let shown, let held):
             "the snapshot's refs (\(shown)) are not the held read's refs (\(held)) in order"
+        case .notLive(let window, let reason):
+            "the tab did not go live in its parked host window (\(window)); the switch said: \(reason)"
         }
     }
 }

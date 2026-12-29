@@ -1,13 +1,16 @@
 // offstage-refs: the ref-click oracle behind harness/refs.zsh (ofs-vhe.5). For each page it opens a hidden tab of the
 // real WebKitEngine, reads it through the production reader bridge, samples its refs with a seeded generator, clicks
 // each by the chosen route and judges, with a recorder in Offstage's private content world, whether the click
-// landed on the ref's element. RefOracle.swift and OracleScript.swift describe the method.
+// landed on the ref's element. On the nsevent route each tab is moved live after every load (the engine's hosting
+// switch, into the session's host window parked off every display), since NSEvents go to the page's own host window.
+// RefOracle.swift and OracleScript.swift describe the method.
 //
 //   offstage-refs --pages FILE --route js|spi|nsevent [--sample N] [--seed N] [--out FILE] ...
 //
 // Dev only, never bundled (scripts/bundle.zsh copies only Offstage and offstage-mcp). Silent and invisible: beep
-// suppression before any view, activation policy prohibited, windowless tabs, and exit 3 the moment a window of this
-// process is on screen. Loopback only: every page URL must be loopback, and a content rule list fences every load.
+// suppression before any view, activation policy prohibited, windowless tabs (on nsevent, the parked transparent host
+// window), and exit 3 the moment a window of this process could be seen on screen (RunGuard). Loopback only: every page
+// URL must be loopback, and a content rule list fences every load.
 // Exit 0 when every page's hit rate is at least the threshold, 1 when one is below it, 2 on usage or setup failure.
 
 import AppKit
@@ -30,7 +33,7 @@ struct RefRun {
         }
         let oracle: RefOracle
         do {
-            oracle = try await RefOracle.make()
+            oracle = try await RefOracle.make(route: arguments.route)
         } catch {
             FileHandle.standardError.write(Data("offstage-refs: could not start the engine: \(error)\n".utf8))
             return 2
@@ -55,7 +58,7 @@ struct RefRun {
             var asIsOptions = options
             asIsOptions.applyPreparation = false
             do {
-                let asIs = try await RefOracle.make(engine: oracle.engine)
+                let asIs = try await RefOracle.make(engine: oracle.engine, route: arguments.route)
                 oracles.append(asIs)
                 for page in prepared {
                     rows.append(await asIs.measure(page, options: asIsOptions))

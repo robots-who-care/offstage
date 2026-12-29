@@ -8,8 +8,10 @@ import WebKit
 @_spi(Check) @testable import WebKitEngine
 @testable import offstage_refs
 
-/// The ref-click oracle (`offstage-refs`, harness/refs.zsh, ofs-vhe.5): its sampler and arguments, then its judge in
-/// hidden product tabs (`WebKitEngine`, windowless views from `WebViewFactory` with beep and native popup suppression)
+/// The ref-click oracle (`offstage-refs`, harness/refs.zsh, ofs-vhe.5): its sampler, arguments, outcome categories, report
+/// and window guard rule (no page, no window: the nsevent route's live hosting is measured by harness/refs.zsh alone,
+/// since a live tab's parked host window is ordered in and would trip the checks below), then its judge in hidden product
+/// tabs (`WebKitEngine`, windowless views from `WebViewFactory` with beep and native popup suppression)
 /// on a loopback page server, fenced to loopback. Every engine test ends by checking that no window of this process
 /// is visible and that the app never became active.
 ///
@@ -56,18 +58,145 @@ struct RefOracleTests {
 
     // MARK: Arguments
 
-    @Test("the nsevent route is refused with exit 2 before anything is loaded")
-    func nseventRefused() {
-        do {
-            _ = try RefArguments.parse(["--route", "nsevent", "--pages", "/nonexistent"])
-            Issue.record("nsevent was accepted")
-        } catch {
-            #expect(error.status == 2)
-            #expect(error.message.contains("not available yet") && error.message.contains("ofs-5uz.3") && error.message.contains("nothing was measured"))
+    @Test("the nsevent route is accepted: the NSEvent pin with the interaction SPI treated as missing, tabs hosted live; js and spi keep the SPI pin and hidden tabs")
+    func routeArguments() throws {
+        let nsevent = try RefArguments.parse(["--route", "nsevent", "--pages", "/p"])
+        #expect(nsevent.route == .nsevent)
+        #expect(nsevent.route.engineRoute == .nsevent && nsevent.route.symbolsTreatedAsMissing == ["_performInteraction:"])
+        #expect(nsevent.route.hostsTabsLive && nsevent.route.usesPointRoute)
+        for route in [RefRoute.js, .spi] {
+            #expect(route.engineRoute == .spi && route.symbolsTreatedAsMissing.isEmpty && !route.hostsTabsLive, "\(route)")
         }
+        #expect(RefRoute.spi.usesPointRoute && !RefRoute.js.usesPointRoute)
         #expect((try? RefArguments.parse(["--route", "js", "--pages", "/p"]))?.route == .js)
         #expect((try? RefArguments.parse(["--route", "spi", "--pages", "/p", "--sample", "5", "--seed", "9"]))?.seed == 9)
-        #expect((try? RefArguments.parse(["--route", "webdriver", "--pages", "/p"])) == nil)
+        do {
+            _ = try RefArguments.parse(["--route", "webdriver", "--pages", "/p"])
+            Issue.record("an unknown route was accepted")
+        } catch {
+            #expect(error.status == 2 && error.message.contains("js, spi or nsevent"))
+        }
+        #expect(RefArguments.usage.contains("nsevent: the same click"))
+    }
+
+    // MARK: Outcomes
+
+    @Test("a click perform did not make: a named cover is refused, a route gap is its own outcome with the route's reason, the rest unresolved, the same on spi and nsevent")
+    func failureCategories() {
+        let cover = CoveringElement(role: "dialog", name: "Consent", tag: "div#sp")
+        let covered = RefOracle.failure(of: .targetRefused("e4", reason: .covered(by: cover)))
+        #expect(covered.outcome == .refused && covered.cause == "covered" && covered.refusal == "covered")
+        #expect(covered.cover == cover.description && covered.routeGap == nil && covered.note == nil)
+        let checked = RefOracle.failure(of: .notActionable(NotActionable(ref: "e4", finding: .intercepted(by: cover), waited: .zero, attempts: 1)))
+        #expect(checked.outcome == .refused && checked.refusal == "intercepted" && checked.note?.contains("guard stopped") == true)
+        // The NSEvent route's select refusal, in its own words (`NSEventInput.menuDetail`): a route gap, never a miss.
+        let menu = "the target is a <select> (or inside one), and an NSEvent click would open its native menu; "
+            + "choose the option with select instead"
+        let gap = RefOracle.failure(of: .capabilityUnavailable(menu, gap: .notOnRoute(.nsevent)))
+        #expect(gap.outcome == .routeGap && gap.cause == "not-on-route" && gap.cover == nil)
+        #expect(gap.routeGap == "the target is a <select> (or inside one), and an NSEvent click would open its native menu")
+        #expect(RefOracle.gapReason(String(repeating: "x", count: 150)).count == 100)
+        let notLive = RefOracle.failure(of: .capabilityUnavailable("no input route can click here, so nothing was sent (nsevent: hidden)",
+                                                                    gap: .noInputRoute))
+        #expect(notLive.outcome == .unresolved && notLive.cause == "action: no input route" && notLive.note?.contains("nsevent: hidden") == true)
+        let clipped = RefOracle.failure(of: .targetRefused("e9", reason: .clipped(by: cover)))
+        #expect(clipped.outcome == .unresolved && clipped.cause == "action: refused (clipped)" && clipped.refusal == nil)
+        let menuGate = RefOracle.failure(of: .capabilityUnavailable("no menu gate", gap: .menuGate))
+        #expect(menuGate.outcome == .unresolved && menuGate.cause == "action: capability unavailable")
+        // Applied to a record, a failure without a note keeps the record's.
+        var record = ClickRecord(position: 3, ref: "e7", role: "combobox", name: "Sort", nodeName: "select", frame: "main", outcome: .unresolved)
+        record.note = "kept"
+        gap.apply(to: &record)
+        #expect(record.outcome == .routeGap && record.routeGap == gap.routeGap && record.cause == "not-on-route" && record.note == "kept")
+    }
+
+    @Test("a row counts route gaps beside refusals: both against the gated rate, both out of the rate with refusals excluded; the report and table carry them")
+    func routeGapsCounted() throws {
+        var row = PageRow(id: "github", url: "http://github.localhost:1/")
+        func record(_ position: Int, _ outcome: ClickOutcome) -> ClickRecord {
+            ClickRecord(position: position, ref: "e\(position)", role: "link", name: "n", nodeName: "a", frame: "main", outcome: outcome)
+        }
+        for position in 0..<17 { row.add(record(position, .hit)) }
+        var refused = record(17, .refused)
+        refused.cover = "dialog \"Consent\" (div)"
+        row.add(refused)
+        for position in 18..<20 {
+            var gap = record(position, .routeGap)
+            gap.routeGap = "the target is a <select> (or inside one)"
+            gap.cause = "not-on-route"
+            row.add(gap)
+        }
+        row.finish(threshold: 0.95)
+        #expect(row.sampled == 20 && row.hits == 17 && row.refused == 1 && row.routeGaps == 2 && row.misses == 0 && row.unresolved == 0)
+        #expect(row.routeGapsBy == ["the target is a <select> (or inside one)": 2])
+        #expect(row.causes["route-gap: not-on-route"] == 2)
+        #expect(row.rate == 0.85 && !row.pass)
+        #expect(row.rateExcludingRefusals == 1.0 && row.passExcludingRefusals)
+
+        let arguments = try RefArguments.parse(["--route", "nsevent", "--pages", "/p", "--git-sha", "abc"])
+        var hosting = LiveHosting()
+        hosting.note([HostingSwitchReport(tab: TabID("t1"), from: .hidden, to: .live, method: .inPlace, framesPerSecond: 60,
+                                          willSuspend: false, elapsedMilliseconds: 612.34)])
+        hosting.note([HostingSwitchReport(tab: TabID("t1"), from: .live, to: .live, method: .unchanged, willSuspend: false,
+                                          elapsedMilliseconds: 0.4)])
+        hosting.window = LiveHosting.ParkedState(alpha: 0, ignoresMouse: true, isKey: false, canBecomeKey: false,
+                                                 bounds: CGRect(x: -30_000, y: 29_200, width: 1280, height: 800), onDisplay: false).description
+        #expect(hosting.switches == 2 && hosting.byMethod == ["in-place": 1, "unchanged": 1] && hosting.msMax == 612.3 && hosting.framesPerSecondMin == 60)
+        row.liveHosting = hosting
+        let report = RefReport(arguments: arguments, macosBuild: "test", safety: SafetyReport(), pages: [row])
+        #expect(report.route == "nsevent" && report.routeRan == "nsevent")
+        #expect(report.overall.routeGaps == 2 && report.overall.refused == 1 && report.overall.rateExcludingRefusals == 1.0)
+        #expect(report.exitStatus == 1, "the gated rate is below 95%")
+        let json = try #require(String(data: try report.json(), encoding: .utf8))
+        #expect(json.contains("\"route_ran\" : \"nsevent\"") && json.contains("\"route_gaps\" : 2") && json.contains("\"route_gaps_by\""))
+        #expect(json.contains("\"outcome\" : \"route-gap\"") && json.contains("\"live_hosting\"") && json.contains("\"injection_spans_opened\""))
+        let table = report.table()
+        #expect(table.contains("route gaps on github (the route does not take the click; nothing sent), by reason: the target is a <select> (or inside one) 2"))
+        #expect(table.contains("with refusals and route gaps excluded (reported, not gated): 1/1 pages"))
+        #expect(table.contains("nsevent clicks by the point route") && table.contains("sent as NSEvents to the tab's parked host window"))
+        #expect(table.contains("live hosting (both runs): 2 switches") && table.contains("the parked host window on every page"))
+        #expect(table.contains("injection spans 0 opened, 0 refused"))
+        // The spi table has the same columns and no NSEvent lines.
+        var spiRow = PageRow(id: "mdn", url: "http://mdn.localhost:1/")
+        for position in 0..<20 { spiRow.add(record(position, .hit)) }
+        spiRow.finish(threshold: 0.95)
+        let spi = RefReport(arguments: try RefArguments.parse(["--route", "spi", "--pages", "/p"]), macosBuild: "test", safety: SafetyReport(),
+                            pages: [spiRow])
+        #expect(spi.exitStatus == 0 && !spi.table().contains("live hosting") && !spi.table().contains("injection spans"))
+        #expect(!(String(data: try spi.json(), encoding: .utf8) ?? "").contains("live_hosting"))
+    }
+
+    @Test("the window guard: the parked live window (alpha 0, off every display) never counts; an opaque window counts on a display or off one")
+    func windowRule() {
+        let pid: Int32 = 4242
+        func window(_ number: Int, pid owner: Int32 = 4242, alpha: Double, layer: Int = 0, _ bounds: CGRect) -> [String: Any] {
+            [kCGWindowNumber as String: number, kCGWindowOwnerPID as String: owner, kCGWindowAlpha as String: alpha,
+             kCGWindowLayer as String: layer, kCGWindowBounds as String: bounds.dictionaryRepresentation]
+        }
+        let parked = window(11, alpha: 0, CGRect(x: -30_000, y: 29_200, width: 1280, height: 800))
+        #expect(RunGuard.countedWindows(in: [parked], processID: pid).isEmpty)
+        // macOS can move a parked window onto a display after a display change; transparent and click-through, it is not
+        // counted (the parking guard moves it back), as the product counter and the gate leave it.
+        let caught = window(12, alpha: 0, CGRect(x: 240, y: 34, width: 1280, height: 800))
+        #expect(RunGuard.countedWindows(in: [caught], processID: pid).isEmpty)
+        let onDisplay = window(13, alpha: 1, CGRect(x: 100, y: 100, width: 400, height: 300))
+        let offDisplay = window(14, alpha: 1, CGRect(x: -30_000, y: 29_200, width: 400, height: 300))
+        let counted = RunGuard.countedWindows(in: [parked, caught, onDisplay, offDisplay], processID: pid)
+        #expect(counted.count == 2 && counted[0].hasPrefix("window 13 at (100, 100) 400x300") && counted[1].hasPrefix("window 14"), "\(counted)")
+        let statusItem = window(15, alpha: 1, layer: Int(CGWindowLevelForKey(.statusWindow)), CGRect(x: 0, y: 0, width: 30, height: 24))
+        let otherProcess = window(16, pid: 1, alpha: 1, CGRect(x: 0, y: 0, width: 400, height: 300))
+        #expect(RunGuard.countedWindows(in: [statusItem, otherProcess], processID: pid).isEmpty)
+        // The check after each switch to live: the tab's window must be the parked host window, or the page fails.
+        let parkedState = LiveHosting.ParkedState(alpha: 0, ignoresMouse: true, isKey: false, canBecomeKey: false,
+                                                  bounds: CGRect(x: -30_000, y: 29_200, width: 1280, height: 800), onDisplay: false)
+        #expect(parkedState.isParked && parkedState.description.hasPrefix("parked host window: alpha 0"))
+        let changes: [(inout LiveHosting.ParkedState) -> Void] = [{ $0.onDisplay = true }, { $0.alpha = 1 }, { $0.ignoresMouse = false },
+                                                                    { $0.isKey = true }, { $0.canBecomeKey = true }, { $0.bounds = nil }]
+        for change in changes {
+            var unparked = parkedState
+            change(&unparked)
+            #expect(!unparked.isParked && unparked.description.hasPrefix("host window not parked"), "\(unparked)")
+        }
     }
 
     @Test("pages must be loopback addresses")
