@@ -1,0 +1,97 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><script src="/fixture-config.js"></script><script src="/common.js"></script><title>Fixture labelled controls</title>
+<style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+.case{position:relative;height:30px;margin:10px 0;width:520px}
+/* A box drawn by the label's ::before (or ::after) where the real input sits, invisible, underneath. */
+.styled{position:relative;display:inline-block;padding-left:30px;line-height:30px}
+.styled::before{content:'';position:absolute;left:0;top:5px;width:18px;height:18px;border:1px solid #555;border-radius:4px;background:#fff}
+input:checked + .styled::before{background:#36c}
+.styled-after{position:relative;display:inline-block;padding-left:30px;line-height:30px}
+.styled-after::after{content:'';position:absolute;left:0;top:5px;width:18px;height:18px;border:1px solid #555;border-radius:4px;background:#fff}
+.styled-after:has(input:checked)::after{background:#36c}
+/* 1. opacity 0, under the label. 2. visually hidden: clipped to nothing, 1 px, under the label. */
+.under{position:absolute;left:0;top:5px;width:20px;height:20px;margin:0;opacity:0}
+.clipped{position:absolute;left:9px;top:14px;width:1px;height:1px;margin:0;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+/* 3. Radios inside their labels, each drawn as a pill by a span laid over the hidden radio. */
+.pill{position:relative;display:inline-block;margin-right:8px}
+.pill input{position:absolute;left:8px;top:6px;margin:0;opacity:0}
+.pill span{position:relative;display:inline-block;padding:2px 14px;border:1px solid #555;border-radius:14px;line-height:22px;background:#fff}
+.pill input:checked + span{background:#36c;color:#fff}
+/* 4. A switch: the label lays its track and knob over the (visible) checkbox. */
+.switch-input{position:absolute;left:2px;top:3px;width:40px;height:24px;margin:0}
+.switch{position:relative;display:inline-block;padding-left:52px;line-height:30px}
+.track{position:absolute;left:0;top:3px;width:44px;height:24px;border-radius:12px;background:#bbb}
+.knob{position:absolute;left:2px;top:2px;width:20px;height:20px;border-radius:10px;background:#fff}
+input:checked + .switch .track{background:#36c}
+input:checked + .switch .knob{left:22px}
+/* 5. A text field under its floating label. */
+.float-input{position:absolute;left:0;top:0;width:240px;height:28px;margin:0;padding:0 8px;font:16px -apple-system,sans-serif;box-sizing:border-box}
+.float{position:absolute;left:0;top:0;width:240px;height:28px;line-height:28px;padding-left:8px;box-sizing:border-box;color:#777;background:#fff;border:1px solid #999}
+/* Covers that are not the control's own label. */
+.plain-box{position:absolute;left:0;top:7px;margin:0}
+.banner{position:absolute;left:-4px;top:0;width:200px;height:30px;background:rgba(255,255,255,.95);border:1px solid #999}
+.over-other{position:absolute;left:0;top:0;line-height:28px;padding:0 8px;background:rgba(255,255,255,.95);border:1px solid #999}
+.side-label{position:absolute;left:260px;top:0;line-height:30px}
+.over-link{position:absolute;left:0;top:5px;width:20px;height:20px;line-height:20px;font-size:10px;overflow:hidden;background:#eee}
+</style></head><body>
+<!-- Controls whose own <label> covers them (ofs-vhe.37; Tests/WebKitEngineTests/LabelledControlTests.swift and the act
+     suite's click-labelled-controls case). The real input sits under its label, as styled checkboxes, radios and
+     switches do: (1) opacity 0 under a for= label that draws the box with ::before; (2) the visually-hidden pattern
+     (clipped, 1 px) under a for= label; (3) radios wrapped by their labels, each drawn as a pill by a span laid over
+     the hidden radio; (4) a switch whose for= label lays a track and knob over the visible checkbox; (5) a checkbox
+     inside its label, under the label's ::after; (6) a text field under its floating for= label. Then covers that are
+     not the control's own label, which must still be refused: (7) a role=dialog banner over a checkbox whose label is
+     elsewhere; (8) another control's label over a checkbox; (9) a link inside the checkbox's own label, laid over it
+     (a label hands no click on from a link inside it). The page's own world records every pointerdown, mousedown,
+     mouseup, click, input, change and focusin with its target (the nearest element with an id) and isTrusted in
+     window.__lc.log; window.__lc.state() gives every control's checked state, the focused element and the address's
+     hash. Everything fits in a 1280x800 viewport. No select, date, color or datalist control; nothing writes the
+     clipboard; the link never navigates. -->
+<div class="case"><input type="checkbox" id="offers" class="under"><label for="offers" id="offersLabel" class="styled">Email me offers</label></div>
+<div class="case"><input type="checkbox" id="remember" class="clipped"><label for="remember" id="rememberLabel" class="styled">Remember this device</label></div>
+<div class="case" role="radiogroup" aria-label="Size" id="sizes">
+  <label class="pill" id="sizeSLabel"><input type="radio" name="size" value="s" id="sizeS"><span>Small</span></label>
+  <label class="pill" id="sizeMLabel"><input type="radio" name="size" value="m" id="sizeM"><span>Medium</span></label>
+  <label class="pill" id="sizeLLabel"><input type="radio" name="size" value="l" id="sizeL"><span>Large</span></label>
+</div>
+<div class="case"><input type="checkbox" role="switch" id="dark" class="switch-input"><label for="dark" id="darkLabel" class="switch"><span class="track"><span class="knob"></span></span>Dark mode</label></div>
+<div class="case"><label class="styled-after" id="newsletterLabel"><input type="checkbox" id="newsletter" class="under">Weekly newsletter</label></div>
+<div class="case"><input id="city" class="float-input"><label for="city" id="cityLabel" class="float">Home city</label></div>
+<div class="case"><input type="checkbox" id="behindBanner" class="plain-box"><label for="behindBanner" id="behindBannerLabel" class="side-label">Behind banner</label><div id="banner" class="banner" role="dialog" aria-label="Cookie choices"></div></div>
+<div class="case"><input type="checkbox" id="victim" class="plain-box" aria-label="Under another label"><input type="checkbox" id="otherBox" class="under" style="left:400px"><label for="otherBox" id="otherLabel" class="over-other">Another option</label></div>
+<div class="case"><input type="checkbox" id="terms" class="under"><label for="terms" id="termsLabel" class="styled">I accept the <a href="#terms-text" id="termsLink" class="over-link">Terms of use</a></label></div>
+<script>
+(() => {
+  const log = [];
+  const nearestId = node => {
+    const el = node && node.nodeType === 3 ? node.parentElement : node;
+    const named = el && el.closest ? el.closest('[id]') : null;
+    return named ? named.id : (el && el.localName) || '?';
+  };
+  for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click', 'input', 'change', 'focusin']) {
+    document.addEventListener(type, event => log.push({ type, id: nearestId(event.target), trusted: event.isTrusted }), true);
+  }
+  document.getElementById('termsLink').addEventListener('click', event => event.preventDefault());
+  const boxes = ['offers', 'remember', 'sizeS', 'sizeM', 'sizeL', 'dark', 'newsletter', 'behindBanner', 'victim', 'otherBox', 'terms'];
+  const state = () => ({
+    checked: Object.fromEntries(boxes.map(id => [id, document.getElementById(id).checked])),
+    focused: document.activeElement ? (document.activeElement.id || document.activeElement.localName) : null,
+    hash: location.hash,
+  });
+  window.__lc = Object.freeze({
+    log,
+    state,
+    reset() { log.length = 0; return true; },
+    /** The events of `type` recorded on `id`, as `{count, trusted}` (trusted: every one was). */
+    count(type, id) {
+      const seen = log.filter(entry => entry.type === type && entry.id === id);
+      return { count: seen.length, trusted: seen.every(entry => entry.trusted) };
+    },
+  });
+  if (window.__fixture) {
+    __fixture.onReset = () => { log.length = 0; };
+    __fixture.liveState = state;
+  }
+})();
+</script>
+</body></html>

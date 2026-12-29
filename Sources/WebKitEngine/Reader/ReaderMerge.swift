@@ -52,7 +52,7 @@ enum ReaderMerge {
         /// Reads the script's reply object; nil for anything else.
         init?(reply value: Any?) {
             guard let reply = value as? [String: Any] else { return nil }
-            name = ExtractionText.collapse(reply["name"] as? String ?? "")
+            name = ExtractionText.collapse(LoneSurrogates.repaired(reply["name"] as? String ?? ""))
             source = reply["source"] as? String ?? "none"
             css = reply["css"] as? Bool ?? false
             visuallyHidden = reply["visuallyHidden"] as? Bool ?? false

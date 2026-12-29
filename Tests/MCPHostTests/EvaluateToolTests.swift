@@ -22,6 +22,14 @@ struct EvaluateToolTests {
         }
     }
 
+    /// Every switch on, but the stored switches can't be read (ofs-dc5).
+    private struct Unreadable: ProfilePolicyProviding {
+        func policy(for profile: ResolvedProfile) -> ProfilePolicy {
+            ProfilePolicy(settingsPlace: "Offstage Settings, Profiles, \(profile.name)",
+                          unreadableSettings: .init(problem: "settings.json is not a JSON object", place: "Offstage Settings, General"))
+        }
+    }
+
     private struct Rig {
         let engine = PageEngine()
         let registry: SessionRegistry
@@ -191,6 +199,24 @@ struct EvaluateToolTests {
         try await other.open()
         #expect(try await other.evaluate(["script": "return 1"]).isError == false, "another profile's switch applied")
         #expect(try await other.registry.profilePolicy(for: other.caller) == ResolvedProfilePolicy(profile: "default", policy: .standard))
+    }
+
+    @Test("while the stored switches can't be read, evaluate is refused before anything runs, though its switch is on, naming the problem and where it shows (ofs-dc5)")
+    func settingsUnreadable() async throws {
+        let rig = Rig(policies: Unreadable())
+        let refusal = ProfilePolicyRefusal.settingsUnreadable(.evaluate, problem: "settings.json is not a JSON object",
+                                                              place: "Offstage Settings, General")
+        await #expect(throws: refusal) { try await rig.evaluate(["script": "return 1", "world": "page"]) }
+        await #expect(throws: refusal) { try await rig.registry.requireAllowed(.evaluate, for: rig.caller) }
+        let (text, isError) = try await rig.rendered(["script": "return 1"])
+        #expect(isError)
+        #expect(text == "evaluate is refused for every profile while Offstage's settings can't be read (settings.json is not a JSON "
+            + "object), so nothing ran: a tool the person can switch off per profile stays off until then, since Offstage can't tell "
+            + "whether they did. Only the person using this Mac can fix it: Offstage Settings, General shows the problem, and "
+            + "changing any setting there writes a new file (a file fixed or removed by hand counts from the next call); ask them "
+            + "if you need evaluate. To read the page, use read (text or snapshot).")
+        #expect(await rig.engine.evaluations.isEmpty)
+        #expect(await rig.engine.tabsOpened == 0, "a refused call opened a tab")
     }
 
     @Test("a fill lock refuses the call with an error that says fill-locked and how to end it")

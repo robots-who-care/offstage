@@ -17,6 +17,7 @@ click-actionability-disabled
 click-actionability-clipped
 click-actionability-hidden
 click-delayed-content
+click-labelled-controls
 dialog-tool-accept
 dialog-tool-dismiss
 dialog-tool-prompt

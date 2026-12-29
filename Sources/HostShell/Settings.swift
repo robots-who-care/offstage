@@ -100,7 +100,10 @@ public struct OffstageSettings: Sendable, Equatable {
 /// - Keys this version does not know are kept when it writes, at the top level, in each profile and in `tools`, so a
 ///   later version's settings survive a round trip through this one.
 /// - A file that cannot be read or decoded gives the defaults and a `problem`; it is replaced only when the person changes
-///   a setting. A value that is not one of the offered choices (a keep time of 2 hours) reads as its default.
+///   a setting. A value that is not one of the offered choices (a keep time of 2 hours) reads as its default. While
+///   there is a problem the tools a profile can switch off are refused (the app's policy provider, ofs-dc5), so the file
+///   is read again at each use until it can be used: a file fixed or removed by hand applies at the next read. A missing
+///   file is not a problem (the first run): the defaults apply.
 /// - A failed write keeps the change in memory, so it applies until Offstage quits, and throws so the window can say so.
 public final class SettingsStore: Sendable {
     public static let fileName = "settings.json"
@@ -133,6 +136,14 @@ public final class SettingsStore: Sendable {
         loaded.withLock { state in Self.ensure(&state, from: fileURL).problem }
     }
 
+    /// The settings in force and the file's problem, from one read: what the policy provider asks on each call.
+    public var snapshot: (settings: OffstageSettings, problem: String?) {
+        loaded.withLock { state in
+            let current = Self.ensure(&state, from: fileURL)
+            return (current.settings, current.problem)
+        }
+    }
+
     /// The keep time in force now, in seconds. Read at each detach.
     public var detachedKeepSeconds: TimeInterval { current.detachedKeep.seconds }
 
@@ -157,21 +168,31 @@ public final class SettingsStore: Sendable {
         }
     }
 
+    /// The state in memory, reading the file on first use, and again at each use while it could not be used (ofs-dc5).
+    /// A file still unusable keeps what is in memory (a change whose write failed applies until Offstage quits), with
+    /// the newest reason; one that can be used now, or is gone, replaces it.
     private static func ensure(_ state: inout Loaded?, from url: URL) -> Loaded {
-        if let state { return state }
+        if let current = state, current.problem == nil { return current }
         let fresh = read(url)
-        state = fresh
-        return fresh
+        guard var current = state, fresh.problem != nil else {
+            state = fresh
+            return fresh
+        }
+        current.problem = fresh.problem
+        state = current
+        return current
     }
 
     // MARK: The file
 
     private static func read(_ url: URL) -> Loaded {
-        guard FileManager.default.fileExists(atPath: url.path) else { return Loaded(settings: OffstageSettings()) }
+        // Only a file that is not there is "missing" (a first run: the defaults, no problem). Any other failure, a dangling
+        // link or a folder that cannot be searched included, is a problem, so the switchable tools stay refused (ofs-dc5).
         let data: Data
         do {
             data = try Data(contentsOf: url)
         } catch {
+            if isNoSuchFile(error) { return Loaded(settings: OffstageSettings()) }
             return Loaded(settings: OffstageSettings(), problem: "settings.json cannot be read (\((error as NSError).localizedDescription))")
         }
         guard let top = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
@@ -181,6 +202,21 @@ public final class SettingsStore: Sendable {
             return Loaded(settings: OffstageSettings(), problem: "settings.json's \"version\" is not \(OffstageSettings.currentVersion)")
         }
         return Loaded(settings: decode(top), raw: data)
+    }
+
+    /// Whether `error` says the file does not exist (ENOENT), as opposed to existing but unreadable. A dangling symbolic link
+    /// reads as no such file too, so it is checked apart: a link whose target is gone is a problem, not a first run.
+    private static func isNoSuchFile(_ error: Error) -> Bool {
+        let error = error as NSError
+        let posix = (error.userInfo[NSUnderlyingErrorKey] as? NSError).flatMap { $0.domain == NSPOSIXErrorDomain ? $0.code : nil }
+        let noSuchFile = (error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError && (posix == nil || posix == Int(ENOENT)))
+            || (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT))
+        guard noSuchFile, let path = error.userInfo[NSFilePathErrorKey] as? String ?? (error.userInfo[NSURLErrorKey] as? URL)?.path else {
+            return noSuchFile
+        }
+        // lstat succeeds on a dangling link: something is there, so it is not a missing file.
+        var info = stat()
+        return lstat(path, &info) != 0
     }
 
     static func decode(_ top: [String: Any]) -> OffstageSettings {

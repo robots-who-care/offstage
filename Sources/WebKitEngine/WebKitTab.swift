@@ -266,7 +266,7 @@ final class WebKitTab {
     var refusedFileChoosers: Int { uiDelegate.refusedFileChoosers }
 
     var summary: TabSummary {
-        TabSummary(tab: id, url: webView.url, title: webView.title)
+        TabSummary(tab: id, url: webView.url, title: webView.title.map(LoneSurrogates.repaired))
     }
 
     /// A main-frame load WebKit began for a navigation has not committed yet (`NavigationTracker.hasUncommittedLoad`): the
@@ -454,13 +454,13 @@ final class WebKitTab {
 
     /// The page's title. WebKit can report a load finished before it has published the title to
     /// `webView.title` (seen on a first load in a cold process), so an empty title is read from
-    /// the document, which is authoritative.
+    /// the document, which is authoritative. A lone surrogate in it is repaired to U+FFFD (ofs-285.17).
     private func currentTitle() async -> String? {
-        if let title = webView.title, !title.isEmpty { return title }
+        if let title = webView.title, !title.isEmpty { return LoneSurrogates.repaired(title) }
         let script = "return document.title"
         guard case .string(let documentTitle)? = try? await evaluate(script, arguments: [:], timeout: .seconds(2)),
-              !documentTitle.isEmpty else { return webView.title }
-        return documentTitle
+              !documentTitle.isEmpty else { return webView.title.map(LoneSurrogates.repaired) }
+        return LoneSurrogates.repaired(documentTitle)
     }
 
     private func startNavigation(_ target: NavigationTarget) -> WKNavigation? {
@@ -476,17 +476,18 @@ final class WebKitTab {
 
     /// Text: the agent world's `innerText` of every frame. Markdown: the markdown converter in every frame text mode
     /// reads (ofs-5uz.5). Snapshot: the reader bridge's read (ofs-vhe.3), which the bridge then holds, so refs from this
-    /// read are the ones actions resolve against (ofs-vhe.6).
+    /// read are the ones actions resolve against (ofs-vhe.6). Each lone surrogate in the page's text becomes U+FFFD
+    /// (`LoneSurrogates`, ofs-285.17): text and markdown here, the snapshot's lines as the extraction's JSON is parsed.
     func read(as mode: ReadMode, timeout: Duration) async throws(EngineError) -> PageContent {
         switch mode {
         case .text:
             let body = try await FrameTextReader(webView: webView).readText(timeout: timeout)
-            return PageContent(url: webView.url, title: await currentTitle(), body: body)
+            return PageContent(url: webView.url, title: await currentTitle(), body: LoneSurrogates.repaired(body))
         case .markdown:
             // The page's URL as the reply gives it: relative link targets resolve against it.
             let url = webView.url
             let body = try await FrameTextReader(webView: webView).readMarkdown(base: url, timeout: timeout)
-            return PageContent(url: url, title: await currentTitle(), body: body)
+            return PageContent(url: url, title: await currentTitle(), body: LoneSurrogates.repaired(body))
         case .snapshot:
             let read = try await reader.read(timeout: timeout)
             let snapshot = PageSnapshot(read, viewport: webView.bounds.size)

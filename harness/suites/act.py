@@ -17,7 +17,9 @@ click-actionability-covered (a hostile cover name only in the untrusted block, 5
 click-actionability-waited (the cover removed by a page timer about 1 s in), click-actionability-disabled and
 click-actionability-clipped (refused at once), and click-delayed-content (ofs-vhe.15's click clause on
 delayed.html: a 300 ms timer's content is there for a read right after the click; the default 1.5 s one is
-the known limit, recorded). The click cases follow the runner's --route: the input line and isTrusted are
+the known limit, recorded), and click-labelled-controls (ofs-vhe.37, labelled-controls.html: a checkbox, a radio
+and a switch whose real input sits under its own label are clicked through the label and toggle once; a banner
+that is not the control's label is still refused naming it). The click cases follow the runner's --route: the input line and isTrusted are
 those of the pinned route (js: script events, untrusted). No click case touches a select, date, color or
 datalist control, and no page here writes the clipboard.
 
@@ -640,6 +642,60 @@ def click_delayed_content(ctx):
     ctx.record(known_limit_tries=tries)
 
 
+# Controls under their own labels (ofs-vhe.37), on labelled-controls.html: (role, name, element id). Each label's id is
+# the control's id with "Label" after it.
+LABELLED_CONTROLS = (("checkbox", "Email me offers", "offers"), ("radio", "Medium", "sizeM"), ("switch", "Dark mode", "dark"))
+
+
+def lc_state(helper):
+    return page_value(helper, "return window.__lc.state()")
+
+
+def lc_count(helper, kind, element_id):
+    return page_value(helper, "return window.__lc.count(kind, id)", arguments={"kind": kind, "id": element_id})
+
+
+def click_labelled_controls(ctx):
+    """ofs-vhe.37: a checkbox invisible (opacity 0) under its for= label, a radio inside its label under a drawn pill and
+    a switch under its label's drawn track: a click by ref on each lands in the label, as a person's would, which hands
+    it on, so the control toggles once: one change event, the press with the route's isTrusted, no actionability wait and
+    no covered refusal. A checkbox under a banner that is not its label is still refused after the 5 s cap, the cover
+    named only in the untrusted block, and nothing reaches the page."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "labelled-controls.html")
+    lines = [(role, name) for role, name, _ in LABELLED_CONTROLS] + [("checkbox", "Behind banner")]
+    *refs, banner_ref = refs_in_one_read(ctx, helper, *lines)
+    trusted = expected_trusted(ctx)
+    timings = {}
+    for (role, name, element_id), ref in zip(LABELLED_CONTROLS, refs):
+        page_value(helper, "return window.__lc.reset()")
+        before = (lc_state(helper) or {}).get("checked", {}).get(element_id)
+        started = time.monotonic()
+        reply = click(helper, ref=ref)
+        timings[element_id] = round(time.monotonic() - started, 2)
+        outside, _ = expect_clicked(ctx, reply, f"{role} {name}", ref=ref)
+        ctx.expect(not any(line.startswith("actionability: ") for line in outside), f"{name}: the click waited: {outside}")
+        after = (lc_state(helper) or {}).get("checked", {}).get(element_id)
+        ctx.expect(before is False and after is True, f"{name}: checked {after}, was {before}")
+        change = lc_count(helper, "change", element_id)
+        ctx.expect(change == {"count": 1, "trusted": True}, f"{name}: change {change}, wanted one trusted change")
+        press = lc_count(helper, "pointerdown", f"{element_id}Label")
+        ctx.expect(press == {"count": 1, "trusted": trusted}, f"{name}: the press on its label {press}, wanted one, isTrusted {trusted}")
+
+    page_value(helper, "return window.__lc.reset()")
+    started = time.monotonic()
+    reply = click(helper, ref=banner_ref)
+    took = time.monotonic() - started
+    outside, inside = expect_not_actionable(ctx, reply, took, banner_ref, "receives events",
+                                            "another element covers it where it would be clicked, named in the page block")
+    ctx.expect(any(line == '- dialog "Cookie choices" (div#banner) [covers the element]' for line in inside),
+               f"the banner is not named in the block: {inside}")
+    ctx.expect(not any("Cookie choices" in line or "#banner" in line for line in outside), f"the cover's name or id outside the block: {outside}")
+    ctx.expect(page_value(helper, "return window.__lc.log.length") == 0, "the page recorded an event: something was sent")
+    ctx.expect((lc_state(helper) or {}).get("checked", {}).get("behindBanner") is False, "the covered checkbox changed")
+    ctx.record(click_seconds=timings, covered_seconds=round(took, 2))
+
 
 # The fill tool (ofs-vhe.19).
 
@@ -1148,6 +1204,7 @@ CASES = {
     "click-actionability-clipped": click_actionability_clipped,
     "click-actionability-hidden": click_actionability_hidden,
     "click-delayed-content": click_delayed_content,
+    "click-labelled-controls": click_labelled_controls,
     "dialog-tool-accept": dialog_tool_accept,
     "dialog-tool-dismiss": dialog_tool_dismiss,
     "dialog-tool-prompt": dialog_tool_prompt,

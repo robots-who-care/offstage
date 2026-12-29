@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><script src="/fixture-config.js"></script><script src="/common.js"></script><title>Fixture surrogates</title>
+<style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,a{display:block;margin:6px 0}</style></head><body>
+<!-- Page text with lone UTF-16 surrogates (ofs-285.17; Tests/WebKitEngineTests/LoneSurrogateTests.swift). A UTF-8 file
+     cannot hold a lone surrogate, so the page's script writes them at load: a lone high surrogate (U+D83D) and a lone
+     low one (U+DE00) in body text, a low one then a high one (two lone surrogates, not a pair), the title, a button's
+     accessible name (aria-label), an input's value, a link's text and a heading. Beside them, text that must come
+     through unchanged: plain ASCII, an accented letter and an emoji written as a valid surrogate pair. Every string the
+     page writes starts with fx-. The button counts its clicks (window.__ls.clicks). No select, picker or clipboard. -->
+<h1 id="heading">Fx surrogates</h1>
+<p id="plain">fx-plain-text caf&eacute; &#x1F600; fx-plain-end</p>
+<p id="high"></p>
+<p id="low"></p>
+<p id="reversed"></p>
+<button id="save">Save</button>
+<input id="field" aria-label="Fx field">
+<a id="link" href="#fx-link-target"></a>
+<script>
+(() => {
+  const HIGH = String.fromCharCode(0xD83D);
+  const LOW = String.fromCharCode(0xDE00);
+  const byId = id => document.getElementById(id);
+  document.title = 'fx-title ' + HIGH + ' fx-title-end';
+  byId('heading').textContent = 'fx-heading ' + LOW + ' fx-heading-end';
+  byId('high').textContent = 'fx-high ' + HIGH + ' fx-high-end';
+  byId('low').textContent = 'fx-low ' + LOW + ' fx-low-end';
+  byId('reversed').textContent = 'fx-reversed ' + LOW + HIGH + ' fx-reversed-end';
+  byId('save').setAttribute('aria-label', 'fx-save ' + LOW + ' fx-save-end');
+  byId('field').value = 'fx-value ' + HIGH + ' fx-value-end';
+  byId('link').textContent = 'fx-link ' + HIGH + ' fx-link-end';
+  byId('link').addEventListener('click', event => event.preventDefault());
+  let clicks = 0;
+  byId('save').addEventListener('click', () => { clicks += 1; });
+  window.__ls = Object.freeze({ get clicks() { return clicks; } });
+})();
+</script>
+</body></html>

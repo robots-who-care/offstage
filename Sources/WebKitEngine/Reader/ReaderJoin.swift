@@ -71,9 +71,10 @@ struct ReaderJoin {
                                     in: webView, frame: frame, world: world, timeout: timeout) as? Bool ?? false
     }
 
-    /// Every uid in the extraction JSON whose node carries the join's tag.
+    /// Every uid in the extraction JSON whose node carries the join's tag. Lone surrogates in page text are repaired first,
+    /// as `ExtractionDocument.parse` repairs them (ofs-285.17).
     static func tags(inJSON text: String) -> [String: Tag] {
-        guard let data = text.data(using: .utf8),
+        guard let data = LoneSurrogates.repairedJSON(text).data(using: .utf8),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
         var tags: [String: Tag] = [:]
         var stack: [[String: Any]] = [root]

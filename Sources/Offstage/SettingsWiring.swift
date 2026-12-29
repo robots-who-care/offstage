@@ -7,8 +7,17 @@ import RelayWire
 /// What each profile allows, from the Settings window's stored switches (ofs-ml8.19; docs/decisions.md, "Settings v1").
 /// The session registry asks on every call that a profile can switch off, and the store answers from memory, so a switch
 /// the person changes applies to the next call. Switches are keyed by the profile's identity, never its name.
+///
+/// While settings.json cannot be used (the store's `problem`: unreadable, not a JSON object, or another `version`), the
+/// policy carries the problem, so every tool in `ProfileToolSwitch` is refused for every profile, naming it and the
+/// General pane (docs/decisions.md, "An unreadable settings.json refuses the switchable tools", ofs-dc5). The store reads
+/// the file again at each use meanwhile, so a fixed or removed file applies at the next call; a missing one is the
+/// first run, and the defaults apply.
 struct StoredProfilePolicies: ProfilePolicyProviding {
     let settings: SettingsStore
+
+    /// Where the person sees why settings.json cannot be used.
+    static let problemPlace = "Offstage Settings, General"
 
     /// Where the person finds the switch, in words a refusal passes on to the agent.
     static func settingsPlace(for name: String) -> String {
@@ -16,9 +25,11 @@ struct StoredProfilePolicies: ProfilePolicyProviding {
     }
 
     func policy(for profile: ResolvedProfile) -> ProfilePolicy {
-        ProfilePolicy(
-            allowsEvaluate: settings.current.allowsEvaluate(storeKey: profile.identity.storeKey),
-            settingsPlace: Self.settingsPlace(for: profile.name))
+        let (current, problem) = settings.snapshot
+        return ProfilePolicy(
+            allowsEvaluate: current.allowsEvaluate(storeKey: profile.identity.storeKey),
+            settingsPlace: Self.settingsPlace(for: profile.name),
+            unreadableSettings: problem.map { ProfilePolicy.UnreadableSettings(problem: $0, place: Self.problemPlace) })
     }
 }
 

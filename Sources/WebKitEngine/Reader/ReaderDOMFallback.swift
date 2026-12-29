@@ -221,13 +221,13 @@ private struct DOMLine {
     init?(_ value: Any) {
         guard let object = value as? [String: Any] else { return nil }
         depth = max(0, (object["depth"] as? NSNumber)?.intValue ?? 0)
-        text = object["text"] as? String
+        text = (object["text"] as? String).map(LoneSurrogates.repaired)
         // A role is printed bare before the name and the tags, so only an ARIA-style token passes (ofs-vhe.6).
         let raw = object["role"] as? String ?? "generic"
         role = ExtractionNode.isRoleToken(raw) ? raw : "generic"
-        name = object["name"] as? String ?? ""
+        name = LoneSurrogates.repaired(object["name"] as? String ?? "")
         source = (object["source"] as? String).flatMap { ExtractionNode.isRoleToken($0) ? $0 : nil } ?? "none"
-        inline = object["inline"] as? String ?? ""
+        inline = LoneSurrogates.repaired(object["inline"] as? String ?? "")
         url = (object["url"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         states = (object["states"] as? [Any] ?? []).compactMap { $0 as? String }.filter(Self.isState)
         rect = ReaderBridge.rect(object["rect"])

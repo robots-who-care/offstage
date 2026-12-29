@@ -111,6 +111,43 @@ struct SettingsStoreTests {
         }
     }
 
+    @Test("a file that can't be used is read again at each use until it can (ofs-dc5); then it is kept in memory as before")
+    func unusableFileReadAgain() throws {
+        let state = try settingsScratchState()
+        try state.write(Data("not json".utf8), named: SettingsStore.fileName)
+        let store = SettingsStore(stateDirectory: state)
+        #expect(store.snapshot.problem?.contains("not a JSON object") == true)
+        try state.write(Data(#"{"version": 2}"#.utf8), named: SettingsStore.fileName)
+        #expect(store.problem?.contains(#""version" is not 1"#) == true, "the newest reason")
+
+        try state.write(Data(#"{"version": 1, "detachedKeepSeconds": 3600, "profiles": {"name:a": {"name": "a", "tools": {"evaluate": false}}}}"#.utf8),
+                        named: SettingsStore.fileName)
+        let fixed = store.snapshot
+        #expect(fixed.problem == nil && fixed.settings.detachedKeep == .oneHour && !fixed.settings.allowsEvaluate(storeKey: "name:a"))
+        try state.write(Data("broken again".utf8), named: SettingsStore.fileName)
+        #expect(store.problem == nil && store.current.detachedKeep == .oneHour, "a file read once is kept: the app is its only writer")
+
+        // Removed while it could not be used: the defaults, with no problem.
+        let other = SettingsStore(stateDirectory: state)
+        #expect(other.problem != nil)
+        try FileManager.default.removeItem(at: other.fileURL)
+        #expect(other.snapshot.problem == nil && other.current == OffstageSettings())
+        #expect(!FileManager.default.fileExists(atPath: other.fileURL.path), "reading writes nothing")
+    }
+
+    @Test("while the file can't be used and can't be written, a change stays in memory with the problem")
+    func unusableAndUnwritable() throws {
+        let state = try settingsScratchState()
+        try state.write(Data("not json".utf8), named: SettingsStore.fileName)
+        let store = SettingsStore(stateDirectory: state)
+        #expect(store.problem != nil)
+        #expect(chmod(state.root.path, 0o500) == 0)
+        defer { chmod(state.root.path, 0o700) }
+        #expect(throws: StateDirectory.Failure.self) { try store.update { $0.detachedKeep = .oneWeek } }
+        #expect(store.current.detachedKeep == .oneWeek, "the change applies until Offstage quits")
+        #expect(store.problem?.contains("not a JSON object") == true, "the file still can't be used")
+    }
+
     @Test("a keep time that is not offered, or a switch that is not a Boolean, reads as its default")
     func oddValues() throws {
         let state = try settingsScratchState()
@@ -402,6 +439,19 @@ struct SettingsWindowTests {
         pane.keepChosen(pane.keepPopUp)
         #expect(store.current.detachedKeep == .oneHour)
         #expect(!pane.problem.isHidden && pane.problem.stringValue.contains("applies until Offstage quits"))
+    }
+
+    @Test("General: while settings.json can't be used the pane names the problem and says the switchable tools are refused (ofs-dc5)")
+    func generalUnusableFile() throws {
+        let state = try settingsScratchState()
+        try state.write(Data("not json".utf8), named: SettingsStore.fileName)
+        let pane = GeneralSettingsPane(store: SettingsStore(stateDirectory: state)) { _ in }
+        #expect(!pane.problem.isHidden)
+        #expect(pane.problem.stringValue == "settings.json is not a JSON object. Until the file can be read, Offstage uses the "
+            + "defaults and refuses the tools you can switch off in Profiles, for every profile. Changing a setting replaces the file.")
+        try state.write(Data(#"{"version": 1}"#.utf8), named: SettingsStore.fileName)
+        pane.refresh()
+        #expect(pane.problem.isHidden, "a file fixed by hand clears it at the next refresh")
     }
 
     // MARK: Profiles

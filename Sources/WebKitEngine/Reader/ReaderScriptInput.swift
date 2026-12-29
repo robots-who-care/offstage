@@ -10,7 +10,7 @@ import WebKit
 @MainActor
 enum ScriptInputScript {
     /// The script's `VERSION`. A test checks that the two agree.
-    static let version = 3
+    static let version = 4
     static let globalName = "offstageScriptInput"
     static var source: String { ScriptInputSource.text }
 

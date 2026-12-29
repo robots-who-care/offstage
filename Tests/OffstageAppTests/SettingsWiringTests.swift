@@ -46,6 +46,93 @@ struct SettingsWiringTests {
         #expect(policies.policy(for: site).allowsEvaluate)
     }
 
+    /// The refusal every switched tool gets while settings.json can't be used, whatever the profile.
+    private func expectRefusesEverySwitchedTool(_ policies: StoredProfilePolicies, problem words: String,
+                                                sourceLocation: SourceLocation = #_sourceLocation) {
+        for profile in [work, site, otherSite] {
+            let policy = policies.policy(for: profile)
+            #expect(policy.unreadableSettings?.place == "Offstage Settings, General", sourceLocation: sourceLocation)
+            #expect(policy.unreadableSettings?.problem.contains(words) == true,
+                    "\(policy.unreadableSettings?.problem ?? "no problem")", sourceLocation: sourceLocation)
+            for toolSwitch in ProfileToolSwitch.allCases {
+                #expect(!policy.allows(toolSwitch), "\(toolSwitch) allowed for \(profile.name)", sourceLocation: sourceLocation)
+                guard case .settingsUnreadable(toolSwitch, let problem, "Offstage Settings, General")? =
+                        policy.refusal(for: toolSwitch, profile: profile.name) else {
+                    Issue.record("\(toolSwitch) for \(profile.name): \(String(describing: policy.refusal(for: toolSwitch, profile: profile.name)))",
+                                 sourceLocation: sourceLocation)
+                    continue
+                }
+                #expect(problem.contains(words), sourceLocation: sourceLocation)
+            }
+        }
+    }
+
+    @Test("while settings.json can't be used, every switched tool is refused for every profile, naming the problem and the General pane (ofs-dc5)")
+    func unusableFileRefuses() throws {
+        #expect(ProfileToolSwitch.allCases.map(\.tool) == [.evaluate], "the switch list changed: check the Profiles pane and this test")
+        for (contents, words) in [("not json", "not a JSON object"), (#"{"version": 2, "profiles": {}}"#, #""version" is not 1"#),
+                                  (#"["version", 1]"#, "not a JSON object")] {
+            let state = try scratchState()
+            try state.write(Data(contents.utf8), named: SettingsStore.fileName)
+            expectRefusesEverySwitchedTool(StoredProfilePolicies(settings: SettingsStore(stateDirectory: state)), problem: words)
+        }
+
+        // A file that exists but cannot be opened.
+        let state = try scratchState()
+        try state.write(Data(#"{"version": 1}"#.utf8), named: SettingsStore.fileName)
+        let file = state.root.appending(path: SettingsStore.fileName).path
+        #expect(chmod(file, 0) == 0)
+        defer { chmod(file, 0o600) }
+        expectRefusesEverySwitchedTool(StoredProfilePolicies(settings: SettingsStore(stateDirectory: state)), problem: "cannot be read")
+
+        // A dangling symbolic link: something is there, so it is not the first run (stat-based checks read it as missing).
+        let linked = try scratchState()
+        let link = linked.root.appending(path: SettingsStore.fileName).path
+        #expect(symlink(linked.root.appending(path: "gone.json").path, link) == 0)
+        expectRefusesEverySwitchedTool(StoredProfilePolicies(settings: SettingsStore(stateDirectory: linked)), problem: "cannot be read")
+    }
+
+    @Test("a missing settings.json is the first run, not a problem: the defaults allow every switched tool, and nothing is written")
+    func missingFileAllows() throws {
+        let settings = SettingsStore(stateDirectory: try scratchState())
+        let policies = StoredProfilePolicies(settings: settings)
+        for profile in [work, site] {
+            let policy = policies.policy(for: profile)
+            #expect(policy.unreadableSettings == nil)
+            for toolSwitch in ProfileToolSwitch.allCases {
+                #expect(policy.allows(toolSwitch) && policy.refusal(for: toolSwitch, profile: profile.name) == nil)
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: settings.fileURL.path))
+    }
+
+    @Test("a file fixed by hand applies at the next call, its switches with it; one removed while broken gives the defaults")
+    func fixedFileAllowsAgain() throws {
+        let state = try scratchState()
+        let settings = SettingsStore(stateDirectory: state)
+        let policies = StoredProfilePolicies(settings: settings)
+        try state.write(Data("{\"version\": 1,".utf8), named: SettingsStore.fileName)
+        expectRefusesEverySwitchedTool(policies, problem: "not a JSON object")
+
+        try state.write(Data(#"{"version": 1, "profiles": {"name:work": {"name": "work", "tools": {"evaluate": false}}}}"#.utf8),
+                        named: SettingsStore.fileName)
+        #expect(policies.policy(for: site).unreadableSettings == nil)
+        #expect(policies.policy(for: site).allows(.evaluate), "the fixed file applies at the next call")
+        #expect(policies.policy(for: work).refusal(for: .evaluate, profile: "work")
+                == .evaluateOff(profile: "work", settingsPlace: "Offstage Settings, Profiles, work"), "and so do its switches")
+        #expect(settings.problem == nil)
+
+        // Once read, the file is kept in memory as before: the app is its only writer.
+        try state.write(Data("broken".utf8), named: SettingsStore.fileName)
+        #expect(policies.policy(for: site).allows(.evaluate))
+
+        // A store that meets the broken file, then sees it removed.
+        let removed = StoredProfilePolicies(settings: SettingsStore(stateDirectory: state))
+        expectRefusesEverySwitchedTool(removed, problem: "not a JSON object")
+        try FileManager.default.removeItem(at: settings.fileURL)
+        #expect(removed.policy(for: work).allows(.evaluate) && removed.policy(for: work).unreadableSettings == nil)
+    }
+
     @Test("the pane's map: entries and problems as listed; a malformed file is locked with the reason")
     func mapConversion() {
         let loaded = ProfileMapListing(state: .loaded, entries: [.init(key: "~/a", profile: "a"), .init(key: "/b", profile: nil)],
@@ -141,5 +228,36 @@ struct ToolHostSettingsWiringTests {
         #expect(registry.ledger.detachedRetention() == DetachedKeep.standard.seconds)
         try settings.update { $0.detachedKeep = .eightHours }
         #expect(registry.ledger.detachedRetention() == 28_800)
+    }
+
+    @Test("evaluate through the registry ToolHost builds: refused while settings.json can't be used, nothing run; runs once it is fixed")
+    func evaluateRefusedWhileUnusable() async throws {
+        let state = try scratchState()
+        try state.write(Data("not json".utf8), named: SettingsStore.fileName)
+        let settings = SettingsStore(stateDirectory: state)
+        let selector = ProfileSelector(mapFile: state.root.appending(path: ProfileSelector.mapFileName))
+        let registry = ToolHost.makeRegistry(engine: InertEngine(), profiles: selector, settings: settings, sessionNamed: {})
+        let hello = HelperHello(
+            claudeSessionID: "claude-unusable", claudeProjectDirectory: "/work/p", currentDirectory: "/work/p", parentProcessID: 4000,
+            helperProcessID: 5000, isReconnect: false, profileFlag: "work", profileEnvironment: nil)
+        let attachment = registry.ledger.attach(hello)
+        let caller = CallerIdentity(claudeSessionID: "claude-unusable", projectDirectory: "/work/p", connectionID: attachment.connectionID)
+        let evaluate = EvaluateTool(engine: InertEngine(), tabs: registry, policies: registry)
+        let call = ToolCall(tool: .evaluate, arguments: ["script": "return 1"], caller: caller)
+
+        do {
+            _ = try await evaluate.run(call)
+            Issue.record("evaluate ran while settings.json could not be used")
+        } catch let refusal as ProfilePolicyRefusal {
+            #expect(refusal == .settingsUnreadable(.evaluate, problem: "settings.json is not a JSON object", place: "Offstage Settings, General"))
+            #expect(refusal.description.hasPrefix(
+                "evaluate is refused for every profile while Offstage's settings can't be read (settings.json is not a JSON object)"))
+            #expect(refusal.description.contains("Offstage Settings, General shows the problem"))
+        }
+
+        try state.write(Data(#"{"version": 1}"#.utf8), named: SettingsStore.fileName)
+        // Past the policy, the call reaches the tab, which the inert engine cannot open: the switch let it through.
+        await #expect(throws: EngineError.self) { _ = try await evaluate.run(call) }
+        #expect(try await registry.profilePolicy(for: caller).policy == ProfilePolicy(settingsPlace: "Offstage Settings, Profiles, work"))
     }
 }

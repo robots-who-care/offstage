@@ -36,7 +36,7 @@
 // lazily, in a frame the user script missed (docs/architecture.md, "Reader world and frames").
 (() => {
   'use strict';
-  const VERSION = 8;
+  const VERSION = 9;
   const installed = globalThis.offstageReader;
   if (installed && installed.version === VERSION) return VERSION;
 
@@ -136,6 +136,55 @@
     for (let n = node, depth = 0; n && depth < 4096; n = flatParent(n), depth++) if (isMenuList(n)) return true;
     return false;
   };
+
+  // Hits through a control's own label (ofs-vhe.37). A styled checkbox or radio often sits under its own <label>
+  // (opacity 0 or clipped, with the label drawing the box), or the label lays a drawn control over it. A person clicks
+  // there, and the label's activation clicks (or focuses) the control, so a hit inside one of the element's own labels
+  // counts as a hit on it, as long as the label would hand the click on: WebKit's label does nothing when the click's
+  // target is interactive content inside it (a link in "I accept the terms"), so such a hit stays a cover. Selects
+  // (their menus), file inputs and the picker inputs are left out: their label clicks open native UI, which the point
+  // route's gates judge only on the control itself.
+
+  /** Input types whose label click activates them (checkbox, radio, buttons) or focuses them (the text types). */
+  const LABEL_CLICK_INPUT_TYPES = new Set(['checkbox', 'radio', 'button', 'submit', 'reset',
+    'text', 'search', 'email', 'url', 'tel', 'password', 'number']);
+  /** A control a click on its own label reaches: a checkbox, radio, button or text-taking input, a text area or a button. */
+  const labelClickReaches = el => {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.localName === 'input') return LABEL_CLICK_INPUT_TYPES.has(el.type);
+    return el.localName === 'textarea' || el.localName === 'button';
+  };
+  /** HTML interactive content, as WebKit's label counts it (`isInteractiveContent`): a click on one stays with it. */
+  const isInteractiveContent = n => {
+    if (!n || n.nodeType !== 1) return false;
+    switch (n.localName) {
+      case 'a': return n.hasAttribute('href');
+      case 'button': case 'details': case 'summary': case 'embed': case 'iframe': case 'label': case 'select': case 'textarea':
+        return true;
+      case 'input': return n.type !== 'hidden';
+      case 'img': case 'object': return n.hasAttribute('usemap');
+      case 'audio': case 'video': return n.hasAttribute('controls');
+      default: return false;
+    }
+  };
+  /**
+   * The label of `el`'s own (`el.labels`) that a hit at `node` is in, when that label would hand a click there on to
+   * `el` (no interactive content between the hit and the label), else null. Null too for a control `labelClickReaches`
+   * leaves out.
+   */
+  const ownLabelAt = (el, node) => {
+    if (!labelClickReaches(el) || !node) return null;
+    const labels = el.labels ? Array.from(el.labels) : [];
+    if (!labels.length) return null;
+    const start = node.nodeType === 3 ? node.parentElement : node;
+    for (let n = start, depth = 0; n && n.nodeType === 1 && depth < 4096; n = flatParent(n), depth++) {
+      if (labels.includes(n)) return n;
+      if (isInteractiveContent(n)) return null;
+    }
+    return null;
+  };
+  /** A hit at `node` reaches `el`: it is `el` or inside it in the flat tree, or inside one of `el`'s own labels. */
+  const hitReaches = (el, node) => !!el && !!node && (flatContains(el, node) || ownLabelAt(el, node) !== null);
   /** True when the element or an ancestor across shadow boundaries has aria-hidden="true". */
   const inAriaHidden = el => {
     for (let n = el; n && n.nodeType === 1; n = composedParent(n)) if (attr(n, 'aria-hidden') === 'true') return true;
@@ -867,7 +916,8 @@
 
   /**
    * A point for the element in its frame's viewport (CSS pixels): the centre of the visible part of its first box
-   * whose hit test lands on the element or inside it, trying its own boxes, then its children's. `hit` is false
+   * whose hit test lands on the element or inside it (or inside one of its own labels, `hitReaches`), trying its own
+   * boxes, then its children's. `hit` is false
    * when every visible candidate is covered, null when none is in the viewport.
    */
   const pointOf = el => {
@@ -892,7 +942,7 @@
       if (!first) first = point;
       if (!inViewport) continue;
       const hit = hitAt(el.ownerDocument, point.x, point.y);
-      if (hit && flatContains(el, hit)) return Object.assign({ status: 'ok', hit: true, rect }, point);
+      if (hitReaches(el, hit)) return Object.assign({ status: 'ok', hit: true, rect }, point);
       if (!covered) covered = Object.assign({ hitTag: hit ? hit.localName : null }, point);
     }
     if (covered) return Object.assign({ status: 'ok', hit: false, rect }, covered);
@@ -966,7 +1016,8 @@
   /**
    * One pass of the point route in this frame, no scrolling: for each candidate box in order, the centre of its part
    * inside the viewport, hit-tested here; the first point whose hit is the element or inside it (flat tree, open and
-   * closed shadow roots) wins. `{status: 'ok', x, y, via, opensMenu}` (`opensMenu`: the hit is in a menu-style
+   * closed shadow roots), or inside one of its own labels that hands the click on (`hitReaches`, ofs-vhe.37), wins.
+   * `{status: 'ok', x, y, via, opensMenu}` (`opensMenu`: the hit is in a menu-style
    * `<select>`, so a click there opens its menu), `{status: 'covered', x, y, via, cover}` (the first
    * covered candidate's point and cover), `{status: 'out-of-view'}` (no candidate inside the viewport) or
    * `{status: 'no-box'}` (no candidate at all). Coordinates are this frame's viewport, CSS pixels.
@@ -990,7 +1041,7 @@
       const x = (left + right) / 2;
       const y = (top + bottom) / 2;
       const hit = hitAt(el.ownerDocument, x, y);
-      if (hit && flatContains(el, hit)) return { status: 'ok', x, y, via, opensMenu: inMenuList(hit) };
+      if (hitReaches(el, hit)) return { status: 'ok', x, y, via, opensMenu: inMenuList(hit) };
       const cover = describeCover(hit, el);
       if (cover.containsTarget) { if (!contained) contained = { status: 'covered', x, y, via, cover }; }
       else if (!covered) covered = { status: 'covered', x, y, via, cover };
@@ -1087,7 +1138,8 @@
       if (state.judged === null) {
         if (!first.has(event.type)) return;
         const path = event.composedPath();
-        state.judged = path.includes(el);
+        // On the element, or (ofs-vhe.37) inside one of its own labels that hands the click on to it.
+        state.judged = path.includes(el) || ownLabelAt(el, path[0] || event.target) !== null;
         if (!state.judged) state.cover = describeCover(path[0] || event.target, el);
       }
       if (state.judged === false) {
@@ -1505,6 +1557,8 @@
     /** The flat-tree parent (a slotted node's slot, else the composed parent) and containment by it. */
     flatParent,
     flatContains,
+    /** Whether a hit reaches an element: on it or inside it, or inside one of its own labels that hands the click on. */
+    hitReaches,
     /** What covers `el` at a hit: `{role, name, tag, containsTarget}` (see `describeCover`). */
     describeCover,
     /** A `<select>` that opens a native menu (not a list box), and whether a node is in one in the flat tree. */

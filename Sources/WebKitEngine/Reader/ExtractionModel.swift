@@ -162,9 +162,10 @@ struct ExtractionDocument {
     /// The JSON version this reader was written against.
     static let expectedVersion = 2
 
-    /// Parses the extraction text. Returns nil when it is not a JSON object.
+    /// Parses the extraction text. Returns nil when it is not a JSON object. A lone surrogate in page text, which WebKit
+    /// writes as an escape Foundation's parser rejects, is repaired to U+FFFD first (`LoneSurrogates`, ofs-285.17).
     static func parse(_ text: String) -> ExtractionDocument? {
-        guard let data = text.data(using: .utf8),
+        guard let data = LoneSurrogates.repairedJSON(text).data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let root = ExtractionNode(json: object) else { return nil }
         var nodes = 0

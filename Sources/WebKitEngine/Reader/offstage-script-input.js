@@ -29,11 +29,11 @@
 // The text of a fill arrives as a call argument only and never leaves this file: no result, error or log carries it.
 (() => {
   'use strict';
-  const VERSION = 3;
+  const VERSION = 4;
   const installed = globalThis.offstageScriptInput;
   if (installed && installed.version === VERSION) return VERSION;
   const reader = globalThis.offstageReader;
-  if (!reader || typeof reader.hitAt !== 'function' || typeof reader.isDisabled !== 'function') {
+  if (!reader || typeof reader.hitAt !== 'function' || typeof reader.isDisabled !== 'function' || typeof reader.hitReaches !== 'function') {
     throw new Error('offstage-script-input: the reader script is missing');
   }
 
@@ -219,13 +219,15 @@
 
   /**
    * The hit at (x, y) in this frame, checked against `el` (the ref's element; null for a point target, where the hit is
-   * the target): `{hit}` or a refusal (`out-of-view`, `covered` with its cover).
+   * the target): `{hit}` or a refusal (`out-of-view`, `covered` with its cover). A hit inside one of `el`'s own labels
+   * that hands the click on reaches it (the reader's `hitReaches`, ofs-vhe.37): the events then go to the hit, and the
+   * label's activation clicks or focuses the control, as for a person's click.
    */
   const checkedHit = (el, x, y) => {
     if (!(x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight)) return { status: 'out-of-view' };
     const hit = reader.hitAt(document, x, y);
     if (!hit) return { status: 'covered', cover: reader.describeCover(null, el) };
-    if (el && !reader.flatContains(el, hit)) return { status: 'covered', cover: reader.describeCover(hit, el) };
+    if (el && !reader.hitReaches(el, hit)) return { status: 'covered', cover: reader.describeCover(hit, el) };
     return { hit: hit.nodeType === 3 ? hit.parentElement : hit };
   };
 

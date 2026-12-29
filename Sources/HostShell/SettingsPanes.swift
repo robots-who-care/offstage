@@ -188,6 +188,13 @@ final class GeneralSettingsPane: SettingsPaneContent {
     static let keepNote = "When Claude Code exits or disconnects, its Offstage session stays open this long, so the agent "
         + "finds its tabs again if the session resumes. A change applies to sessions that detach from now on."
 
+    /// What the pane says while settings.json cannot be used. The tools a profile can switch off are refused meanwhile,
+    /// for every profile (ofs-dc5), so it says that too.
+    static func problemText(_ problem: String) -> String {
+        "\(problem). Until the file can be read, Offstage uses the defaults and refuses the tools you can switch off in "
+            + "Profiles, for every profile. Changing a setting replaces the file."
+    }
+
     let view: NSView
     let keepPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     let problem = SettingsLayout.problemLabel()
@@ -213,8 +220,7 @@ final class GeneralSettingsPane: SettingsPaneContent {
     func refresh() {
         let settings = store.current
         keepPopUp.selectItem(at: DetachedKeep.allCases.firstIndex(of: settings.detachedKeep) ?? 0)
-        SettingsLayout.show(store.problem.map { "\($0). Offstage uses the defaults and replaces the file when you change a setting." },
-                            in: problem)
+        SettingsLayout.show(store.problem.map(Self.problemText), in: problem)
     }
 
     /// The keep time the pop-up shows.
