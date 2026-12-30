@@ -3,7 +3,7 @@
 Single entry point: `harness/bench.zsh`. It wraps the native binaries built from
 `harness/bench-native/` (spike 2's sources plus corpus, silence and invisibility support) and the
 Playwright baseline (`harness/playwright/bench.js`, spike 2's `bench.js` with three marked changes:
-`OFFSTAGE_PAGES_FILE` replaces the live pages, and `footprint` gets a timeout with a labelled fallback).
+`OFFSTAGE_PAGES_FILE` replaces the live pages, and `footprint` gets a timeout with a labeled fallback).
 
 ## Install (once, and again after a reboot only if the cache is gone)
 

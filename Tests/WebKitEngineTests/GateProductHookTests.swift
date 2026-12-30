@@ -15,7 +15,7 @@ import WebKit
 struct GateProductHookTests {
     init() { _ = NSApplication.shared }
 
-    @Test("refusedFileChoosers(in:) counts the choosers the tab's delegate cancelled; an unknown tab is an error",
+    @Test("refusedFileChoosers(in:) counts the choosers the tab's delegate canceled; an unknown tab is an error",
           .runLimit(.minutes(1)))
     func refusedFileChoosersCount() async throws {
         let engine = WebKitEngine()

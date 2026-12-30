@@ -428,7 +428,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     // MARK: Condition wait and focus (ofs-vhe.20)
 
     /// The wait tool's engine half (`ConditionWait`): inside a page call like the settle, so a dialog that pauses the page
-    /// ends it at once (the wait's observations and lease released there and then) and a cancelled task ends it too.
+    /// ends it at once (the wait's observations and lease released there and then) and a canceled task ends it too.
     public func waitForCondition(_ condition: PageCondition, in tab: TabID, timeout: Duration) async throws(EngineError) -> ConditionOutcome {
         let (session, page) = try lookup(tab)
         let wait = ConditionWait(tab: page, condition: condition, timeout: timeout)
@@ -660,7 +660,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         try self.tab(tab).webView
     }
 
-    /// File choosers the tab's pages asked for, each cancelled at once (docs/architecture.md, "Page policies"): the count
+    /// File choosers the tab's pages asked for, each canceled at once (docs/architecture.md, "Page policies"): the count
     /// `harness/gate.zsh --target app` reads to see that a trusted click on a file input reached the chooser and was
     /// refused (ofs-vhe.21). Not part of the engine protocol; reporting a refusal to the agent is ofs-5uz.15's.
     @_spi(Check)

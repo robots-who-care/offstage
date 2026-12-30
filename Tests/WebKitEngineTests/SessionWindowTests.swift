@@ -362,7 +362,7 @@ struct SessionWindowTests {
         }
     }
 
-    /// A rig with no session yet. A test cancelled before it starts (the hang backstop ran out while it waited for the
+    /// A rig with no session yet. A test canceled before it starts (the hang backstop ran out while it waited for the
     /// registry lock) makes nothing.
     private func rig(_ label: String) async throws -> Rig {
         try Task.checkCancellation()
@@ -599,7 +599,7 @@ struct SessionWindowTests {
 
     /// Opt-in, like the other measurement tests, because it asserts almost nothing and every other test waits while it runs
     /// alone: `OFFSTAGE_MEASURE_SESSION_WINDOW=1 scripts/swiftpm.zsh test --filter SessionWindowTests`.
-    @Test("an attach measured without the scroll keep (WebKit's own behaviour, spike 10's question), and the AppKit attach and detach cost",
+    @Test("an attach measured without the scroll keep (WebKit's own behavior, spike 10's question), and the AppKit attach and detach cost",
           .enabled(if: ProcessInfo.processInfo.environment["OFFSTAGE_MEASURE_SESSION_WINDOW"] == "1"), .runLimit(.minutes(2)), .runsAlone)
     func rawAttachMeasure() async throws {
         let rig = try await rig("raw-attach")

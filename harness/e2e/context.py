@@ -14,7 +14,7 @@ APP_ROUTES = {"spi": "spi", "nsevent": "nsevent", "js": "script"}
 
 
 class Context:
-    """Passed to every case function. Owns the helpers the case starts and stops them afterwards."""
+    """Passed to every case function. Owns the helpers the case starts and stops them afterward."""
 
     def __init__(self, scenarios, route=None, provider="fixture", on_app_will_quit=None, ensure_provider=None):
         self.scenarios = scenarios  # scripts/e2e/mcp_relay_scenarios, the shared client code
@@ -70,7 +70,7 @@ class Context:
 
     def record(self, **values):
         """Adds measurements to the case's result (`measurements` in --json, one line in the text output), whether it
-        passes or fails. Values must be JSON-serialisable."""
+        passes or fails. Values must be JSON-serializable."""
         self.measurements.update(values)
 
     @staticmethod

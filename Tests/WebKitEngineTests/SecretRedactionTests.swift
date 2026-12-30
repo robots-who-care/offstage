@@ -22,7 +22,7 @@ import WebKit
 /// wires the same pieces to the shared one: `AppCredentials`, `AppController`). The value is made for the run and served by
 /// the fixture provider from a temporary fixture file (loopback websites only); it reaches the second session's page only
 /// as a call argument, never in a script's source, and is never printed: failures give lengths. Nothing contacts a
-/// password manager. No test clicks a `<select>`, date or colour control. Every test ends with the page-policy checks.
+/// password manager. No test clicks a `<select>`, date or color control. Every test ends with the page-policy checks.
 @MainActor
 @Suite("Resolved secrets redacted everywhere", .serialized, .registryIsolated, .timeLimit(.hangBackstop))
 struct SecretRedactionTests {

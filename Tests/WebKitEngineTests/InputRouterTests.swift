@@ -358,8 +358,8 @@ struct InputRouterTests {
         #expect(script.calls.value == 0)
     }
 
-    @Test("no fallthrough once the call is cancelled (a dialog the action raised) or out of time", .runLimit(.minutes(1)))
-    func cancelledOrLate() async throws {
+    @Test("no fallthrough once the call is canceled (a dialog the action raised) or out of time", .runLimit(.minutes(1)))
+    func canceledOrLate() async throws {
         let (_, tab) = try await blankTab()
         defer { tab.close() }
         let gap = EngineError.capabilityUnavailable("input.interaction.click is unavailable")
@@ -372,7 +372,7 @@ struct InputRouterTests {
         let call = Task { @MainActor in await run(router, on: tab) }
         try await Task.sleep(for: .milliseconds(100))
         call.cancel()
-        #expect(await call.value == .failure(gap), "the cancelled call ends with the SPI route's error")
+        #expect(await call.value == .failure(gap), "the canceled call ends with the SPI route's error")
         #expect(script.calls.value == 0, "no script click after the call was cut short")
         // The timeout spent: the next route would have no time, so the SPI route's error stands.
         #expect(await run(router, on: tab, timeout: .milliseconds(200)) == .failure(gap))

@@ -22,7 +22,7 @@ public enum TextEntryMode: String, Sendable, Equatable, CaseIterable {
 }
 
 /// What a fill did to its field (ofs-vhe.11): how it entered the text, what it judged the target to be, and whether the field's
-/// value, read back in Offstage's private world afterwards, is what the fill should have produced. `ActionOutcome.textEntry`
+/// value, read back in Offstage's private world afterward, is what the fill should have produced. `ActionOutcome.textEntry`
 /// carries it for a fill at a ref; a fill at a WebKit node id (dev tools and tests) has none.
 public struct TextEntryReport: Sendable, Equatable {
     /// The entry the fill used.
@@ -57,7 +57,7 @@ public struct TextEntryReport: Sendable, Equatable {
         case notOnRoute = "the script route has no key press"
         /// The field's maxlength is shorter than the text: typing per key cannot do better than the paste did.
         case maxLength = "the field's maxlength is shorter than the text"
-        /// A date, time, colour or range field takes its value whole, never as keys.
+        /// A date, time, color or range field takes its value whole, never as keys.
         case fixedForm = "the field takes a value in a fixed form, not keys"
         /// The fill appends: emptying the field to type again would remove the value it already had.
         case appending = "the fill appends, and emptying the field would remove its old value"

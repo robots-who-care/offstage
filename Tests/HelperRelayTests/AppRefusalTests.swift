@@ -18,10 +18,10 @@ struct AppRefusalTests {
     @Test("XPC's descriptions are read as refusals only for Peer Forbidden and Connection interrupted")
     func classification() {
         #expect(AppRefusal(errorDescription: "Peer Forbidden") == .appFailedHelperCheck)
-        #expect(AppRefusal(errorDescription: "no hello acknowledgement: Peer Forbidden") == .appFailedHelperCheck)
+        #expect(AppRefusal(errorDescription: "no hello acknowledgment: Peer Forbidden") == .appFailedHelperCheck)
         #expect(AppRefusal(errorDescription: "Connection interrupted") == .droppedWithoutAnswer)
         #expect(AppRefusal(errorDescription: "Connection invalid") == nil)
-        #expect(AppRefusal(errorDescription: "no acknowledgement within the connect timeout") == nil)
+        #expect(AppRefusal(errorDescription: "no acknowledgment within the connect timeout") == nil)
     }
 
     @Test("the messages say nothing was run, why, and that quitting Offstage fixes it")
@@ -43,7 +43,7 @@ struct AppRefusalTests {
         let harness = Harness()
         harness.claudeSends(initialize)
         #expect(harness.sink.frames.isEmpty)
-        harness.onQueue { harness.link().fail("no hello acknowledgement: Peer Forbidden") }
+        harness.onQueue { harness.link().fail("no hello acknowledgment: Peer Forbidden") }
 
         #expect(harness.sink.frames.count == 1)
         let error = try errorObject(harness.sink.texts[0])
@@ -66,14 +66,14 @@ struct AppRefusalTests {
     func appDropsHelper() async throws {
         let harness = Harness()
         harness.claudeSends(initialize)
-        harness.onQueue { harness.link(0).fail("no hello acknowledgement: Connection interrupted") }
+        harness.onQueue { harness.link(0).fail("no hello acknowledgment: Connection interrupted") }
         #expect(await harness.waitUntil("second link") { harness.links.links.count == 2 })
         harness.onQueue { harness.link(1).appDisappears("Connection interrupted") }
         #expect(await harness.waitUntil("third link") { harness.links.links.count == 3 })
         #expect(harness.sink.frames.isEmpty)
         #expect(harness.warnings.warnings.isEmpty)
 
-        harness.onQueue { harness.link(2).fail("no hello acknowledgement: Connection interrupted") }
+        harness.onQueue { harness.link(2).fail("no hello acknowledgment: Connection interrupted") }
         #expect(harness.sink.frames.count == 1)
         let error = try errorObject(harness.sink.texts[0])
         #expect((error["message"] as? String)?.contains("3 times in a row") == true)
@@ -97,7 +97,7 @@ struct AppRefusalTests {
     }
 
     @Test("once an attempt is acknowledged again (the user quit the old app) the relay works as usual")
-    func recoversAfterAcknowledgement() async {
+    func recoversAfterAcknowledgment() async {
         let harness = Harness()
         harness.onQueue { harness.link(0).fail("Peer Forbidden") }
         harness.claudeSends(initialize)

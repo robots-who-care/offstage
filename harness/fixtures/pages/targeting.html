@@ -20,7 +20,7 @@ __fixture.liveState = () => ({ shadow_value: root.getElementById('sinput').value
 </script>
 <!-- Targeting by role and name, or by text (ofs-vhe.12). Everything below is new; nothing above changed. No name below
      contains "Save", so role button name "Save" stays the two buttons above. A clickable card whose text is a heading and
-     a paragraph with mixed case and extra whitespace (text lines inside an element with a ref); a labelled email field; a
+     a paragraph with mixed case and extra whitespace (text lines inside an element with a ref); a labeled email field; a
      button whose name starts with "Alpha" like b1's (substring vs exact); a role=tab WebKit gives no node id (a script
      ref); plain text inside no clickable element; and two frames of targeting-frame.html, same-origin and cross-origin,
      each with one button named after its label. Clicks on the card and the new button set state.clicked as b1-b10 do. -->
@@ -43,7 +43,7 @@ __fixture.liveState = () => Object.assign(baseLiveState(), { work_email: documen
 <!-- A link whose name holds the text of a button inside it (ofs-vhe.12, the innermost text match): text "Keep offer"
      matches the link's name and the button, and means the button. WebKit names a link by its own text, without a nested
      button's, so the name comes from aria-label, as an author's often repeats what the link holds. The button floats
-     right, so the link's centre is the link's own. Both clicks set state.clicked and cancel the default, so the link
+     right, so the link's center is the link's own. Both clicks set state.clicked and cancel the default, so the link
      never navigates; the button's click does not reach the link's listener. -->
 <a id="offer" href="#offer" aria-label="Keep offer: winter prices on every plan" style="display:flow-root;width:560px;padding:2px 8px;border:1px solid #999;margin:8px 0">Winter prices on every plan <button id="offerKeep" type="button" style="float:right;margin:0;min-width:120px">Keep offer</button></a>
 <script>

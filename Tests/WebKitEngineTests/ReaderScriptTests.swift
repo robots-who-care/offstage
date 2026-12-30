@@ -320,7 +320,7 @@ struct ReaderScriptTests {
             (path(##"[["#gone","#size"]]"##), ["ok", "select-label-for", "0", "", "0"]),
             (path(##"[["!bad","#size"]]"##), ["ok", "select-label-for", "1", "", "0"]),
             (path(##"[["!bad"]]"##), ["none", "", "1", "", "0"]),
-            (path(##"[["FX-LABELLED"],["BUTTON"]]"##), ["ok", "labelledby-in-shadow", "0", "", "0"]),
+            (path(##"[["FX-LABELED"],["BUTTON"]]"##), ["ok", "labelledby-in-shadow", "0", "", "0"]),
             (path(##"[["BUTTON"]]"##), ["ambiguous", "", "0", "", "0"]),
             (path(##"[["#size","SELECT"]]"##), ["ambiguous", "", "0", "", "0"]),
             (path(##"[["#size","#dual"]]"##), ["ambiguous", "", "0", "", "0"]),

@@ -124,7 +124,7 @@ struct ScriptInputMeasureTests {
         }
     }
 
-    /// The agent world's synthetic click: one `click` MouseEvent dispatched at the element's centre.
+    /// The agent world's synthetic click: one `click` MouseEvent dispatched at the element's center.
     private static let dispatchClick = """
         const el = document.getElementById(id);
         const r = el.getBoundingClientRect();
@@ -165,7 +165,7 @@ struct ScriptInputMeasureTests {
         }
     }
 
-    // MARK: (b) Activation behaviours
+    // MARK: (b) Activation behaviors
 
     @Test("(b) what a synthetic click activates: links, checkboxes, radios, labels, submit, details", .runLimit(.minutes(1)))
     func activation() async throws {

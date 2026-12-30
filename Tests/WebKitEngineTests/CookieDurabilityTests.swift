@@ -39,7 +39,7 @@ struct CookieWriteWindowTests {
 /// Bug ofs-1t4.22 on the real engine: a persistent cookie the network process holds only in memory
 /// (it writes about 2 s after a change) is written by `unload` and by `flushPersistentState`.
 ///
-/// Each test uses a fresh persistent store and deletes it afterwards, whether it passed or not. It
+/// Each test uses a fresh persistent store and deletes it afterward, whether it passed or not. It
 /// reads only that store's own cookie file, under this test process's own WebKit folder, for the
 /// test cookie's name. Only soft unloads are used: ending the network process would disturb the
 /// other suites, which run alongside in this process. The change flush (ofs-9q7) is off in every
@@ -200,7 +200,7 @@ struct CookieDurabilityTests {
         try await withRig(flushes: false) { rig in
             try await rig.engine.unload(rig.session, depth: .releasePages)
             // The window the flush closes, and what a quit here would have lost before the fix. It
-            // is WebKit's behaviour, not Offstage's: a WebKit that writes at once is no failure.
+            // is WebKit's behavior, not Offstage's: a WebKit that writes at once is no failure.
             withKnownIssue("WebKit 22626 writes a cookie change about 2 s after it", isIntermittent: true) {
                 #expect(!Self.isOnDisk(rig.cookie, profile: rig.profile), "on disk right after an unload without the flush")
             }

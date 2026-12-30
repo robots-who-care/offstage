@@ -14,7 +14,7 @@ public struct PeerRequirement: Equatable, Sendable {
     /// One kind of peer: its signing identifier and, on a build without a team, the cdhash it must have.
     public struct Peer: Equatable, Sendable {
         public var identifier: String
-        /// Normalised by `CodeSignature.normalizedCDHash`; a malformed value pins nothing.
+        /// Normalized by `CodeSignature.normalizedCDHash`; a malformed value pins nothing.
         public var cdhash: String?
 
         public init(identifier: String, cdhash: String? = nil) {
@@ -119,7 +119,7 @@ public struct PeerRequirement: Equatable, Sendable {
     /// True when the running process `pid` satisfies this requirement.
     ///
     /// XPC admits a peer against one requirement; this answers a narrower question about the same
-    /// peer afterwards (is it the helper, or only the app's own client). The pid is that of a live
+    /// peer afterward (is it the helper, or only the app's own client). The pid is that of a live
     /// connection that XPC already vetted, so the pid-reuse window is the connection's lifetime.
     public func isSatisfied(byProcess pid: Int) -> Bool {
         var requirement: SecRequirement?

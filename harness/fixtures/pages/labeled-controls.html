@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><script src="/fixture-config.js"></script><script src="/common.js"></script><title>Fixture labelled controls</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=1280"><script src="/fixture-config.js"></script><script src="/common.js"></script><title>Fixture labeled controls</title>
 <style>
 body{font:16px -apple-system,sans-serif;margin:12px}
 .case{position:relative;height:30px;margin:10px 0;width:520px}
@@ -34,8 +34,8 @@ input:checked + .switch .knob{left:22px}
 .side-label{position:absolute;left:260px;top:0;line-height:30px}
 .over-link{position:absolute;left:0;top:5px;width:20px;height:20px;line-height:20px;font-size:10px;overflow:hidden;background:#eee}
 </style></head><body>
-<!-- Controls whose own <label> covers them (ofs-vhe.37; Tests/WebKitEngineTests/LabelledControlTests.swift and the act
-     suite's click-labelled-controls case). The real input sits under its label, as styled checkboxes, radios and
+<!-- Controls whose own <label> covers them (ofs-vhe.37; Tests/WebKitEngineTests/LabeledControlTests.swift and the act
+     suite's click-labeled-controls case). The real input sits under its label, as styled checkboxes, radios and
      switches do: (1) opacity 0 under a for= label that draws the box with ::before; (2) the visually-hidden pattern
      (clipped, 1 px) under a for= label; (3) radios wrapped by their labels, each drawn as a pill by a span laid over
      the hidden radio; (4) a switch whose for= label lays a track and knob over the visible checkbox; (5) a checkbox

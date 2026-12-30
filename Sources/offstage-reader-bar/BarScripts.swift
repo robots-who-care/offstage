@@ -11,7 +11,7 @@ enum BarScripts {
     ///   the point reaches. A closed root is never entered, in any world: Offstage's world can read closed roots
     ///   (`allowAccessingClosedShadowRoots`), so the mode is checked, and a hit that stops at a host with a closed root
     ///   says so (`closedStop`; in a world that cannot see closed roots, `shadowRoot` is null there and the caller asks
-    ///   Offstage's world afterwards). WebKit's user-agent roots (inside `<input>`, `<details>`) are not entered either.
+    ///   Offstage's world afterward). WebKit's user-agent roots (inside `<input>`, `<details>`) are not entered either.
     ///   `flat` is the document's own hit, the hit test before the ruling.
     /// - `barInside(el, node)`: the element or inside it, across shadow boundaries, by the event path's parent rule: a
     ///   slotted node's assigned slot when that slot's root is open, else its parent node, and a shadow root's host.

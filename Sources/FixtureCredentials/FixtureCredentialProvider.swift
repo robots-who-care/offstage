@@ -94,7 +94,7 @@ public final class FixtureCredentialProvider: CredentialProvider {
 
     /// The file, or why it cannot be used; checked for cancellation first, as the real provider's calls are.
     private func loaded() throws(CredentialError) -> FixtureFile {
-        if Task.isCancelled { throw .cancelled }
+        if Task.isCancelled { throw .canceled }
         switch FixtureFile.load(from: fixtureURL) {
         case .success(let file): return file
         case .failure(let problem): throw .unavailable(problem.description)

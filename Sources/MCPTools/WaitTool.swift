@@ -135,8 +135,8 @@ public struct WaitTool: ToolRunning {
             reply = .failure("condition not met after \(after): the tab closed during the wait")
         case .heldDialog(let dialog):
             reply = .failure("condition not met after \(after): \(dialogPart(dialog))")
-        case .cancelled:
-            reply = .failure("wait cancelled after \(after)")
+        case .canceled:
+            reply = .failure("wait canceled after \(after)")
         }
         if condition.readsText, let coverage = coverageLine(outcome) { reply.details.append(coverage) }
         reply.page = page(of: outcome)
@@ -154,8 +154,8 @@ public struct WaitTool: ToolRunning {
             reply = .failure("waited \(waited) of \(seconds(time)): the tab closed during the wait")
         case .heldDialog(let dialog):
             reply = .failure("waited \(waited) of \(seconds(time)): \(dialogPart(dialog))")
-        case .cancelled:
-            reply = .failure("wait cancelled after \(waited)")
+        case .canceled:
+            reply = .failure("wait canceled after \(waited)")
         }
         reply.page = page(of: outcome)
         return reply

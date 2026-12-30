@@ -216,7 +216,7 @@ struct TabDialogsTests {
             guard case .dialogClosed(_, .dismissed(let reason)) = notice else { return nil }
             return reason
         }
-        #expect(reasons == [reason, reason], "and no timeout afterwards")
+        #expect(reasons == [reason, reason], "and no timeout afterward")
     }
 
     @Test("releasing the tab without dismissing still calls every held handler once, with Cancel")
@@ -317,7 +317,7 @@ struct TabDialogsTests {
         var answers: [[URL]?] = []
         delegate.refuseFileChooser { answers.append($0) }
         delegate.refuseFileChooser { answers.append($0) }
-        #expect(answers.count == 2 && answers.allSatisfy { $0 == nil }, "cancelled, as the Cancel button would: \(answers)")
+        #expect(answers.count == 2 && answers.allSatisfy { $0 == nil }, "canceled, as the Cancel button would: \(answers)")
         #expect(delegate.refusedFileChoosers == 2)
 
         // Reported to the session's next reply (ofs-5uz.15), with what the input asked for and its frame.

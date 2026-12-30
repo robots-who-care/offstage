@@ -44,7 +44,7 @@ struct StableCheck {
             targets[target] = methods
         }
         // Last, because a frame request the hidden page never serves may change how the process
-        // idles: whether it suspends again afterwards is measured below.
+        // idles: whether it suspends again afterward is measured below.
         for target in ["static", "timer"] {
             var methods = targets[target] as? [String: Any] ?? [:]
             methods["playwright-raf"] = try await checkOnce("playwright-raf", target: target, view: view, page: page)

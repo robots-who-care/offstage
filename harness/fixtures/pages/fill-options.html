@@ -1,11 +1,11 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}select{display:block;margin:6px 0;font-size:16px;min-width:220px;height:34px}</style><title>Fixture fill options</title></head><body>
 <!-- Option matching for the fill tool's selects (ofs-6kw, ofs-pel; Tests/WebKitEngineTests/FillToolPageTests.swift). An
      option matches by its value first; only when no value is the text, by its label with surrounding spaces trimmed.
-     City: two options labelled Springfield (one with spaces around it) whose values differ, so the label is ambiguous.
+     City: two options labeled Springfield (one with spaces around it) whose values differ, so the label is ambiguous.
      Plan: two options share the value std (Basic, Standard); WebKit's selectMenuItem takes the first option with a value,
      so choosing Standard by its label tests that the matched option, not Basic, ends up selected.
-     Branch: two options labelled Downtown share the value main, after an Uptown option with that value too.
-     Airport: 40 options (values a01 to a40, labelled Airport 01 to Airport 40), Airport 07 disabled, Airport 12 with a label
+     Branch: two options labeled Downtown share the value main, after an Uptown option with that value too.
+     Airport: 40 options (values a01 to a40, labeled Airport 01 to Airport 40), Airport 07 disabled, Airport 12 with a label
      longer than 80 characters, and Airport 25 selected, for the option lists' caps.
      Each select's input and change are counted with whether every one was trusted (input_<id>, input_<id>_trusted), and the
      state gives each select's value and selectedIndex (<id>, <id>_index). Selects are only ever chosen with the select
@@ -21,7 +21,7 @@
   const airport = byId('airport');
   for (let n = 1; n <= 40; n++) {
     const code = String(n).padStart(2, '0');
-    const label = n === 12 ? 'Airport 12, the long way round past the harbour, the old mill and the railway bridge to the north'
+    const label = n === 12 ? 'Airport 12, the long way round past the harbor, the old mill and the railway bridge to the north'
       : `Airport ${code}`;
     const option = new Option(label, `a${code}`);
     if (n === 7) option.disabled = true;

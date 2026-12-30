@@ -7,7 +7,7 @@ import OffstageEngine
 public struct ReplyNotice: Sendable, Equatable {
     /// Offstage's own sentence. Never holds page text.
     public var line: String
-    /// The page's words (a dialog's message, an origin), labelled to match `line`; nil when none.
+    /// The page's words (a dialog's message, an origin), labeled to match `line`; nil when none.
     public var pageText: String?
 
     public init(line: String, pageText: String? = nil) {
@@ -148,7 +148,7 @@ public enum PageNoticeText {
         switch refusal.surface {
         case .fileChooser(let request):
             let what = request.allowsDirectories ? "a folder" : request.allowsMultipleSelection ? "files (several at once)" : "a file"
-            line = "\(subject) asked to choose \(what)\(frame)\(times) and Offstage cancelled the chooser, as Cancel would: uploading files is not supported yet, so the page got no file."
+            line = "\(subject) asked to choose \(what)\(frame)\(times) and Offstage canceled the chooser, as Cancel would: uploading files is not supported yet, so the page got no file."
             heading = "file chooser"
             let shown = request.acceptedTypes.prefix(maximumAcceptedTypes).map { limited($0, to: 100) }
             if !shown.isEmpty {

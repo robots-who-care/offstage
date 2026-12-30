@@ -14,18 +14,18 @@ extension AttachmentLedger {
     ///
     /// The nearest ancestor that is some helper's parent wins, so a Claude started from inside
     /// another Claude's shell moves only its own helper.
-    func applySessionStart(_ event: SessionStartEvent) -> SessionEventAcknowledgement {
-        applySessionStartClosingBrowsers(event).acknowledgement
+    func applySessionStart(_ event: SessionStartEvent) -> SessionEventAcknowledgment {
+        applySessionStartClosingBrowsers(event).acknowledgment
     }
 
     /// `applySessionStart`, plus the browsers to close: a resumed session that had a browser on another profile than
     /// the moving helper's (ofs-5mq.1).
     func applySessionStartClosingBrowsers(_ event: SessionStartEvent)
-        -> (acknowledgement: SessionEventAcknowledgement, switches: [ProfileSwitch]) {
-        let result: (acknowledgement: SessionEventAcknowledgement, switches: [ProfileSwitch]) = state.withLock { state in
+        -> (acknowledgment: SessionEventAcknowledgment, switches: [ProfileSwitch]) {
+        let result: (acknowledgment: SessionEventAcknowledgment, switches: [ProfileSwitch]) = state.withLock { state in
             let connections = matchingConnections(for: event.ancestorPIDs, in: state)
             guard let first = connections.first else {
-                return (SessionEventAcknowledgement(outcome: .unmatched, previousSessionID: nil, sessionID: event.sessionID), [])
+                return (SessionEventAcknowledgment(outcome: .unmatched, previousSessionID: nil, sessionID: event.sessionID), [])
             }
             let previous = state.sessionByConnection[first]
             state.hookedConnections.formUnion(connections)
@@ -35,10 +35,10 @@ extension AttachmentLedger {
                 if let switched = move(connection, to: event, in: &state) { switches.append(switched) }
                 moved = true
             }
-            return (SessionEventAcknowledgement(
+            return (SessionEventAcknowledgment(
                 outcome: moved ? .rebound : .unchanged, previousSessionID: previous, sessionID: event.sessionID), switches)
         }
-        if result.acknowledgement.outcome == .rebound { changes.fire() }
+        if result.acknowledgment.outcome == .rebound { changes.fire() }
         return result
     }
 

@@ -28,7 +28,7 @@
 # session-names (ofs-ml8.16) names two sessions through navigate's session_name against the fixture server and
 # reads the menu rows from `status --json` (app.menu_sessions; the menu is never opened): the name shows within
 # 1 s, a rename replaces it, the other session asking for it in another case and spacing gets the page but not the
-# name, then picks another; 0 activations and no window on screen. Ending the sessions afterwards (and the
+# name, then picks another; 0 activations and no window on screen. Ending the sessions afterward (and the
 # freed-name check) needs a dev-signed bundle. About 10 s.
 # hard-unload (ofs-vhe.28, dev-signed bundle) ends a session with --dev-end-session (a hard unload, as close will) on a
 # fresh --dev-store store and polls the WebContent pids `status --json` reported for it: they must be gone within 5 s,

@@ -3,7 +3,7 @@ import SPIGuard
 import WebKit
 
 /// Refuses the actions that would open a `<select>` menu while `popups.menu-gate` is missing
-/// (bug ofs-b29). The public fallback, cancelling the menu as it begins tracking, left a menu
+/// (bug ofs-b29). The public fallback, canceling the menu as it begins tracking, left a menu
 /// window on the user's screen, so without the gate a hidden session never clicks a select: the
 /// action returns a capability error and nothing reaches the page.
 ///

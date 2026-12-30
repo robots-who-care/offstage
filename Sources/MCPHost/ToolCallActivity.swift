@@ -54,7 +54,7 @@ final class ToolCallActivity: Sendable {
         fileprivate let id: Int
 
         /// Runs `body`, the wait for the human, with the call marked as waiting: the Mac may
-        /// idle-sleep meanwhile. The call is working again afterwards, even when `body` throws.
+        /// idle-sleep meanwhile. The call is working again afterward, even when `body` throws.
         func waitingForHuman<Result>(_ body: () async throws -> Result) async rethrows -> Result {
             activity.setPhase(.waitingForHuman, ofCall: id)
             defer { activity.setPhase(.working, ofCall: id) }
@@ -113,7 +113,7 @@ final class ToolCallActivity: Sendable {
         }
     }
 
-    /// Runs `body` with the activity held, ending it afterwards even when `body` throws or is cancelled.
+    /// Runs `body` with the activity held, ending it afterward even when `body` throws or is canceled.
     func hold<Result>(for reason: String, _ body: () async throws -> Result) async rethrows -> Result {
         try await hold(for: reason, session: nil) { _ in try await body() }
     }

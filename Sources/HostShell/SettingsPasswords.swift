@@ -165,7 +165,7 @@ final class PasswordsAccountRow {
 ///   account already listed, an empty one or one with stray white space is refused with the reason, and nothing is
 ///   written.
 /// - Check is the person's own first call for a saved account; while it runs the row says 1Password may ask for
-///   approval, and afterwards it shows the count it found or why it failed.
+///   approval, and afterward it shows the count it found or why it failed.
 /// - A file the pane cannot keep is never overwritten: the group shows why and offers no change.
 /// - Log lines name accounts by position, never by name.
 @MainActor

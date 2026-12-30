@@ -24,7 +24,7 @@ final class FixtureServer: Sendable {
 
     /// One request as the server saw it: its path (no query) and full target, when it arrived, when the server began
     /// writing its answer, and when the client closed the connection before the answer (a page that left, or a load
-    /// WebKit cancelled). Both nil while it is open: still delayed, held, or a stream.
+    /// WebKit canceled). Both nil while it is open: still delayed, held, or a stream.
     struct ServedRequest: Sendable {
         let path: String
         let target: String
@@ -229,7 +229,7 @@ final class FixtureServer: Sendable {
     }
 
     /// Stamps `abandoned` when the client closes the connection before the answer is sent: the end of the request
-    /// as far as the client is concerned. A cancelled connection after the answer changes nothing.
+    /// as far as the client is concerned. A canceled connection after the answer changes nothing.
     private func watchForClose(_ connection: NWConnection, index: Int) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] _, _, isComplete, error in
             guard let self else { return }

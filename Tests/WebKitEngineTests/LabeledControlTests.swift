@@ -8,7 +8,7 @@ import WebKit
 
 /// Controls whose own label covers them (ofs-vhe.37), clicked by ref through the engine on both input routes, in hidden
 /// product tabs (`WebKitEngine`, windowless views from `WebViewFactory` with beep and native popup suppression) on the
-/// loopback fixture `labelled-controls.html`. A styled checkbox, radio or switch whose real input sits under its own
+/// loopback fixture `labeled-controls.html`. A styled checkbox, radio or switch whose real input sits under its own
 /// `<label>` (opacity 0, clipped, or under a drawn track) is clicked where a person would click it: the hit lands in
 /// the label, which hands the click on to the control, so it toggles once, its `change` fires once, and nothing is
 /// refused as covered. Covers that are not the control's own label (a banner, another control's label, a link inside the
@@ -17,7 +17,7 @@ import WebKit
 /// no-menu checks. No select, date, color or datalist control is on the page.
 @MainActor
 @Suite("Controls under their own labels", .serialized, .registryIsolated, .timeLimit(.hangBackstop))
-struct LabelledControlTests {
+struct LabeledControlTests {
     init() { _ = NSApplication.shared }
 
     enum Route: String, CaseIterable, Sendable, CustomTestStringConvertible {
@@ -119,7 +119,7 @@ struct LabelledControlTests {
         let view = try engine.webView(of: tab)
         #expect(NativePopupSuppression.menuRoute != nil, "the product view has the popup suppression")
         view.configuration.userContentController.add(try await ReaderPage.fence())
-        _ = try await engine.navigate(tab, to: .url(server.url("labelled-controls.html")), timeout: .seconds(30))
+        _ = try await engine.navigate(tab, to: .url(server.url("labeled-controls.html")), timeout: .seconds(30))
         let rig = Rig(engine: engine, session: session, tab: tab, view: view, bridge: try engine.readerBridge(for: tab), server: server)
         try await rig.read()
         return rig
@@ -179,7 +179,7 @@ struct LabelledControlTests {
                 let forwarded = try await rig.count("click", on: control.id)
                 #expect(forwarded.count == 1, "\(control): the control's click \(forwarded)")
                 if route == .spi { #expect(forwarded.trusted, "\(control): the label's click on the control was not trusted") }
-                print("LABELLED-CONTROL \(route) \(control): \(try await rig.events())")
+                print("LABELED-CONTROL \(route) \(control): \(try await rig.events())")
                 guard control.togglesBack else { continue }
                 _ = try await rig.click(ref)
                 #expect(try await rig.checked()[control.id] == before, "\(control) did not toggle back")

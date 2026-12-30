@@ -138,7 +138,7 @@ struct ReaderBridgeTests {
     static let canaryLines = [
         "- heading \"Canary\" [level=2]",
         "- link \"Plain link\" [ref=uid] -> /canary-plain",
-        "- link \"Labelled link\" [ref=uid] -> /canary-labelled",
+        "- link \"Labeled link\" [ref=uid] -> /canary-labeled",
         "- link \"Faint link\" [ref=uid] -> /canary-faint",
         "- button \"Push\" [ref=uid]",
         "- textbox \"Your city\" [ref=uid]",
@@ -265,10 +265,10 @@ struct ReaderBridgeTests {
         #expect(decide("Save  now", Name(name: "Save now", source: "content")) == ("Save now", .extraction))
         #expect(decide("", Name(name: "^", source: "content", css: true)) == ("^", .script(source: "content", reason: .extractionEmpty)))
         #expect(decide("Long", Name(name: "Longer", source: "labelledby", truncated: true)) == ("Long", .extraction))
-        #expect(decide("★", Name(name: "Favourite", source: "content", css: true)) == ("Favourite", .script(source: "content", reason: .extractionIconOnly)))
+        #expect(decide("★", Name(name: "Favorite", source: "content", css: true)) == ("Favorite", .script(source: "content", reason: .extractionIconOnly)))
         #expect(decide("Star ★ 1.2k", Name(name: "Star", source: "content", ariaHidden: true)) == ("Star", .script(source: "content", reason: .ariaHidden)))
         #expect(decide("Star 12", Name(name: "Star", source: "content"), hinted: true) == ("Star", .script(source: "content", reason: .ariaHidden)))
-        #expect(decide("Delete", Name(name: "Delete the repository", source: "labelledby")) == ("Delete the repository", .script(source: "labelledby", reason: .labelledBy)))
+        #expect(decide("Delete", Name(name: "Delete the repository", source: "labelledby")) == ("Delete the repository", .script(source: "labelledby", reason: .labeledBy)))
         #expect(decide("Size", Name(name: "Size (cm)", source: "label")) == ("Size (cm)", .script(source: "label", reason: .labels)))
         #expect(decide("Next", Name(name: "Next →", source: "content", css: true)) == ("Next →", .script(source: "content", reason: .generatedContent)))
         #expect(decide("X", Name(name: "Read more X", source: "content", visuallyHidden: true)) == ("Read more X", .script(source: "content", reason: .visuallyHidden)))

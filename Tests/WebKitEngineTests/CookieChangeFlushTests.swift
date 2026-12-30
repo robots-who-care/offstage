@@ -127,7 +127,7 @@ struct CookieFlushPlanTests {
         #expect(Self.simulate([0, 100], neverEnds: true).asked == [50, 2050])
     }
 
-    @Test("cancelling drops the changes waiting, and a flush out is left to end")
+    @Test("canceling drops the changes waiting, and a flush out is left to end")
     func cancel() {
         var plan = CookieFlushPlan(schedule: Self.schedule)
         _ = plan.changed(at: Self.at(0))
@@ -154,11 +154,11 @@ struct CookieFlushPlanTests {
 /// loginwindow kills the network process (the cookie's only holder until WebKit's own write about 2 s later) before it
 /// quits Offstage. A SIGKILL of that network process stands in for loginwindow.
 ///
-/// Each test uses a fresh persistent store on a new UUID and deletes it afterwards, and reads only that store's cookie
+/// Each test uses a fresh persistent store on a new UUID and deletes it afterward, and reads only that store's cookie
 /// file, for the test cookie's made-up name or value. The pages are loopback fixtures.
 ///
 /// The kill: the network process is the one WebKit lists for this test process (`SPIProcesses.networkingProcesses`, the
-/// `process.info` SPI), required to be exactly one, and is signalled by that pid only, never by name. Every store of every
+/// `process.info` SPI), required to be exactly one, and is signaled by that pid only, never by name. Every store of every
 /// engine in the process shares it, so each test that kills it runs alone (`.runsAlone`): no other test runs meanwhile.
 ///
 /// `OFFSTAGE_MEASURE_COOKIE_KILL=1` adds the measurements: the cost of 5 s streams with the change flush on and off, and
@@ -568,7 +568,7 @@ struct CookieChangeFlushTests {
             for _ in 0..<2 {
                 let trial = try await Self.killTrial(kind, after: Self.boundUnderTest, changeFlush: false)
                 print("COOKIE-KILL off \(Self.json(trial))")
-                // WebKit's behaviour, not Offstage's: a WebKit that writes at once is no failure.
+                // WebKit's behavior, not Offstage's: a WebKit that writes at once is no failure.
                 withKnownIssue("WebKit 22626 writes a cookie change about 2 s after it", isIntermittent: true) {
                     #expect(!trial.kept, "kept without the change flush: \(Self.json(trial))")
                 }
@@ -808,7 +808,7 @@ struct CookieChangeFlushTests {
             print("COOKIE-NO-WATCH: killed \(pid); a change after it: callbacks \(before.changes) -> \(changes.stats.changes), "
                   + "flushes \(before.flushes) -> \(changes.stats.flushes), on disk \(CookieStoreFiles.isOnDisk(meanwhile, profile: page.profile))")
             #expect(changes.reobservations == 0)
-            // WebKit's behaviour, not Offstage's: a WebKit that keeps reporting after a crash is no failure.
+            // WebKit's behavior, not Offstage's: a WebKit that keeps reporting after a crash is no failure.
             withKnownIssue("WebKit 22626 reports no change from a network process started after the observer was added", isIntermittent: true) {
                 #expect(changes.stats.changes == before.changes, "the change after the kill was observed with no exit watch: \(changes.stats)")
             }

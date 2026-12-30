@@ -23,7 +23,7 @@
   .icon-search::before { content: "Search"; }
   .arrow-after::after { content: " \2192"; }
   .attr-label::before { content: attr(data-label); }
-  .alt-star::before { content: "\2605" / "Favourite"; }
+  .alt-star::before { content: "\2605" / "Favorite"; }
   .counter-only { counter-reset: fx 4; }
   .counter-only::before { counter-increment: fx; content: counter(fx); }
   .counter-only .hidden-number { display: none; }
@@ -49,7 +49,7 @@
     <button class="attr-label" data-label="Download" data-fx="css-attr" data-gap="1" data-name="Download" data-source="content" data-flags="css"></button>
     <span class="cite"><a href="#cite_ref-1" rel="mw:referencedBy" data-fx="css-backlink" data-gap="1" data-name="^" data-source="content" data-flags="css"><span class="linkback-text">1</span></a></span>
     <a href="#steps" class="block-pseudo" data-fx="css-block-before" data-gap="1" data-name="Step one" data-source="content" data-flags="css">one</a>
-    <button class="alt-star" data-fx="css-alt-text" data-gap="1" data-name="Favourite" data-source="content" data-flags="css"></button>
+    <button class="alt-star" data-fx="css-alt-text" data-gap="1" data-name="Favorite" data-source="content" data-flags="css"></button>
     <a href="#counted" class="counter-only" data-fx="css-counter" data-gap="1" data-name="" data-source="none"><span class="hidden-number">5</span></a>
   </div>
 </section>
@@ -69,7 +69,7 @@
     <button aria-labelledby="upload-label" data-fx="labelledby-aria-hidden" data-gap="2" data-name="Upload" data-source="labelledby" data-flags="ariaHidden">U</button>
     <button aria-labelledby="missing-id" data-fx="labelledby-missing" data-gap="2" data-name="Fallback text" data-source="content">Fallback text</button>
   </div>
-  <fx-labelled></fx-labelled>
+  <fx-labeled></fx-labeled>
 </section>
 
 <section aria-label="Gap 3: label elements">
@@ -169,7 +169,7 @@
     const option = event.target.closest('[role=option]');
     if (option) option.setAttribute('aria-selected', 'true');
   });
-  customElements.define('fx-labelled', class extends HTMLElement {
+  customElements.define('fx-labeled', class extends HTMLElement {
     constructor() {
       super();
       // aria-labelledby ids resolve inside the shadow root that holds the element.

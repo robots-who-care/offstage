@@ -11,7 +11,7 @@ import Security
 /// Every call that returns a string goes through `rawCall(_:_:)`, which frees the bridge's response exactly once, so no
 /// caller handles a bridge string. Responses are copied into Swift values before they are freed. The two secret reads
 /// (`itemSecret`, `itemTOTP`) hand the secret's bytes to a closure and zero the response copy and the decoded bytes
-/// afterwards (best effort: the JSON decoder's own temporaries are not reachable; ofs-57v.6 owns scrubbing).
+/// afterward (best effort: the JSON decoder's own temporaries are not reachable; ofs-57v.6 owns scrubbing).
 package enum OnePasswordBridge {
     /// A failed bridge call: the status (`OPBRIDGE_FAILED`, `OPBRIDGE_BAD_REQUEST` or `OPBRIDGE_PANIC`) and the
     /// error object's code and message. A message never carries a secret value (opbridge.h).

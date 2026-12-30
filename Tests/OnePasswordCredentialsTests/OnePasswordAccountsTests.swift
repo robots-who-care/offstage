@@ -318,7 +318,7 @@ struct OnePasswordAccountsFileTests {
         let before = Self.data("""
             {"version": 1, "later": {"x": 1}, "providers": {"other": {"token": "keep"},
              "1password": {"mode": "fast", "account": "acct-old-key",
-                           "accounts": [{"account": "acct-one", "label": "personal", "colour": "blue"},
+                           "accounts": [{"account": "acct-one", "label": "personal", "color": "blue"},
                                         {"account": "acct-two", "pinned": true}]}}}
             """)
         let rows = [OnePasswordAccounts.Row(account: "acct-two-renamed", label: "work", fileIndex: 1),
@@ -337,7 +337,7 @@ struct OnePasswordAccountsFileTests {
         #expect(entries[0]["account"] as? String == "acct-two-renamed" && entries[0]["label"] as? String == "work")
         #expect(entries[0]["pinned"] as? Bool == true, "a renamed entry keeps its other keys")
         #expect(entries[1]["account"] as? String == "acct-one" && entries[1]["label"] == nil, "an empty short name is left out")
-        #expect(entries[1]["colour"] as? String == "blue")
+        #expect(entries[1]["color"] as? String == "blue")
         #expect(entries[2]["account"] as? String == "acct-new" && entries[2]["label"] as? String == "extra")
         // The provider reads the written file back.
         let accounts = try OnePasswordAccounts.accounts(in: JSONSerialization.data(withJSONObject: section)).get()

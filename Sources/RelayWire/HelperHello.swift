@@ -95,7 +95,7 @@ public enum AttachKind: String, Codable, Sendable {
 }
 
 /// The app's reply to a hello.
-public struct HelloAcknowledgement: Codable, Equatable, Sendable {
+public struct HelloAcknowledgment: Codable, Equatable, Sendable {
     public var appProcessID: Int
     public var attach: AttachKind
 

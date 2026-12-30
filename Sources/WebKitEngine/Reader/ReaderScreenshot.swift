@@ -25,7 +25,7 @@ struct ReaderElementBox: Equatable, Sendable {
 ///    page script cannot replace for it), cut to that frame's viewport.
 /// 4. **Frames above**: the box moves to the main frame by WebKit's own mapping (`liveOffset`, `frames.convert-rect`) and is
 ///    cut to each frame above's viewport, then to the main viewport.
-/// 5. **Scroll**: when no part is left, the element is scrolled to the centre (which scrolls every frame above it) and
+/// 5. **Scroll**: when no part is left, the element is scrolled to the center (which scrolls every frame above it) and
 ///    steps 3 and 4 run once more; still nothing is `outOfView`. A box with no area is `noBox`.
 extension ReaderBridge {
     func elementBox(_ ref: String, viewport: CGSize, timeout: Duration) async throws(EngineError) -> ReaderElementBox {

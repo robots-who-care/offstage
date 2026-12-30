@@ -622,7 +622,7 @@ public struct FillTool: ToolRunning {
         return "field \(number): " + line
     }
 
-    /// A page line of a one-field reply, labelled with its field for a several-field reply: `field: ...` becomes
+    /// A page line of a one-field reply, labeled with its field for a several-field reply: `field: ...` becomes
     /// `field 3: ...`, `field value: ...` becomes `field 3 value: ...`, and a failure's own line gets `field 3: ` before it.
     static func pageLine(_ line: String, _ number: Int) -> String {
         if line.hasPrefix("field: ") { return "field \(number): " + line.dropFirst("field: ".count) }

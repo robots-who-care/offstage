@@ -147,8 +147,8 @@ struct PageNoticeTests {
         ])
         let lines = PageNoticeText.notices(for: notices, actingOn: here)
         #expect(lines.map(\.line) == [
-            "The page asked to choose a file and Offstage cancelled the chooser, as Cancel would: uploading files is not supported yet, so the page got no file.",
-            "The page asked to choose a folder (from a frame inside the page) and Offstage cancelled the chooser, as Cancel would: uploading files is not supported yet, so the page got no file.",
+            "The page asked to choose a file and Offstage canceled the chooser, as Cancel would: uploading files is not supported yet, so the page got no file.",
+            "The page asked to choose a folder (from a frame inside the page) and Offstage canceled the chooser, as Cancel would: uploading files is not supported yet, so the page got no file.",
             "The page's select menu was not shown: pages in Offstage never open native pickers. Choose the option with fill, by its value or label.",
             "The page's date or time picker on tab tab-b was not shown (3 times): pages in Offstage never open native pickers. Set the value with fill in the field's own form: 2026-12-24 for a date, 13:45 for a time, 2026-12-24T13:45 for date and time, 2026-12 for a month, 2026-W52 for a week.",
             "The page's suggestion list was not shown: pages in Offstage never open native pickers. Type the value with fill; the suggestions stay hidden.",

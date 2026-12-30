@@ -65,7 +65,7 @@ extension WebKitTab {
         case .failed(let error): throw error
         case .lostDocument(let error): firstError = error
         }
-        // A cancelled call (a dialog opened, and `whileUnblocked` has answered with it) reads nothing more. What is thrown
+        // A canceled call (a dialog opened, and `whileUnblocked` has answered with it) reads nothing more. What is thrown
         // here is discarded by that caller, so the first attempt's own error stands, or a timeout when it had none; the page
         // is not said to have kept navigating, since it was not read again.
         if Task.isCancelled { throw firstError ?? .timedOut(operation: operation) }
@@ -150,7 +150,7 @@ extension WebKitTab {
     /// - **Never again.** A script that returned (in the old document before the commit, or in the new one when the call
     ///   reached the page just after it) or threw keeps its answer, which may still come while the new document is awaited;
     ///   so does one that did not parse, or whose result cannot be passed back. A timeout is thrown as it is, with the call
-    ///   abandoned as always, and so is a refusal (`mayRunAgain`, which the engine uses for the fill lock) or a cancelled
+    ///   abandoned as always, and so is a refusal (`mayRunAgain`, which the engine uses for the fill lock) or a canceled
     ///   call (a dialog opened).
     /// - **Again.** The new document is awaited as for a read (`awaitNewDocument`, within half of what is left of
     ///   `timeout`), then the script runs once more with the rest, its wait stopping at a commit too. A second run that loses
@@ -170,7 +170,7 @@ extension WebKitTab {
         runs.append(first)
         _ = try await wait(for: first, timeout: timeout, stoppingAtCommit: true)
         if let answer = first.ownAnswer { return ScriptResult(value: try answer.get()) }
-        // A cancelled call (a dialog opened, and `whileUnblocked` has answered with it) runs nothing more; what is thrown
+        // A canceled call (a dialog opened, and `whileUnblocked` has answered with it) runs nothing more; what is thrown
         // here is discarded by that caller.
         let lost = EngineError.scriptFailed(AgentScript.documentReplacedMessage)
         if Task.isCancelled { throw lost }

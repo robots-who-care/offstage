@@ -18,7 +18,7 @@ import WebKit
 /// on `localhost:<port + 1>` (inline pages, `FixtureServer.inlinePages`). Values come from the fixture provider
 /// (`FixtureCredentialProvider`, harness/fixtures/creds.json: test data, loopback only), directly or behind a stand-in that
 /// lets the page move on while it answers; nothing contacts a password manager. No value is ever printed: the tests compare
-/// in the page with the value as a call argument, and check lengths. No test clicks a `<select>`, date or colour control.
+/// in the page with the value as a call argument, and check lengths. No test clicks a `<select>`, date or color control.
 ///
 /// Every page test ends with the invisibility and silence checks of `TextEntryTests`: no window or panel, the app never
 /// active, no beep, no menu or popover, the system clipboard unchanged.
@@ -810,7 +810,7 @@ struct SecretFillTests {
             (.originMismatch(origin: origin, itemWebsites: ["http://localhost:*"]), .originMismatch), (.notFound("x"), .itemNotFound),
             (.invalidRequest("x"), .invalidRequest), (.timedOut("x"), .timedOut), (.notConfigured("x"), .credentialUnavailable),
             (.locked, .credentialUnavailable), (.approvalRequired("x"), .credentialUnavailable), (.unavailable("x"), .credentialUnavailable),
-            (.rateLimited("x"), .credentialUnavailable), (.cancelled, .credentialUnavailable), (.failed("x"), .credentialUnavailable),
+            (.rateLimited("x"), .credentialUnavailable), (.canceled, .credentialUnavailable), (.failed("x"), .credentialUnavailable),
         ]
         for (error, category) in cases { #expect(SecretActionFailure.category(of: error) == category, "\(error)") }
         for category in [SecretActionFailure.originMismatch, .frameChanged, .credentialUnavailable, .itemNotFound] {

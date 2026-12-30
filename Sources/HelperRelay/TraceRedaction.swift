@@ -11,7 +11,7 @@ import Foundation
 ///
 /// A frame is parsed only when its bytes contain `"prompt_text"`, `"secret"` or a `\u` escape (JSON may spell any character
 /// of the key, the tool's name or the method that way). Every frame without such a value is written byte for byte. A frame
-/// with one is written re-serialised, with sorted keys, so its other values are kept but not its key order or spacing.
+/// with one is written re-serialized, with sorted keys, so its other values are kept but not its key order or spacing.
 enum TraceRedaction {
     private static let markers = [Data(#""prompt_text""#.utf8), Data(#""secret""#.utf8), Data(#"\u"#.utf8)]
 

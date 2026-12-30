@@ -171,7 +171,7 @@ public protocol BrowserEngine: AnyObject, Sendable {
     /// Waits until every part of `condition` holds at once, or `timeout` passes, and says how it ended (`ConditionOutcome`).
     /// An empty condition waits the whole `timeout` (the wait tool's fixed time), keeping the page awake. Never throws for a
     /// condition that stays unmet: that is `.timedOut`. A held dialog ends the wait at once (`.heldDialog`), as does a tab
-    /// that closes (`.tabClosed`) and a cancelled task (`.cancelled`), which releases every observer the wait set. Throws
+    /// that closes (`.tabClosed`) and a canceled task (`.canceled`), which releases every observer the wait set. Throws
     /// `unknownTab` for a tab that does not exist. Not an action: it sends no input and does not settle.
     func waitForCondition(_ condition: PageCondition, in tab: TabID, timeout: Duration) async throws(EngineError) -> ConditionOutcome
 

@@ -89,7 +89,7 @@ final class StatusMenuActionRow: NSView {
         MenuItemAction(item: controls[index].item).sendItemAction(controls[index].button)
     }
 
-    /// An image-only button that draws no border until the pointer is over it, in the secondary label colour. Without
+    /// An image-only button that draws no border until the pointer is over it, in the secondary label color. Without
     /// the symbol it shows the label as text, so it is never blank.
     private static func makeButton(for action: Action) -> NSButton {
         let button: NSButton

@@ -144,7 +144,7 @@ extension WebKitTab {
     }
 
     /// The provider's answer within `timeout`, its error as a category. A provider call the timeout or the caller's
-    /// cancellation gives up on is cancelled, and its late answer dropped.
+    /// cancellation gives up on is canceled, and its late answer dropped.
     static func resolveSecret(_ request: SecretRequest, from provider: any CredentialProvider,
                               timeout: Duration) async throws(EngineError) -> SecretValue {
         let call = Task { () async -> Result<SecretValue, CredentialError> in
@@ -181,7 +181,7 @@ extension SecretActionFailure {
         case .notFound: .itemNotFound
         case .invalidRequest: .invalidRequest
         case .timedOut: .timedOut
-        case .notConfigured, .locked, .approvalRequired, .unavailable, .rateLimited, .cancelled, .failed: .credentialUnavailable
+        case .notConfigured, .locked, .approvalRequired, .unavailable, .rateLimited, .canceled, .failed: .credentialUnavailable
         }
     }
 }

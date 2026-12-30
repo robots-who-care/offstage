@@ -668,7 +668,7 @@ struct SettingsProfilesEditingTests {
     func storeRemovesEntries() throws {
         let state = try editingScratchState()
         let file = """
-            {"version": 1, "profiles": {"name:gone": {"name": "gone", "colour": "red", "tools": {"evaluate": false}},
+            {"version": 1, "profiles": {"name:gone": {"name": "gone", "color": "red", "tools": {"evaluate": false}},
                                         "name:kept": {"name": "kept", "tools": {"evaluate": false}}, "odd": 7}}
             """
         try state.write(Data(file.utf8), named: SettingsStore.fileName)

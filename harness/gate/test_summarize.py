@@ -24,7 +24,7 @@ def trial(**overrides):
 
 
 class WindowAuditTests(unittest.TestCase):
-    def test_sampler_sighting_counts_even_when_the_window_was_hidden_afterwards(self):
+    def test_sampler_sighting_counts_even_when_the_window_was_hidden_afterward(self):
         violation = {"atSeconds": 3.2, "step": "select", "windows": [HOST_WINDOW]}
         self.assertEqual(summarize.invisibility_counts(trial(windowViolation=violation))[1], 1)
 

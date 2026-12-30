@@ -5,7 +5,7 @@ import Foundation
 /// loop in short slices (ofs-285.11).
 ///
 /// It exists for the one answer AppKit wants synchronously: `applicationShouldTerminate` for a
-/// logout, restart or shutdown, which must not be cancelled, yet must not end the process before
+/// logout, restart or shutdown, which must not be canceled, yet must not end the process before
 /// the persistent stores are written (ofs-1t4.22).
 ///
 /// What runs while it waits, measured in `MainRunLoopWaitTests` and in the app's quit log:

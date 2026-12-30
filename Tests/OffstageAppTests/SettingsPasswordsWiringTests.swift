@@ -48,7 +48,7 @@ struct SettingsPasswordsWiringTests {
     @Test("a save keeps every key it does not set")
     func keepsUnknownKeys() throws {
         let (state, _, source) = try Self.rig()
-        try state.write(Data(#"{"version": 1, "later": true, "providers": {"other": {"x": 1}, "1password": {"mode": "m", "accounts": [{"account": "acct-one", "colour": "blue"}]}}}"#.utf8),
+        try state.write(Data(#"{"version": 1, "later": true, "providers": {"other": {"x": 1}, "1password": {"mode": "m", "accounts": [{"account": "acct-one", "color": "blue"}]}}}"#.utf8),
                         named: CredentialsConfigFile.fileName)
         var rows = source.accounts().rows
         rows[0].label = "personal"
@@ -60,7 +60,7 @@ struct SettingsPasswordsWiringTests {
         let section = try #require(providers["1password"] as? [String: Any])
         #expect(section["mode"] as? String == "m")
         let entry = try #require((section["accounts"] as? [[String: Any]])?.first)
-        #expect(entry["colour"] as? String == "blue" && entry["label"] as? String == "personal")
+        #expect(entry["color"] as? String == "blue" && entry["label"] as? String == "personal")
     }
 
     @Test("a file Settings cannot parse is locked with the reason, and a save leaves it as it was")

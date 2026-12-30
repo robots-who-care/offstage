@@ -178,7 +178,7 @@ final class WebKitSession: TabLifecycleHandling {
         closeTab(id)
     }
 
-    /// Mutes or unmutes every tab, and the ones opened afterwards.
+    /// Mutes or unmutes every tab, and the ones opened afterward.
     func setAudioMuted(_ isMuted: Bool) throws(EngineError) {
         for tab in tabs { try tab.setAudioMuted(isMuted) }
         isAudioMuted = isMuted
@@ -394,9 +394,9 @@ final class WebKitSession: TabLifecycleHandling {
     /// Runs a call that needs `tab`'s page, so that it never waits on a page a dialog pauses
     /// (docs/decisions.md, coordinator default "never hang"). A call made while such a dialog is
     /// held fails at once with `blockedByDialog`. A call in flight when one is held ends at once with
-    /// `ifDialogOpens(dialog)`, by default the same error, and `operation` is cancelled: its sleeps
+    /// `ifDialogOpens(dialog)`, by default the same error, and `operation` is canceled: its sleeps
     /// and polls end early, but a WebKit callback it waits on still runs until WebKit answers it or
-    /// its own timeout passes, and its result is dropped. Cancelling the caller cancels `operation`
+    /// its own timeout passes, and its result is dropped. Canceling the caller cancels `operation`
     /// too, as when it ran in the caller's own task.
     ///
     /// `kind` is what the clipboard capture counts the call as (ofs-vhe.35, `ClipboardCapture.CallKind`): `.read` only

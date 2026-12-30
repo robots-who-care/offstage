@@ -21,7 +21,7 @@
 //
 // Fields a secret went into (ofs-57v.5): `judge` adds the target (and a one-time-code group's boxes) to the document's
 // `offstageSecretFields` registry (offstage-reader.js) before any of the secret is sent, and `verify` marks a field that
-// holds a value afterwards as autofilled and obscured, WebKit's own marking (public on macOS 27: the
+// holds a value afterward as autofilled and obscured, WebKit's own marking (public on macOS 27: the
 // `autofillScriptingEnabled` switch of this world exposes `autofilled` and `autofilledAndObscured`; where they are
 // missing only the registry marks it). Obscured, a text field draws its value as discs, as a password field does, and
 // WebKit's text extraction leaves an autofilled field's text out. An ordinary fill into a field that still holds a
@@ -71,7 +71,7 @@
     return active;
   };
 
-  /** 'value' (an input or text area that takes typed text), 'fixed' (a date, time, colour or range input), 'editable'
+  /** 'value' (an input or text area that takes typed text), 'fixed' (a date, time, color or range input), 'editable'
    *  (editable content), 'file', or 'not-text'. */
   const kindOf = el => {
     const kind = reader.typingKind(el);
@@ -220,7 +220,7 @@
   /**
    * The key guard, on while Offstage types per key into a field or group (`begin` to `end`). In this frame, a trusted
    * keydown, keypress, keyup or beforeinput whose target is not the field (a box of the group, their editing host, or a
-   * shadow host holding them) is cancelled and stopped: a key the page takes the focus from as it is sent types nothing in
+   * shadow host holding them) is canceled and stopped: a key the page takes the focus from as it is sent types nothing in
    * another element, whether the page moved the focus between Offstage's focus check and the key, or in its own keydown
    * handler (WebKit then sends the character to the new focus). Its listeners are on the window, in the capture phase, so they
    * run before the page's listeners on the document and the elements; page listeners added to the window earlier still see
@@ -235,7 +235,7 @@
   const GUARD_TYPES = ['keydown', 'keypress', 'keyup', 'beforeinput'];
   let keyGuard = null;
 
-  /** Ends the key guard; the number of keys it cancelled. */
+  /** Ends the key guard; the number of keys it canceled. */
   const stopGuard = () => {
     const guard = keyGuard;
     if (!guard) return 0;
@@ -260,7 +260,7 @@
       if (!event.isTrusted) return;
       const ok = allowed.includes(event.composedPath()[0] || event.target);
       // One key is a keydown, then keypress and beforeinput at the focus as it is after the keydown, then keyup: count each
-      // key once, at the first of its events that is cancelled.
+      // key once, at the first of its events that is canceled.
       if (event.type === 'keydown') guard.keyStopped = false;
       if (ok) return;
       event.preventDefault();
@@ -288,7 +288,7 @@
     return { status: 'ok', focused: true };
   };
 
-  /** Ends a per-key entry: the key guard off. `{status: 'ok', stopped}`, the keys it cancelled. */
+  /** Ends a per-key entry: the key guard off. `{status: 'ok', stopped}`, the keys it canceled. */
   const end = () => ({ status: 'ok', stopped: stopGuard() });
 
   /** Where the focus is among `refs` (a field, or a group's boxes in order): `{status: 'ok', index, full}`, index -1 when it is
@@ -331,7 +331,7 @@
    * The script route's paste-style entry: the field focused from this world (its editing host for editable content), its
    * contents selected (replacing) or the caret after them (appending), then WebKit's editing command `insertText` with the
    * whole text (`delete` for an empty replacement). WebKit fires trusted beforeinput and input of type insertText and applies
-   * maxlength itself. `{status: 'ok', kind, cancelled}` (`cancelled`: the page cancelled the beforeinput, so any change is
+   * maxlength itself. `{status: 'ok', kind, canceled}` (`canceled`: the page canceled the beforeinput, so any change is
    * the page's own), `{status: 'focus-moved'}` (nothing typed), a refusal before anything is typed (`not-text`, `file`,
    * `fixed`, `disabled`, `read-only`, `too-long` for a secret maxlength would cut), or a stale state.
    */
@@ -350,9 +350,9 @@
     }
     if (!focusField(el, replacing ? 'all' : 'end')) return { status: 'focus-moved' };
     const view = viewOf(el);
-    let cancelled = false;
+    let canceled = false;
     // On the window, bubbling: after the page's own listeners on the field have run.
-    const watch = event => { if (event.defaultPrevented) cancelled = true; };
+    const watch = event => { if (event.defaultPrevented) canceled = true; };
     view.addEventListener('beforeinput', watch);
     try {
       if (wanted !== '') el.ownerDocument.execCommand('insertText', false, wanted);
@@ -360,7 +360,7 @@
     } finally {
       view.removeEventListener('beforeinput', watch);
     }
-    return { status: 'ok', kind, cancelled };
+    return { status: 'ok', kind, canceled };
   };
 
   const turn = () => new Promise(resolve => setTimeout(resolve, 0));

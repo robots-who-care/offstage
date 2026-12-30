@@ -23,7 +23,7 @@ public enum ResolvedSecretRetention: Equatable, Sendable {
 /// registration, and a value is in the set before any page holds it.
 ///
 /// - A value is registered as soon as the provider returns it, also when the caller has stopped waiting (a time limit, a
-///   cancelled call): such a value reaches no page, and registering it costs nothing.
+///   canceled call): such a value reaches no page, and registering it costs nothing.
 /// - An empty value is not registered: it is no secret, and a fill refuses it as not found.
 /// - A username is not registered: the agent already sees it in a
 ///   candidate list, a page that says who is signed in stays readable, and a short or common one ("admin") would turn

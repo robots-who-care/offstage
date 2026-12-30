@@ -21,7 +21,7 @@ function measure(prefix,label){
   const ps=procs(prefix);if(!ps.length)return {label,n:0,fpMB:0,rssMB:0};
   const args=['-f','bytes','-j','/dev/stdout'];ps.forEach(p=>args.push('-p',String(p.pid)));
   // Offstage change: footprint can hang when the OS stops answering task-port requests, so it gets a
-  // timeout and a labelled fallback (see harness/lib/rusage_footprint.py).
+  // timeout and a labeled fallback (see harness/lib/rusage_footprint.py).
   let fp=NaN,fpSource='footprint';try{if(global.footprintWedged)throw new Error('wedged');const o=execFileSync('footprint',args,{maxBuffer:1<<28,stdio:['ignore','pipe','ignore'],timeout:12000,killSignal:'SIGKILL'}).toString();
     const j=JSON.parse(o.slice(o.indexOf('{')));fp=j['total footprint']/1048576;}catch(e){global.footprintWedged=true;
     try{fp=+execFileSync('python3',['-I',process.env.OFFSTAGE_RUSAGE_TOOL,...ps.map(p=>String(p.pid))],{timeout:15000}).toString();fpSource='rusage'}catch(e2){}}

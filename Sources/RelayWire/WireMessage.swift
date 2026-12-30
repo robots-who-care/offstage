@@ -7,10 +7,10 @@ import Foundation
 ///
 /// | Message | Dictionary | Direction |
 /// |---|---|---|
-/// | hello | `type: "hello"`, `json: <HelperHello>`; the reply carries `json: <HelloAcknowledgement>` | helper to app |
+/// | hello | `type: "hello"`, `json: <HelperHello>`; the reply carries `json: <HelloAcknowledgment>` | helper to app |
 /// | data | `type: "data"`, `bytes: <one JSON-RPC message, no framing>` | both |
 /// | command | `cmd: "ping"` or `"status"`; the reply carries `json` | helper (or the app's own check) to app |
-/// | session event | `type: "session-event"`, `json: <SessionStartEvent>`; the reply carries `json: <SessionEventAcknowledgement>` | `offstage-mcp session-event` to app |
+/// | session event | `type: "session-event"`, `json: <SessionStartEvent>`; the reply carries `json: <SessionEventAcknowledgment>` | `offstage-mcp session-event` to app |
 /// | goodbye | `type: "goodbye"`, no reply | app to helper, sent when the user quits the app from the menubar |
 public enum WireMessage: Equatable, Sendable {
     case hello(HelperHello)
@@ -110,7 +110,7 @@ public enum WireMessage: Equatable, Sendable {
         xpc_dictionary_get_string(event, XPC_ERROR_KEY_DESCRIPTION).map { String(cString: $0) } ?? "unknown"
     }
 
-    /// Encodes a hello or acknowledgement with stable key order, so logs and tests can compare text.
+    /// Encodes a hello or acknowledgment with stable key order, so logs and tests can compare text.
     public static func encode(_ value: some Encodable) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

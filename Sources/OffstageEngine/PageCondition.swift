@@ -114,8 +114,8 @@ public struct ConditionOutcome: Sendable, Equatable {
         /// A confirm or prompt paused the page (its own, or one sharing its process); the wait stopped at once, as every
         /// call that needs the page does.
         case heldDialog(PageDialog)
-        /// The caller's task was cancelled (an MCP cancellation): the wait stopped and released what it held.
-        case cancelled
+        /// The caller's task was canceled (an MCP cancellation): the wait stopped and released what it held.
+        case canceled
     }
 
     public var end: End

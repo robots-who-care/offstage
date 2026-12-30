@@ -99,7 +99,7 @@ final class SessionWindow {
     }
 
     /// Runs `body` with the window held open: views may leave and enter meanwhile without the window closing when it is
-    /// empty for a moment (the hosting switch changing the session's live tab). The window closes afterwards if no view is
+    /// empty for a moment (the hosting switch changing the session's live tab). The window closes afterward if no view is
     /// left. Nothing is made: a session with no window gets one only when a view is attached.
     func keepingOpen<Value>(_ body: () async throws(EngineError) -> Value) async throws(EngineError) -> Value {
         holds += 1

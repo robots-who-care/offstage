@@ -139,7 +139,7 @@ struct CredentialProbeTests {
         let sayable: [(CredentialError, String)] = [
             (.approvalRequired("approve Offstage in 1Password"), "approval_required"), (.locked, "locked"),
             (.timedOut("1Password did not answer within 30 s"), "timed_out"), (.notConfigured("set the account"), "not_configured"),
-            (.unavailable("1Password is not running"), "unavailable"), (.rateLimited("too many requests"), "rate_limited"), (.cancelled, "cancelled"),
+            (.unavailable("1Password is not running"), "unavailable"), (.rateLimited("too many requests"), "rate_limited"), (.canceled, "canceled"),
         ]
         for (error, kind) in sayable {
             let answer = try #require(await Self.answer(Self.commands(provider: ScriptedProvider(found: .failure(error))),

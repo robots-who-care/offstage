@@ -32,7 +32,7 @@ public func awaitCallback<Value: Sendable>(
         start { value in gate.resume(with: value) }
         let tolerance = callbackTimeoutTolerance(for: timeout)
         gate.armTimeout(Task { @MainActor in
-            // Cancelled when the callback came first.
+            // Canceled when the callback came first.
             guard (try? await Task.sleep(for: timeout, tolerance: tolerance)) != nil else { return }
             gate.resume(with: nil)
         })

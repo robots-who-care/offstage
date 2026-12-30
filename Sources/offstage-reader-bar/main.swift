@@ -232,7 +232,7 @@ enum BarMain {
         var report: [String: Any] = [
             "tool": "offstage-reader-bar", "bead": "ofs-vhe.6", "git_sha": arguments.gitSHA, "timestamp": arguments.timestamp,
             "macos_build": macOSBuild(), "bar": BarRun.barDescription, "pages": rows, "complete": complete,
-            "judgement": "items 3-5 on reachable lines matched by element (docs/decisions.md 2026-12-24, ofs-vhe.30), on every page, with BBC's "
+            "judgment": "items 3-5 on reachable lines matched by element (docs/decisions.md 2026-12-24, ofs-vhe.30), on every page, with BBC's "
                 + "consent banner cleared before either reader reads (ofs-vhe.6) and the census hit test shadow-aware (ofs-vhe.33): each page's "
                 + "reachable block; nameRule per page is the name-based rule over every line and previousRun the previous run's items 2-5, "
                 + "both for information, never gated",

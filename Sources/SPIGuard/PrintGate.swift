@@ -58,7 +58,7 @@ public enum PrintGate {
 
     private typealias RunBlock = @convention(block) (NSPrintOperation) -> Bool
 
-    /// `-runOperation`: answered NO, as a cancelled operation returns.
+    /// `-runOperation`: answered NO, as a canceled operation returns.
     private static func replaceRunOperation() {
         guard let method = method(NSPrintOperation.self, "runOperation") else { return }
         let replacement: RunBlock = { _ in
@@ -89,13 +89,13 @@ public enum PrintGate {
     private typealias PanelResultHandler = @convention(block) (Int) -> Void
 
     /// `NSPrintPanel`'s cancel result (`NSPrintPanelResultCancelled`, `NSModalResponseCancel`).
-    private static let cancelled = NSApplication.ModalResponse.cancel.rawValue
+    private static let canceled = NSApplication.ModalResponse.cancel.rawValue
 
     private static func replacePanelRunModal() {
         guard let method = method(NSPrintPanel.self, "runModal") else { return }
         let replacement: PanelRunBlock = { _ in
             refuse("-[NSPrintPanel runModal]")
-            return cancelled
+            return canceled
         }
         method_setImplementation(method, imp_implementationWithBlock(replacement))
     }
@@ -104,7 +104,7 @@ public enum PrintGate {
         guard let method = method(NSPrintPanel.self, "runModalWithPrintInfo:") else { return }
         let replacement: PanelRunWithInfoBlock = { _, _ in
             refuse("-[NSPrintPanel runModalWithPrintInfo:]")
-            return cancelled
+            return canceled
         }
         method_setImplementation(method, imp_implementationWithBlock(replacement))
     }
@@ -115,7 +115,7 @@ public enum PrintGate {
         let replacement: PanelSheetBlock = { _, _, _, handler in
             refuse("-[NSPrintPanel beginSheetUsingPrintInfo:onWindow:completionHandler:]")
             guard let handler else { return }
-            unsafeBitCast(handler, to: PanelResultHandler.self)(cancelled)
+            unsafeBitCast(handler, to: PanelResultHandler.self)(canceled)
         }
         method_setImplementation(method, imp_implementationWithBlock(replacement))
     }

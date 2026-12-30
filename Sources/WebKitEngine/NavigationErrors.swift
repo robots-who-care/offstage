@@ -19,7 +19,7 @@ enum NavigationErrors {
 
     private static func reason(forURLErrorCode code: Int, fallback: String) -> String {
         switch code {
-        case NSURLErrorCancelled: "the navigation was cancelled or replaced by a newer one"
+        case NSURLErrorCancelled: "the navigation was canceled or replaced by a newer one"
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed: "the host name could not be resolved"
         case NSURLErrorCannotConnectToHost: "the server refused the connection or is unreachable"
         case NSURLErrorTimedOut: "the server did not answer in time"

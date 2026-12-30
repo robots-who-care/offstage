@@ -713,18 +713,18 @@ GOODBYE_LINES = ("telling attached helpers goodbye", "goodbye sent")  # what the
 
 def sigterm_quit(timeout=10):
     """Stops the app as scripts/lib/app-process.zsh does: `launchctl kill SIGTERM` to its launchd job, then waits for the
-    pid to go. Returns (answer, exited, facts); facts["signalled_at"] is time.monotonic() when launchctl returned, so the
+    pid to go. Returns (answer, exited, facts); facts["signaled_at"] is time.monotonic() when launchctl returned, so the
     signal had gone out by then, and facts["accepted"] says whether launchctl succeeded."""
     app_pid = app_pid_from_launchd()
     if app_pid is None:
         return "no app pid from launchd before the SIGTERM", False, {"accepted": False}
     result = subprocess.run(["launchctl", "kill", "SIGTERM", f"gui/{os.getuid()}/{LABEL}"], capture_output=True, text=True,
                             timeout=30)
-    signalled = time.monotonic()
+    signaled = time.monotonic()
     exited = wait_until(lambda: not process_exists(app_pid), timeout=timeout, interval=0.002)
     answer = f"launchctl kill SIGTERM to pid {app_pid}: exit {result.returncode} {result.stderr.strip()}".strip()
-    return answer, exited, {"accepted": result.returncode == 0, "signalled_at": signalled,
-                            "exit_after_signal_s": round(time.monotonic() - signalled, 3) if exited else None}
+    return answer, exited, {"accepted": result.returncode == 0, "signaled_at": signaled,
+                            "exit_after_signal_s": round(time.monotonic() - signaled, 3) if exited else None}
 
 
 def events_after(events, name):
@@ -852,11 +852,11 @@ def cookie_quit_run(variant, report, quit=None, bystander=False, quit_label="--d
             before_quit()
         quit_answer, exited, quit_facts = quit()
         accepted = quit_facts.pop("accepted", None)
-        signalled_at = quit_facts.pop("signalled_at", None)
+        signaled_at = quit_facts.pop("signaled_at", None)
         facts.update(quit_facts)
         facts["age_at_quit_s"] = round(time.monotonic() - set_at, 2)
-        if signalled_at is not None:
-            facts["age_at_signal_s"] = round(signalled_at - set_at, 3)
+        if signaled_at is not None:
+            facts["age_at_signal_s"] = round(signaled_at - set_at, 3)
         report(quit_label, '"quitting":true' in quit_answer.replace(" ", "") if accepted is None else accepted, quit_answer)
         report("the app exited", exited)
         if sigterm:
@@ -1015,14 +1015,14 @@ def quit_reason_run(name, report):
         return facts
     requests, lines = terminate_lines(app_pid, log_start)
     facts["terminate_requests"] = requests
-    # AppKit's own reading of the event, recorded but not checked: it is AppKit's behaviour. The
+    # AppKit's own reading of the event, recorded but not checked: it is AppKit's behavior. The
     # terminate line notes how long before the request it came (`; power-off announced N ms before`).
     facts["power_off_announced"] = any("NSWorkspace announced" in line for line in lines)
     ages = [re.search(r"power-off announced (\d+) ms before", r[4] or "") for r in requests]
     facts["power_off_age_ms"] = [int(m[1]) for m in ages if m]
     seconds = facts.get("exit_after_answer_s")
     if spec["first"]:
-        report("the app ended on its first terminate request: exactly one, not cancelled", len(requests) == 1 and
+        report("the app ended on its first terminate request: exactly one, not canceled", len(requests) == 1 and
                requests[0][3] == "goodbye and flush, then terminate now", requests)
         report("the request was classified from the event's reason", bool(requests) and requests[0][1] == spec["origin"],
                f"expected {spec['origin']!r}, got {requests[0][1] if requests else None!r}")
@@ -1035,7 +1035,7 @@ def quit_reason_run(name, report):
                bool(answered) and answered[0][2] == spec["main_queue"], answered)
         report("no second request: the menubar path's re-terminate never ran", not any("quit prepared: terminating" in line for line in lines))
     else:
-        report("the menubar path ran: the first request cancelled and prepared, the second terminated",
+        report("the menubar path ran: the first request canceled and prepared, the second terminated",
                [r[2:4] for r in requests] == [("running", "cancel, prepare, ask again"), ("prepared", "terminate now")]
                and all(r[1] == "user" for r in requests), requests)
         report("the menubar path said goodbye and wrote the stores before the second request",
@@ -1275,8 +1275,8 @@ MARKER_PAGE = ROOT / "harness/fixtures/pages/marker.html"
 MARKER_TITLE = "Fixture marker"  # the page's <title>
 
 
-def marker_colour():
-    """The marker page's colour as "rgb(r, g, b)", read from its offstage-marker meta tag (the one
+def marker_color():
+    """The marker page's color as "rgb(r, g, b)", read from its offstage-marker meta tag (the one
     place it is defined; offstage-capture-check's unit tests hold the check to the same value)."""
     found = re.search(r'<meta name="offstage-marker" content="(\d+),(\d+),(\d+)">', MARKER_PAGE.read_text())
     return f"rgb({found[1]}, {found[2]}, {found[3]})" if found else None
@@ -1285,20 +1285,20 @@ def marker_colour():
 def hold_live(seconds):
     """Holds a live-hosted session open for a person to look at and for offstage-capture-check (the
     M1 exit's invisibility check): starts a helper session, switches it live, opens the marker page
-    (harness/fixtures/pages/marker.html, one colour and no text), prints the session id, the marker
-    colour and the app's window list, waits, then switches back to hidden and closes. Run it through
+    (harness/fixtures/pages/marker.html, one color and no text), prints the session id, the marker
+    color and the app's window list, waits, then switches back to hidden and closes. Run it through
     scripts/hold-live.zsh, which holds build/offstage-app.lock for the whole run.
 
     The capture check is only as sensitive as the marker page is sure to be showing: with no marker
     on screen every capture is marker-free. So the hold stops (exit 1) unless navigate answered
-    without an error with the marker page's url and title, the status report taken afterwards shows
+    without an error with the marker page's url and title, the status report taken afterward shows
     the session hosted live, and the app lists an ordered-in live host window. It prints
     "hold-live: page loaded: Fixture marker" and the live host window ids, which must appear among
     the check's "capture window" lines."""
     sys.path.insert(0, str(ROOT / "harness/suites"))
     import skeleton  # the fixture server helper and page urls
 
-    marker = marker_colour()
+    marker = marker_color()
     if marker is None:
         print(f"hold-live: no offstage-marker meta tag in {MARKER_PAGE}", flush=True)
         return 1
@@ -1338,7 +1338,7 @@ def hold_live(seconds):
         print(f"hold-live: page loaded: {page.title} ({page.url})", flush=True)
         print(f"hold-live: live host window {', '.join(str(n) for n in live_hosts)} "
               "(each must appear in a 'capture window' line of offstage-capture-check)", flush=True)
-        print(f"hold-live: marker colour {marker} ({MARKER_PAGE.relative_to(ROOT)})", flush=True)
+        print(f"hold-live: marker color {marker} ({MARKER_PAGE.relative_to(ROOT)})", flush=True)
         print(json.dumps({"session": helper.session, "app_pid": app_pid, "url": url, "marker": marker,
                           "hosting": hosting, "live_host_windows": live_hosts,
                           "tabs": len((record or {}).get("tabs", [])), "windows_before_live": baseline,
@@ -1565,7 +1565,7 @@ def scenario_profiles():
     (refused calls, stderr warning, no fall-through), `offstage-mcp profile`, a reattach with another profile that
     closes the old browser and says so once, and the map step. The map step writes the real state folder's
     profiles.json (the app has no state-folder override) after backing up any existing file, and restores it byte
-    for byte (or removes it) afterwards. Loopback fixture page only; ending the sessions needs a dev-signed bundle."""
+    for byte (or removes it) afterward. Loopback fixture page only; ending the sessions needs a dev-signed bundle."""
     name = "profiles"
     sys.path.insert(0, str(ROOT / "harness/suites"))
     sys.path.insert(0, str(ROOT / "harness/e2e"))

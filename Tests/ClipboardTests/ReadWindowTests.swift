@@ -105,7 +105,7 @@ extension ClipboardTests {
 
     /// What the page saw during and after one call, as a JSON object, and the two numbers the decision rests on: the latest
     /// tick after the end with activation, and with a write that went through (ms after the end; nil: none).
-    static func analyse(_ trial: WindowTrial, _ log: WindowLog) -> (record: [String: Any], latestActive: Double?, latestWrite: Double?) {
+    static func analyze(_ trial: WindowTrial, _ log: WindowLog) -> (record: [String: Any], latestActive: Double?, latestWrite: Double?) {
         let during = log.ticks.filter { $0.time >= trial.start && $0.time <= trial.end }
         let after = log.ticks.filter { $0.time > trial.end && $0.time < trial.windowEnd }
         let ticker = after.filter(\.isTicker)
@@ -206,7 +206,7 @@ extension ClipboardTests {
 
         var byKind: [String: (trials: Int, active: [Double], write: [Double], firstTick: [Double], lastTick: [Double], suspended: Int)] = [:]
         for (index, trial) in trials.enumerated() {
-            let (record, latestActive, latestWrite) = Self.analyse(trial, log)
+            let (record, latestActive, latestWrite) = Self.analyze(trial, log)
             var line = record
             line["trial"] = index + 1
             print("CLIPBOARD-READ-WINDOW \(Self.jsonLine(line))")
@@ -265,7 +265,7 @@ extension ClipboardTests {
         for index in trials.indices { trials[index].windowEnd = index + 1 < trials.count ? trials[index + 1].start : Self.wallClock() }
         let log = try await windowLog(rig)
         for trial in trials {
-            let (record, latestActive, latestWrite) = Self.analyse(trial, log)
+            let (record, latestActive, latestWrite) = Self.analyze(trial, log)
             print("CLIPBOARD-READ-WINDOW-CHECK \(Self.jsonLine(record))")
             let after = log.ticks.filter { $0.isTicker && $0.time > trial.end && $0.time < trial.windowEnd }
             if trial.kind.hasPrefix("read") {

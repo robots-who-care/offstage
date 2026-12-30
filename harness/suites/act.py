@@ -20,7 +20,7 @@ click-actionability-covered (a hostile cover name only in the untrusted block, 5
 click-actionability-waited (the cover removed by a page timer about 1 s in), click-actionability-disabled and
 click-actionability-clipped (refused at once), and click-delayed-content (ofs-vhe.15's click clause on
 delayed.html: a 300 ms timer's content is there for a read right after the click; the default 1.5 s one is
-the known limit, recorded), and click-labelled-controls (ofs-vhe.37, labelled-controls.html: a checkbox, a radio
+the known limit, recorded), and click-labeled-controls (ofs-vhe.37, labeled-controls.html: a checkbox, a radio
 and a switch whose real input sits under its own label are clicked through the label and toggle once; a banner
 that is not the control's label is still refused naming it). The click cases follow the runner's --route: the input line and isTrusted are
 those of the pinned route (js: script events, untrusted). No click case touches a select, date, color or
@@ -718,9 +718,9 @@ def click_delayed_content(ctx):
     ctx.record(known_limit_tries=tries)
 
 
-# Controls under their own labels (ofs-vhe.37), on labelled-controls.html: (role, name, element id). Each label's id is
+# Controls under their own labels (ofs-vhe.37), on labeled-controls.html: (role, name, element id). Each label's id is
 # the control's id with "Label" after it.
-LABELLED_CONTROLS = (("checkbox", "Email me offers", "offers"), ("radio", "Medium", "sizeM"), ("switch", "Dark mode", "dark"))
+LABELED_CONTROLS = (("checkbox", "Email me offers", "offers"), ("radio", "Medium", "sizeM"), ("switch", "Dark mode", "dark"))
 
 
 def lc_state(helper):
@@ -731,7 +731,7 @@ def lc_count(helper, kind, element_id):
     return page_value(helper, "return window.__lc.count(kind, id)", arguments={"kind": kind, "id": element_id})
 
 
-def click_labelled_controls(ctx):
+def click_labeled_controls(ctx):
     """ofs-vhe.37: a checkbox invisible (opacity 0) under its for= label, a radio inside its label under a drawn pill and
     a switch under its label's drawn track: a click by ref on each lands in the label, as a person's would, which hands
     it on, so the control toggles once: one change event, the press with the route's isTrusted, no actionability wait and
@@ -739,12 +739,12 @@ def click_labelled_controls(ctx):
     named only in the untrusted block, and nothing reaches the page."""
     ensure_fixture_server()
     helper = ctx.helper()
-    load(ctx, helper, "labelled-controls.html")
-    lines = [(role, name) for role, name, _ in LABELLED_CONTROLS] + [("checkbox", "Behind banner")]
+    load(ctx, helper, "labeled-controls.html")
+    lines = [(role, name) for role, name, _ in LABELED_CONTROLS] + [("checkbox", "Behind banner")]
     *refs, banner_ref = refs_in_one_read(ctx, helper, *lines)
     trusted = expected_trusted(ctx)
     timings = {}
-    for (role, name, element_id), ref in zip(LABELLED_CONTROLS, refs):
+    for (role, name, element_id), ref in zip(LABELED_CONTROLS, refs):
         page_value(helper, "return window.__lc.reset()")
         before = (lc_state(helper) or {}).get("checked", {}).get(element_id)
         started = time.monotonic()
@@ -1620,7 +1620,7 @@ CASES = {
     "click-actionability-clipped": click_actionability_clipped,
     "click-actionability-hidden": click_actionability_hidden,
     "click-delayed-content": click_delayed_content,
-    "click-labelled-controls": click_labelled_controls,
+    "click-labeled-controls": click_labeled_controls,
     "tabs-several-require-tab": tabs_several_require_tab,
     "dialog-tool-accept": dialog_tool_accept,
     "dialog-tool-dismiss": dialog_tool_dismiss,

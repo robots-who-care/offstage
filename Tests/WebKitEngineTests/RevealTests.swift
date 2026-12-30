@@ -453,7 +453,7 @@ struct RevealTests {
 
     // MARK: File chooser
 
-    @Test("a revealed page's file chooser shows the person a panel and the page gets the chosen file's name and size; hidden, it is cancelled and reported",
+    @Test("a revealed page's file chooser shows the person a panel and the page gets the chosen file's name and size; hidden, it is canceled and reported",
           .runLimit(.minutes(2)), .runsAlone)
     func fileChooser() async throws {
         let rig = try await rig("reveal-file-chooser")
@@ -470,7 +470,7 @@ struct RevealTests {
         let delegate = try #require(rig.base.view(tab).uiDelegate as? TabUIDelegate)
         let request = FileChooserRequest(allowsMultipleSelection: false, allowsDirectories: false, acceptedTypes: [])
 
-        // Hidden: cancelled at once and reported, the presenter never asked.
+        // Hidden: canceled at once and reported, the presenter never asked.
         var answers: [[URL]?] = []
         delegate.answerFileChooser(request, for: rig.base.view(tab), frame: nil) { answers.append($0) }
         #expect(answers.count == 1 && answers[0] == nil && chooser.requests.isEmpty && delegate.refusedFileChoosers == 1)
@@ -499,7 +499,7 @@ struct RevealTests {
         let fields = try JSONSerialization.jsonObject(with: Data((chosen ?? "{}").utf8)) as? [String: Any]
         #expect(fields?["name"] as? String == file.lastPathComponent && fields?["size"] as? Int == 23, "\(chosen ?? "nil")")
 
-        // Hidden again: cancelled.
+        // Hidden again: canceled.
         rig.engine.conceal(session)
         delegate.answerFileChooser(request, for: rig.base.view(tab), frame: nil) { answers.append($0) }
         #expect(answers.count == 3 && answers[2] == nil && delegate.refusedFileChoosers == 2)

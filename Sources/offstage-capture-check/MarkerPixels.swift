@@ -1,16 +1,16 @@
 import CoreGraphics
 import Foundation
 
-/// An sRGB colour, 8 bits per channel.
+/// An sRGB color, 8 bits per channel.
 struct MarkerColor: Equatable, Sendable {
     let red: UInt8
     let green: UInt8
     let blue: UInt8
 
-    /// The colour of `harness/fixtures/pages/marker.html`, the page scripts/hold-live.zsh opens in
-    /// the held live session. The page's `<meta name="offstage-marker">` tag is where the colour is
+    /// The color of `harness/fixtures/pages/marker.html`, the page scripts/hold-live.zsh opens in
+    /// the held live session. The page's `<meta name="offstage-marker">` tag is where the color is
     /// defined; `OffstageCaptureCheckTests` fails when this copy differs from it. A saturated pink
-    /// that desktop content rarely shows, inside the sRGB gamut so colour management on a P3
+    /// that desktop content rarely shows, inside the sRGB gamut so color management on a P3
     /// display gives it back unchanged.
     static let fixture = MarkerColor(red: 255, green: 0, blue: 200)
 
@@ -21,9 +21,9 @@ struct MarkerColor: Equatable, Sendable {
 struct MarkerRule: Equatable, Sendable {
     var color: MarkerColor = .fixture
     /// The largest difference per channel, in 8-bit sRGB levels, that still counts as the marker.
-    /// It absorbs colour-management rounding (sRGB page, P3 display, sRGB analysis) and dithering.
+    /// It absorbs color-management rounding (sRGB page, P3 display, sRGB analysis) and dithering.
     var tolerance: Int = 16
-    /// Pixels more transparent than this never count. Colour is compared after undoing premultiplied
+    /// Pixels more transparent than this never count. Color is compared after undoing premultiplied
     /// alpha, so a faint copy of the page still counts: a window capture applies the window's alpha,
     /// and a page at alpha 0.3 (premultiplied alpha about 77) can be recovered by undoing it. From
     /// about alpha 12 up the rounding of premultiplication stays inside `tolerance` (at alpha 16 the
@@ -41,7 +41,7 @@ struct MarkerRule: Equatable, Sendable {
     func windowHoldsMarker(_ tally: PixelTally) -> Bool { tally.markerPixels >= minimumWindowPixels }
     func displayHoldsMarker(_ tally: PixelTally) -> Bool { tally.markerPixels >= minimumDisplayPixels }
 
-    /// Whether one premultiplied RGBA8 sRGB pixel is the marker colour.
+    /// Whether one premultiplied RGBA8 sRGB pixel is the marker color.
     func matches(red: UInt8, green: UInt8, blue: UInt8, alpha: UInt8) -> Bool {
         let a = Int(alpha)
         guard a > 0, a >= minimumAlpha else { return false }
@@ -59,11 +59,11 @@ struct PixelTally: Equatable, Sendable {
     let markerPixels: Int
     /// Pixels with alpha 0.
     let transparentPixels: Int
-    /// The share of pixels in the most common colour bin (5 bits per channel; all fully transparent
-    /// pixels form one bin). Near 1 means the capture shows one flat colour: a blank capture.
+    /// The share of pixels in the most common color bin (5 bits per channel; all fully transparent
+    /// pixels form one bin). Near 1 means the capture shows one flat color: a blank capture.
     let dominantFraction: Double
 
-    /// A capture whose most common colour covers at least this share is blank. A real desktop has a
+    /// A capture whose most common color covers at least this share is blank. A real desktop has a
     /// menu bar, a wallpaper and windows, so it stays well below.
     static let blankDominantFraction = 0.995
 
@@ -71,7 +71,7 @@ struct PixelTally: Equatable, Sendable {
     var markerFraction: Double { pixelCount == 0 ? 0 : Double(markerPixels) / Double(pixelCount) }
     var transparentFraction: Double { pixelCount == 0 ? 0 : Double(transparentPixels) / Double(pixelCount) }
 
-    /// No pixels, or one flat colour (fully transparent included) nearly everywhere.
+    /// No pixels, or one flat color (fully transparent included) nearly everywhere.
     var isBlank: Bool { pixelCount == 0 || dominantFraction >= Self.blankDominantFraction }
 
     /// Counts the pixels of a premultiplied RGBA8 buffer (sRGB, `width * 4` bytes per row).
@@ -103,7 +103,7 @@ struct PixelTally: Equatable, Sendable {
         self = rgba.withUnsafeBufferPointer { PixelTally(rgba: $0, width: width, height: height, rule: rule) }
     }
 
-    /// Draws the image into an sRGB RGBA8 buffer in memory (converting from whatever colour space
+    /// Draws the image into an sRGB RGBA8 buffer in memory (converting from whatever color space
     /// it carries) and counts it. Nil when the image cannot be drawn.
     init?(image: CGImage, rule: MarkerRule) {
         let width = image.width, height = image.height
@@ -122,9 +122,9 @@ struct PixelTally: Equatable, Sendable {
         self.init(rgba: buffer, width: width, height: height, rule: rule)
     }
 
-    /// "2940x1912: marker 0 (0.0000%), transparent 0.0%, most common colour 41.2%"
+    /// "2940x1912: marker 0 (0.0000%), transparent 0.0%, most common color 41.2%"
     var summary: String {
-        String(format: "%dx%d: marker %d (%.4f%%), transparent %.1f%%, most common colour %.1f%%",
+        String(format: "%dx%d: marker %d (%.4f%%), transparent %.1f%%, most common color %.1f%%",
                width, height, markerPixels, markerFraction * 100, transparentFraction * 100, dominantFraction * 100)
     }
 }

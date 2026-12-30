@@ -184,7 +184,7 @@ struct FillToolPageTests {
         #expect(both.details.contains("option: chosen by its value, the text given; another option has that text as its label, and values are matched first"),
                 "\(both.details)")
         let state = try await rig.state()
-        #expect(state["shelf"] as? String == "Top", "the option whose value is Top (labelled Bottom): \(state)")
+        #expect(state["shelf"] as? String == "Top", "the option whose value is Top (labeled Bottom): \(state)")
         #expect(state["change_country"] as? Int == 2 && state["change_country_trusted"] as? Bool == false, "dispatched by script: \(state)")
 
         let missing = try await rig.fill([Self.field(["ref": .string(country)], "Atlantis")])

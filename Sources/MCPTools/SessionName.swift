@@ -4,7 +4,7 @@ import OffstageEngine
 /// The name an agent gives its browser session with `navigate`'s `session_name`, made safe for the
 /// menubar row it becomes (docs/decisions.md, "Session names").
 ///
-/// Sanitising keeps only what a person sees, so a name cannot reorder or hide the text around it
+/// Sanitizing keeps only what a person sees, so a name cannot reorder or hide the text around it
 /// in the menu, look blank, or look like another name. In order:
 /// - every whitespace character, line breaks and tabs included, becomes a space, so the name is one line;
 /// - control characters, format characters (the bidirectional embeddings, overrides, isolates and
@@ -22,7 +22,7 @@ import OffstageEngine
 ///   letter is never split), and a space or joiner the cut left at the end is removed.
 ///
 /// A name with no visible character left is no name (`init` returns nil). Two names are the same
-/// name when their `comparisonKey`s match: the sanitised text without its joiners and presentation
+/// name when their `comparisonKey`s match: the sanitized text without its joiners and presentation
 /// selectors (which change how a name looks, not what it says), with case and character width
 /// folded. Swift's string equality also treats canonically equivalent forms (a precomposed é and
 /// e plus a combining accent) as equal. Accents are not folded: "año" and "ano" are different names.
@@ -30,12 +30,12 @@ public struct SessionName: Sendable, Equatable {
     /// The longest name the menu shows, in characters.
     public static let maximumLength = 40
 
-    /// The sanitised name, as the menu shows it.
+    /// The sanitized name, as the menu shows it.
     public let text: String
-    /// Whether sanitising had to cut the name to `maximumLength`.
+    /// Whether sanitizing had to cut the name to `maximumLength`.
     public let wasShortened: Bool
 
-    /// Sanitises `raw`; nil when nothing visible is left.
+    /// Sanitizes `raw`; nil when nothing visible is left.
     public init?(sanitizing raw: String) {
         let joined = String(String.UnicodeScalarView(Self.spaced(Self.kept(Array(raw.unicodeScalars)))))
         var cut = Array(joined.prefix(Self.maximumLength).unicodeScalars)
@@ -49,13 +49,13 @@ public struct SessionName: Sendable, Equatable {
     /// width folded.
     public var comparisonKey: String { Self.comparisonKey(of: text) }
 
-    /// The comparison key of an already sanitised name, such as one a session record holds.
+    /// The comparison key of an already sanitized name, such as one a session record holds.
     public static func comparisonKey(of text: String) -> String {
         String(String.UnicodeScalarView(text.unicodeScalars.filter { !joiners.contains($0) && !presentationSelectors.contains($0) }))
             .folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
     }
 
-    // MARK: Sanitising
+    // MARK: Sanitizing
 
     /// The zero-width non-joiner and joiner.
     private static let joiners: Set<Unicode.Scalar> = ["\u{200C}", "\u{200D}"]
@@ -192,7 +192,7 @@ extension SessionNameChange {
         }
     }
 
-    /// The sentence for a `session_name` that sanitising left empty.
+    /// The sentence for a `session_name` that sanitizing left empty.
     static let ignoredSentence =
         "The session_name was ignored: nothing visible was left once line breaks, control and invisible characters and extra spaces were removed."
 

@@ -23,8 +23,8 @@ private func aboutScratchState() throws -> StateDirectory {
 private let standInNotices = "Offstage uses the following open-source software and assets.\n\nStand-in notices for a test.\n"
 
 /// A stand-in app bundle in a temporary folder: an Info.plist with `identifier`, `version` and `build`, and, when
-/// `resources` is true, the icon, the beam-off picture and the licence from the repository, as `scripts/bundle.zsh`
-/// copies them, and a stand-in Acknowledgements.txt.
+/// `resources` is true, the icon, the beam-off picture and the license from the repository, as `scripts/bundle.zsh`
+/// copies them, and a stand-in Acknowledgments.txt.
 private func standInBundle(
     identifier: String = SettingsAboutSource.offstageBundleIdentifier, version: String? = "1.2.3", build: String? = "45",
     resources: Bool = true
@@ -99,7 +99,7 @@ private func settingsWindow(store: SettingsStore, about: @escaping @MainActor ()
 @MainActor
 @Suite("Settings: the About pane (ofs-ml8.22)")
 struct SettingsAboutTests {
-    @Test("About is the last pane: an info.circle toolbar item labelled About, after General, Profiles and Advanced")
+    @Test("About is the last pane: an info.circle toolbar item labeled About, after General, Profiles and Advanced")
     func paneOrder() throws {
         #expect(SettingsPane.allCases == [.general, .profiles, .advanced, .about])
         #expect(SettingsPane.about.title == "About" && SettingsPane.about.symbolName == "info.circle")
@@ -121,7 +121,7 @@ struct SettingsAboutTests {
         #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)
     }
 
-    @Test("from a stand-in bundle: the name, Version 1.2.3 (Build 45), the stage line as a secondary line, the licence by name")
+    @Test("from a stand-in bundle: the name, Version 1.2.3 (Build 45), the stage line as a secondary line, the license by name")
     func contentFromBundle() throws {
         let source = SettingsAboutSource(bundle: try standInBundle())
         #expect(source.version == "1.2.3" && source.build == "45")
@@ -173,19 +173,19 @@ struct SettingsAboutTests {
         #expect(bundled.versionLabel.stringValue == AboutSettingsPane.unbundledVersion, "a bundle without a version says so too")
     }
 
-    @Test("the licence named when the bundle has no LICENSE is the first line of the repository's LICENSE")
+    @Test("the license named when the bundle has no LICENSE is the first line of the repository's LICENSE")
     func fallbackLicenseIsCurrent() throws {
         let licenseText = try repositoryText("LICENSE")
         #expect(AboutSettingsPane.licenseName(from: licenseText) == AboutSettingsPane.fallbackLicenseName)
     }
 
-    @Test("VoiceOver meets the icon, then the name, version, stage line, licence and credits, in that order")
+    @Test("VoiceOver meets the icon, then the name, version, stage line, license and credits, in that order")
     func readingOrder() throws {
         let pane = AboutSettingsPane(source: SettingsAboutSource(bundle: try standInBundle()))
         #expect(spokenOrder(in: pane.view) == [
             AboutSettingsPane.iconLabel, "Offstage", "Version 1.2.3 (Build 45)", AboutSettingsPane.stageLine,
             AboutSettingsPane.licenseHeading, "Offstage is released under the MIT License.", AboutSettingsPane.licenseTextTitle,
-            AboutSettingsPane.creditsHeading, AboutSettingsPane.creditsNote, "Third-party software and licences",
+            AboutSettingsPane.creditsHeading, AboutSettingsPane.creditsNote, "Third-party software and licenses",
             AboutSettingsPane.noticesTitle,
         ])
         for field in [pane.nameLabel, pane.versionLabel, pane.stageLabel, pane.licenseLabel] {
@@ -199,7 +199,7 @@ struct SettingsAboutTests {
         #expect(opened.count == 12 && opened[button + 1] == "Text of the MIT License")
     }
 
-    @Test("the credits table lists every credit with its licence, the source in the tooltip")
+    @Test("the credits table lists every credit with its license, the source in the tooltip")
     func creditsTable() throws {
         let pane = AboutSettingsPane(source: SettingsAboutSource())
         #expect(pane.numberOfRows(in: pane.creditsTable) == AboutCredits.all.count)
@@ -228,7 +228,7 @@ struct SettingsAboutTests {
         #expect(credited.isSubset(of: identities), "a credited Swift package is not in Package.resolved")
         #expect(AboutCredits.resolvedButNotLinked.isSubset(of: identities))
 
-        // The linked packages are exactly bundle.zsh's linked_packages, whose notices go into Acknowledgements.txt.
+        // The linked packages are exactly bundle.zsh's linked_packages, whose notices go into Acknowledgments.txt.
         let bundleScript = try repositoryText("scripts/bundle.zsh")
         let line = try #require(bundleScript.split(separator: "\n").first { $0.hasPrefix("linked_packages=(") })
         let linked = Set(line.dropFirst("linked_packages=(".count).prefix { $0 != ")" }.split(separator: " ").map { $0.lowercased() })
@@ -266,7 +266,7 @@ struct SettingsAboutTests {
         }
     }
 
-    @Test("credits carry each notice bundle.zsh writes by hand, under the same licence")
+    @Test("credits carry each notice bundle.zsh writes by hand, under the same license")
     func creditsCoverHandWrittenNotices() throws {
         let bundleScript = try repositoryText("scripts/bundle.zsh")
         let pattern = try Regex(#"^\s*print "([^"(]+) \([^)]*\), ([^"]+)"$"#).anchorsMatchLineEndings()
@@ -282,8 +282,8 @@ struct SettingsAboutTests {
         #expect(creditedNotices.count == headings.count, "a credit names a notice bundle.zsh no longer writes")
     }
 
-    @Test("each credited licence matches the licence text it ships with, where that text is on this Mac")
-    func licencesMatchTexts() throws {
+    @Test("each credited license matches the license text it ships with, where that text is on this Mac")
+    func licensesMatchTexts() throws {
         let checkouts = repositoryRoot.appending(path: "build/swiftpm/checkouts")
         let resolved = try #require(try JSONSerialization.jsonObject(with: Data(repositoryText("Package.resolved").utf8)) as? [String: Any])
         var folders: [String: String] = [:]
@@ -310,13 +310,13 @@ struct SettingsAboutTests {
                 text = Self.section(of: notices, heading: "Go go")
             case .bundledNotice(let title):
                 text = try bundled[title].map(repositoryText)
-                #expect(text != nil, "no licence file known for \(title)")
+                #expect(text != nil, "no license file known for \(title)")
             }
             guard let text else { continue }
             checked += 1
             #expect(Self.licenseMatches(credit.license, text: text), "\(credit.name): \(credit.license)")
         }
-        #expect(checked >= 3, "at least the licences kept in the repository were checked")
+        #expect(checked >= 3, "at least the licenses kept in the repository were checked")
     }
 
     /// The text of the first LICENSE section of notices.txt whose heading starts with `heading`.
@@ -328,7 +328,7 @@ struct SettingsAboutTests {
         return parts[index + 1]
     }
 
-    /// Whether `text` is each licence `credited` names (two names joined by "and").
+    /// Whether `text` is each license `credited` names (two names joined by "and").
     private static func licenseMatches(_ credited: String, text: String) -> Bool {
         credited.components(separatedBy: " and ").allSatisfy { name in
             switch name {
@@ -414,7 +414,7 @@ struct SettingsAboutTests {
         #expect(second.about.iconButton.image === second.about.beamOnImage)
     }
 
-    @Test("the licence text and the notices open in the pane behind disclosures, and the window fits them, never shown")
+    @Test("the license text and the notices open in the pane behind disclosures, and the window fits them, never shown")
     func disclosures() throws {
         let bundle = try standInBundle()
         let controller = settingsWindow(store: SettingsStore(stateDirectory: try aboutScratchState())) { SettingsAboutSource(bundle: bundle) }
@@ -423,8 +423,8 @@ struct SettingsAboutTests {
         let window = controller.window
         #expect(pane.licenseScroll.isHidden && pane.noticesScroll.isHidden)
         #expect(pane.licenseButton.bezelStyle == .pushDisclosure && pane.noticesButton.bezelStyle == .pushDisclosure)
-        #expect(pane.licenseButton.cell?.accessibilityLabel() == "Licence Text")
-        #expect(pane.noticesButton.cell?.accessibilityLabel() == "Licence Texts and Notices")
+        #expect(pane.licenseButton.cell?.accessibilityLabel() == "License Text")
+        #expect(pane.noticesButton.cell?.accessibilityLabel() == "License Texts and Notices")
         #expect(pane.licenseButton.cell?.accessibilityRole() == .disclosureTriangle)
         let closed = window.frame.height
         let top = window.frame.maxY
@@ -433,7 +433,7 @@ struct SettingsAboutTests {
         pane.disclosureToggled(pane.licenseButton)
         #expect(!pane.licenseScroll.isHidden && pane.noticesScroll.isHidden)
         let licenseOpen = window.frame.height
-        #expect(licenseOpen > closed + 100, "the window grew to show the licence text")
+        #expect(licenseOpen > closed + 100, "the window grew to show the license text")
         #expect(window.frame.maxY == top, "its top edge stays put")
         pane.showNotices(true)
         #expect(window.frame.height > licenseOpen + 150)

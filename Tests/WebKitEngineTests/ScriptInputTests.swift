@@ -98,7 +98,7 @@ struct ScriptInputTests {
         func state() async throws -> [String: Any] { try await json("window.__si.state") as? [String: Any] ?? [:] }
         func clear() async throws { _ = try await page("window.__si.reset(); return true") }
 
-        /// The centre of the element with this id, in the web view's coordinates.
+        /// The center of the element with this id, in the web view's coordinates.
         func center(_ id: String) async throws -> ElementTarget {
             let value = try await view.callAsyncJavaScript(
                 "const r = document.getElementById(id).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]",
@@ -270,23 +270,23 @@ struct ScriptInputTests {
             #expect(next.last == "click@focusTarget!")
             #expect(try await rig.values()["active"] as? String == "focusTarget")
 
-            // A text field takes the focus; a cancelled mousedown keeps it where it was.
+            // A text field takes the focus; a canceled mousedown keeps it where it was.
             try await rig.perform(.click(.ref(try rig.ref("Text field"))))
             #expect(try await rig.values()["active"] as? String == "text")
             try await rig.clear()
             let kept = try await rig.perform(.click(.ref(try rig.ref("No focus"))))
-            #expect(try await rig.values()["active"] as? String == "text", "the cancelled mousedown kept the focus")
-            #expect(kept.summary?.contains("cancelled mousedown") == true, "\(kept.summary ?? "nil")")
+            #expect(try await rig.values()["active"] as? String == "text", "the canceled mousedown kept the focus")
+            #expect(kept.summary?.contains("canceled mousedown") == true, "\(kept.summary ?? "nil")")
             #expect(!(try await rig.events()).contains { $0.hasPrefix("focusout") })
 
-            // A cancelled pointerdown stops mousedown, mouseup and the focus, as with a trusted click; the click still goes.
+            // A canceled pointerdown stops mousedown, mouseup and the focus, as with a trusted click; the click still goes.
             try await rig.clear()
-            let cancelled = try await rig.perform(.click(.ref(try rig.ref("Pointer cancelled field"))))
+            let canceled = try await rig.perform(.click(.ref(try rig.ref("Pointer canceled field"))))
             let pressed = try await rig.events().filter { !$0.contains("over@") && !$0.contains("out@") && !$0.contains("enter@") && !$0.contains("leave@") }
             #expect(pressed == ["pointermove@pointerCancel!", "mousemove@pointerCancel!", "pointerdown@pointerCancel!", "pointerup@pointerCancel!",
                                 "click@pointerCancel!"], "\(pressed)")
             #expect(try await rig.values()["active"] as? String == "text")
-            #expect(cancelled.summary?.contains("cancelled pointerdown") == true, "\(cancelled.summary ?? "nil")")
+            #expect(canceled.summary?.contains("canceled pointerdown") == true, "\(canceled.summary ?? "nil")")
             await rig.stop()
         }
     }
@@ -354,7 +354,7 @@ struct ScriptInputTests {
                 Issue.record("the hover was not refused"); return
             }
             #expect(await failure(rig, .click(.ref(try rig.ref("Disabled"))))?.refusal == .disabled)
-            for (name, word) in [("Choice", "<select>"), ("Colour", "colour field"), ("Date", "date field"), ("Time", "time field"),
+            for (name, word) in [("Choice", "<select>"), ("Color", "color field"), ("Date", "date field"), ("Time", "time field"),
                                  ("File", "file input")] {
                 guard case .capabilityUnavailable(let detail, let gap)? = await failure(rig, .click(.ref(try rig.ref(name)))) else {
                     Issue.record("\(name) was not refused as unavailable"); continue
@@ -363,9 +363,9 @@ struct ScriptInputTests {
                 #expect(gap == .notOnRoute(.script), "the script route's own refusal, typed (ofs-vhe.10): \(gap)")
             }
             guard case .capabilityUnavailable(let label, .notOnRoute(.script))? = await failure(rig, .click(try await rig.center("colorLabel"))) else {
-                Issue.record("the colour's label was not refused"); return
+                Issue.record("the color's label was not refused"); return
             }
-            #expect(label.contains("colour field"), "\(label)")
+            #expect(label.contains("color field"), "\(label)")
             let seen = try await rig.events()
             #expect(seen == [], "nothing reached the page: \(seen)")
             let values = try await rig.values()

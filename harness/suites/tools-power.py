@@ -415,7 +415,7 @@ def check_screenshot_element(ctx, helper):
     ctx.expect(reply.text.split("\n")[1] == "Scrolled the element into view first: no part of it was in the viewport. The page can "
                "see that scroll.", f"no scroll line: {reply.text}")
     rgb = check_screenshot_reply(ctx, helper, "element", response, reply, (160, 60), 4)
-    ctx.expect(near(rgb(80, 30), (128, 0, 128)), f"element: the Far button's centre is {rgb(80, 30)}, not purple")
+    ctx.expect(near(rgb(80, 30), (128, 0, 128)), f"element: the Far button's center is {rgb(80, 30)}, not purple")
 
     _, missing = screenshot(helper, target="element")
     ctx.expect(missing.is_error and missing.text.startswith("invalid request: an element screenshot needs ref"), f"no ref: {missing.text}")
@@ -538,7 +538,7 @@ def check_steps_in_order(ctx, helper, address):
 
 def check_steps_failure(ctx, helper, address):
     """A plan whose step 2 clicks an element that is not there: the call is an error that names step 2 and its tool,
-    carries the click's own reply, and lists steps 3 and 4 as not run; a read afterwards shows the page saw neither."""
+    carries the click's own reply, and lists steps 3 and 4 as not run; a read afterward shows the page saw neither."""
     fresh = address + "?run=2"
     _, reply = steps(helper, [
         {"tool": "navigate", "arguments": {"url": fresh}},

@@ -12,7 +12,7 @@ import Foundation
 /// no public API reports the system's choice. What the app can read:
 ///
 /// - `isVisible`: `NSStatusItem.isVisible`, which AppKit sets to false when the item is removed through its own
-///   behaviours (and persists as `NSStatusItem Visible <autosave name>`). Documented; Offstage does not allow removal,
+///   behaviors (and persists as `NSStatusItem Visible <autosave name>`). Documented; Offstage does not allow removal,
 ///   so it is expected to stay true.
 /// - `isInMenubar`: the item's in-process window is visible, on a screen and at the status bar level (the facts the
 ///   shell report already gives). Expected false if AppKit takes the item's window down.

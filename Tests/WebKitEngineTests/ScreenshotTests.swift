@@ -125,7 +125,7 @@ struct ScreenshotTests {
         #expect(near(pixels, x, y, color), "\(label) at \(x),\(y) is \(pixels.rgba(x: x, y: y)), not \(color)", sourceLocation: sourceLocation)
     }
 
-    /// The image is all `color`: its corners, an inset each side and its centre.
+    /// The image is all `color`: its corners, an inset each side and its center.
     static func expectFilled(_ pixels: RGBAPixels, _ color: Color, _ label: String, sourceLocation: SourceLocation = #_sourceLocation) {
         let w = pixels.width, h = pixels.height
         for (x, y) in [(1, 1), (w - 2, 1), (1, h - 2), (w - 2, h - 2), (w / 2, h / 2), (w / 4, h / 2), (3 * w / 4, h / 2)] {
@@ -328,7 +328,7 @@ struct ScreenshotTests {
 
     // MARK: Media, hidden and live
 
-    /// One measured cell: the pixel at a cell's centre in `screenshot-media.html`, read as what it shows.
+    /// One measured cell: the pixel at a cell's center in `screenshot-media.html`, read as what it shows.
     static func reading(_ pixels: RGBAPixels, x: Int, y: Int, expected: Color) -> String {
         let (r, g, b, a) = pixels.rgba(x: x, y: y)
         if near(pixels, x, y, expected, tolerance: 8) { return "drawn" }

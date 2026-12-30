@@ -185,7 +185,7 @@ public struct FileChooserRequest: Sendable, Equatable {
 
 /// A native surface a page asked for that Offstage kept off the screen and answered by policy (ofs-5uz.15).
 public enum NativeSurface: Sendable, Equatable {
-    /// Cancelled at once, as the Cancel button would: uploads are not supported yet (ofs-xqd.6).
+    /// Canceled at once, as the Cancel button would: uploads are not supported yet (ofs-xqd.6).
     case fileChooser(FileChooserRequest)
     /// Not shown: the page sees the picker closed again, its value unchanged.
     case picker(PickerKind)

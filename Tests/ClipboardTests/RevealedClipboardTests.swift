@@ -178,7 +178,7 @@ extension ClipboardTests {
 
     /// What `clipboard-reveal.html` recorded.
     struct RevealPage: Decodable {
-        struct Key: Decodable, Equatable { let key: String; let shift: Bool; let trusted: Bool; let cancelled: Bool }
+        struct Key: Decodable, Equatable { let key: String; let shift: Bool; let trusted: Bool; let canceled: Bool }
         struct Paste: Decodable, Equatable { let trusted: Bool; let text: String? }
         struct Input: Decodable, Equatable { let inputType: String; let value: String }
         struct Copy: Decodable, Equatable { let type: String; let trusted: Bool; let selected: String }
@@ -316,7 +316,7 @@ extension ClipboardTests {
 
     // MARK: Keys
 
-    @Test("⌘V, ⌘Z, ⇧⌘Z, ⌘A, ⌘C and ⌘X in a revealed page do their edits after the page's keydown: a trusted paste of the person's clipboard, copies and cuts on it, no agent told; a cancelled keydown and another window's key do nothing; hiding makes everything private again",
+    @Test("⌘V, ⌘Z, ⇧⌘Z, ⌘A, ⌘C and ⌘X in a revealed page do their edits after the page's keydown: a trusted paste of the person's clipboard, copies and cuts on it, no agent told; a canceled keydown and another window's key do nothing; hiding makes everything private again",
           .runLimit(.minutes(2)), .runsAlone)
     func revealedKeys() async throws {
         let rig = try await RevealRig.make("revealed keys")
@@ -330,7 +330,7 @@ extension ClipboardTests {
         #expect(try rig.press("v"))
         var page = try await rig.waitForPage { $0.inputs.contains { $0.inputType == "insertFromPaste" } }
         print("REVEAL-CLIPBOARD-RECORD paste: keys \(page.keys), pastes \(page.pastes), inputs \(page.inputs), answered \(rig.window.answered)")
-        #expect(page.keys == [.init(key: "v", shift: false, trusted: true, cancelled: false)])
+        #expect(page.keys == [.init(key: "v", shift: false, trusted: true, canceled: false)])
         #expect(page.pastes == [.init(trusted: true, text: RevealRig.personText)])
         #expect(page.inputs.last == .init(inputType: "insertFromPaste", value: RevealRig.personText))
         #expect(rig.window.answered == [.paste] && PasteboardGate.loansMade == loans + 1)
@@ -373,12 +373,12 @@ extension ClipboardTests {
         try await rig.script("document.documentElement.dataset.cancel = 'v'; return true")
         let pastesBefore = page.pastes.count
         #expect(try rig.press("v"))
-        page = try await rig.waitForPage { $0.keys.last?.cancelled == true }
+        page = try await rig.waitForPage { $0.keys.last?.canceled == true }
         try await Task.sleep(for: .milliseconds(500))
         page = try await rig.page()
-        #expect(page.keys.last == .init(key: "v", shift: false, trusted: true, cancelled: true))
+        #expect(page.keys.last == .init(key: "v", shift: false, trusted: true, canceled: true))
         #expect(page.pastes.count == pastesBefore && PasteboardGate.loansMade == loans + 1 && rig.window.answered.count == 6,
-                "a cancelled ⌘V pasted: \(page.pastes)")
+                "a canceled ⌘V pasted: \(page.pastes)")
 
         // A key for another window: not answered, never reaches the page.
         let keys = page.keys.count

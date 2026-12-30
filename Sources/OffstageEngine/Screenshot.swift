@@ -106,7 +106,7 @@ public struct ScreenshotRendering: Sendable, Equatable {
     public var capturedLive: Bool
     /// Why the page did not render for the capture, in Offstage's words; nil when it did.
     public var notRenderedReason: String?
-    /// The tab's view was replaced afterwards, so the page was loaded again: what it held only in memory is gone and refs
+    /// The tab's view was replaced afterward, so the page was loaded again: what it held only in memory is gone and refs
     /// from earlier reads are stale.
     public var pageReloaded: Bool
     /// Why the page kept the view it rendered in (so it will not be suspended), in Offstage's words; nil when it did not.

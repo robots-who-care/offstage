@@ -105,7 +105,7 @@ struct CredentialProbe: Sendable {
     private static func record(_ error: CredentialError, step: String, in answer: inout Answer) {
         answer.failedStep = step
         let sayable = switch error {
-        case .notConfigured, .locked, .approvalRequired, .timedOut, .unavailable, .rateLimited, .cancelled: true
+        case .notConfigured, .locked, .approvalRequired, .timedOut, .unavailable, .rateLimited, .canceled: true
         case .notFound, .originMismatch, .invalidRequest, .failed: false
         }
         answer.errorKind = error.kind

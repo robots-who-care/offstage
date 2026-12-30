@@ -32,7 +32,7 @@ final class FakeLink: AppLink, @unchecked Sendable {
     private var onFrame: (@Sendable (Data) -> Void)?
     private var onLost: (@Sendable (String) -> Void)?
     private var onGoodbye: (@Sendable () -> Void)?
-    private var completion: (@Sendable (Result<HelloAcknowledgement, LinkFailure>) -> Void)?
+    private var completion: (@Sendable (Result<HelloAcknowledgment, LinkFailure>) -> Void)?
     var flushCompletes = true
 
     init(queue: DispatchQueue) { self.queue = queue }
@@ -42,7 +42,7 @@ final class FakeLink: AppLink, @unchecked Sendable {
         onFrame: @escaping @Sendable (Data) -> Void,
         onLost: @escaping @Sendable (String) -> Void,
         onGoodbye: @escaping @Sendable () -> Void,
-        completion: @escaping @Sendable (Result<HelloAcknowledgement, LinkFailure>) -> Void
+        completion: @escaping @Sendable (Result<HelloAcknowledgment, LinkFailure>) -> Void
     ) {
         self.hello = hello
         self.onFrame = onFrame
@@ -58,7 +58,7 @@ final class FakeLink: AppLink, @unchecked Sendable {
     // MARK: Test controls (call on the relay queue, through `Harness.onQueue`)
 
     func acknowledge(attach: AttachKind = .new) {
-        completion?(.success(HelloAcknowledgement(appProcessID: 4242, attach: attach)))
+        completion?(.success(HelloAcknowledgment(appProcessID: 4242, attach: attach)))
     }
 
     func fail(_ reason: String) { completion?(.failure(LinkFailure(reason: reason))) }

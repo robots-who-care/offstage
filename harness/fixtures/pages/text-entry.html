@@ -157,7 +157,7 @@ input,textarea{font:16px -apple-system,sans-serif;margin:4px;padding:4px}
     queueMicrotask(() => { if (native.get.call(react) !== reactState) { native.set.call(react, reactState); tracked = reactState; } });
   });
 
-  // 9. The Lexical-style editor: every beforeinput is cancelled and the editor changes its own text.
+  // 9. The Lexical-style editor: every beforeinput is canceled and the editor changes its own text.
   const lexical = byId('lexical');
   lexical.addEventListener('beforeinput', event => {
     event.preventDefault();

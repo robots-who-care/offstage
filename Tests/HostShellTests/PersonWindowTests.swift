@@ -8,9 +8,9 @@ import Testing
 /// Shared with `SettingsTests`.
 @MainActor
 final class StandInPresenter: PersonWindowPresenting {
-    enum MenuBehaviour { case opens, neverOpens }
+    enum MenuBehavior { case opens, neverOpens }
 
-    var menuBehaviour = MenuBehaviour.opens
+    var menuBehavior = MenuBehavior.opens
     private(set) var menuOpenings = 0
     private(set) var presented: [NSWindow] = []
     private(set) var broughtForward: [NSWindow] = []
@@ -23,7 +23,7 @@ final class StandInPresenter: PersonWindowPresenting {
 
     func openStatusMenu(deadline: Duration, opened: @escaping @MainActor (Bool) -> Void, closed: @escaping @MainActor () -> Void) {
         menuOpenings += 1
-        switch menuBehaviour {
+        switch menuBehavior {
         case .opens:
             menuClose = closed
             opened(true)
@@ -190,7 +190,7 @@ struct PersonWindowCoordinatorTests {
     @Test("a menu that does not open by the deadline gives way to the fallback window")
     func menuThatNeverOpens() throws {
         let rig = try Rig(presence: shown)
-        rig.presenter.menuBehaviour = .neverOpens
+        rig.presenter.menuBehavior = .neverOpens
         rig.coordinator.handleReopen()
         #expect(rig.presenter.menuOpenings == 1)
         #expect(rig.presenter.presented.count == 1)

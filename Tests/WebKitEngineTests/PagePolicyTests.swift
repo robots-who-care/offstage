@@ -419,26 +419,26 @@ struct PagePolicyTests {
         #expect(await waitForState(rig.view, "result_confirm", "false") == "false")
     }
 
-    /// Records, from inside an operation, whether it saw itself cancelled.
-    private final class Observed: @unchecked Sendable { var cancelled: Bool? }
+    /// Records, from inside an operation, whether it saw itself canceled.
+    private final class Observed: @unchecked Sendable { var canceled: Bool? }
 
-    /// An operation that sleeps (no page involved) and records whether it was cancelled.
+    /// An operation that sleeps (no page involved) and records whether it was canceled.
     private func sleeper(_ observed: Observed) -> @MainActor () async throws(EngineError) -> Bool {
         { () async throws(EngineError) -> Bool in
             try? await Task.sleep(for: .seconds(30))
-            observed.cancelled = Task.isCancelled
+            observed.canceled = Task.isCancelled
             return Task.isCancelled
         }
     }
 
-    @Test("a call cut short by a dialog cancels its operation, and so does cancelling the caller", .runLimit(.minutes(1)))
-    func operationCancelled() async throws {
+    @Test("a call cut short by a dialog cancels its operation, and so does canceling the caller", .runLimit(.minutes(1)))
+    func operationCanceled() async throws {
         let rig = try await rig(page: nil)
         defer { finish(rig) }
         let session = try rig.engine.session(rig.session)
         let tab = try #require(session.tab(rig.tab))
 
-        // The caller is cancelled: the operation sees it, as when it ran in the caller's own task.
+        // The caller is canceled: the operation sees it, as when it ran in the caller's own task.
         let callerGone = Observed()
         let start = ContinuousClock.now
         let call = Task { @MainActor in try await session.whileUnblocked(tab, sleeper(callerGone)) }
@@ -447,7 +447,7 @@ struct PagePolicyTests {
         #expect(try await call.value, "the operation ran on uncancelled")
         #expect(ContinuousClock.now - start < .seconds(5))
 
-        // A dialog cuts the call short: the call ends at once and the operation is cancelled behind it.
+        // A dialog cuts the call short: the call ends at once and the operation is canceled behind it.
         let cutShort = Observed()
         let cut = Task { @MainActor in try await session.whileUnblocked(tab, sleeper(cutShort)) }
         try await Task.sleep(for: .milliseconds(100))
@@ -461,8 +461,8 @@ struct PagePolicyTests {
             #expect(error as? EngineError == .blockedByDialog(held))
         }
         let deadline = ContinuousClock.now + .seconds(2)
-        while cutShort.cancelled == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(cutShort.cancelled == true, "the operation ran on behind the dialog")
+        while cutShort.canceled == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(cutShort.canceled == true, "the operation ran on behind the dialog")
         _ = try await rig.engine.answerDialog(.dismiss, in: rig.tab)
         #expect(answers == [false])
     }

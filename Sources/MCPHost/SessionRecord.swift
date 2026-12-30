@@ -58,7 +58,7 @@ extension AttachmentLedger {
         /// than one open tab was opened by the agent, a call that names no tab is refused instead
         /// (`requiresNamedTab`, ofs-5uz.28).
         var currentTab: TabID? = nil
-        /// The name the agent gave the session (`navigate`'s `session_name`), already sanitised;
+        /// The name the agent gave the session (`navigate`'s `session_name`), already sanitized;
         /// nil until it sets one. Unique among the records ignoring case (`assignName`), kept
         /// while the session is detached, and gone with the record when the session ends.
         var sessionName: String? = nil

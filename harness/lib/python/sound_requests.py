@@ -200,7 +200,7 @@ def main(argv=None) -> int:
     parser.add_argument("--until", type=float, help="the run's end, epoch seconds (default: now)")
     parser.add_argument("--pid", type=int, action="append", default=[], help="a pid of the run's Offstage processes")
     parser.add_argument("--settle", type=float, default=SETTLE_SECONDS, help="seconds to wait before reading the log")
-    parser.add_argument("--json", action="store_true", help="print the judgement as JSON instead of text")
+    parser.add_argument("--json", action="store_true", help="print the judgment as JSON instead of text")
     arguments = parser.parse_args(argv)
     report = collect(arguments.since, arguments.until, arguments.pid, arguments.settle)
     if arguments.json:

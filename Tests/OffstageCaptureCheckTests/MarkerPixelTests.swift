@@ -14,7 +14,7 @@ struct MarkerPixelTests {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("harness/fixtures/pages/marker.html")
 
-    /// A premultiplied RGBA8 buffer of one colour, with an optional square patch of another at the origin.
+    /// A premultiplied RGBA8 buffer of one color, with an optional square patch of another at the origin.
     static func buffer(width: Int, height: Int, fill: [UInt8], patch: (side: Int, rgba: [UInt8])? = nil) -> [UInt8] {
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         for y in 0..<height {
@@ -27,9 +27,9 @@ struct MarkerPixelTests {
     }
 
     static let marker: [UInt8] = [255, 0, 200, 255]
-    static let grey: [UInt8] = [128, 128, 128, 255]
+    static let gray: [UInt8] = [128, 128, 128, 255]
 
-    @Test("the marker page and the check agree on one colour, and the page shows nothing else")
+    @Test("the marker page and the check agree on one color, and the page shows nothing else")
     func markerPageMatchesTheCheck() throws {
         let html = try String(contentsOf: Self.markerPage, encoding: .utf8)
         let meta = try #require(html.firstMatch(of: /<meta name="offstage-marker" content="(\d+),(\d+),(\d+)">/))
@@ -74,17 +74,17 @@ struct MarkerPixelTests {
         let faint = PixelTally(rgba: Self.buffer(width: 20, height: 20, fill: pixel), width: 20, height: 20, rule: Self.rule)
         #expect(faint.markerPixels == 400)
         #expect(Self.rule.windowHoldsMarker(faint))
-        // A faint grey window at the same alpha is not the marker.
-        let grey = [128, 128, 128].map { UInt8(($0 * alpha + 127) / 255) } + [UInt8(alpha)]
-        #expect(!Self.rule.matches(red: grey[0], green: grey[1], blue: grey[2], alpha: grey[3]))
+        // A faint gray window at the same alpha is not the marker.
+        let gray = [128, 128, 128].map { UInt8(($0 * alpha + 127) / 255) } + [UInt8(alpha)]
+        #expect(!Self.rule.matches(red: gray[0], green: gray[1], blue: gray[2], alpha: gray[3]))
     }
 
     @Test("a display capture holds the marker from 100 matching pixels")
     func displayThreshold() {
-        let below = PixelTally(rgba: Self.buffer(width: 100, height: 100, fill: Self.grey, patch: (9, Self.marker)), width: 100, height: 100, rule: Self.rule)
+        let below = PixelTally(rgba: Self.buffer(width: 100, height: 100, fill: Self.gray, patch: (9, Self.marker)), width: 100, height: 100, rule: Self.rule)
         #expect(below.markerPixels == 81)
         #expect(!Self.rule.displayHoldsMarker(below))
-        let at = PixelTally(rgba: Self.buffer(width: 100, height: 100, fill: Self.grey, patch: (10, Self.marker)), width: 100, height: 100, rule: Self.rule)
+        let at = PixelTally(rgba: Self.buffer(width: 100, height: 100, fill: Self.gray, patch: (10, Self.marker)), width: 100, height: 100, rule: Self.rule)
         #expect(at.markerPixels == 100)
         #expect(Self.rule.displayHoldsMarker(at))
         #expect(abs(at.markerFraction - 0.01) < 1e-9)
@@ -101,12 +101,12 @@ struct MarkerPixelTests {
         #expect(one.markerPixels == 1)
         #expect(Self.rule.windowHoldsMarker(one))
         #expect(!Self.rule.displayHoldsMarker(one))
-        let few = PixelTally(rgba: Self.buffer(width: 50, height: 50, fill: Self.grey, patch: (3, Self.marker)), width: 50, height: 50, rule: Self.rule)
+        let few = PixelTally(rgba: Self.buffer(width: 50, height: 50, fill: Self.gray, patch: (3, Self.marker)), width: 50, height: 50, rule: Self.rule)
         #expect(few.markerPixels == 9)
         #expect(Self.rule.windowHoldsMarker(few))
     }
 
-    @Test("blank: no pixels, all transparent, or one flat colour nearly everywhere")
+    @Test("blank: no pixels, all transparent, or one flat color nearly everywhere")
     func blank() {
         let transparent = PixelTally(rgba: Self.buffer(width: 40, height: 40, fill: [0, 0, 0, 0]), width: 40, height: 40, rule: Self.rule)
         #expect(transparent.isBlank)
@@ -114,7 +114,7 @@ struct MarkerPixelTests {
         #expect(transparent.markerPixels == 0)
         let black = PixelTally(rgba: Self.buffer(width: 40, height: 40, fill: [0, 0, 0, 255]), width: 40, height: 40, rule: Self.rule)
         #expect(black.isBlank)
-        // Dithering inside one colour bin is still flat.
+        // Dithering inside one color bin is still flat.
         var dithered = Self.buffer(width: 40, height: 40, fill: [64, 64, 64, 255])
         for index in stride(from: 0, to: dithered.count, by: 8) { dithered[index] = 66 }
         #expect(PixelTally(rgba: dithered, width: 40, height: 40, rule: Self.rule).isBlank)
@@ -126,7 +126,7 @@ struct MarkerPixelTests {
     }
 
     @Test("images are converted to sRGB before counting: a P3 rendering of the marker still counts")
-    func imagesAreColourManaged() throws {
+    func imagesAreColorManaged() throws {
         let sRGB = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
         let markerColor = try #require(CGColor(colorSpace: sRGB, components: [1, 0, 200.0 / 255, 1]))

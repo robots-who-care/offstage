@@ -3,7 +3,7 @@ import RelayWire
 
 /// How long the relay waits at each step. Tests shorten them.
 struct RelayTiming: Sendable {
-    /// How long one attempt waits for the app's acknowledgement. Longer than launchd's 10 s relaunch
+    /// How long one attempt waits for the app's acknowledgment. Longer than launchd's 10 s relaunch
     /// throttle plus a slow launch, because a message to a throttled service simply waits for it.
     var connectTimeout: Duration = .seconds(30)
     /// Pauses between failed attempts: each failure takes the next, the last repeats.
@@ -35,7 +35,7 @@ struct RelayTiming: Sendable {
 /// state needs a lock. Entry points are the `receive...` and `start` methods, safe from any thread.
 final class RelayCore: @unchecked Sendable {
     private enum State {
-        /// Opening a link and waiting for the hello acknowledgement.
+        /// Opening a link and waiting for the hello acknowledgment.
         case connecting
         /// Acknowledged by a restarted app; waiting for it to answer the replayed `initialize`.
         case replaying(RequestID)
@@ -132,22 +132,22 @@ final class RelayCore: @unchecked Sendable {
         )
         scheduleTimer(after: timing.connectTimeout) { [self] in
             guard attempt == generation, case .connecting = state else { return }
-            handleLinkEnded("no acknowledgement within the connect timeout", attempt: attempt)
+            handleLinkEnded("no acknowledgment within the connect timeout", attempt: attempt)
         }
     }
 
-    private func handleHelloResult(_ result: Result<HelloAcknowledgement, LinkFailure>, attempt: Int) {
+    private func handleHelloResult(_ result: Result<HelloAcknowledgment, LinkFailure>, attempt: Int) {
         guard attempt == generation, case .connecting = state else { return }
         cancelTimer()
         switch result {
         case .failure(let failure):
             handleLinkEnded(failure.reason, attempt: attempt)
-        case .success(let acknowledgement):
+        case .success(let acknowledgment):
             failedAttempts = 0
             droppedAttempts = 0
             endRefusal(because: "acknowledged")
             log.event("hello-acknowledged", [
-                "app_pid": String(acknowledgement.appProcessID), "attach": acknowledgement.attach.rawValue,
+                "app_pid": String(acknowledgment.appProcessID), "attach": acknowledgment.attach.rawValue,
             ])
             if hasConnected, handshake.canReplay { beginReplay() } else { becomeConnected() }
         }

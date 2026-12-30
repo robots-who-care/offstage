@@ -30,7 +30,7 @@ import Synchronization
 ///   `applicationWillTerminate` still runs (session windows closed, counters saved) and AppKit exits. A quit already under
 ///   way (the menubar preparation, a logout's wait) writes the stores and terminates by itself, so the signal starts nothing.
 /// - **No goodbye.** The goodbye tells attached helpers the user quit, so they stand down instead of starting the app
-///   again. A SIGTERM is not the user quitting: the helpers keep their behaviour from before, see the link drop and
+///   again. A SIGTERM is not the user quitting: the helpers keep their behavior from before, see the link drop and
 ///   reconnect, and launchd starts the app on demand (after a rebuild, the new build).
 /// - **Bounded.** `backstop` after the signal the process exits (status 1) whatever the main thread is doing: a flush that
 ///   never returns, a terminate that does not end the process, or a main thread that never gets to the work. The backstop

@@ -9,7 +9,7 @@ public enum QuitAsker: String, CaseIterable, Sendable, Equatable {
     /// window's Quit, and ⌘Q in a window of Offstage's while it is the key window.
     case person
     /// macOS ending the session: a logout, restart or shutdown (`QuitOrigin.system`), which is answered at once and never
-    /// cancelled.
+    /// canceled.
     case system
     /// SIGTERM from launchd or `kill`: the SIGTERM path writes the stores and exits.
     case signal

@@ -8,60 +8,60 @@ import Testing
 @testable import MCPHost
 
 /// Session names (ofs-ml8.16; docs/decisions.md, "Session names").
-@Suite("Session names: sanitising")
-struct SessionNameSanitisingTests {
-    private func sanitised(_ raw: String) -> String? { SessionName(sanitizing: raw)?.text }
+@Suite("Session names: sanitizing")
+struct SessionNameSanitizingTests {
+    private func sanitized(_ raw: String) -> String? { SessionName(sanitizing: raw)?.text }
 
     @Test("a plain name passes unchanged")
     func plain() {
-        #expect(sanitised("Docs research") == "Docs research")
+        #expect(sanitized("Docs research") == "Docs research")
         #expect(SessionName(sanitizing: "Docs research")?.wasShortened == false)
     }
 
     @Test("line breaks of every kind become spaces, so the name is one line")
     func oneLine() {
-        #expect(sanitised("Docs\nresearch") == "Docs research")
-        #expect(sanitised("Docs\r\nresearch") == "Docs research")
-        #expect(sanitised("Docs\u{2028}research\u{2029}two\u{85}three") == "Docs research two three")
+        #expect(sanitized("Docs\nresearch") == "Docs research")
+        #expect(sanitized("Docs\r\nresearch") == "Docs research")
+        #expect(sanitized("Docs\u{2028}research\u{2029}two\u{85}three") == "Docs research two three")
     }
 
     @Test("the ends are trimmed")
     func trimmed() {
-        #expect(sanitised("   Docs  ") == "Docs")
-        #expect(sanitised("\n\tDocs\t\n") == "Docs")
+        #expect(sanitized("   Docs  ") == "Docs")
+        #expect(sanitized("\n\tDocs\t\n") == "Docs")
     }
 
     @Test("runs of whitespace, tabs and no-break spaces included, collapse to one space")
     func collapsed() {
-        #expect(sanitised("Docs \t\n  research") == "Docs research")
-        #expect(sanitised("Docs\u{00A0}\u{3000}research") == "Docs research")
+        #expect(sanitized("Docs \t\n  research") == "Docs research")
+        #expect(sanitized("Docs\u{00A0}\u{3000}research") == "Docs research")
     }
 
     @Test("control characters are removed")
     func controls() {
-        #expect(sanitised("Do\u{0}cs\u{7}\u{1B}[31m") == "Docs[31m")
-        #expect(sanitised("Do\u{7F}c\u{9B}s") == "Docs")
+        #expect(sanitized("Do\u{0}cs\u{7}\u{1B}[31m") == "Docs[31m")
+        #expect(sanitized("Do\u{7F}c\u{9B}s") == "Docs")
     }
 
     @Test("bidirectional overrides, embeddings, isolates and marks are removed")
     func bidi() {
-        #expect(sanitised("abc\u{202E}fed\u{202C}") == "abcfed")
-        #expect(sanitised("\u{202A}a\u{202B}b\u{202D}c\u{202C}") == "abc")
-        #expect(sanitised("\u{2066}a\u{2067}b\u{2068}c\u{2069}") == "abc")
-        #expect(sanitised("a\u{200E}b\u{200F}c\u{061C}") == "abc")
+        #expect(sanitized("abc\u{202E}fed\u{202C}") == "abcfed")
+        #expect(sanitized("\u{202A}a\u{202B}b\u{202D}c\u{202C}") == "abc")
+        #expect(sanitized("\u{2066}a\u{2067}b\u{2068}c\u{2069}") == "abc")
+        #expect(sanitized("a\u{200E}b\u{200F}c\u{061C}") == "abc")
     }
 
     @Test("invisible zero-width characters that could make two names look alike are removed; joiners stay")
     func invisibles() {
-        #expect(sanitised("Do\u{200B}cs\u{2060}\u{FEFF}") == "Docs")
+        #expect(sanitized("Do\u{200B}cs\u{2060}\u{FEFF}") == "Docs")
         let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
-        #expect(sanitised("Team \(family)") == "Team \(family)")
+        #expect(sanitized("Team \(family)") == "Team \(family)")
     }
 
     @Test("the name is cut to 40 characters, counted as grapheme clusters, and trimmed after the cut")
     func length() throws {
         let exact = String(repeating: "a", count: 40)
-        #expect(sanitised(exact) == exact)
+        #expect(sanitized(exact) == exact)
         #expect(SessionName(sanitizing: exact)?.wasShortened == false)
 
         let long = try #require(SessionName(sanitizing: String(repeating: "b", count: 55)))
@@ -70,16 +70,16 @@ struct SessionNameSanitisingTests {
 
         // An accented letter written as two scalars and a flag of two scalars count as one each.
         let accented = String(repeating: "e\u{301}", count: 45)
-        #expect(sanitised(accented)?.count == 40)
-        #expect(sanitised(accented)?.unicodeScalars.count == 80)
+        #expect(sanitized(accented)?.count == 40)
+        #expect(sanitized(accented)?.unicodeScalars.count == 80)
         let flags = String(repeating: "\u{1F1EB}\u{1F1F7}", count: 41)
-        #expect(sanitised(flags)?.count == 40)
+        #expect(sanitized(flags)?.count == 40)
 
         // A cut that lands on a space leaves no trailing space.
-        #expect(sanitised(String(repeating: "c", count: 39) + " tail") == String(repeating: "c", count: 39))
+        #expect(sanitized(String(repeating: "c", count: 39) + " tail") == String(repeating: "c", count: 39))
     }
 
-    @Test("a name that is empty once sanitised is no name")
+    @Test("a name that is empty once sanitized is no name")
     func empty() {
         #expect(SessionName(sanitizing: "") == nil)
         #expect(SessionName(sanitizing: "  \n\t ") == nil)
@@ -88,17 +88,17 @@ struct SessionNameSanitisingTests {
 
     @Test("other invisible characters are removed: soft hyphen, fillers, blanks, tags, stray selectors")
     func otherInvisibles() {
-        #expect(sanitised("do\u{00AD}cs\u{00AD}") == "docs")
-        #expect(sanitised("a\u{180E}b\u{2061}c\u{FFF9}d\u{0600}e") == "abcde")
-        #expect(sanitised("\u{3164}Docs\u{FFA0}\u{115F}\u{1160}") == "Docs")
-        #expect(sanitised("Docs\u{2800}\u{FFFC}") == "Docs")
-        #expect(sanitised("Do\u{034F}cs\u{17B4}") == "Docs")
+        #expect(sanitized("do\u{00AD}cs\u{00AD}") == "docs")
+        #expect(sanitized("a\u{180E}b\u{2061}c\u{FFF9}d\u{0600}e") == "abcde")
+        #expect(sanitized("\u{3164}Docs\u{FFA0}\u{115F}\u{1160}") == "Docs")
+        #expect(sanitized("Docs\u{2800}\u{FFFC}") == "Docs")
+        #expect(sanitized("Do\u{034F}cs\u{17B4}") == "Docs")
         // Tag characters carry hidden text after anything but the three flags written with them.
-        #expect(sanitised("Docs\u{E0001}\u{E0068}\u{E0069}\u{E007F}") == "Docs")
-        #expect(sanitised("\u{1F3F4}\u{E0078}\u{E0078}\u{E007F} Docs") == "\u{1F3F4} Docs")
+        #expect(sanitized("Docs\u{E0001}\u{E0068}\u{E0069}\u{E007F}") == "Docs")
+        #expect(sanitized("\u{1F3F4}\u{E0078}\u{E0078}\u{E007F} Docs") == "\u{1F3F4} Docs")
         // Variation selectors other than the emoji ones, and those after a non-emoji, go.
-        #expect(sanitised("Docs\u{FE00}\u{E0100}\u{180B}") == "Docs")
-        #expect(sanitised("Docs\u{FE0F}") == "Docs")
+        #expect(sanitized("Docs\u{FE00}\u{E0100}\u{180B}") == "Docs")
+        #expect(sanitized("Docs\u{FE0F}") == "Docs")
     }
 
     @Test("emoji keep their presentation selectors, keycaps, joiners and tag flags")
@@ -109,30 +109,30 @@ struct SessionNameSanitisingTests {
         let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
         let coder = "\u{1F469}\u{1F3FD}\u{200D}\u{1F4BB}"
         for name in [heart, heartOnFire, keycap, england, coder, "\(heart) Docs \(england)"] {
-            #expect(sanitised(name) == name)
+            #expect(sanitized(name) == name)
         }
         // One selector per emoji: a repeated one is dropped.
-        #expect(sanitised("\(heart)\u{FE0F}") == heart)
+        #expect(sanitized("\(heart)\u{FE0F}") == heart)
     }
 
     @Test("joiners stay only between two visible characters")
     func joiners() {
         // Persian and Devanagari need them between letters.
-        #expect(sanitised("\u{0645}\u{06CC}\u{200C}\u{062E}") == "\u{0645}\u{06CC}\u{200C}\u{062E}")
-        #expect(sanitised("\u{0930}\u{094D}\u{200D}\u{092F}") == "\u{0930}\u{094D}\u{200D}\u{092F}")
+        #expect(sanitized("\u{0645}\u{06CC}\u{200C}\u{062E}") == "\u{0645}\u{06CC}\u{200C}\u{062E}")
+        #expect(sanitized("\u{0930}\u{094D}\u{200D}\u{092F}") == "\u{0930}\u{094D}\u{200D}\u{092F}")
         // At an end, next to a space, or in a run, a joiner joins nothing.
-        #expect(sanitised("\u{200D}Docs\u{200C}") == "Docs")
-        #expect(sanitised("Docs \u{200D} research") == "Docs research")
-        #expect(sanitised("Docs\u{200D}\u{200D}\u{200C}x") == "Docs\u{200C}x")
-        #expect(sanitised("a\u{200D}\u{301}") == "a")
+        #expect(sanitized("\u{200D}Docs\u{200C}") == "Docs")
+        #expect(sanitized("Docs \u{200D} research") == "Docs research")
+        #expect(sanitized("Docs\u{200D}\u{200D}\u{200C}x") == "Docs\u{200C}x")
+        #expect(sanitized("a\u{200D}\u{301}") == "a")
         #expect(SessionName(sanitizing: "\u{200D}\u{200C}") == nil)
     }
 
     @Test("a combining mark with nothing to combine with is removed")
     func strayMarks() {
-        #expect(sanitised("\u{301}Docs") == "Docs")
-        #expect(sanitised("Docs \u{301}\u{302}research") == "Docs research")
-        #expect(sanitised("Caf\u{65}\u{301}") == "Caf\u{65}\u{301}")
+        #expect(sanitized("\u{301}Docs") == "Docs")
+        #expect(sanitized("Docs \u{301}\u{302}research") == "Docs research")
+        #expect(sanitized("Caf\u{65}\u{301}") == "Caf\u{65}\u{301}")
     }
 
     @Test("a name with nothing visible left is no name, whatever invisible characters it had")
@@ -151,7 +151,7 @@ struct SessionNameSanitisingTests {
         #expect(name.wasShortened)
     }
 
-    @Test("names compare ignoring case, after sanitising")
+    @Test("names compare ignoring case, after sanitizing")
     func comparison() throws {
         let a = try #require(SessionName(sanitizing: "Docs Research"))
         let b = try #require(SessionName(sanitizing: "  docs\n RESEARCH "))
@@ -385,7 +385,7 @@ struct SessionNameNavigateTests {
         #expect(again.outcome.hasSuffix("so it was not applied and this session keeps the name \"Mail\". Choose a different name and set session_name again."))
     }
 
-    @Test("an ignored name: empty once sanitised, the page loads and the reply says it was ignored")
+    @Test("an ignored name: empty once sanitized, the page loads and the reply says it was ignored")
     func ignored() async throws {
         let rig = Rig()
         await rig.engine.serve(Self.page)

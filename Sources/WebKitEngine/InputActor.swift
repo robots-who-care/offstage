@@ -92,7 +92,7 @@ final class InputActor {
     /// WebKit reports a scroll as done before the page has finished moving (the offset reaches its
     /// target a few hundred milliseconds later), so wait for the main frame's offset to hold still
     /// for two samples. Scrollers inside the page are not watched; the settle wait covers them. A
-    /// cancelled action (its caller gone, or cut short by a dialog) stops waiting.
+    /// canceled action (its caller gone, or cut short by a dialog) stops waiting.
     private func awaitScrollSettled(deadline: ContinuousClock.Instant) async {
         var previous: [Double]?
         while ContinuousClock.now < deadline, !Task.isCancelled {

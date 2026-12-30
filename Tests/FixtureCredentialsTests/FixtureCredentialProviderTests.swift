@@ -266,7 +266,7 @@ struct FixtureCredentialProviderTests {
         }
     }
 
-    @Test("a cancelled caller gets cancelled")
+    @Test("a canceled caller gets canceled")
     func cancellation() async {
         let fixture = provider()
         let task = Task {
@@ -275,9 +275,9 @@ struct FixtureCredentialProviderTests {
         }
         do {
             _ = try await task.value
-            Issue.record("a cancelled call answered")
+            Issue.record("a canceled call answered")
         } catch let error as CredentialError {
-            #expect(error == .cancelled)
+            #expect(error == .canceled)
         } catch {
             Issue.record("unexpected error \(error)")
         }

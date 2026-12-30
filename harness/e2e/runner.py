@@ -272,7 +272,7 @@ def summarize(results, requested_suite, arguments, sound_reading=None, sound_fai
             # The app's answer to the pause reset at the start of the run (ofs-ml8.13; `reset_pause`).
             "pause_reset": pause_reset,
             # Read by the persistence suite's cookie-quit alone, which stubs those symbols in the app that writes the
-            # cookie (harness/suites/persistence.py); named here so a red demonstration run is labelled.
+            # cookie (harness/suites/persistence.py); named here so a red demonstration run is labeled.
             "spi_disable": os.environ.get("OFFSTAGE_SPI_DISABLE", ""),
             "cookie_quit_variants": os.environ.get("OFFSTAGE_COOKIE_QUIT_VARIANTS", ""),
             "summary": line, "cases": len(ran), "required": required_total, "skipped": counts["skipped"],

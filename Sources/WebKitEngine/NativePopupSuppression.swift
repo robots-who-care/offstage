@@ -14,13 +14,13 @@ import WebKit
 ///    `mousedown` and ArrowUp, ArrowDown or Space key events on a menu-style `<select>`, Space
 ///    key events in a date or time field, the activation of a date, time or color input, and
 ///    a click on a text field with a datalist. WebKit then never asks the app for the picker.
-///    A cancelled select click still focuses the select, as the click would have. Agents
+///    A canceled select click still focuses the select, as the click would have. Agents
 ///    choose options with the select-menu interaction plus dispatched `input` and `change`
 ///    (harness/fixtures/notes/select-change.md).
 /// 2. **App-side gates**, for what the page guard cannot see: a page calling `showPicker()`,
 ///    a select in a closed shadow root, text typed into a datalist field.
 ///    - `<select>` menus: `SPIGuard.PopupMenuGate` (private API) swallows the menu. When it is
-///      unavailable there is no safe route: cancelling at tracking start left a menu window on
+///      unavailable there is no safe route: canceling at tracking start left a menu window on
 ///      the user's screen (ofs-b29). The engine then refuses to click a `<select>` in a hidden
 ///      session (`PickerRefusal`, a capability error), and the tracking cancellation below stays
 ///      installed only as a safety net that counts every menu it has to stop.
@@ -77,7 +77,7 @@ public enum NativePopupSuppression {
 
     /// The layer that stopped it.
     public enum Layer: String, Sendable {
-        /// The page guard cancelled the trusted event that would have asked for the picker.
+        /// The page guard canceled the trusted event that would have asked for the picker.
         case pageGuard
         /// `PopupMenuGate` swallowed a `<select>` menu.
         case menuGate
@@ -126,7 +126,7 @@ public enum NativePopupSuppression {
     public static let guardWorld = WKContentWorld.world(name: "offstage-popup-guard")
 
     /// Sets up every layer for `webView` and marks it hidden. Call it before the first
-    /// navigation: the page guard applies to documents loaded afterwards. Safe to call again;
+    /// navigation: the page guard applies to documents loaded afterward. Safe to call again;
     /// the app-side gates are installed once per process.
     ///
     /// - Returns: the route now stopping `<select>` menus in this process.
@@ -232,7 +232,7 @@ public enum NativePopupSuppression {
         PopupMenuGate.suppressedMenuCount + trackingCancellations
     }
 
-    /// Menus the safety net cancelled after they began tracking. Each one was on screen for at
+    /// Menus the safety net canceled after they began tracking. Each one was on screen for at
     /// least a frame, so anything above zero is a bug in the refusal above it.
     public static var safetyNetCancellationCount: Int { trackingCancellations }
 
@@ -395,7 +395,7 @@ enum PopupGuardScript {
     /// Capture listeners on the window, added before any page script runs, so a page listener
     /// cannot stop the event first. WebKit only opens a picker from a trusted event's default
     /// action (HTMLSelectElement::menuListDefaultEventHandler, the input types' DOMActivate
-    /// handlers, TextFieldInputType::handleClickEvent), and a cancelled event has none.
+    /// handlers, TextFieldInputType::handleClickEvent), and a canceled event has none.
     static let source = """
         (() => {
           'use strict';

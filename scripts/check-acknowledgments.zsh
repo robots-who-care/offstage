@@ -1,8 +1,8 @@
 #!/bin/zsh
 # Fails when a Package.resolved package contributes symbols to the app or the helper and is not in
-# the list of packages whose notices go into Acknowledgements.txt (ofs-b0m).
+# the list of packages whose notices go into Acknowledgments.txt (ofs-b0m).
 #
-# Usage: scripts/check-acknowledgements.zsh <listed-package>...
+# Usage: scripts/check-acknowledgments.zsh <listed-package>...
 #   The names are checkout directory names under build/swiftpm/checkouts (case-insensitive), the
 #   same list scripts/bundle.zsh builds the notices from. Needs the release build.
 #
@@ -24,7 +24,7 @@ checkouts=${CHECK_ACK_CHECKOUTS:-$root/build/swiftpm/checkouts}
 listed=(${(L)@})
 
 fail() {
-  print -u2 "check-acknowledgements.zsh: $1"
+  print -u2 "check-acknowledgments.zsh: $1"
   exit 1
 }
 
@@ -92,9 +92,9 @@ done
 missing=0
 for package in ${(k)contributors}; do
   if (( ! ${listed[(Ie)${(L)package}]} )); then
-    print -u2 "check-acknowledgements.zsh: $package contributes symbols (${contributors[$package]}) but has no notice in Acknowledgements.txt; add it to linked_packages in scripts/bundle.zsh"
+    print -u2 "check-acknowledgments.zsh: $package contributes symbols (${contributors[$package]}) but has no notice in Acknowledgments.txt; add it to linked_packages in scripts/bundle.zsh"
     missing=1
   fi
 done
 (( missing == 0 )) || exit 1
-print "acknowledgements cover all ${#contributors} linked packages: ${(kj: :)contributors}"
+print "acknowledgments cover all ${#contributors} linked packages: ${(kj: :)contributors}"

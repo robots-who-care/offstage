@@ -42,7 +42,7 @@ This is a filtered export of the development repository, not its history. Planni
 
 - **Lucide** icons (`assets/menubar/`): ISC License, in `assets/menubar/LICENSE-lucide.txt` and `LICENSE-lucide-extended.txt` (Lucide Extended).
 - **Playwright's injected script** (`harness/vendor/playwright/`), used only by the development harness as a reference reader: Apache License 2.0, with Playwright's `LICENSE` and `NOTICE` in that folder. Its origin and version are in its `README.md`.
-- **Swift packages** from `Package.resolved`: their license texts go into the app's `Acknowledgements.txt` (`scripts/bundle.zsh`).
+- **Swift packages** from `Package.resolved`: their license texts go into the app's `Acknowledgments.txt` (`scripts/bundle.zsh`).
 
 ## License
 

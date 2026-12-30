@@ -104,7 +104,7 @@ WEBKIT_NAME_FRAGMENTS = ("com.apple.WebKit.", "SandboxHelper")
 def named_webkit_pids() -> list[int]:
     """Every WebKit helper on the Mac by name. The native bench's WebContent and Networking
     processes are not responsible to it (WebKit attributes them through its own SPI), so they are
-    found by name and cut down afterwards to the pids the bench itself reports (`preClosePids`)."""
+    found by name and cut down afterward to the pids the bench itself reports (`preClosePids`)."""
     pids = [int(p) for p in probe.run_text(["/bin/ps", "-axo", "pid="], 10).split()]
     return [p for p in pids if any(fragment in process_name(p) for fragment in WEBKIT_NAME_FRAGMENTS)]
 

@@ -92,7 +92,7 @@ struct NativeSurfaceTests {
         let printRefusals = PrintGate.refusedCount
         var origin: String { "http://127.0.0.1:\(server.port)" }
 
-        /// The centre of the element with this id, in the web view's coordinates.
+        /// The center of the element with this id, in the web view's coordinates.
         func center(_ id: String) async throws -> ElementTarget {
             let value = try await view.callAsyncJavaScript(
                 "const r = document.getElementById(id).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]",
@@ -301,7 +301,7 @@ struct NativeSurfaceTests {
 
     // MARK: File choosers
 
-    @Test("file choosers: a trusted click on each file input and a page's showPicker() and click() are cancelled at once and reported, naming multiple and folder selection and the accepted types",
+    @Test("file choosers: a trusted click on each file input and a page's showPicker() and click() are canceled at once and reported, naming multiple and folder selection and the accepted types",
           .runLimit(.minutes(2)), .runsAlone, arguments: [HostingMode.hidden, .live])
     func fileChoosers(hosting: HostingMode) async throws {
         let rig = try await rig(hosting, label: "file choosers \(hosting)")
@@ -501,7 +501,7 @@ struct NativeSurfaceTests {
         await rig.stop()
     }
 
-    @Test("HTTP sign-in dispositions measured: cancelling, rejecting the space and an empty credential all show the 401 page without credentials, and only cancelling sends the request once",
+    @Test("HTTP sign-in dispositions measured: canceling, rejecting the space and an empty credential all show the 401 page without credentials, and only canceling sends the request once",
           .runLimit(.minutes(2)))
     func httpAuthenticationDispositions() async throws {
         let rig = try await rig(.hidden, label: "auth dispositions")
@@ -547,7 +547,7 @@ struct NativeSurfaceTests {
                 "a page's fetch gets the 401 under the product's disposition: \(fetchStatus)")
         let sentTwice = rig.server.served.filter { $0.target.contains("fx-measure-reject-post") }.count
         let sentOnce = rig.server.served.filter { $0.target.contains("fx-measure-cancel-post") }.count
-        #expect(sentOnce == 1, "cancelling sends a POST once")
+        #expect(sentOnce == 1, "canceling sends a POST once")
         print("NATIVE-UI-RECORD auth disposition POST requests: reject \(sentTwice), cancel \(sentOnce)")
         await rig.stop()
     }

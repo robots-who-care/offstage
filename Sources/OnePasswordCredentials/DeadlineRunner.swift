@@ -8,8 +8,8 @@ enum WatchedOutcome<Value: Sendable>: Sendable {
     case finished(Value)
     /// The deadline passed first. The call keeps running on its thread; its result goes to `late`.
     case timedOut
-    /// The caller's task was cancelled first; the result goes to `late`.
-    case cancelled
+    /// The caller's task was canceled first; the result goes to `late`.
+    case canceled
 }
 
 /// Runs blocking bridge calls off the caller's thread with a watchdog (ofs-57v.2). The SDK may ignore its context
@@ -31,8 +31,8 @@ struct DeadlineRunner: Sendable {
     /// Runs `work` on its own thread and waits at most `deadline` for it.
     ///
     /// `late` is called exactly once for every outcome but `.finished`: with the result of a call whose caller already
-    /// got `.timedOut` or `.cancelled` (on the call's thread, when it returns), or with nil when the caller's task was
-    /// cancelled before the call started (then `work` never runs). It must not deliver or log the result.
+    /// got `.timedOut` or `.canceled` (on the call's thread, when it returns), or with nil when the caller's task was
+    /// canceled before the call started (then `work` never runs). It must not deliver or log the result.
     func run<Value: Sendable>(
         deadline: Duration, _ work: @escaping @Sendable () -> Value, late: @escaping @Sendable (Value?) -> Void
     ) async -> WatchedOutcome<Value> {
@@ -57,13 +57,13 @@ struct DeadlineRunner: Sendable {
                 }
             }
         } onCancel: {
-            gate.resolve(.cancelled)
+            gate.resolve(.canceled)
         }
     }
 }
 
 extension DeadlineRunner {
-    /// Waits for `task`'s value, or returns nil at once when the caller's task is cancelled; `task` keeps running for
+    /// Waits for `task`'s value, or returns nil at once when the caller's task is canceled; `task` keeps running for
     /// its other waiters (a client creation that several calls wait for).
     static func value<Value: Sendable>(of task: Task<Value, Never>) async -> Value? {
         let gate = OutcomeGate<Value>()
@@ -73,7 +73,7 @@ extension DeadlineRunner {
                 Task { gate.resolve(.finished(await task.value)) }
             }
         } onCancel: {
-            gate.resolve(.cancelled)
+            gate.resolve(.canceled)
         }
         if case .finished(let value) = outcome { return value }
         return nil

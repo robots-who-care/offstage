@@ -11,7 +11,7 @@ import Synchronization
 /// claims, it returns at once, as if the user dismissed the menu: WebKit reports the unchanged
 /// selection and the page sees no change. Every other menu goes through untouched.
 ///
-/// Private API (`popups.menu-gate`). The public fallback, cancelling menu tracking from
+/// Private API (`popups.menu-gate`). The public fallback, canceling menu tracking from
 /// `NSMenu.didBeginTrackingNotification`, lives with the caller (`WebKitEngine`).
 /// See harness/fixtures/notes/native-popups.md.
 @MainActor

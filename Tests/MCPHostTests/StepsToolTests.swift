@@ -435,7 +435,7 @@ struct StepsToolTests {
 
     // MARK: Cancels and thrown errors
 
-    /// How a held click ends once its task is cancelled.
+    /// How a held click ends once its task is canceled.
     enum CancelEnd: CaseIterable, Sendable {
         /// It replies as if nothing happened.
         case replies
@@ -445,7 +445,7 @@ struct StepsToolTests {
         case throwsError
     }
 
-    /// Holds each click until its task is cancelled, then ends it as `end` says; every other tool replies at once.
+    /// Holds each click until its task is canceled, then ends it as `end` says; every other tool replies at once.
     private struct HeldClickRunner: ToolRunning {
         let started: AsyncStream<Void>.Continuation
         let end: CancelEnd
@@ -455,7 +455,7 @@ struct StepsToolTests {
             started.yield()
             do {
                 try await Task.sleep(for: .seconds(60))
-                return .note("fx-click was never cancelled")
+                return .note("fx-click was never canceled")
             } catch {
                 switch end {
                 case .replies: return .note("fx-click ran to its end")
@@ -485,12 +485,12 @@ struct StepsToolTests {
         #expect(lines.last == "not run: step 3 (read)", "\(text)")
         switch end {
         case .replies:
-            #expect(lines[0] == "The call was cancelled before step 3 of 3, so step 3 was not run.", "\(text)")
+            #expect(lines[0] == "The call was canceled before step 3 of 3, so step 3 was not run.", "\(text)")
             #expect(Self.headers(text) == ["step 1 of 3: read", "step 2 of 3: click"])
         case .errorReply, .throwsError:
-            #expect(lines[0] == "The call was cancelled during step 2 of 3 (click), so step 3 was not run.", "\(text)")
-            #expect(Self.headers(text) == ["step 1 of 3: read", "step 2 of 3: click (cancelled)"])
-            let said = end == .errorReply ? "fx-click cut short" : "The click step was cancelled before it replied."
+            #expect(lines[0] == "The call was canceled during step 2 of 3 (click), so step 3 was not run.", "\(text)")
+            #expect(Self.headers(text) == ["step 1 of 3: read", "step 2 of 3: click (canceled)"])
+            let said = end == .errorReply ? "fx-click cut short" : "The click step was canceled before it replied."
             #expect(lines.contains(said), "\(text)")
         }
     }

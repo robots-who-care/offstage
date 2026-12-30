@@ -11,7 +11,7 @@ import WebKit
 /// in hidden product tabs (`WebKitEngine`, windowless views from `WebViewFactory` with beep and native popup suppression) on
 /// the loopback fixtures `text-entry.html` and `text-entry-groups.html`. Each engine pins its route (`InputRouter.spiOnly`,
 /// or `.scriptOnly`); none touches the process-wide registry. The pages record every input-related event with `isTrusted`,
-/// so each test sees what was typed and how. No test clicks a `<select>`, date or colour control.
+/// so each test sees what was typed and how. No test clicks a `<select>`, date or color control.
 ///
 /// Every page test ends by checking that no window or panel of this process appeared, that the app never became active,
 /// that the page never beeped, that no menu or popover had to be stopped, and that the system clipboard did not change:
@@ -163,46 +163,46 @@ struct TextEntryTests {
 
     // MARK: The plan, without a page
 
-    private static func judgement(_ kind: String = "value", maxLength: Int = -1, oneTimeCode: Bool = false, boxes: Int? = nil) -> TextEntryJudgement? {
+    private static func judgment(_ kind: String = "value", maxLength: Int = -1, oneTimeCode: Bool = false, boxes: Int? = nil) -> TextEntryJudgment? {
         var object: [String: Any] = ["status": "ok", "kind": kind, "role": "textbox", "maxLength": maxLength, "old": "", "oldLength": 0,
                                      "oneTimeCode": oneTimeCode]
         if let boxes { object["group"] = ["refs": (0..<boxes).map { "s1.\($0)" }, "index": 0, "count": boxes] }
-        return TextEntryJudgement(object)
+        return TextEntryJudgment(object)
     }
 
     @Test("the plan: automatic pastes a field and types a one-time-code target per key; why a mismatch will not be typed again; what is refused first")
     func plans() throws {
-        func plan(_ judgement: TextEntryJudgement?, _ text: String, replacing: Bool = true, mode: TextEntryMode = .automatic, keyPress: Bool = true,
+        func plan(_ judgment: TextEntryJudgment?, _ text: String, replacing: Bool = true, mode: TextEntryMode = .automatic, keyPress: Bool = true,
                   route: ActionRoute = .spi) throws -> ReaderBridge.EntryPlan {
-            try ReaderBridge.plan(try #require(judgement), text: text, replacing: replacing, mode: mode, keyPress: keyPress, route: route)
+            try ReaderBridge.plan(try #require(judgment), text: text, replacing: replacing, mode: mode, keyPress: keyPress, route: route)
         }
         #expect(TextEntrySource.text.contains("const VERSION = \(TextEntryScript.version);"), "the script's version and Swift's agree")
-        let field = Self.judgement()
+        let field = Self.judgment()
         #expect(try plan(field, "hello") == ReaderBridge.EntryPlan(first: .pasteStyle, target: .field, groupRefs: nil, noRetry: nil, retriesPerKey: false))
         #expect(try plan(field, "héllo").noRetry == .textNotTypeable)
         #expect(try plan(field, "hello", keyPress: false).noRetry == .keyPressUnavailable)
         #expect(try plan(field, "hello", route: .script).noRetry == .notOnRoute)
         #expect(try plan(field, "hello", replacing: false).noRetry == .appending)
-        #expect(try plan(Self.judgement(maxLength: 3), "hello").noRetry == .maxLength)
-        #expect(try plan(Self.judgement("fixed"), "2026-12-24").noRetry == .fixedForm)
+        #expect(try plan(Self.judgment(maxLength: 3), "hello").noRetry == .maxLength)
+        #expect(try plan(Self.judgment("fixed"), "2026-12-24").noRetry == .fixedForm)
         #expect(try plan(field, "hello", mode: .pasteStyle).noRetry == .pasteStyleAsked)
         #expect(try plan(field, "hello", mode: .perKey) == ReaderBridge.EntryPlan(first: .perKey, target: .field, groupRefs: nil, noRetry: nil, retriesPerKey: true))
         #expect(try plan(field, "hello", replacing: false, mode: .perKey).retriesPerKey == false, "an append is not typed twice")
         // Inside a frame the key press does not reach the field: no retry per key, a one-time-code field is pasted.
         #expect(try ReaderBridge.plan(try #require(field), text: "hello", replacing: true, mode: .automatic, keyPress: true, route: .spi, inFrame: true).noRetry == .inFrame)
-        #expect(try ReaderBridge.plan(try #require(Self.judgement(oneTimeCode: true)), text: "123456", replacing: true, mode: .automatic, keyPress: true,
+        #expect(try ReaderBridge.plan(try #require(Self.judgment(oneTimeCode: true)), text: "123456", replacing: true, mode: .automatic, keyPress: true,
                                       route: .spi, inFrame: true).first == .pasteStyle)
         // One-time codes: a field with a short text, a group of at least four boxes.
-        let code = Self.judgement(oneTimeCode: true)
+        let code = Self.judgment(oneTimeCode: true)
         #expect(try plan(code, "123456").first == .perKey && (try plan(code, "123456").target) == .oneTimeCodeField)
         #expect(try plan(code, "1234567890123").first == .pasteStyle, "past 12 characters")
         #expect(try plan(code, "123456", keyPress: false).first == .pasteStyle, "a single field still takes a paste")
-        let group = Self.judgement(maxLength: 1, boxes: 6)
+        let group = Self.judgment(maxLength: 1, boxes: 6)
         #expect(try plan(group, "123456") == ReaderBridge.EntryPlan(first: .perKey, target: .oneTimeCodeGroup(boxes: 6),
                                                                     groupRefs: (0..<6).map { "s1.\($0)" }, noRetry: nil, retriesPerKey: false))
-        #expect(try plan(Self.judgement(maxLength: 1, boxes: 3), "123").target == .field, "three boxes are no group")
+        #expect(try plan(Self.judgment(maxLength: 1, boxes: 3), "123").target == .field, "three boxes are no group")
         // Editable content appended to on the SPI route is typed per key after its content.
-        #expect(try plan(Self.judgement("editable"), " more", replacing: false).first == .perKey)
+        #expect(try plan(Self.judgment("editable"), " more", replacing: false).first == .perKey)
         // Refused before anything is sent.
         func refusal(_ body: () throws -> ReaderBridge.EntryPlan) -> EngineError? {
             do { _ = try body(); return nil } catch let error as EngineError { return error } catch { return nil }
@@ -212,8 +212,8 @@ struct TextEntryTests {
         guard case .capabilityUnavailable(_, .noInputRoute)? = refusal({ try plan(group, "123456", keyPress: false) }) else { Issue.record("no key press"); return }
         guard case .capabilityUnavailable(_, .noInputRoute)? = refusal({ try plan(group, "123456", route: .script) }) else { Issue.record("script route"); return }
         guard case .invalidRequest(let long)? = refusal({ try plan(group, "1234567") }), long.contains("boxes (6)") else { Issue.record("long code"); return }
-        guard case .invalidRequest? = refusal({ try plan(Self.judgement("fixed"), "1", mode: .perKey) }) else { Issue.record("fixed per key"); return }
-        guard case .invalidRequest? = refusal({ try plan(Self.judgement("not-text"), "1") }) else { Issue.record("not text"); return }
+        guard case .invalidRequest? = refusal({ try plan(Self.judgment("fixed"), "1", mode: .perKey) }) else { Issue.record("fixed per key"); return }
+        guard case .invalidRequest? = refusal({ try plan(Self.judgment("not-text"), "1") }) else { Issue.record("not text"); return }
         guard case .capabilityUnavailable(_, .noInputRoute)? = refusal({ try ReaderBridge.plan(try #require(field), text: "abc", replacing: true, mode: .perKey,
                                                                                                keyPress: true, route: .spi, inFrame: true) }) else { Issue.record("per key in a frame"); return }
         guard case .capabilityUnavailable(let framed, .noInputRoute)? = refusal({ try ReaderBridge.plan(try #require(group), text: "123456", replacing: true,
@@ -339,7 +339,7 @@ struct TextEntryTests {
             #expect(limited.textEntry?.mismatch == TextEntryMismatch(shownValue: "abcde", expectedLength: 7, cause: .maxLength(kept: 5)))
             #expect(limited.textEntry?.noRetry == .maxLength && limited.textEntry?.attempts == 1)
             #expect(try await rig.fill("Editable", "hello there").textEntry?.verified == true)
-            #expect(try await rig.fill("Lexical editor", "hello").textEntry?.verified == true, "the page cancelled beforeinput and made the change itself")
+            #expect(try await rig.fill("Lexical editor", "hello").textEntry?.verified == true, "the page canceled beforeinput and made the change itself")
             let values = try await rig.values()
             #expect(values["editable"] as? String == "hello there" && values["lexical"] as? String == "hello", "\(values)")
             #expect((try await rig.state()["lexicalHandled"] as? Int ?? 0) >= 1)
@@ -418,7 +418,7 @@ struct TextEntryTests {
             // send that key's character to the thief target.
             let keyed = try await rig.fill("Key thief field", "abcdef", entry: .perKey)
             #expect(keyed.textEntry?.mismatch?.cause == .focusLeft(afterKeys: 2) && keyed.textEntry?.attempts == 1, "\(String(describing: keyed.textEntry))")
-            #expect(keyed.summary?.contains("cancelled 1 key that reached another element") == true, "\(keyed.summary ?? "nil")")
+            #expect(keyed.summary?.contains("canceled 1 key that reached another element") == true, "\(keyed.summary ?? "nil")")
             var values = try await rig.values()
             #expect(values["keythief"] as? String == "ab" && values["thiefTargetLength"] as? Int == 0, "\(values)")
             let reached = try await rig.log().filter { $0["id"] as? String == "thiefTarget" && ["keypress", "beforeinput", "input", "keyup"].contains($0["type"] as? String ?? "") }

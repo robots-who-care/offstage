@@ -48,10 +48,10 @@ enum ReaderPointerKind: String, Sendable {
 ///    the read's own description of it and has nothing to check.
 /// 3. **Point**, in the element's frame, in Offstage's private world (`offstageReader.target`): boxes from the private
 ///    world's `getClientRects` (own boxes, then its children's, so an element with an empty box of its own, or one
-///    covered where its content is not, still has a point), the centre of each box's part inside the viewport, and the
+///    covered where its content is not, still has a point), the center of each box's part inside the viewport, and the
 ///    private world's hit test there (`elementFromPoint`, through every author shadow root): the first point whose hit
 ///    is the element or inside it wins. When no box is in view, or every point is covered, the element is scrolled to
-///    the centre of the viewport and the pass runs again once. The read's rects are never used: they are the page at
+///    the center of the viewport and the pass runs again once. The read's rects are never used: they are the page at
 ///    read time.
 /// 4. **Frames above**: for an element in a subframe, its point moves into each parent frame's viewport
 ///    (`SPIWebView.convertRect`, WebKit's mapping), and each parent's own hit test there must land on the frame element
@@ -207,7 +207,7 @@ extension ReaderBridge {
         }
 
         // 3 to 5, twice at most: when a frame above the element's has its point outside the viewport or covered, or
-        // the point is outside the web view, the element is scrolled to the centre (which scrolls every frame above)
+        // the point is outside the web view, the element is scrolled to the center (which scrolls every frame above)
         // and the checks run again.
         var attempt = 0
         while true {

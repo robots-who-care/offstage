@@ -111,8 +111,8 @@ final class SharedClient: Sendable {
             events("a 1Password call did not answer within \(Self.seconds(deadline)); its client is retired and released when the call returns")
             if lease.mayPrompt { throw .failed(.approvalRequired(OnePasswordProvider.approvalMessage)) }
             throw .failed(.timedOut("1Password did not answer within \(Self.seconds(deadline)); try again (1Password will ask for approval again)"))
-        case .cancelled:
-            throw .failed(.cancelled)
+        case .canceled:
+            throw .failed(.canceled)
         }
     }
 
@@ -148,8 +148,8 @@ final class SharedClient: Sendable {
             case .leased(let lease): return lease
             case .failed(let failure): throw failure
             case .wait(let creation):
-                // A cancelled caller stops waiting at once; the creation goes on for the others.
-                guard let result = await DeadlineRunner.value(of: creation) else { throw .failed(.cancelled) }
+                // A canceled caller stops waiting at once; the creation goes on for the others.
+                guard let result = await DeadlineRunner.value(of: creation) else { throw .failed(.canceled) }
                 if case .failure(let failure) = result { throw failure }
             }
         }
@@ -194,8 +194,8 @@ final class SharedClient: Sendable {
         case .timedOut:
             events("1Password's approval did not come within \(Self.seconds(deadline))")
             result = .failure(.failed(.approvalRequired(OnePasswordProvider.approvalMessage)))
-        case .cancelled:
-            result = .failure(.failed(.cancelled))
+        case .canceled:
+            result = .failure(.failed(.canceled))
         }
         let problem: CredentialProviderState? = switch result {
         case .failure(.failed(.unavailable(let text))): .unavailable(text)

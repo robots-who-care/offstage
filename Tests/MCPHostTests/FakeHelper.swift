@@ -8,7 +8,7 @@ final class FakeHelper: @unchecked Sendable {
     private let connection: xpc_connection_t
     private let queue = DispatchQueue(label: "fake-helper")
     private let router = ResponseRouter()
-    private(set) var acknowledgement: HelloAcknowledgement?
+    private(set) var acknowledgment: HelloAcknowledgment?
     private let goodbyes = GoodbyeFlag()
 
     /// Connects through the endpoint of an in-process listener.
@@ -34,8 +34,8 @@ final class FakeHelper: @unchecked Sendable {
         xpc_connection_activate(connection)
     }
 
-    /// Sends the hello and waits for the acknowledgement. Nil when the app refused or never answered.
-    func sayHello(_ hello: HelperHello) async -> HelloAcknowledgement? {
+    /// Sends the hello and waits for the acknowledgment. Nil when the app refused or never answered.
+    func sayHello(_ hello: HelperHello) async -> HelloAcknowledgment? {
         let reply: xpc_object_t = await withCheckedContinuation { continuation in
             xpc_connection_send_message_with_reply(connection, WireMessage.hello(hello).xpcMessage(), queue) { reply in
                 nonisolated(unsafe) let reply = reply
@@ -43,9 +43,9 @@ final class FakeHelper: @unchecked Sendable {
             }
         }
         guard let json = WireMessage.json(inReply: reply),
-              let acknowledgement = try? JSONDecoder().decode(HelloAcknowledgement.self, from: Data(json.utf8)) else { return nil }
-        self.acknowledgement = acknowledgement
-        return acknowledgement
+              let acknowledgment = try? JSONDecoder().decode(HelloAcknowledgment.self, from: Data(json.utf8)) else { return nil }
+        self.acknowledgment = acknowledgment
+        return acknowledgment
     }
 
     /// Asks the app for a command's JSON answer. Nil when the app does not answer (a refused peer).
@@ -73,7 +73,7 @@ final class FakeHelper: @unchecked Sendable {
     }
 
     /// Sends a `SessionStart` hook event, as `offstage-mcp session-event` does, and returns the app's answer.
-    func sendSessionEvent(_ event: SessionStartEvent) async -> SessionEventAcknowledgement? {
+    func sendSessionEvent(_ event: SessionStartEvent) async -> SessionEventAcknowledgment? {
         let reply: xpc_object_t = await withCheckedContinuation { continuation in
             xpc_connection_send_message_with_reply(connection, WireMessage.sessionEvent(event).xpcMessage(), queue) { reply in
                 nonisolated(unsafe) let reply = reply
@@ -81,7 +81,7 @@ final class FakeHelper: @unchecked Sendable {
             }
         }
         return WireMessage.json(inReply: reply).flatMap {
-            try? JSONDecoder().decode(SessionEventAcknowledgement.self, from: Data($0.utf8))
+            try? JSONDecoder().decode(SessionEventAcknowledgment.self, from: Data($0.utf8))
         }
     }
 

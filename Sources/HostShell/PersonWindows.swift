@@ -26,7 +26,7 @@ public protocol PersonWindowPresenting: AnyObject {
     /// Opens the status item's menu. Calls `opened(true)` when it begins tracking and later `closed()` when it ends,
     /// or `opened(false)`, and nothing after, when it has not begun within `deadline`.
     func openStatusMenu(deadline: Duration, opened: @escaping @MainActor (Bool) -> Void, closed: @escaping @MainActor () -> Void)
-    /// Activates the app and puts `window` in front of the person, centred.
+    /// Activates the app and puts `window` in front of the person, centered.
     func present(_ window: NSWindow)
     /// Activates the app and puts `window` in front of the person where its frame already says (a reveal window, placed
     /// at the session's last frame, ofs-ml8.3).
@@ -290,7 +290,7 @@ public final class PersonWindowCoordinator {
 
     /// Shows a session's page in its reveal window, or brings the open one forward. Only a person gets here: the app calls
     /// it when they choose the session's row in the status menu, after the engine has taken the page out of its parked
-    /// window. The window opens at the session's last frame (or the page's size, centred on the main display), is
+    /// window. The window opens at the session's last frame (or the page's size, centered on the main display), is
     /// attributed and holds the person-initiated span like the coordinator's other windows, and the presenter activates the
     /// app and makes it key. Closing it (its close button or ⌘W) runs `request.onClose` first, then takes it down, remembers
     /// its frame and, when nothing else of the person's is open, gives activation back.

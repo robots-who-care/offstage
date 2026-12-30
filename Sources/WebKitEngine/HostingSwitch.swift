@@ -156,7 +156,7 @@ extension WebKitSession {
 
     /// Moves `tab` to `mode`. For `.live`, every live tab of the session outside `tab`'s opener group (the page at the root
     /// of its opener chain and the popups opened from it) leaves the session window first, in place and with no navigation
-    /// (ofs-ml8.2), so at most one page of the session is live afterwards, with its popups; a tab that is live already is
+    /// (ofs-ml8.2), so at most one page of the session is live afterward, with its popups; a tab that is live already is
     /// brought to the front of the window. For `.hidden`, the live popups the page opened (and theirs) return to hidden
     /// with it, and a page whose view was live is replaced when that is safe, whether it is live now or went hidden in
     /// place before. Refused (`invalidRequest`) when a call into one of the pages whose hosting it would change is running;
@@ -302,7 +302,7 @@ extension WebKitSession {
     var shownTab: WebKitTab? { tabs.first { $0.isShownInSessionWindow } }
 
     /// Takes every live tab out of the session window in place, which closes it: at quit. No navigation and no
-    /// replacement; the tabs report hidden afterwards.
+    /// replacement; the tabs report hidden afterward.
     func closeSessionWindow() {
         for tab in tabs where tab.hostingMode == .live { tab.moveInPlace(to: .hidden) }
         sessionWindow.close()
@@ -327,7 +327,7 @@ extension WebKitSession {
     private func refuseWhileCallsRun(_ tabs: [WebKitTab]) throws(EngineError) {
         guard let busy = tabs.first(where: \.hasPageCallRunning) else { return }
         throw .invalidRequest("tab \(busy.id) has a call running (an action, navigation, read, wait or script); its hosting "
-            + "cannot switch until that call ends, so switch it afterwards")
+            + "cannot switch until that call ends, so switch it afterward")
     }
 
     private static func log(_ report: HostingSwitchReport) {
@@ -388,7 +388,7 @@ extension WebKitSession {
                                        reason: "not measured: a held dialog pauses the page", willSuspend: false,
                                        elapsedMilliseconds: Self.milliseconds(since: started))
         }
-        // Every path below awaits the keep: cancelled, its retries would not wait between passes.
+        // Every path below awaits the keep: canceled, its retries would not wait between passes.
         async let keeping = keptScroll(scroll, on: tab)
         var inPlace = await tab.probeRendering()
         var firstProbe: String?

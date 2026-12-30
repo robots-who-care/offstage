@@ -91,7 +91,7 @@ struct ActionabilityTests {
         /// (`waited` at least the cap): such a run says nothing about retrying, and under a burst of page tests a first
         /// pass took 0.48 s against 400 ms. Any other run is returned: a loop that never retries comes back with one
         /// attempt inside its cap, which fails the caller's `attempts > 1`, and so does a first pass slower than 8 times
-        /// the cap. Returns the failure and its cap; the tab keeps its own cap afterwards.
+        /// the cap. Returns the failure and its cap; the tab keeps its own cap afterward.
         func notActionableUntilTwoFit(_ action: PageAction, sourceLocation: SourceLocation = #_sourceLocation) async throws
             -> (failure: NotActionable, cap: Duration)? {
             let target = try engine.tab(tab)
@@ -110,7 +110,7 @@ struct ActionabilityTests {
         /// `action`'s error, the wall time it took and the main actor's lag over it (`MainActorLag`), for an error that must
         /// come before any wait (ofs-faf.43): the caller bounds `took - lag`. It runs under the real 5 s cap, so a check that
         /// waited would take 5 s, where under the short cap it would still end inside a 1 s bound; the lag taken off is
-        /// what other tests' jobs held the main actor for, seconds under full-suite load. The tab keeps its own cap afterwards.
+        /// what other tests' jobs held the main actor for, seconds under full-suite load. The tab keeps its own cap afterward.
         func failureAtOnce(_ action: PageAction, sourceLocation: SourceLocation = #_sourceLocation) async throws
             -> (error: EngineError?, took: Duration, lag: Duration) {
             let target = try engine.tab(tab)

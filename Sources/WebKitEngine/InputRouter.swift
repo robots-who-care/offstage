@@ -80,7 +80,7 @@ struct SPIInputDriver: InputDriver {
 
 /// Untrusted script events from Offstage's private world (ofs-vhe.9): the floor. It presses no keys, types nothing per key
 /// and takes no WebKit node id, so those actions are ruled out before anything is sent. Its paste-style fill is WebKit's
-/// editing command, labelled `ActionRoute.scriptEditing` (ofs-vhe.11).
+/// editing command, labeled `ActionRoute.scriptEditing` (ofs-vhe.11).
 struct ScriptInputDriver: InputDriver {
     var route: ActionRoute { .script }
 
@@ -113,7 +113,7 @@ struct ScriptInputDriver: InputDriver {
 ///   the route cannot address) and the error it threw is that very report's error (redacted at most, never another
 ///   error of the same kind), or it timed out, and either way it had sent the page nothing;
 /// - the action carries no secret (a secret action's failure is its answer, and its secret goes to one route only);
-/// - the call was not cancelled (a dialog the action raised ends it) and time is left.
+/// - the call was not canceled (a dialog the action raised ends it) and time is left.
 /// Everything else is the action's answer and is thrown as it is: `targetRefused` for any reason (a script click after it
 /// would click through the cover; the actionability loop above the router, ofs-vhe.13, runs the whole router again, SPI
 /// first, for the refusals waiting can clear, and its `notActionable` never reaches a driver), the menu gate's refusal, `invalidRequest`, `actionFailed`, `staleRef`, a dialog, the

@@ -11,9 +11,9 @@ struct RequestRecord: Sendable, Equatable {
     enum End: String, Sendable, Equatable {
         case finished
         case failed
-        /// WebKit reported it cancelled. Rare: WebKit reports nothing at all for a load the page aborts
+        /// WebKit reported it canceled. Rare: WebKit reports nothing at all for a load the page aborts
         /// (`AbortController`, `XMLHttpRequest.abort()`), or for one a frame drops as it navigates or is removed.
-        case cancelled
+        case canceled
         /// The main frame committed a new document while the request, from the old page, was open. Its
         /// completion, if one still comes, fills in the status.
         case mainFrameCommitted
@@ -68,7 +68,7 @@ struct RequestRecord: Sendable, Equatable {
 /// site moves to a new process, which reports the redirected request as a load of its own); a disk-cache hit can arrive as a
 /// completion with no start. It does not report WebSocket connections at all, and it reports an `EventSource` as
 /// kind `other` with `Accept: text/event-stream`, which never counts here. It reports nothing when a load is
-/// cancelled: not for a page's own abort, not for a frame that navigates or is removed, not for the page leaving
+/// canceled: not for a page's own abort, not for a frame that navigates or is removed, not for the page leaving
 /// (measured on macOS 27.3). So a main-frame commit ends the old page's open requests, a web content process end
 /// ends them all, and an aborted request stays open, holding the network signal, until one of those or the settle
 /// wait's optional long-request limit.
@@ -213,8 +213,8 @@ final class ResourceLoadTracker {
                 pendingMainDocument = (pending.id, pending.document, method)
             }
             return
-        case .completed(let statusCode, let errorDescription, let wasCancelled):
-            let end: RequestRecord.End = wasCancelled ? .cancelled : (errorDescription == nil ? .finished : .failed)
+        case .completed(let statusCode, let errorDescription, let wasCanceled):
+            let end: RequestRecord.End = wasCanceled ? .canceled : (errorDescription == nil ? .finished : .failed)
             if event.loadIdentifier == committedDocumentLoad { committedDocumentLoad = nil }
             if var record = open.removeValue(forKey: event.loadIdentifier) {
                 record.end = at

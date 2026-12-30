@@ -14,9 +14,9 @@ The handler never ran because the driver's WKUIDelegate did not implement the pr
 | b03 native `load` with no prior user activation | yes (activation=false) | **no** (WebKit suppresses it) | navigates |
 | b04 native `load` after a click | yes (activation=true) | yes | navigates |
 | b05 delegate method absent | **no** | no | navigates |
-| b06, b12 delegate answers false | yes | yes | navigation cancelled, page stays |
+| b06, b12 delegate answers false | yes | yes | navigation canceled, page stays |
 | b07 reload | yes, then pagehide and unload | yes | reloads |
-| b08 `_tryClose` | yes | yes | delegate answered leave; page was still loaded afterwards (an unattached view has no close to act on); not investigated further |
+| b08 `_tryClose` | yes | yes | delegate answered leave; page was still loaded afterward (an unattached view has no close to act on); not investigated further |
 | b10, b11 handler without preventDefault/returnValue | yes | no | navigates |
 | b13 `.none` policy | same as b01 | yes | same |
 | b09 synchronous XHR mark inside the handler | no mark at all | no | sync XHR is not usable at unload, use sendBeacon |

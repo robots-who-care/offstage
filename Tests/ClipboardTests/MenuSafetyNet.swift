@@ -13,7 +13,7 @@ import Synchronization
 ///   A refused menu's delegate is told it closed, as the product's backstop does, so a WebKit request waiting on the menu
 ///   is answered (denied) instead of hanging the page.
 /// - Last, `NSMenu.didBeginTrackingNotification` (as `MenuWatch` in WebKitEngineTests counts it): a menu that began
-///   tracking by any other path is cancelled at once and counted. It may have been drawn for a frame, which is why it is
+///   tracking by any other path is canceled at once and counted. It may have been drawn for a frame, which is why it is
 ///   only the last net.
 ///
 /// The product's backstop, wrapped around the first layer, refuses a hidden session's menu without calling through, so
@@ -32,7 +32,7 @@ enum MenuSafetyNet {
     /// Whether the net went in before the product's backstop, as it must to sit below it.
     private(set) static var wentInFirst = false
 
-    /// Menus the net refused or cancelled since it went in.
+    /// Menus the net refused or canceled since it went in.
     nonisolated static var total: Int { caught.withLock { $0.count } }
 
     /// What it caught: "entry point: menu title for view class".

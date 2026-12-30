@@ -28,11 +28,11 @@ public enum SPIRegistry {
 
     /// What `disable(adding:)` did.
     public struct DisableOutcome: Sendable, Equatable {
-        /// The entries in effect afterwards, the environment's first.
+        /// The entries in effect afterward, the environment's first.
         public let entries: [String]
         /// The entries given that name no header symbol; when there are any, nothing was changed.
         public let unmatched: [String]
-        /// The raw values of every feature that is not usable afterwards (`SPIFeature.rawValue`), sorted.
+        /// The raw values of every feature that is not usable afterward (`SPIFeature.rawValue`), sorted.
         public let unusable: [String]
 
         public init(entries: [String], unmatched: [String], unusable: [String]) {

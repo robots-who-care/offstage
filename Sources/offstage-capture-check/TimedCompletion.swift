@@ -10,7 +10,7 @@ enum Timed<Value: Sendable>: Sendable {
 }
 
 /// Starts a completion-handler call and waits for its answer for at most `seconds`. The call is left
-/// running when the time is up (ScreenCaptureKit calls cannot be cancelled), and a late answer is
+/// running when the time is up (ScreenCaptureKit calls cannot be canceled), and a late answer is
 /// dropped. `start` runs at once, in the caller's isolation, and must call its argument at most once.
 nonisolated(nonsending) func awaitCompletion<Value: Sendable>(
     timeout seconds: Double,

@@ -23,7 +23,7 @@ protocol TabLifecycleHandling: TabPolicyReporting {
 /// - JavaScript dialogs go to the tab's `TabDialogs`: alerts are accepted at once, confirms and
 ///   prompts are answered in advance or held for the agent.
 /// - Camera, microphone and location requests are denied, never prompted, and reported.
-/// - File choosers (a file input's click or `showPicker()`) are cancelled at once, counted and reported; only a page the
+/// - File choosers (a file input's click or `showPicker()`) are canceled at once, counted and reported; only a page the
 ///   person sees in a reveal window shows them an open panel (ofs-ml8.3, `FileChooserPolicy`).
 /// - `beforeunload` is answered "leave" at once (the base class), and reported with the page's message.
 /// - `window.print()` prints nothing and shows no panel; storage access requests are refused without WebKit's prompt.
@@ -37,7 +37,7 @@ final class TabUIDelegate: HiddenUIDelegate {
     /// Where native surfaces are reported (ofs-5uz.15).
     let surfaces: SurfaceReports.Reporter
 
-    /// File choosers this tab's pages asked for and Offstage cancelled.
+    /// File choosers this tab's pages asked for and Offstage canceled.
     private(set) var refusedFileChoosers = 0
 
     /// File choosers asked for and not yet completed: a refused one is completed at once, an open panel shown to the person
@@ -127,7 +127,7 @@ final class TabUIDelegate: HiddenUIDelegate {
     // MARK: File choosers
 
     /// A page's file chooser: an `<input type=file>` clicked (on any input route; every Offstage click carries a user
-    /// gesture) or its `showPicker()`. On a hidden page it is cancelled at once, as a person pressing Cancel would, so no
+    /// gesture) or its `showPicker()`. On a hidden page it is canceled at once, as a person pressing Cancel would, so no
     /// open panel can appear. The SDK says an unimplemented method behaves the same on macOS (WKUIDelegate.h); answering
     /// explicitly keeps that true whatever a later WebKit's default is, counts the request and reports it (ofs-5uz.15),
     /// naming multiple or folder selection and, in the untrusted block, the types the input accepts. On a page the person
@@ -209,7 +209,7 @@ final class TabUIDelegate: HiddenUIDelegate {
     }
 }
 
-/// What a page's file chooser gets (ofs-5uz.15). A hidden page's is cancelled: uploading for the agent is not supported
+/// What a page's file chooser gets (ofs-5uz.15). A hidden page's is canceled: uploading for the agent is not supported
 /// yet (ofs-xqd.6 adds holding the chooser for the agent's files). A page the person sees in a reveal window (ofs-ml8.3)
 /// shows them a real open panel: the person chooses, as in any browser.
 enum FileChooserPolicy: Equatable {

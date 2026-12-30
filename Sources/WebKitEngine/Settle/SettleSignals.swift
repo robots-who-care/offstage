@@ -176,14 +176,14 @@ final class SettleWait {
     private var deadline: ContinuousClock.Instant { start + request.cap }
 
     /// Gives the timer-throttling lease back, once. `run()` does it as it returns; the engine does it at once when a
-    /// dialog ends the wait, because the cancelled loop may still be finishing a DOM read.
+    /// dialog ends the wait, because the canceled loop may still be finishing a DOM read.
     func endTimerLease() {
         guard holdsTimerLease else { return }
         holdsTimerLease = false
         TimerThrottlingLeases.release(preferences)
     }
 
-    /// Waits until every observed signal is quiet, the cap passes, or the tab closes. Cancelling the task (a dialog
+    /// Waits until every observed signal is quiet, the cap passes, or the tab closes. Canceling the task (a dialog
     /// opened, through `WebKitSession.whileUnblocked`) ends it at once; the caller then reports the dialog.
     func run() async -> SettleOutcome {
         guard !observed.isEmpty else { return outcome(endingWith: .noSignals) }
@@ -195,7 +195,7 @@ final class SettleWait {
         defer { endTimerLease() }
         while true {
             if signals.isClosed { return outcome(endingWith: .tabClosed) }
-            // Cancelled: a dialog opened, and `whileUnblocked` has already answered with it; this result is dropped.
+            // Canceled: a dialog opened, and `whileUnblocked` has already answered with it; this result is dropped.
             if Task.isCancelled { return outcome(endingWith: .cap) }
             takeBackRequestCountIfDocumentEnded()
             var now = ContinuousClock.now
@@ -249,7 +249,7 @@ final class SettleWait {
         polling = nil
     }
 
-    /// One DOM read, or nil as soon as the tab closes or the wait is cancelled, so neither waits out a read that
+    /// One DOM read, or nil as soon as the tab closes or the wait is canceled, so neither waits out a read that
     /// can take up to its timeout (a page that stopped answering). The read itself runs on to its own end.
     private func readDOM(from webView: WKWebView, within timeout: Duration) async -> DOMQuietReading? {
         let race = DOMReadRace()
@@ -342,7 +342,7 @@ final class SettleWait {
 
     /// The outcome of a wait that ran to the cap. A wait that remembers polling and shows the page polls
     /// (`SettlePolling.pagePolls`) marks the document, there and then, and says so in the outcome. Only the cap itself
-    /// marks: a wait cancelled by a dialog, or ended by a read the close or the cancellation cut short, never does.
+    /// marks: a wait canceled by a dialog, or ended by a read the close or the cancellation cut short, never does.
     private func capped(at instant: ContinuousClock.Instant) -> SettleOutcome {
         var outcome = outcome(endingWith: .cap, at: instant)
         if request.remembersPolling, SettlePolling.pagePolls(outcome) {
@@ -411,7 +411,7 @@ private final class DOMReadRace {
 }
 
 /// Wakes waiters when a settle signal changes. `wait(until:)` returns at the change, at the deadline, or when the
-/// task is cancelled, whichever comes first.
+/// task is canceled, whichever comes first.
 @MainActor
 final class ChangeSignal {
     private var waiters: [UUID: (continuation: CheckedContinuation<Void, Never>, timer: Task<Void, Never>)] = [:]

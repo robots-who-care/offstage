@@ -184,7 +184,7 @@ final class ManualClock: CredentialClock, Sendable {
         var now: Duration = .seconds(1_000)
         var nextID = 0
         var sleepers: [Int: (deadline: Duration, continuation: CheckedContinuation<Void, any Error>)] = [:]
-        var cancelledEarly: Set<Int> = []
+        var canceledEarly: Set<Int> = []
     }
 
     private let state = Mutex(State())
@@ -200,7 +200,7 @@ final class ManualClock: CredentialClock, Sendable {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                 enum Action { case wait, wake, cancel }
                 let action: Action = state.withLock { state in
-                    if state.cancelledEarly.remove(id) != nil { return .cancel }
+                    if state.canceledEarly.remove(id) != nil { return .cancel }
                     if deadline <= state.now { return .wake }
                     state.sleepers[id] = (deadline, continuation)
                     return .wait
@@ -214,7 +214,7 @@ final class ManualClock: CredentialClock, Sendable {
         } onCancel: {
             let continuation = state.withLock { state -> CheckedContinuation<Void, any Error>? in
                 if let sleeper = state.sleepers.removeValue(forKey: id) { return sleeper.continuation }
-                state.cancelledEarly.insert(id)
+                state.canceledEarly.insert(id)
                 return nil
             }
             continuation?.resume(throwing: CancellationError())

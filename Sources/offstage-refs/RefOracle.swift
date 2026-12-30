@@ -301,7 +301,7 @@ final class RefOracle {
     /// move changes its visibility). Undone by closing the tab: its view leaves the window, which closes with its last
     /// view; no switch back to hidden, which would replace the view for nothing.
     ///
-    /// A tab that is not live afterwards, or whose window is not the parked host window, fails the page (`notLive`, exit 2).
+    /// A tab that is not live afterward, or whose window is not the parked host window, fails the page (`notLive`, exit 2).
     func hostLive(_ tab: TabID, options: Options, row: inout PageRow) async throws {
         guard options.route.hostsTabsLive else { return }
         let reports = try await engine.switchHosting(.live, ofTab: tab)

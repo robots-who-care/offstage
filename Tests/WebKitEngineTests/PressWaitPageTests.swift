@@ -18,7 +18,7 @@ import WebKit
 /// - wait: each condition on `wait-conditions.html`, the change made by a page timer about a second after the wait starts:
 ///   text that appears, text that disappears, the address by `pushState` and by a navigation (with the text watch re-armed
 ///   on the new document), text in a frame, a timeout, a fixed time, a dialog and a closed tab that end it early, and a
-///   cancelled task that ends it and leaves no observer armed in the page.
+///   canceled task that ends it and leaves no observer armed in the page.
 ///
 /// No test touches a `<select>`, a date, color or datalist control, or writes the clipboard. Every test ends with the
 /// page-policy checks: no visible window, no panel or modal window, the app never active, no beep, and no timer lease left.
@@ -268,7 +268,7 @@ struct PressWaitPageTests {
         await finish(rig)
     }
 
-    @Test("a cancelled wait (an MCP cancellation) ends at once and releases its observers; a closed tab ends a wait as not met", .runLimit(.minutes(2)))
+    @Test("a canceled wait (an MCP cancellation) ends at once and releases its observers; a closed tab ends a wait as not met", .runLimit(.minutes(2)))
     func cancellationAndClosedTab() async throws {
         let rig = try await rig(page: "wait-conditions.html")
         let engine = rig.engine, tab = rig.tab
@@ -277,13 +277,13 @@ struct PressWaitPageTests {
         }
         try await Task.sleep(for: .milliseconds(1_300))
         #expect(await rig.armedSlices() == 1, "the wait had no slice armed")
-        let cancelled = ContinuousClock.now
+        let canceled = ContinuousClock.now
         waiting.cancel()
         let outcome = try await waiting.value
-        let took = ContinuousClock.now - cancelled
-        #expect(outcome.end == .cancelled, "\(outcome)")
-        #expect(took < .seconds(1), "the cancelled wait ran on for \(took)")
-        #expect(TimerThrottlingLeases.activeCount(for: rig.view.configuration.preferences) == 0, "the lease outlived the cancelled wait")
+        let took = ContinuousClock.now - canceled
+        #expect(outcome.end == .canceled, "\(outcome)")
+        #expect(took < .seconds(1), "the canceled wait ran on for \(took)")
+        #expect(TimerThrottlingLeases.activeCount(for: rig.view.configuration.preferences) == 0, "the lease outlived the canceled wait")
         var armed = await rig.armedSlices()
         for _ in 0..<10 where armed != 0 {
             try await Task.sleep(for: .milliseconds(100))

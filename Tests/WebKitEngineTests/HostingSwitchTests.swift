@@ -182,7 +182,7 @@ struct HostingSwitchTests {
 
     struct ScriptFailure: Error, CustomStringConvertible { var description: String }
 
-    /// A rig on `hosting-switch.html?<query>`, hidden. A test cancelled before it starts makes nothing. `abandonedCallGrace`
+    /// A rig on `hosting-switch.html?<query>`, hidden. A test canceled before it starts makes nothing. `abandonedCallGrace`
     /// shortens the abandoned-call fallback's grace (ofs-zrb).
     private func rig(_ label: String, query: String = "step=1",
                      abandonedCallGrace: Duration = WebKitSession.defaultAbandonedCallGrace) async throws -> Rig {

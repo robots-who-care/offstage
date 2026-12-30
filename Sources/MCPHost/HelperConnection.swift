@@ -115,8 +115,8 @@ final class HelperConnection: @unchecked Sendable {
         \(Self.profileLogText(attachment.profile.resolution), privacy: .public)
         """)
         if let closed = attachment.profileSwitch { closeBrowsers([closed]) }
-        let acknowledgement = HelloAcknowledgement(appProcessID: Int(getpid()), attach: attachment.kind)
-        if let reply = WireMessage.jsonReply(to: event, json: WireMessage.encode(acknowledgement)) {
+        let acknowledgment = HelloAcknowledgment(appProcessID: Int(getpid()), attach: attachment.kind)
+        if let reply = WireMessage.jsonReply(to: event, json: WireMessage.encode(acknowledgment)) {
             xpc_connection_send_message(peer, reply)
         }
         warnLaterIfNoHook(connectionID: attachment.connectionID, sessionID: hello.claudeSessionID, parent: hello.parentProcessID)

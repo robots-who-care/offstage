@@ -12,9 +12,9 @@ import Foundation
 /// **All of them, and any unknown code, deliberately count as a session end** (`QuitOrigin.system`),
 /// the dialog requests included, for three reasons:
 /// - The answer cannot make the app quit when it would otherwise stay up. Every terminate request
-///   ends with the app quitting; the origin only decides whether the first request is cancelled
+///   ends with the app quitting; the origin only decides whether the first request is canceled
 ///   before the app quits itself (the menubar path) or answered at once. For a session end,
-///   cancelling is the one answer that can do harm: loginwindow would most likely stop the logout
+///   canceling is the one answer that can do harm: loginwindow would most likely stop the logout
 ///   and name Offstage.
 /// - AppKit treats every one of these codes, carried as an attribute, as a session end: it posts
 ///   `NSWorkspace.willPowerOffNotification` for each just before it asks the delegate (measured
@@ -164,9 +164,9 @@ enum QuitOrigin: Equatable, Sendable, CustomStringConvertible {
     ///
     /// Measured, the request comes under a millisecond after it (AppKit announces while handling
     /// the same quit event). The window is far wider because the two mistakes differ in cost: a
-    /// logout's request taken for the user's is cancelled, which most likely stops the logout; a
+    /// logout's request taken for the user's is canceled, which most likely stops the logout; a
     /// user's request taken for the system's only skips the cancel, and still says goodbye and
-    /// writes the stores. It is bounded so that a logout another app cancelled does not change how
+    /// writes the stores. It is bounded so that a logout another app canceled does not change how
     /// the menubar Quit is answered for the rest of the run.
     static let powerOffWindow: Duration = .seconds(60)
 
@@ -191,7 +191,7 @@ enum QuitOrigin: Equatable, Sendable, CustomStringConvertible {
 enum QuitPhase: String, Equatable, Sendable {
     /// No terminate request yet.
     case running
-    /// The menubar path: the first request was cancelled, and the goodbye and the store flush run.
+    /// The menubar path: the first request was canceled, and the goodbye and the store flush run.
     case preparing
     /// The menubar path is done, a request was answered at once, or the SIGTERM path wrote the
     /// stores: the next request terminates.
@@ -234,8 +234,8 @@ enum QuitPhase: String, Equatable, Sendable {
 /// ask meanwhile; Apple Events from other processes are expected to arrive that way too (not
 /// measured: that needs another process to send one). What can ask from inside the wait is
 /// main-actor code: the menubar preparation finishing and asking again, or a `dev-quit` from a
-/// helper. Either is cancelled, and the request in progress terminates for both. A second quit
-/// event would be cancelled as well; none is expected while the sender of the first still waits
+/// helper. Either is canceled, and the request in progress terminates for both. A second quit
+/// event would be canceled as well; none is expected while the sender of the first still waits
 /// for its answer. Nothing else the wait can run changes the phase.
 enum QuitDecision: Equatable, Sendable, CustomStringConvertible {
     /// The menubar path, unchanged: start the goodbye and the flush, cancel this request, and ask
@@ -316,7 +316,7 @@ struct QuitState: Equatable, Sendable {
 /// What a SIGTERM does, given how far the app has got with quitting (ofs-285.10, `SIGTERMHandler`).
 enum SignalDecision: Equatable, Sendable {
     /// No quit under way: write the stores within the budget, then ask AppKit to terminate. The
-    /// phase is `sigterm` meanwhile, so any terminate request then is cancelled; the path's own
+    /// phase is `sigterm` meanwhile, so any terminate request then is canceled; the path's own
     /// request comes after `signalStoresWritten` and terminates. No goodbye either way.
     case writeStoresThenTerminate
     /// A quit is already under way in this phase (the menubar preparation, a logout's wait, or the

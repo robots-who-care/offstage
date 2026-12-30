@@ -38,12 +38,12 @@
     throw new Error('offstage-script-input: the reader script is missing');
   }
 
-  /** Inputs whose click opens native UI (a file panel, a colour or date picker); the route never clicks them. */
+  /** Inputs whose click opens native UI (a file panel, a color or date picker); the route never clicks them. */
   const PICKER_TYPES = new Set(['file', 'color', 'date', 'datetime-local', 'month', 'week', 'time']);
   /** Inputs that take typed text, with maxlength where `MAXLENGTH_TYPES` says so. */
   const TEXT_TYPES = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number']);
   const MAXLENGTH_TYPES = new Set(['text', 'search', 'email', 'url', 'tel', 'password']);
-  /** Inputs that take a value in a fixed form (a date, a colour, a number in a range): set as a whole, never cut. */
+  /** Inputs that take a value in a fixed form (a date, a color, a number in a range): set as a whole, never cut. */
   const VALUE_TYPES = new Set(['date', 'datetime-local', 'month', 'week', 'time', 'color', 'range']);
   /** Inputs a mouse press focuses on macOS (measured: text fields do, buttons, links and checkboxes do not). */
   const MOUSE_FOCUS_TYPES = new Set([...TEXT_TYPES, ...VALUE_TYPES]);
@@ -95,7 +95,7 @@
   /** Enter and leave events neither bubble nor cancel, and stay inside their shadow tree. */
   const boundary = { bubbles: false, cancelable: false, composed: false };
 
-  /** Dispatches a pointer or mouse event of this world's own constructors; false when a listener cancelled it. */
+  /** Dispatches a pointer or mouse event of this world's own constructors; false when a listener canceled it. */
   const fire = (el, type, init) => {
     const View = viewOf(el);
     const Ctor = type.startsWith('pointer') ? View.PointerEvent : View.MouseEvent;
@@ -169,7 +169,7 @@
   /**
    * What a mouse press focuses in WebKit on macOS (measured with trusted clicks): text fields, text areas, selects,
    * editing hosts, a details' summary and any element with a tabindex attribute. Buttons, links, checkboxes, radios
-   * and labels are not focused by a press (Safari's behaviour), and neither is plain content.
+   * and labels are not focused by a press (Safari's behavior), and neither is plain content.
    */
   const mouseFocusable = el => {
     if (!isElement(el) || (typeof el.matches === 'function' && el.matches(':disabled'))) return false;
@@ -195,8 +195,8 @@
     if (active && active !== hit.ownerDocument.body && active !== hit.ownerDocument.documentElement && typeof active.blur === 'function') active.blur();
   };
 
-  /** A click at (x, y) on `target`. A cancelled pointerdown stops the compatibility mousedown and mouseup (Pointer
-   *  Events) and with them the focus; a cancelled mousedown stops the focus. Both measured with trusted clicks. The
+  /** A click at (x, y) on `target`. A canceled pointerdown stops the compatibility mousedown and mouseup (Pointer
+   *  Events) and with them the focus; a canceled mousedown stops the focus. Both measured with trusted clicks. The
    *  click goes out either way, and WebKit runs its activation. */
   const press = (target, x, y) => {
     moveTo(target, x, y);
@@ -206,7 +206,7 @@
     fire(target, 'pointerup', pointerInit(target, x, y));
     if (pointerDown) fire(target, 'mouseup', mouseInit(target, x, y, { detail: 1 }));
     const clicked = fire(target, 'click', mouseInit(target, x, y, { detail: 1 }));
-    return { pointerDownCancelled: !pointerDown, mouseDownCancelled: !mouseDown, clickCancelled: !clicked };
+    return { pointerDownCanceled: !pointerDown, mouseDownCanceled: !mouseDown, clickCanceled: !clicked };
   };
 
   // MARK: Targets
@@ -316,7 +316,7 @@
         ranges = [new StaticRange({ startContainer: range.startContainer, startOffset: range.startOffset,
                                     endContainer: range.endContainer, endOffset: range.endOffset })];
       } catch (error) { ranges = null; }
-      if (!host.dispatchEvent(inputEvent('beforeinput', inputType, data, true, ranges))) return { status: 'cancelled' };
+      if (!host.dispatchEvent(inputEvent('beforeinput', inputType, data, true, ranges))) return { status: 'canceled' };
       range.deleteContents();
       if (wanted) {
         const node = el.ownerDocument.createTextNode(wanted);
@@ -365,7 +365,7 @@
     if (replacing && typeof el.select === 'function') el.select();
     const inputType = insert || !replacing ? 'insertText' : 'deleteContent';
     const data = inputType === 'insertText' ? insert : null;
-    if (!el.dispatchEvent(inputEvent('beforeinput', inputType, data, true))) return { status: 'cancelled' };
+    if (!el.dispatchEvent(inputEvent('beforeinput', inputType, data, true))) return { status: 'canceled' };
     const next = replacing ? insert : current + insert;
     const proto = isTextArea ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, next);

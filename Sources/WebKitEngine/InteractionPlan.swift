@@ -41,7 +41,7 @@ struct InteractionPlan: Equatable {
     /// A per-key fill at a node id (dev tools and tests; a fill at a ref goes through the reader bridge's text entry, which
     /// clears the field, checks the focus between keys and reads the value back): one key press per character, the first at
     /// the node, which WebKit focuses with a script. The keys go where that focus puts the caret; nothing is cleared first, so
-    /// `replacing` is not honoured here.
+    /// `replacing` is not honored here.
     private static func perKey(_ target: ElementTarget, _ text: String, _ replacing: Bool) throws(EngineError) -> [InteractionRequest] {
         guard case .node(let node) = target else { throw .invalidRequest("fill needs a node from a snapshot, not a point") }
         guard !text.isEmpty else { throw .invalidRequest("a per-key fill needs at least one character") }

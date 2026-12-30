@@ -76,7 +76,7 @@ public struct StatusIconRenderer {
 
     /// The needs-you badge: a dot in the top right corner, where the spotlight leaves the box empty,
     /// with a gap cut out of the glyph around it. The dot and the gap change the alpha mask, so the
-    /// state differs from "acting" in shape and not only in colour. Drawn in the current colour
+    /// state differs from "acting" in shape and not only in color. Drawn in the current color
     /// (orange), after the glyph has been tinted.
     nonisolated private static func drawBadge(in rect: NSRect) {
         guard let context = NSGraphicsContext.current else { return }
@@ -91,7 +91,7 @@ public struct StatusIconRenderer {
         context.restoreGraphicsState()
     }
 
-    /// The badge dot's radius, the clear gap around it and how far its centre sits from the corner, in points at 18 pt.
+    /// The badge dot's radius, the clear gap around it and how far its center sits from the corner, in points at 18 pt.
     nonisolated public static let badgeRadius: CGFloat = 3
     nonisolated public static let badgeGap: CGFloat = 1.1
     nonisolated public static let badgeInset: CGFloat = 3.75

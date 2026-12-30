@@ -28,7 +28,7 @@ enum TextEntryScript {
 }
 
 /// What the private world judged a fill's target to be (`offstageTextEntry.judge`).
-struct TextEntryJudgement {
+struct TextEntryJudgment {
     enum Kind: String {
         case value, fixed, editable, file
         case notText = "not-text"
@@ -131,12 +131,12 @@ extension ReaderBridge {
                                                             fieldKind: target.line.element?.fieldKind))
         }
         var place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
-        let judgement = try await judge(&place, text: text, replacing: replacing, carriesSecret: carriesSecret, deadline: deadline)
-        let secret = carriesSecret || judgement.held
-        let plan = try Self.plan(judgement, text: text, replacing: replacing, mode: mode, keyPress: SPIRegistry.isUsable(.interactionKeyPress),
+        let judgment = try await judge(&place, text: text, replacing: replacing, carriesSecret: carriesSecret, deadline: deadline)
+        let secret = carriesSecret || judgment.held
+        let plan = try Self.plan(judgment, text: text, replacing: replacing, mode: mode, keyPress: SPIRegistry.isUsable(.interactionKeyPress),
                                  route: .spi, inFrame: !frame.isMainFrame)
         // A group's boxes take one character each: the plan has already held the text to the group's size.
-        if plan.groupRefs == nil { try Self.refuseSecretTooLong(judgement, text: text, replacing: replacing, secret: secret) }
+        if plan.groupRefs == nil { try Self.refuseSecretTooLong(judgment, text: text, replacing: replacing, secret: secret) }
         let lease = TimerThrottlingLeases.acquire(webView.configuration.preferences)
         defer { if lease { TimerThrottlingLeases.release(webView.configuration.preferences) } }
 
@@ -146,17 +146,17 @@ extension ReaderBridge {
         var check: Verification
         switch plan.first {
         case .pasteStyle:
-            if judgement.kind == .editable, !replacing {
+            if judgment.kind == .editable, !replacing {
                 throw InputAttempt.routeCannot(.targetUnaddressable, .capabilityUnavailable(Self.editableAppendDetail, gap: .notOnRoute(.spi)))
             }
-            let pasted = try await pasteByNode(ref, uid: target.line.uid, text: replacing ? text : judgement.old + text, replacing: true,
+            let pasted = try await pasteByNode(ref, uid: target.line.uid, text: replacing ? text : judgment.old + text, replacing: true,
                                                sensitivity: sensitivity, redact: redact, deadline: deadline)
             summary = pasted.summary
             entry = .pasteStyle
-            check = try await verify(place, refs: [scriptRef], old: judgement.old, text: text, replacing: replacing, secret: secret,
+            check = try await verify(place, refs: [scriptRef], old: judgment.old, text: text, replacing: replacing, secret: secret,
                                      deadline: deadline)
             if !check.match, let reason = plan.noRetry ?? (check.unreadable != nil ? .unreadable : nil) {
-                return try finish(check, entry: entry, attempts: attempts, plan: plan, judgement: judgement, text: text, replacing: replacing,
+                return try finish(check, entry: entry, attempts: attempts, plan: plan, judgment: judgment, text: text, replacing: replacing,
                                   secret: secret, summary: summary, noRetry: reason, redact: redact)
             }
             guard !check.match else { break }
@@ -165,24 +165,24 @@ extension ReaderBridge {
             let typed = try await typePerKey(place, refs: [scriptRef], text: text, replacing: true, deadline: deadline)
             entry = .pasteStyleThenPerKey
             summary = (summary.map { $0 + " " } ?? "") + Self.retrySentence(typed)
-            check = try await afterPerKey(typed, place: place, refs: [scriptRef], judgement: judgement, text: text, replacing: replacing,
+            check = try await afterPerKey(typed, place: place, refs: [scriptRef], judgment: judgment, text: text, replacing: replacing,
                                           secret: secret, deadline: deadline)
         case .perKey:
             let refs = plan.groupRefs ?? [scriptRef]
             let typed = try await typePerKey(place, refs: refs, text: text, replacing: replacing, deadline: deadline)
             entry = .perKey
             summary = Self.perKeySentence(typed, target: plan.target)
-            check = try await afterPerKey(typed, place: place, refs: refs, judgement: judgement, text: text, replacing: replacing,
+            check = try await afterPerKey(typed, place: place, refs: refs, judgment: judgment, text: text, replacing: replacing,
                                           secret: secret, deadline: deadline)
             if !check.match, plan.retriesPerKey, typed.focusLeftAfter == nil, !typed.notCleared {
                 attempts = 2
                 let again = try await typePerKey(place, refs: refs, text: text, replacing: true, deadline: deadline)
                 summary = (summary.map { $0 + " " } ?? "") + Self.againSentence(again)
-                check = try await afterPerKey(again, place: place, refs: refs, judgement: judgement, text: text, replacing: replacing,
+                check = try await afterPerKey(again, place: place, refs: refs, judgment: judgment, text: text, replacing: replacing,
                                               secret: secret, deadline: deadline)
             }
         }
-        return try finish(check, entry: entry, attempts: attempts, plan: plan, judgement: judgement, text: text, replacing: replacing,
+        return try finish(check, entry: entry, attempts: attempts, plan: plan, judgment: judgment, text: text, replacing: replacing,
                           secret: secret, summary: summary, noRetry: nil, redact: redact)
     }
 
@@ -190,7 +190,7 @@ extension ReaderBridge {
 
     /// A fill at a ref on the script route (ofs-vhe.9, ofs-vhe.11): paste-style only. A text field, text area or editable
     /// content takes WebKit's editing command `insertText` from the private world (`ActionRoute.scriptEditing`); a date,
-    /// time, colour or range field takes its value through the dispatcher's setter and untrusted events, as ofs-vhe.9 built
+    /// time, color or range field takes its value through the dispatcher's setter and untrusted events, as ofs-vhe.9 built
     /// it (`ActionRoute.script`: those fields take a value whole, which the setter checks; the editing command was not
     /// measured on them). A per-key fill, or a one-time-code group in automatic mode, has no input route here.
     func enterTextByScript(_ target: ElementTarget, text: String, replacing: Bool, mode: TextEntryMode, sensitivity: ActionSensitivity,
@@ -200,15 +200,15 @@ extension ReaderBridge {
         if mode == .perKey { throw .capabilityUnavailable(Self.perKeyDetail, gap: .notOnRoute(.script)) }
         let (ref, scriptRef, frame) = try await scriptTarget(target, action: "fill", deadline: deadline)
         var place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
-        let judgement = try await judge(&place, text: text, replacing: replacing, carriesSecret: carriesSecret, deadline: deadline)
-        let secret = carriesSecret || judgement.held
-        let plan = try Self.plan(judgement, text: text, replacing: replacing, mode: mode, keyPress: false, route: .script)
+        let judgment = try await judge(&place, text: text, replacing: replacing, carriesSecret: carriesSecret, deadline: deadline)
+        let secret = carriesSecret || judgment.held
+        let plan = try Self.plan(judgment, text: text, replacing: replacing, mode: mode, keyPress: false, route: .script)
         let lease = TimerThrottlingLeases.acquire(webView.configuration.preferences)
         defer { if lease { TimerThrottlingLeases.release(webView.configuration.preferences) } }
 
         let summary: String
         let route: ActionRoute
-        if judgement.kind == .fixed {
+        if judgment.kind == .fixed {
             try InputAttempt.checkSecretBinding()
             InputAttempt.willSend()
             let reply = try await callInFrame(ScriptInputScript.expression("fill(ref, text, replacing, secret)"),
@@ -225,9 +225,9 @@ extension ReaderBridge {
             summary = try Self.pasteSummary(reply, ref: ref, cleared: text.isEmpty && replacing)
             route = .scriptEditing
         }
-        let check = try await verify(place, refs: [scriptRef], old: judgement.old, text: text, replacing: replacing, secret: secret,
+        let check = try await verify(place, refs: [scriptRef], old: judgment.old, text: text, replacing: replacing, secret: secret,
                                      deadline: deadline)
-        let outcome = try finish(check, entry: .pasteStyle, attempts: 1, plan: plan, judgement: judgement, text: text,
+        let outcome = try finish(check, entry: .pasteStyle, attempts: 1, plan: plan, judgment: judgment, text: text,
                                  replacing: replacing, secret: secret, summary: summary, noRetry: plan.noRetry, redact: redact)
         return outcome.delivered(by: route)
     }
@@ -253,11 +253,11 @@ extension ReaderBridge {
             throw NSEventInput.gap(NSEventInput.unreachableReason)
         }
         var place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
-        let judgement = try await judge(&place, text: text, replacing: replacing, carriesSecret: carriesSecret, deadline: deadline)
-        let secret = carriesSecret || judgement.held
-        let plan = try Self.plan(judgement, text: text, replacing: replacing, mode: mode, keyPress: true, route: .nsevent,
+        let judgment = try await judge(&place, text: text, replacing: replacing, carriesSecret: carriesSecret, deadline: deadline)
+        let secret = carriesSecret || judgment.held
+        let plan = try Self.plan(judgment, text: text, replacing: replacing, mode: mode, keyPress: true, route: .nsevent,
                                  inFrame: !frame.isMainFrame)
-        if plan.groupRefs == nil { try Self.refuseSecretTooLong(judgement, text: text, replacing: replacing, secret: secret) }
+        if plan.groupRefs == nil { try Self.refuseSecretTooLong(judgment, text: text, replacing: replacing, secret: secret) }
         let lease = TimerThrottlingLeases.acquire(webView.configuration.preferences)
         defer { if lease { TimerThrottlingLeases.release(webView.configuration.preferences) } }
 
@@ -265,16 +265,16 @@ extension ReaderBridge {
         let typed = try await typePerKey(place, refs: refs, text: text, replacing: replacing, deadline: deadline, sender: sender)
         var summary = Self.perKeySentence(typed, target: plan.target, route: .nsevent)
         var attempts = 1
-        var check = try await afterPerKey(typed, place: place, refs: refs, judgement: judgement, text: text, replacing: replacing,
+        var check = try await afterPerKey(typed, place: place, refs: refs, judgment: judgment, text: text, replacing: replacing,
                                           secret: secret, deadline: deadline)
         if !check.match, check.unreadable == nil, plan.retriesPerKey, typed.focusLeftAfter == nil, !typed.notCleared {
             attempts = 2
             let again = try await typePerKey(place, refs: refs, text: text, replacing: true, deadline: deadline, sender: sender)
             summary += " " + Self.againSentence(again)
-            check = try await afterPerKey(again, place: place, refs: refs, judgement: judgement, text: text, replacing: replacing,
+            check = try await afterPerKey(again, place: place, refs: refs, judgment: judgment, text: text, replacing: replacing,
                                           secret: secret, deadline: deadline)
         }
-        return try finish(check, entry: .perKey, attempts: attempts, plan: plan, judgement: judgement, text: text, replacing: replacing,
+        return try finish(check, entry: .perKey, attempts: attempts, plan: plan, judgment: judgment, text: text, replacing: replacing,
                           secret: secret, summary: summary, noRetry: nil, redact: redact)
     }
 
@@ -285,7 +285,7 @@ extension ReaderBridge {
         let ref: String
         let scriptRef: String
         let frame: ReaderReadFrame
-        /// What `verify` does with the secret field registry afterwards (ofs-57v.5; `offstageTextEntry.verify`'s `mark`):
+        /// What `verify` does with the secret field registry afterward (ofs-57v.5; `offstageTextEntry.verify`'s `mark`):
         /// "remember" after a secret fill, "forget" after an ordinary fill that replaces a held field's value, else "".
         /// `judge` sets it.
         var mark = ""
@@ -310,26 +310,26 @@ extension ReaderBridge {
     /// entry into a field inside a frame (`inFrame`, `gap: .noInputRoute`: measured, WebKit's key press with no node id goes
     /// to the main frame's document even when a frame's field has the focus), a group shorter than the text, a field that
     /// takes no text.
-    static func plan(_ judgement: TextEntryJudgement, text: String, replacing: Bool, mode: TextEntryMode, keyPress: Bool,
+    static func plan(_ judgment: TextEntryJudgment, text: String, replacing: Bool, mode: TextEntryMode, keyPress: Bool,
                      route: ActionRoute, inFrame: Bool = false) throws(EngineError) -> EntryPlan {
-        switch judgement.kind {
+        switch judgment.kind {
         case .file: throw untypeable(kind: "file", role: "")
         // A select's option is chosen, never typed: the fill tool (ofs-vhe.19) answers this refusal with a select.
-        case .notText where judgement.tag == "select": throw SelectRules.notTyped
-        case .notText: throw untypeable(kind: "none", role: judgement.role)
+        case .notText where judgment.tag == "select": throw SelectRules.notTyped
+        case .notText: throw untypeable(kind: "none", role: judgment.role)
         case .value, .fixed, .editable: break
         }
         let typeable = TextEntryRules.isTypeablePerKey(text)
         let length = text.count
-        let group = judgement.group.flatMap { $0.count >= TextEntryRules.groupMinimum ? $0 : nil }
-        let oneTimeCodeField = group == nil && judgement.oneTimeCode && judgement.kind == .value && replacing
+        let group = judgment.group.flatMap { $0.count >= TextEntryRules.groupMinimum ? $0 : nil }
+        let oneTimeCodeField = group == nil && judgment.oneTimeCode && judgment.kind == .value && replacing
             && (1...TextEntryRules.oneTimeCodeFieldLimit).contains(length)
         let target: TextEntryReport.Target = group.map { .oneTimeCodeGroup(boxes: $0.count) } ?? (oneTimeCodeField ? .oneTimeCodeField : .field)
 
         switch mode {
         case .perKey:
             guard typeable else { throw TextEntryRules.perKeyRefusal }
-            guard judgement.kind != .fixed else { throw fixedPerKeyRefusal }
+            guard judgment.kind != .fixed else { throw fixedPerKeyRefusal }
             if let group, length > group.count { throw groupTooShort(group.count) }
             guard route == .spi || route == .nsevent else { throw .capabilityUnavailable(perKeyDetail, gap: .notOnRoute(.script)) }
             guard !inFrame else {
@@ -350,20 +350,20 @@ extension ReaderBridge {
             }
             // The NSEvent route types everything per key; what it cannot type goes to the script route before any key.
             if route == .nsevent {
-                if judgement.kind == .fixed { throw NSEventInput.gap(NSEventInput.fixedFormReason) }
+                if judgment.kind == .fixed { throw NSEventInput.gap(NSEventInput.fixedFormReason) }
                 if inFrame { throw NSEventInput.gap(NSEventInput.frameReason) }
                 guard typeable else { throw NSEventInput.gap(NSEventInput.untypeableDetail) }
-                let maxLengthExplains = judgement.maxLength.map { length > $0 } ?? false
+                let maxLengthExplains = judgment.maxLength.map { length > $0 } ?? false
                 return EntryPlan(first: .perKey, target: target, groupRefs: nil, noRetry: nil, retriesPerKey: replacing && !maxLengthExplains)
             }
             let noRetry: TextEntryReport.NoRetry? =
                 if route != .spi { .notOnRoute }
-                else if judgement.kind == .fixed { .fixedForm }
+                else if judgment.kind == .fixed { .fixedForm }
                 else if !replacing { .appending }
                 else if !typeable { .textNotTypeable }
                 else if !keyPress { .keyPressUnavailable }
                 else if inFrame { .inFrame }
-                else if let max = judgement.maxLength, length > max { .maxLength }
+                else if let max = judgment.maxLength, length > max { .maxLength }
                 else { nil }
             let keys = typeable && keyPress && route == .spi && !inFrame
             if oneTimeCodeField, keys {
@@ -371,7 +371,7 @@ extension ReaderBridge {
             }
             // Appending to editable content on the SPI route: WebKit's text input would insert at its own click point, so the
             // text is typed per key after the content when it can be.
-            if judgement.kind == .editable, !replacing, keys {
+            if judgment.kind == .editable, !replacing, keys {
                 return EntryPlan(first: .perKey, target: target, groupRefs: nil, noRetry: nil, retriesPerKey: false)
             }
             return EntryPlan(first: .pasteStyle, target: target, groupRefs: nil, noRetry: noRetry, retriesPerKey: false)
@@ -384,21 +384,21 @@ extension ReaderBridge {
     /// anything is sent (ofs-57v.5). A field that still holds a filled secret takes an ordinary fill only when it replaces
     /// the value: appending would need the old value, which never leaves the private world. Sets `place.mark` for `verify`.
     private func judge(_ place: inout EntryPlace, text: String, replacing: Bool, carriesSecret: Bool,
-                       deadline: ScriptDeadline) async throws(EngineError) -> TextEntryJudgement {
+                       deadline: ScriptDeadline) async throws(EngineError) -> TextEntryJudgment {
         let reply = try await callInFrame(TextEntryScript.expression("judge(ref, length, replacing, secret)"),
                                           ["ref": place.scriptRef, "length": text.count, "replacing": replacing, "secret": carriesSecret],
                                           frame: place.frame, ref: place.ref, timeout: try deadline.remaining())
         guard let object = reply as? [String: Any] else { throw .scriptFailed("the text entry script returned nothing") }
         try Self.throwIfStale(object, ref: place.ref)
-        guard let judgement = TextEntryJudgement(object) else { throw .scriptFailed("the text entry script could not judge the field") }
+        guard let judgment = TextEntryJudgment(object) else { throw .scriptFailed("the text entry script could not judge the field") }
         if carriesSecret {
             place.mark = "remember"
             if !place.frame.isMainFrame { secretFillRecord.inSubframe = true }
-        } else if judgement.held {
+        } else if judgment.held {
             guard replacing else { throw Self.heldAppendRefusal }
             place.mark = "forget"
         }
-        return judgement
+        return judgment
     }
 
     /// An ordinary fill that would append to a field still holding a filled secret (ofs-57v.5).
@@ -427,10 +427,10 @@ extension ReaderBridge {
     struct PerKeyTyping {
         /// Keys sent.
         var keys = 0
-        /// Keys the private world's key guard cancelled because they reached another element (`offstageTextEntry.begin`).
+        /// Keys the private world's key guard canceled because they reached another element (`offstageTextEntry.begin`).
         var stopped = 0
         /// The page moved the focus out of the field or group after this many keys had gone in, so no more were sent (keys
-        /// sent, less those the guard cancelled).
+        /// sent, less those the guard canceled).
         var focusLeftAfter: Int?
         /// The field could not be emptied first, so nothing was typed.
         var notCleared = false
@@ -485,7 +485,7 @@ extension ReaderBridge {
         return typing
     }
 
-    /// Turns the key guard off: the keys it cancelled. Never throws and never waits on the action's deadline (the guard
+    /// Turns the key guard off: the keys it canceled. Never throws and never waits on the action's deadline (the guard
     /// lapses by itself in the page soon after anyway); a frame whose document has gone took its guard with it (0).
     private func endKeyGuard(_ place: EntryPlace) async -> Int {
         let reply = try? await callInFrame(TextEntryScript.expression("end()"), [:], frame: place.frame, ref: place.ref, timeout: .seconds(2))
@@ -517,9 +517,9 @@ extension ReaderBridge {
 
     /// The verification after a per-key entry; nothing to compare when nothing was typed because the field could not be
     /// emptied, or the focus left before the first key.
-    private func afterPerKey(_ typing: PerKeyTyping, place: EntryPlace, refs: [String], judgement: TextEntryJudgement, text: String,
+    private func afterPerKey(_ typing: PerKeyTyping, place: EntryPlace, refs: [String], judgment: TextEntryJudgment, text: String,
                              replacing: Bool, secret: Bool, deadline: ScriptDeadline) async throws(EngineError) -> Verification {
-        var check = try await verify(place, refs: refs, old: judgement.old, text: text, replacing: replacing, secret: secret, deadline: deadline)
+        var check = try await verify(place, refs: refs, old: judgment.old, text: text, replacing: replacing, secret: secret, deadline: deadline)
         check.typing = typing
         return check
     }
@@ -565,10 +565,10 @@ extension ReaderBridge {
     }
 
     /// The outcome of a verified entry, or for a secret that does not match, its failure.
-    private func finish(_ check: Verification, entry: TextEntryReport.Entry, attempts: Int, plan: EntryPlan, judgement: TextEntryJudgement,
+    private func finish(_ check: Verification, entry: TextEntryReport.Entry, attempts: Int, plan: EntryPlan, judgment: TextEntryJudgment,
                         text: String, replacing: Bool, secret: Bool, summary: String?, noRetry: TextEntryReport.NoRetry?,
                         redact: @Sendable (String) -> String) throws(EngineError) -> ActionOutcome {
-        let fieldKind = judgement.fieldKind
+        let fieldKind = judgment.fieldKind
         if check.match {
             let report = TextEntryReport(entry: entry, target: plan.target, attempts: attempts, verified: true, fieldKind: fieldKind)
             return ActionOutcome(summary: secret ? ActionOutcome.filledSummary : summary.map(redact), textEntry: report)
@@ -583,7 +583,7 @@ extension ReaderBridge {
         let cause: TextEntryMismatch.Cause =
             if let keys = check.typing?.focusLeftAfter { .focusLeft(afterKeys: keys) }
             else if check.typing?.notCleared == true { .notCleared }
-            else if let max = judgement.maxLength, check.expectedLength > max, check.shownLength == max { .maxLength(kept: max) }
+            else if let max = judgment.maxLength, check.expectedLength > max, check.shownLength == max { .maxLength(kept: max) }
             else { .pageChanged }
         let mismatch = TextEntryMismatch(shownValue: check.shown ?? "", shownLength: check.shownLength, expectedLength: check.expectedLength,
                                          cause: cause).redacted(by: redact)
@@ -595,9 +595,9 @@ extension ReaderBridge {
     // MARK: Refusals and sentences
 
     /// A secret that the field's maxlength would cut is refused before anything is typed (ofs-vhe.9's rule, on both routes).
-    private static func refuseSecretTooLong(_ judgement: TextEntryJudgement, text: String, replacing: Bool, secret: Bool) throws(EngineError) {
-        guard secret, let max = judgement.maxLength else { return }
-        let room = max - (replacing ? 0 : judgement.oldLength)
+    private static func refuseSecretTooLong(_ judgment: TextEntryJudgment, text: String, replacing: Bool, secret: Bool) throws(EngineError) {
+        guard secret, let max = judgment.maxLength else { return }
+        let room = max - (replacing ? 0 : judgment.oldLength)
         if text.count > room { throw .actionFailed("the field's maxlength is shorter than the text, so nothing was typed") }
     }
 
@@ -616,7 +616,7 @@ extension ReaderBridge {
         }
         var text = cleared ? "Cleared the field with \(ActionRoute.scriptEditing.summary)."
             : "Entered the text paste-style with \(ActionRoute.scriptEditing.summary)."
-        if object["cancelled"] as? Bool == true { text += " The page cancelled the beforeinput event and handled the input itself." }
+        if object["canceled"] as? Bool == true { text += " The page canceled the beforeinput event and handled the input itself." }
         return text
     }
 
@@ -631,10 +631,10 @@ extension ReaderBridge {
         return "Typed \(keys) into \(into), one trusted key event sequence each, with \(route.summary)." + guardSentence(typing)
     }
 
-    /// What the key guard did, when it cancelled anything.
+    /// What the key guard did, when it canceled anything.
     static func guardSentence(_ typing: PerKeyTyping) -> String {
         guard typing.stopped > 0 else { return "" }
-        return " The page moved the focus away as \(typing.stopped == 1 ? "a key was" : "keys were") sent, so Offstage cancelled "
+        return " The page moved the focus away as \(typing.stopped == 1 ? "a key was" : "keys were") sent, so Offstage canceled "
             + "\(typing.stopped) key\(typing.stopped == 1 ? "" : "s") that reached another element."
     }
 
@@ -669,7 +669,7 @@ extension ReaderBridge {
         + "document, not the frame's focused field, so nothing was typed. Fill it paste-style instead"
 
     static let fixedPerKeyRefusal = EngineError.invalidRequest(
-        "per-key entry does not apply to a date, time, colour or range field, which takes its value whole; fill it paste-style")
+        "per-key entry does not apply to a date, time, color or range field, which takes its value whole; fill it paste-style")
 
     static func groupTooShort(_ boxes: Int) -> EngineError {
         .invalidRequest("the text has more characters than the one-time-code group has boxes (\(boxes)), so nothing was typed")

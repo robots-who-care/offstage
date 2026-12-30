@@ -21,8 +21,8 @@ public struct ResourceLoadEvent: Sendable, Equatable {
         /// `url` and `method` stay the load's original ones.
         case redirected(statusCode: Int?, method: String)
         /// Finished; `errorDescription` is set when it failed, `statusCode` when HTTP.
-        /// `wasCancelled` when the error is a cancellation (an abort, or the page leaving).
-        case completed(statusCode: Int?, errorDescription: String?, wasCancelled: Bool)
+        /// `wasCanceled` when the error is a cancellation (an abort, or the page leaving).
+        case completed(statusCode: Int?, errorDescription: String?, wasCanceled: Bool)
     }
 
     public let loadIdentifier: UInt64
@@ -102,9 +102,9 @@ public final class ResourceLoadObserver: NSObject, @MainActor OffstageResourceLo
                         didCompleteWithError error: Error?, response: URLResponse?) {
         let statusCode = (response as? HTTPURLResponse)?.statusCode
         let nsError = error as NSError?
-        let wasCancelled = nsError.map { $0.domain == NSURLErrorDomain && $0.code == NSURLErrorCancelled } ?? false
+        let wasCanceled = nsError.map { $0.domain == NSURLErrorDomain && $0.code == NSURLErrorCancelled } ?? false
         onEvent(event(for: resourceLoad, isEventStream: false,
-                      phase: .completed(statusCode: statusCode, errorDescription: error?.localizedDescription, wasCancelled: wasCancelled)))
+                      phase: .completed(statusCode: statusCode, errorDescription: error?.localizedDescription, wasCanceled: wasCanceled)))
     }
 
     private func event(for load: _WKResourceLoadInfo, isEventStream: Bool, phase: ResourceLoadEvent.Phase) -> ResourceLoadEvent {

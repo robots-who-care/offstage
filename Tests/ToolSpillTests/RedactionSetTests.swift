@@ -123,12 +123,12 @@ struct RedactionSetTests {
         #expect(result.isError == true)
         #expect(output == "The evaluate call ended with an error its tool did not report (FxRedactionDomain 3).", "\(output.count) characters")
         // A cancellation still leaves as one, for the SDK to answer.
-        struct CancelledRunner: ToolRunning {
+        struct CanceledRunner: ToolRunning {
             func run(_ call: ToolCall) async throws -> ToolReply { throw CancellationError() }
         }
-        let cancelled = StepsToolHandler(around: ContractToolHandler(runner: CancelledRunner(), contract: ResponseContract(redaction: set)))
+        let canceled = StepsToolHandler(around: ContractToolHandler(runner: CanceledRunner(), contract: ResponseContract(redaction: set)))
         await #expect(throws: CancellationError.self) {
-            _ = try await cancelled.handle(ToolCall(tool: .read, arguments: [:], caller: caller))
+            _ = try await canceled.handle(ToolCall(tool: .read, arguments: [:], caller: caller))
         }
     }
 }

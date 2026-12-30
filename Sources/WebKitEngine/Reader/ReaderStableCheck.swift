@@ -207,7 +207,7 @@ extension ReaderBridge {
     }
 }
 
-/// The stable check's hold on `TimerThrottlingLeases`: taken at once, given back once, from `release` or a cancelled
+/// The stable check's hold on `TimerThrottlingLeases`: taken at once, given back once, from `release` or a canceled
 /// check, whichever comes first.
 @MainActor
 private final class StableTimerLease {

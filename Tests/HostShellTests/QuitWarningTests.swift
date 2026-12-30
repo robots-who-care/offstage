@@ -171,8 +171,8 @@ struct QuitWarningAlertTests {
         quitting.chooseButton(quitting.buttons[1])
         #expect(answers == [.quit(dontAskAgain: true)])
 
-        let cancelling = QuitWarningAlertController(warning: QuitWarning(sessionLabels: ["a"])) { answers.append($0) }
-        cancelling.chooseButton(cancelling.buttons[1])
+        let canceling = QuitWarningAlertController(warning: QuitWarning(sessionLabels: ["a"])) { answers.append($0) }
+        canceling.chooseButton(canceling.buttons[1])
         #expect(answers == [.quit(dontAskAgain: true), .cancel(dontAskAgain: false)])
 
         let closed = QuitWarningAlertController(warning: QuitWarning(sessionLabels: ["a"])) { answers.append($0) }

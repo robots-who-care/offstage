@@ -2,8 +2,8 @@
 # Holds one live-hosted Offstage session open so a person can look at it and offstage-capture-check
 # can test it (M1 exit criterion 3): starts a helper session, switches it live with
 # `offstage-mcp --dev-hosting live`, opens the marker page (harness/fixtures/pages/marker.html: one
-# colour, no text) and checks that it loaded, live (exit 1 otherwise), prints "hold-live: page
-# loaded: Fixture marker", the live host window ids, the session id, the marker colour and the app's
+# color, no text) and checks that it loaded, live (exit 1 otherwise), prints "hold-live: page
+# loaded: Fixture marker", the live host window ids, the session id, the marker color and the app's
 # window list, waits, then switches back to hidden and closes. Needs a dev-signed bundle
 # (scripts/bundle.zsh dev).
 #

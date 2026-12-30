@@ -949,7 +949,7 @@
      "Pencil case"
     ]
    },
-   "limitation": "Type-ahead starts after the current option for a single letter, so asking for Pen from Pencil lands on Pencil case: a label that is a prefix of another cannot be targeted by typing. Verify the value afterwards."
+   "limitation": "Type-ahead starts after the current option for a single letter, so asking for Pen from Pencil lands on Pencil case: a label that is a prefix of another cannot be targeted by typing. Verify the value afterward."
   },
   {
    "id": "select-typeahead-skips-disabled",
@@ -1096,7 +1096,7 @@
     },
     "native.popupGuard.appSideSuppressed": 0
    },
-   "note": "Space opens the menu from keypress; cancelling the keydown means no keypress is sent."
+   "note": "Space opens the menu from keypress; canceling the keydown means no keypress is sent."
   },
   {
    "id": "popup-select-enter",
@@ -1345,7 +1345,7 @@
     "native.popupGuard.popoversSuppressed": 0,
     "native.popupGuard.childWindowsRefused": 0
    },
-   "note": "Enter on a focused color input simulates a click; its activation is cancelled."
+   "note": "Enter on a focused color input simulates a click; its activation is canceled."
   },
   {
    "id": "popup-datalist-click",
@@ -1398,7 +1398,7 @@
     "native.popupGuard.popoversSuppressed": 0,
     "native.popupGuard.childWindowsRefused": 0
    },
-   "note": "Space on a focused color input simulates a click on keyup; its activation is cancelled."
+   "note": "Space on a focused color input simulates a click on keyup; its activation is canceled."
   },
   {
    "id": "popup-datalist-fill",

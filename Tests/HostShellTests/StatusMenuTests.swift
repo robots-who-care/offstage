@@ -62,7 +62,7 @@ struct StatusMenuLayoutTests {
         #expect(chosen == 1)
     }
 
-    @Test("the row has a gear and a circled ✕, each with its label, tooltip and template symbol in the secondary colour")
+    @Test("the row has a gear and a circled ✕, each with its label, tooltip and template symbol in the secondary color")
     func rowButtons() throws {
         let menu = StatusMenu()
         let row = menu.actionRow

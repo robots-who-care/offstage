@@ -16,7 +16,7 @@ final class FirstRunWindowController: NSObject, NSWindowDelegate {
     static let skipTitle = "Skip"
     static let showMenuTitle = "Show Menu"
 
-    /// What each state looks like and means, in words, so no state is told by colour alone.
+    /// What each state looks like and means, in words, so no state is told by color alone.
     static let stateLines: [(state: StatusIconState, text: String)] = [
         (.noSessions, "Dimmed outline: no sessions"),
         (.waiting, "Outline: sessions are waiting offstage"),

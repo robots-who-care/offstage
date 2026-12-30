@@ -5,7 +5,7 @@
 /// that `scripts/refresh-public-suffix-list.zsh` refreshes, is turned into `PublicSuffixData` by the
 /// `public-suffix-compile` build tool, which converts every rule to its ASCII (punycode) form and refuses a copy that
 /// does not match the checksum in `pin.json`. Nothing is downloaded at build time or at run time. The list is
-/// MPL-2.0; its license text is in `PublicSuffixData/LICENSE` and in the app's Acknowledgements.
+/// MPL-2.0; its license text is in `PublicSuffixData/LICENSE` and in the app's Acknowledgments.
 ///
 /// The algorithm is publicsuffix.org's, on ASCII names: a rule matches a name when its labels equal the name's
 /// rightmost labels, a `*` label matching any one label; an exception rule (`!`) that matches prevails, and its public

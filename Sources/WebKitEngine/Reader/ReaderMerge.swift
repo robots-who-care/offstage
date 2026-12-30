@@ -13,7 +13,7 @@ import Foundation
 /// 5. The extraction's name has no letter or digit and the script's has: the script's (`extractionIconOnly`).
 /// 6. The script left out aria-hidden text, or the script hinted aria-hidden text inside the element: the script's
 ///    (`ariaHidden`, gap 5: "Star ★ 1.2k" against "Star").
-/// 7. The script's name comes from aria-labelledby: the script's (`labelledBy`, gap 2: WebKit shortens or drops long
+/// 7. The script's name comes from aria-labelledby: the script's (`labeledBy`, gap 2: WebKit shortens or drops long
 ///    labelledby text).
 /// 8. The script's name comes from `<label>` elements: the script's (`labels`, gap 3).
 /// 9. The script's name includes CSS generated content: the script's (`generatedContent`, gap 1).
@@ -31,7 +31,7 @@ enum ReaderMerge {
         case extractionEmpty = "extraction-empty"
         case extractionIconOnly = "extraction-icon-only"
         case ariaHidden = "aria-hidden"
-        case labelledBy = "labelledby"
+        case labeledBy = "labelledby"
         case labels = "label"
         case generatedContent = "css"
         case visuallyHidden = "visually-hidden"
@@ -83,7 +83,7 @@ enum ReaderMerge {
         if script.truncated { return (extraction, .extraction) }
         if ExtractionText.isIconOnly(extraction) && !ExtractionText.isIconOnly(script.name) { return scripts(.extractionIconOnly) }
         if script.ariaHidden || hinted { return scripts(.ariaHidden) }
-        if script.source == "labelledby" { return scripts(.labelledBy) }
+        if script.source == "labelledby" { return scripts(.labeledBy) }
         if script.source == "label" { return scripts(.labels) }
         if script.css { return scripts(.generatedContent) }
         if script.visuallyHidden { return scripts(.visuallyHidden) }
@@ -99,7 +99,7 @@ enum ReaderMerge {
         guard let element = line.element else { return false }
         let name = ExtractionText.collapse(line.extractionName)
         if name.isEmpty || ExtractionText.isIconOnly(name) { return true }
-        if element.hasLabelledByKey { return true }
+        if element.hasLabeledByKey { return true }
         return element.isControl && !element.hasLabelKey
     }
 }

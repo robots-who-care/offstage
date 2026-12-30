@@ -16,9 +16,9 @@ import WebKit
 /// `remove-overlay`: waits until the overlay is up (an element matching `overlay` is rendered), removes every element
 /// matching `overlay` and, when the step names a scroll lock, the lock's class if it is on, waits `settleMs`, then
 /// checks the effect: nothing matches `overlay` or any of `parts`, the lock's class is off, and the element at the
-/// viewport's centre is not inside anything matching them. Every check runs in Offstage's private
+/// viewport's center is not inside anything matching them. Every check runs in Offstage's private
 /// content world, so page script can neither see nor redirect it. A target that never shows up, or an overlay that is
-/// still there afterwards, fails the page as an error (exit 2): the step never passes silently.
+/// still there afterward, fails the page as an error (exit 2): the step never passes silently.
 public struct PreparationStep: Codable, Sendable, Equatable {
     public struct ScrollLock: Codable, Sendable, Equatable {
         /// A selector for the element that carries the class (`html`).
@@ -43,10 +43,10 @@ public struct PreparationStep: Codable, Sendable, Equatable {
     public var harnesses: [String]
     /// A selector for the overlay's outermost element; every match is removed.
     public var overlay: String
-    /// Selectors for elements that belong to the overlay (its iframe): they must be gone afterwards too, and must not be
-    /// what the viewport's centre hits.
+    /// Selectors for elements that belong to the overlay (its iframe): they must be gone afterward too, and must not be
+    /// what the viewport's center hits.
     public var parts: [String]?
-    /// The page's scroll lock: its class is removed with the overlay when it is on, and must be off afterwards. Not part
+    /// The page's scroll lock: its class is removed with the overlay when it is on, and must be off afterward. Not part
     /// of "up": the overlay's script may leave scrolling free.
     public var scrollLock: ScrollLock?
     /// How long to wait for the overlay to be up (default 15 s).
@@ -69,11 +69,11 @@ public struct PreparationStep: Codable, Sendable, Equatable {
 
     public var timeout: Duration { .milliseconds(timeoutMs ?? 15_000) }
     public var settle: Duration { .milliseconds(settleMs ?? 500) }
-    /// Everything that must be gone afterwards.
+    /// Everything that must be gone afterward.
     public var selectors: [String] { [overlay] + (parts ?? []) }
 }
 
-/// What one step did on one load: the evidence that the overlay was up, what was removed, and the checks afterwards.
+/// What one step did on one load: the evidence that the overlay was up, what was removed, and the checks afterward.
 public struct PreparationStepReport: Codable, Sendable, Equatable {
     public var kind: String
     public var what: String
@@ -81,22 +81,22 @@ public struct PreparationStepReport: Codable, Sendable, Equatable {
     /// From the end of the load (and its settle wait) until the overlay was up.
     public var waitedMs: Int
     /// Before: elements matching `overlay`, how many of them were rendered, whether the scroll lock was on, and the
-    /// element at the viewport's centre (tag, id, classes) with the selector that covers it, if any; and the document's
+    /// element at the viewport's center (tag, id, classes) with the selector that covers it, if any; and the document's
     /// scroll state (computed overflow of html and body, body position, scroll height against the viewport, html's
     /// classes), before and after.
     public var matchedBefore: Int
     public var renderedBefore: Int
     public var scrollLockBefore: Bool?
-    public var centreBefore: String?
-    public var centreCoveredBefore: String?
+    public var centerBefore: String?
+    public var centerCoveredBefore: String?
     public var scrollBefore: String?
     public var removed: Int
     public var scrollLockRemoved: Bool?
-    /// After `settleMs`: matches left per selector (`overlay`, then `parts`), the scroll lock, the element at the centre.
+    /// After `settleMs`: matches left per selector (`overlay`, then `parts`), the scroll lock, the element at the center.
     public var remainingAfter: [Int]
     public var scrollLockAfter: Bool?
-    public var centreAfter: String?
-    public var centreCoveredAfter: String?
+    public var centerAfter: String?
+    public var centerCoveredAfter: String?
     public var scrollAfter: String?
     public var verified: Bool
 }
@@ -109,8 +109,8 @@ public struct PreparationRecheck: Codable, Sendable, Equatable {
     /// Matches per selector (`overlay`, then `parts`).
     public var remaining: [Int]
     public var scrollLock: Bool?
-    public var centre: String?
-    public var centreCovered: String?
+    public var center: String?
+    public var centerCovered: String?
     public var verified: Bool
 }
 
@@ -215,10 +215,10 @@ public enum PagePreparation {
         let after = try await probe(arguments, in: webView, label: label)
         var report = PreparationStepReport(
             kind: step.kind, what: step.what, overlay: step.overlay, waitedMs: waited, matchedBefore: before.matched,
-            renderedBefore: before.rendered, scrollLockBefore: step.scrollLock == nil ? nil : before.locked, centreBefore: before.centre,
-            centreCoveredBefore: before.coveredBy, scrollBefore: before.scroll, removed: removal["removed"] as? Int ?? 0,
+            renderedBefore: before.rendered, scrollLockBefore: step.scrollLock == nil ? nil : before.locked, centerBefore: before.center,
+            centerCoveredBefore: before.coveredBy, scrollBefore: before.scroll, removed: removal["removed"] as? Int ?? 0,
             scrollLockRemoved: step.scrollLock == nil ? nil : removal["unlocked"] as? Bool ?? false, remainingAfter: after.remaining,
-            scrollLockAfter: step.scrollLock == nil ? nil : after.locked, centreAfter: after.centre, centreCoveredAfter: after.coveredBy,
+            scrollLockAfter: step.scrollLock == nil ? nil : after.locked, centerAfter: after.center, centerCoveredAfter: after.coveredBy,
             scrollAfter: after.scroll, verified: false)
         let problems = Self.problems(step, after)
         guard problems.isEmpty else {
@@ -229,7 +229,7 @@ public enum PagePreparation {
     }
 
     /// Runs each step's checks again on the page as it is now (nothing is removed): nothing matches the step's
-    /// selectors, its scroll lock is off, and the viewport's centre is not inside the overlay. Throws
+    /// selectors, its scroll lock is off, and the viewport's center is not inside the overlay. Throws
     /// `PreparationFailure` ("overlay came back") when one fails, so a measurement taken while the overlay returned is
     /// an error, never a result.
     public static func recheck(_ steps: [PreparationStep], in webView: WKWebView) async throws -> [PreparationRecheck] {
@@ -242,8 +242,8 @@ public enum PagePreparation {
                 throw PreparationFailure(description: "\(label): overlay came back: " + problems.joined(separator: "; "))
             }
             out.append(PreparationRecheck(kind: step.kind, overlay: step.overlay, remaining: now.remaining,
-                                          scrollLock: step.scrollLock == nil ? nil : now.locked, centre: now.centre,
-                                          centreCovered: now.coveredBy, verified: true))
+                                          scrollLock: step.scrollLock == nil ? nil : now.locked, center: now.center,
+                                          centerCovered: now.coveredBy, verified: true))
         }
         return out
     }
@@ -254,7 +254,7 @@ public enum PagePreparation {
         var matched = 0
         var rendered = 0
         var locked = false
-        var centre: String?
+        var center: String?
         var coveredBy: String?
         var remaining: [Int] = []
         var scroll: String?
@@ -271,7 +271,7 @@ public enum PagePreparation {
             problems.append("\(count) element(s) still match \(selector)")
         }
         if let lock = step.scrollLock, probe.locked { problems.append("the scroll lock \(lock.class) is still on \(lock.element)") }
-        if let cover = probe.coveredBy { problems.append("the viewport's centre still hits \(probe.centre ?? "?"), inside \(cover)") }
+        if let cover = probe.coveredBy { problems.append("the viewport's center still hits \(probe.center ?? "?"), inside \(cover)") }
         return problems
     }
 
@@ -283,7 +283,7 @@ public enum PagePreparation {
     private static func probe(_ arguments: [String: Any], in webView: WKWebView, label: String) async throws -> Probe {
         let reply = try await run(probeBody, arguments, in: webView, label: label)
         return Probe(matched: reply["matched"] as? Int ?? 0, rendered: reply["rendered"] as? Int ?? 0, locked: reply["locked"] as? Bool ?? false,
-                     centre: reply["centre"] as? String, coveredBy: reply["coveredBy"] as? String,
+                     center: reply["center"] as? String, coveredBy: reply["coveredBy"] as? String,
                      remaining: (reply["remaining"] as? [Any])?.map { ($0 as? Int) ?? 0 } ?? [], scroll: reply["scroll"] as? String)
     }
 
@@ -302,7 +302,7 @@ public enum PagePreparation {
     }
 
     /// The selectors' state: matches of `overlay` and how many are rendered, matches left per selector, the scroll
-    /// lock, and the element at the viewport's centre with the first selector it is inside.
+    /// lock, and the element at the viewport's center with the first selector it is inside.
     static let probeBody = #"""
         try {
           const describe = node => {
@@ -325,7 +325,7 @@ public enum PagePreparation {
             matched: found.length,
             rendered: found.filter(rendered).length,
             locked: !!(lockElementNode && lockClass && lockElementNode.classList.contains(lockClass)),
-            centre: describe(hit),
+            center: describe(hit),
             coveredBy: hit ? (selectors.find(selector => hit.closest(selector)) || null) : null,
             remaining: selectors.map(selector => document.querySelectorAll(selector).length),
             scroll: 'html ' + getComputedStyle(document.documentElement).overflowY

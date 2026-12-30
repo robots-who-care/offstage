@@ -19,7 +19,7 @@ import Synchronization
 /// - A sample suspends the main thread, copies its registers into a buffer allocated up front, walks its frame-pointer
 ///   chain into another, and resumes it. While the thread is suspended nothing allocates, takes a lock, makes a generic
 ///   call or symbolizes (the main thread may hold the malloc or dyld lock), and every frame record is checked against the
-///   main thread's stack bounds before it is read. Symbols come afterwards, through `dladdr`, with Swift and C++ names
+///   main thread's stack bounds before it is read. Symbols come afterward, through `dladdr`, with Swift and C++ names
 ///   demangled.
 /// - A stall is printed as one `main-stall:` line when it ends, and at exit every stall is printed again with the test
 ///   cases that overlapped it and its most frequent frames (`main-stall report` lines).

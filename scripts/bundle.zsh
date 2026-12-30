@@ -19,11 +19,11 @@
 #   Contents/MacOS/Offstage, Contents/MacOS/offstage-mcp   the app and the relay helper
 #   Contents/Info.plist                                    LSUIElement, NSLocalNetworkUsageDescription, NSAppTransportSecurity (web content may load http pages)
 #   Contents/Library/LaunchAgents/<label>.plist            the agent with MachServices
-#   Contents/Resources/Acknowledgements.txt                ISC notices, the public suffix list's MPL-2.0 notice, dependency licenses
+#   Contents/Resources/Acknowledgments.txt                ISC notices, the public suffix list's MPL-2.0 notice, dependency licenses
 #                                                          and the 1Password bridge's Go notices
 #   Contents/Resources/AppIcon.icns                        the app icon (assets/appicon, made by scripts/make-appicon.zsh)
 #   Contents/Resources/AppIconBeamOff.png                  the app icon with its beam off, for Settings' About pane (same script)
-#   Contents/Resources/LICENSE.txt                         Offstage's own licence (LICENSE), which the About pane names and shows
+#   Contents/Resources/LICENSE.txt                         Offstage's own license (LICENSE), which the About pane names and shows
 #   Contents/Resources/MenubarSpotlight.svg                the status item glyph (Lucide spotlight)
 #   Contents/Resources/MenubarSpotlightFilled.svg          the filled glyph for the acting and needs-you states
 #   Contents/Resources/helper-signature.json               the helper's identifier and cdhash
@@ -46,8 +46,8 @@ release=$root/build/swiftpm/release
 app=$root/build/Offstage.app
 contents=$app/Contents
 
-# Packages linked into the app. Each one's LICENSE and NOTICE text goes into the Acknowledgements.
-# scripts/check-acknowledgements.zsh fails the bundle when a resolved package reaches the binaries
+# Packages linked into the app. Each one's LICENSE and NOTICE text goes into the Acknowledgments.
+# scripts/check-acknowledgments.zsh fails the bundle when a resolved package reaches the binaries
 # (by `nm`) and is missing here, so a new dependency cannot ship without its notice.
 linked_packages=(swift-sdk swift-system swift-log swift-crypto Yams)
 
@@ -102,8 +102,8 @@ write_launch_agent_plist() {
 }
 
 # Concatenates the license texts the shipped binaries are bound to.
-write_acknowledgements() {
-  local output=$contents/Resources/Acknowledgements.txt
+write_acknowledgments() {
+  local output=$contents/Resources/Acknowledgments.txt
   local opbridge_notices=$root/build/opbridge/notices.txt
   [[ -s $opbridge_notices ]] || fail "missing $opbridge_notices (scripts/build-opbridge.zsh build writes it; the app links the 1Password bridge)"
   # The public suffix list the Credentials module compiles in (ofs-57v.4): MPL-2.0, whose section 3.2 asks that
@@ -137,7 +137,7 @@ write_acknowledgements() {
     print
     cat $psl/LICENSE
     # The 1Password bridge (ofs-57v.1), which the app links (ofs-57v.2): Go's and every vendored Go module's license
-    # texts, written by scripts/build-opbridge.zsh, which fails when a module has none. check-acknowledgements.zsh does
+    # texts, written by scripts/build-opbridge.zsh, which fails when a module has none. check-acknowledgments.zsh does
     # not see Go modules, so the checks below the file do.
     print
     cat $opbridge_notices
@@ -153,7 +153,7 @@ write_acknowledgements() {
       done
     done
   } > $output
-  [[ -s $output ]] || fail "empty Acknowledgements"
+  [[ -s $output ]] || fail "empty Acknowledgments"
   rg -q '^Public Suffix List \(matching saved logins to sites\), Mozilla Public License 2\.0$' $output || fail "no public suffix list notice"
   rg -q '^Mozilla Public License Version 2\.0$' $output || fail "no MPL-2.0 text for the public suffix list"
   for package in $linked_packages; do
@@ -192,7 +192,7 @@ for executable in Offstage offstage-mcp; do
   [[ -x $release/$executable ]] || fail "missing $release/$executable; run scripts/swiftpm.zsh build"
 done
 
-$root/scripts/check-acknowledgements.zsh $linked_packages >&2 || exit 1
+$root/scripts/check-acknowledgments.zsh $linked_packages >&2 || exit 1
 
 identifiers=$($release/offstage-mcp --identifiers)
 bundle_id=$(jq -r .bundleIdentifier <<< $identifiers)
@@ -218,13 +218,13 @@ cp $root/assets/menubar/lucide-extended-spotlight-filled.svg $contents/Resources
 # CFBundleIconFile names it; notifications, Login Items and Settings' About pane show it (ofs-ml8.20).
 cp $root/assets/appicon/AppIcon.icns $contents/Resources/AppIcon.icns
 # The About pane (ofs-ml8.22): the icon with its beam off (AboutResources.beamOffIconName in Sources/HostShell), and the
-# licence the pane names and shows (AboutResources.licenseName).
+# license the pane names and shows (AboutResources.licenseName).
 cp $root/assets/appicon/AppIconBeamOff.png $contents/Resources/AppIconBeamOff.png
 cp $root/LICENSE $contents/Resources/LICENSE.txt
 
 write_info_plist
 write_launch_agent_plist
-write_acknowledgements
+write_acknowledgments
 plutil -lint $contents/Info.plist $contents/Library/LaunchAgents/$agent_plist_name >&2
 
 # Inside out: the helper first, with the identifier the app's peer check names, then the app

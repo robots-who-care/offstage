@@ -50,7 +50,7 @@ struct NSEventInputTests {
     // MARK: Rig
 
     /// Takes a rig's live host window off the window list if the test ended without `Rig.stop()` (a failed `#require`, a
-    /// throw, or the run limit cancelling the test): a live host window is ordered in, so it would fail every other
+    /// throw, or the run limit canceling the test): a live host window is ordered in, so it would fail every other
     /// suite's "no window visible" check once this test lets go of the registry lock.
     @MainActor
     final class Guardian {
@@ -133,7 +133,7 @@ struct NSEventInputTests {
         func values() async throws -> [String: Any] { try await json("window.__si.values()") as? [String: Any] ?? [:] }
         func clear() async throws { _ = try await page("window.__si.reset(); return true") }
 
-        /// The centre of the element with this id, in the web view's coordinates.
+        /// The center of the element with this id, in the web view's coordinates.
         func center(_ id: String) async throws -> CGPoint {
             let value = try await view.callAsyncJavaScript(
                 "const r = document.getElementById(id).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]",
@@ -180,7 +180,7 @@ struct NSEventInputTests {
     /// A rig on `script-input.html`: live hosting unless `hosting` says otherwise, the route pinned to nsevent unless
     /// `pinned` is nil (automatic), and the interaction SPI treated as missing for the engine.
     ///
-    /// A test cancelled before it starts (the hang backstop ran out while it waited for the registry lock) makes nothing; one
+    /// A test canceled before it starts (the hang backstop ran out while it waited for the registry lock) makes nothing; one
     /// whose setup fails takes its tab down before the error goes on.
     private func rig(_ label: String, hosting: HostingMode = .live, pinned: ActionRoute? = .nsevent) async throws -> Rig {
         try Task.checkCancellation()

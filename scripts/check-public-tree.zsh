@@ -27,7 +27,7 @@
 #   link-outside-tree  a symbolic link whose target is absolute or outside the tree (targets are also searched by
 #                    the rules above, since git publishes a link's target as its content)
 # File paths are printed with any private literal or matched address masked as ***. Contents are searched as text,
-# binaries included (rg -a). .git is skipped; ignore files are not honoured, so an ignored file is still checked.
+# binaries included (rg -a). .git is skipped; ignore files are not honored, so an ignored file is still checked.
 #
 # The private literals live in scripts/public-export/private-patterns.txt (format in its header), which the export
 # leaves out, so this script holds none. scripts/public-export.zsh passes it with --patterns. Without --patterns the

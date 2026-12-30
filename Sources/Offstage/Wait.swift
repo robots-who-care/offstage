@@ -10,7 +10,7 @@ enum Wait {
         try? await Task.sleep(for: duration)
     }
 
-    /// Returns after `duration`, or at once when the task is cancelled: a deadline for steps whose
+    /// Returns after `duration`, or at once when the task is canceled: a deadline for steps whose
     /// completion may never come (the quit's preparation). Callers check `Task.isCancelled` after it.
     static func deadline(_ duration: Duration) async {
         try? await Task.sleep(for: duration)

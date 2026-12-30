@@ -54,7 +54,7 @@ final class XPCAppLink: AppLink, @unchecked Sendable {
         onFrame: @escaping @Sendable (Data) -> Void,
         onLost: @escaping @Sendable (String) -> Void,
         onGoodbye: @escaping @Sendable () -> Void,
-        completion: @escaping @Sendable (Result<HelloAcknowledgement, LinkFailure>) -> Void
+        completion: @escaping @Sendable (Result<HelloAcknowledgment, LinkFailure>) -> Void
     ) {
         let connection = AppConnection.make(queue: queue, serviceName: serviceName, requirement: requirement, log: log)
         self.connection = connection
@@ -74,7 +74,7 @@ final class XPCAppLink: AppLink, @unchecked Sendable {
         }
         xpc_connection_activate(connection)
         xpc_connection_send_message_with_reply(connection, WireMessage.hello(hello).xpcMessage(), queue) { reply in
-            completion(Self.acknowledgement(in: reply))
+            completion(Self.acknowledgment(in: reply))
         }
     }
 
@@ -95,15 +95,15 @@ final class XPCAppLink: AppLink, @unchecked Sendable {
         xpc_connection_cancel(connection)
     }
 
-    private static func acknowledgement(in reply: xpc_object_t) -> Result<HelloAcknowledgement, LinkFailure> {
+    private static func acknowledgment(in reply: xpc_object_t) -> Result<HelloAcknowledgment, LinkFailure> {
         guard xpc_get_type(reply) == XPC_TYPE_DICTIONARY else {
-            return .failure(LinkFailure(reason: "no hello acknowledgement: \(WireMessage.errorDescription(of: reply))"))
+            return .failure(LinkFailure(reason: "no hello acknowledgment: \(WireMessage.errorDescription(of: reply))"))
         }
         guard let json = WireMessage.json(inReply: reply),
-              let acknowledgement = try? JSONDecoder().decode(HelloAcknowledgement.self, from: Data(json.utf8)) else {
-            return .failure(LinkFailure(reason: "unreadable hello acknowledgement"))
+              let acknowledgment = try? JSONDecoder().decode(HelloAcknowledgment.self, from: Data(json.utf8)) else {
+            return .failure(LinkFailure(reason: "unreadable hello acknowledgment"))
         }
-        return .success(acknowledgement)
+        return .success(acknowledgment)
     }
 }
 

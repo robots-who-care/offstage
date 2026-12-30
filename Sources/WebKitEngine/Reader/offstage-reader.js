@@ -538,9 +538,9 @@
 
   /**
    * One node's contribution to a name built from content (accname step 2 for a descendant). `opts`:
-   * `inLabelledBy` (this walk follows an aria-labelledby), `includeHidden` (the node aria-labelledby referenced was
+   * `inLabeledBy` (this walk follows an aria-labelledby), `includeHidden` (the node aria-labelledby referenced was
    * itself hidden, so every hidden part below it counts too: accname 1.2 step 2A, as Playwright implements it),
-   * `skip` (the control being labelled, which adds nothing to its own label). Otherwise display:none and
+   * `skip` (the control being labeled, which adds nothing to its own label). Otherwise display:none and
    * aria-hidden subtrees are left out whole, and visibility is judged node by node.
    */
   const textOf = (node, ctx, opts) => {
@@ -567,9 +567,9 @@
   const descendantText = (el, ctx, opts, cs) => {
     // An invisible element adds only what its visible descendants render: none of its own label, value or title.
     if (!opts.includeHidden && isInvisible(cs)) return contentText(el, ctx, opts, cs);
-    if (!opts.inLabelledBy) {
-      const labelled = labelledByText(el, ctx, opts);
-      if (labelled !== null) return labelled;
+    if (!opts.inLabeledBy) {
+      const labeled = labeledByText(el, ctx, opts);
+      if (labeled !== null) return labeled;
     }
     const embedded = embeddedValue(el);
     if (embedded !== null) return embedded;
@@ -583,7 +583,7 @@
   };
 
   /** The text of the elements aria-labelledby names, in order (accname step 2B); null when it names none or is empty. */
-  const labelledByText = (el, ctx, opts) => {
+  const labeledByText = (el, ctx, opts) => {
     const ids = norm(attr(el, 'aria-labelledby')).split(' ').filter(Boolean);
     if (!ids.length) return null;
     const root = el.getRootNode();
@@ -593,7 +593,7 @@
       if (!target) continue;
       // Hidden for accname: not rendered, or inside an aria-hidden subtree (which rendering ignores).
       const hidden = !isRendered(target) || inAriaHidden(target);
-      const inner = { inLabelledBy: true, includeHidden: opts.includeHidden || hidden, skip: opts.skip };
+      const inner = { inLabeledBy: true, includeHidden: opts.includeHidden || hidden, skip: opts.skip };
       // A control referenced for another element's name gives its value, not its own label (accname 1.2, 2C/2E).
       const embedded = target === el ? null : embeddedValue(target);
       if (embedded !== null) { parts.push(embedded); continue; }
@@ -612,7 +612,7 @@
   const labelsText = (el, ctx) => {
     const labels = el.labels ? Array.from(el.labels) : [];
     if (!labels.length) return null;
-    const text = labels.map(label => contentText(label, ctx, { inLabelledBy: false, includeHidden: false, skip: el })).join(' ');
+    const text = labels.map(label => contentText(label, ctx, { inLabeledBy: false, includeHidden: false, skip: el })).join(' ');
     return norm(text) ? text : null;
   };
 
@@ -622,7 +622,7 @@
     if (!wanted) return null;
     const caption = Array.from(el.children).find(child => child.localName === wanted);
     if (!caption) return null;
-    const text = contentText(caption, ctx, { inLabelledBy: false, includeHidden: false, skip: null });
+    const text = contentText(caption, ctx, { inLabeledBy: false, includeHidden: false, skip: null });
     return norm(text) ? text : null;
   };
 
@@ -648,9 +648,9 @@
   };
 
   const rootName = (el, ctx) => {
-    const opts = { inLabelledBy: false, includeHidden: false, skip: null };
-    const labelled = labelledByText(el, ctx, opts);
-    if (labelled !== null) return { text: labelled, source: 'labelledby' };
+    const opts = { inLabeledBy: false, includeHidden: false, skip: null };
+    const labeled = labeledByText(el, ctx, opts);
+    if (labeled !== null) return { text: labeled, source: 'labelledby' };
     const label = norm(attr(el, 'aria-label'));
     if (label) return { text: label, source: 'aria-label' };
     const native = nativeAlternative(el);
@@ -854,7 +854,7 @@
     };
     const plain = fit(norm(el.innerText || el.textContent));
     if (plain === 2) return 2;
-    const rendered = fit(norm(contentText(el, newContext(), { inLabelledBy: false, includeHidden: false, skip: null })));
+    const rendered = fit(norm(contentText(el, newContext(), { inLabeledBy: false, includeHidden: false, skip: null })));
     return Math.max(plain, rendered);
   };
 
@@ -1011,7 +1011,7 @@
   };
 
   /**
-   * A point for the element in its frame's viewport (CSS pixels): the centre of the visible part of its first box
+   * A point for the element in its frame's viewport (CSS pixels): the center of the visible part of its first box
    * whose hit test lands on the element or inside it (or inside one of its own labels, `hitReaches`), trying its own
    * boxes, then its children's. `hit` is false
    * when every visible candidate is covered, null when none is in the viewport.
@@ -1110,7 +1110,7 @@
   };
 
   /**
-   * One pass of the point route in this frame, no scrolling: for each candidate box in order, the centre of its part
+   * One pass of the point route in this frame, no scrolling: for each candidate box in order, the center of its part
    * inside the viewport, hit-tested here; the first point whose hit is the element or inside it (flat tree, open and
    * closed shadow roots), or inside one of its own labels that hands the click on (`hitReaches`, ofs-vhe.37), wins.
    * `{status: 'ok', x, y, via, opensMenu}` (`opensMenu`: the hit is in a menu-style
@@ -1147,7 +1147,7 @@
 
   /**
    * The point route for a ref in this frame: `routePoint`, and when no point is in view or every point is covered,
-   * the element scrolled to the centre of the viewport (instantly, from this world) and one more pass. A sticky
+   * the element scrolled to the center of the viewport (instantly, from this world) and one more pass. A sticky
    * header or footer over an element near the edge is the usual cover this clears. `scrolled` says whether it
    * scrolled. `options.scroll === false` never scrolls; `options.force` scrolls before the first pass (Swift asks for
    * it when a frame above this one has the element's point outside its viewport or covered: scrollIntoView scrolls
@@ -1192,7 +1192,7 @@
   // cover the element. A guard sits on this frame's window in the capture phase, which runs before every listener on
   // a node, and judges the first trusted event of the sequence (pointerdown or mousedown for a click; the first over,
   // enter or move for a hover): when its composed path does not contain the element, that event and every later one
-  // of the sequence are cancelled and stopped, so no link, form, focus, toggle or page handler on a node acts on
+  // of the sequence are canceled and stopped, so no link, form, focus, toggle or page handler on a node acts on
   // them. Page listeners on `window` itself that were added before the guard still see them. A frame the input never
   // reaches sees no event and judges nothing.
   //
@@ -1262,7 +1262,7 @@
   // predicates serve the reader's element state (ReaderBridge.Script.state) and the script input route's dispatcher,
   // so every route judges disabled and read-only alike.
 
-  /** Inputs that take typed text, and those that take a value in a fixed form (a date, a colour, a number in a range). */
+  /** Inputs that take typed text, and those that take a value in a fixed form (a date, a color, a number in a range). */
   const TYPING_TEXT_TYPES = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number']);
   const TYPING_VALUE_TYPES = new Set(['date', 'datetime-local', 'month', 'week', 'time', 'color', 'range']);
 
@@ -1638,7 +1638,7 @@
      * The element's box for a screenshot (ofs-5uz.11): `{status: 'ok', rect: {x, y, width, height}, viewport: {width,
      * height}, scrolled}` in this frame's viewport, CSS pixels, or the ref's stale state. `rect` is the border box
      * (`getBoundingClientRect`, so an inline element's lines are one box). `options.scroll` first scrolls the element to
-     * the centre (instant), which scrolls every frame above it too: an action the page can observe, which the screenshot
+     * the center (instant), which scrolls every frame above it too: an action the page can observe, which the screenshot
      * tool asks for only when no part of the element is in the viewport.
      */
     box: (ref, options) => {

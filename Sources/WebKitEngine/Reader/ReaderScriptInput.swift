@@ -44,7 +44,7 @@ enum ScriptInputScript {
 /// - **Fill, select, scroll**: at a ref, on its element in its frame (no hit test, as the SPI goes by node). A scroll at a
 ///   point goes to what is hit there. A fill is text entry's (ofs-vhe.11, `enterTextByScript`): WebKit's editing command
 ///   `insertText` for a text field, text area or editable content (`ActionRoute.scriptEditing`, trusted input events), the
-///   dispatcher's setter and untrusted events for a date, time, colour or range field, then the value read back.
+///   dispatcher's setter and untrusted events for a date, time, color or range field, then the value read back.
 /// - **Press**: refused (`capabilityUnavailable`): synthetic key events type nothing, move no focus and submit nothing.
 ///
 /// The route's own refusals (a press, a node id, a click on a `<select>` or a picker input) are `capabilityUnavailable`
@@ -231,9 +231,9 @@ extension ReaderBridge {
             return "Moved the pointer onto the element (\(role(object))) with \(route); CSS :hover does not follow them."
         }
         var text = "Clicked the element (\(role(object))) with \(route)."
-        if object["pointerDownCancelled"] as? Bool == true { text += " The page cancelled pointerdown, so mousedown and mouseup were not sent and the focus did not move." }
-        if object["mouseDownCancelled"] as? Bool == true { text += " The page cancelled mousedown, so the focus did not move." }
-        if object["clickCancelled"] as? Bool == true { text += " The page cancelled the click, so its default action did not run." }
+        if object["pointerDownCanceled"] as? Bool == true { text += " The page canceled pointerdown, so mousedown and mouseup were not sent and the focus did not move." }
+        if object["mouseDownCanceled"] as? Bool == true { text += " The page canceled mousedown, so the focus did not move." }
+        if object["clickCanceled"] as? Bool == true { text += " The page canceled the click, so its default action did not run." }
         return text
     }
 
@@ -247,8 +247,8 @@ extension ReaderBridge {
         case "not-text": throw untypeable(kind: "none", role: object["role"] as? String ?? "")
         case "rejected-value":
             throw .invalidRequest("this \(CoveringElement(role: object["type"] as? String ?? "", name: "", tag: "").role) field does not take that text, "
-                + "so nothing was typed (a date takes the form 2026-12-24, a time 13:45, a colour #1a2b3c, a number digits)")
-        case "cancelled": throw .actionFailed("the page cancelled the input (its beforeinput listener called preventDefault), so nothing was typed")
+                + "so nothing was typed (a date takes the form 2026-12-24, a time 13:45, a color #1a2b3c, a number digits)")
+        case "canceled": throw .actionFailed("the page canceled the input (its beforeinput listener called preventDefault), so nothing was typed")
         case "too-long": throw .actionFailed("the field's maxlength is shorter than the text, so nothing was typed")
         default: throw .scriptFailed("the script input's reply had no status")
         }
@@ -314,9 +314,9 @@ extension ReaderBridge {
         case "select": return "\(prefix) a <select>: choose its option with select"
         case "file": return "\(prefix) a file input: it takes files, which Offstage does not upload yet"
         default:
-            let label = ["datetime-local": "date and time", "color": "colour"][kind] ?? CoveringElement(role: kind, name: "", tag: "").role
+            let label = ["datetime-local": "date and time", "color": "color"][kind] ?? CoveringElement(role: kind, name: "", tag: "").role
             return "\(prefix) a \(label) field, whose click opens a picker: type the value with fill (a date as 2026-12-24, "
-                + "a time as 13:45, a colour as #1a2b3c)"
+                + "a time as 13:45, a color as #1a2b3c)"
         }
     }
 

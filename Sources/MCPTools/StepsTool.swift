@@ -95,7 +95,7 @@ public struct StepsToolHandler: ToolHandling {
         let started = ContinuousClock.now
         for (index, step) in plan.steps.enumerated() {
             if Task.isCancelled {
-                report.stop = .cancelled(before: index)
+                report.stop = .canceled(before: index)
                 break
             }
             // A pause that began while the call ran (ofs-ml8.13) stops it here: the step before it finished as it would
@@ -122,7 +122,7 @@ public struct StepsToolHandler: ToolHandling {
             report.ran.append(StepsReport.Ran(tool: step.tool, result: result))
             if result.isError {
                 // A cancel that lands while a step runs ends it with an error that is the cancel's, not the step's own.
-                report.stop = Task.isCancelled ? .cancelledStep(at: index) : .failed(at: index)
+                report.stop = Task.isCancelled ? .canceledStep(at: index) : .failed(at: index)
                 break
             }
         }
@@ -135,7 +135,7 @@ public struct StepsToolHandler: ToolHandling {
     /// `NSError`'s is a constant of the framework that made it.
     static func unreported(_ error: any Error, by tool: V1Tool, asStep: Bool = true) -> String {
         let what = asStep ? "step" : "call"
-        if error is CancellationError { return "The \(tool.rawValue) \(what) was cancelled before it replied." }
+        if error is CancellationError { return "The \(tool.rawValue) \(what) was canceled before it replied." }
         let error = error as NSError
         return "The \(tool.rawValue) \(what) ended with an error its tool did not report (\(error.domain) \(error.code))."
     }

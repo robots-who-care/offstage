@@ -120,7 +120,7 @@ struct SIGTERMHandlerTests {
         #expect(logs.count == 2 && logs[1].hasPrefix("SIGTERM handled in ") && logs[1].hasSuffix(" ms: terminating"), "\(logs)")
     }
 
-    @Test("no goodbye: the SIGTERM path's own terminate request is answered at once, and a request while it writes is cancelled")
+    @Test("no goodbye: the SIGTERM path's own terminate request is answered at once, and a request while it writes is canceled")
     func noGoodbye() async {
         // A dev-quit (the user's path) and a logout's quit event, both re-entering during the write.
         let reentrant = Mutex<FakeApp?>(nil)

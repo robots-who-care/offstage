@@ -29,7 +29,7 @@
 #            driver moves the tab live with the engine's hosting switch (switchHosting(.live, ofTab:),
 #            what the app's dev-hosting hook runs), into the session's host window, which stays parked
 #            off every display at alpha 0, click-through and never key or front; a tab that is not
-#            live there afterwards fails the page (exit 2). Closing the tab takes the window down. Each
+#            live there afterward fails the page (exit 2). Closing the tab takes the window down. Each
 #            row carries live_hosting (switches by method, longest, lowest probe fps, the window).
 #            Without the native menu gate nothing is clicked in a live tab (the page fails, exit 2).
 #
@@ -50,7 +50,7 @@
 # cookie-consent overlay and its scroll lock (Sources/CorpusPreparation, the code harness/reader-bar.zsh
 # shares for the same step). The driver applies them after every load of the page,
 # before the read whose refs are sampled, from Offstage's private world, and checks the effect (the
-# overlay's elements gone, its scroll lock off, the viewport's centre not inside it); a target that
+# overlay's elements gone, its scroll lock off, the viewport's center not inside it); a target that
 # never shows up or an overlay that remains fails the page as an error (exit 2). That prepared run is
 # the page's gated row. The page is measured once more without the steps, in a session of its own (the
 # as-is run, overlay left up), and reported for information under "as_is" in the JSON and below the

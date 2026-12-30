@@ -44,7 +44,7 @@ public enum SessionEventOutcome: String, Codable, Sendable {
 }
 
 /// The app's reply to a `SessionStartEvent`.
-public struct SessionEventAcknowledgement: Codable, Equatable, Sendable {
+public struct SessionEventAcknowledgment: Codable, Equatable, Sendable {
     public var outcome: SessionEventOutcome
     /// The session the matched helper had before; nil when unmatched or the helper had none.
     public var previousSessionID: String?

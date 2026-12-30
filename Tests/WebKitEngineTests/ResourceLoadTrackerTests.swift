@@ -23,9 +23,9 @@ struct ResourceLoadTrackerTests {
                           documentID: document, isMainFrame: mainFrame, phase: .sent)
     }
 
-    private func completed(_ id: UInt64, status: Int? = 200, error: String? = nil, cancelled: Bool = false, cache: Bool = false) -> ResourceLoadEvent {
+    private func completed(_ id: UInt64, status: Int? = 200, error: String? = nil, canceled: Bool = false, cache: Bool = false) -> ResourceLoadEvent {
         ResourceLoadEvent(loadIdentifier: id, url: url, method: "GET", isFromCache: cache, kind: .xmlHTTPRequest,
-                          phase: .completed(statusCode: status, errorDescription: error, wasCancelled: cancelled))
+                          phase: .completed(statusCode: status, errorDescription: error, wasCanceled: canceled))
     }
 
     @Test("a request counts from its start to its end; a repeated start (a redirect) counts once")
@@ -136,8 +136,8 @@ struct ResourceLoadTrackerTests {
         #expect(tracker.inFlight == 0 && tracker.countChanges.isEmpty)
         #expect(tracker.finished.last?.isFromCache == true && tracker.finished.last?.ended == .finished)
         tracker.handle(sent(4))
-        tracker.handle(completed(4, status: nil, error: "cancelled", cancelled: true))
-        #expect(tracker.inFlight == 0 && tracker.finished.last?.ended == .cancelled)
+        tracker.handle(completed(4, status: nil, error: "canceled", canceled: true))
+        #expect(tracker.inFlight == 0 && tracker.finished.last?.ended == .canceled)
     }
 
     @Test("a main-frame commit and a process end close every open request; a later completion fills in the record")

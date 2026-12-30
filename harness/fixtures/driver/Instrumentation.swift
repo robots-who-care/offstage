@@ -79,7 +79,7 @@ final class CaseDeadline: @unchecked Sendable {
     }
 }
 
-/// Reads, per case, what the native popup suppression did: the page guard's count of cancelled
+/// Reads, per case, what the native popup suppression did: the page guard's count of canceled
 /// events in the main frame, the app-side layer's count, and the safety net's cancellations.
 @MainActor
 final class PopupGuardProbe {
@@ -87,7 +87,7 @@ final class PopupGuardProbe {
     private let appSideBefore = NativePopupSuppression.suppressedMenuCount
     private let popoversBefore = NativePopupSuppression.suppressedPopoverCount
     private let refusedBefore = NativePopupSuppression.refusedChildWindows
-    private let safetyNetBefore = PopupSafetyNet.cancelledMenus.count
+    private let safetyNetBefore = PopupSafetyNet.canceledMenus.count
 
     init(webView: WKWebView) { self.webView = webView }
 
@@ -106,7 +106,7 @@ final class PopupGuardProbe {
             "appSideSuppressed": NativePopupSuppression.suppressedMenuCount - appSideBefore,
             "popoversSuppressed": NativePopupSuppression.suppressedPopoverCount - popoversBefore,
             "childWindowsRefused": NativePopupSuppression.refusedChildWindows - refusedBefore,
-            "safetyNetMenus": Array(PopupSafetyNet.cancelledMenus.dropFirst(safetyNetBefore)),
+            "safetyNetMenus": Array(PopupSafetyNet.canceledMenus.dropFirst(safetyNetBefore)),
             "plainSubviews": webView.subviews.filter { type(of: $0) == NSView.self }.count,
             // Every window of ours the window server lists as on screen, visible or not: a picker
             // WebKit attached offscreen or at zero size shows up here without tripping the poll.

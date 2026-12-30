@@ -109,7 +109,7 @@ struct OnePasswordProviderTests {
         #expect(fixture.client.snapshot.inFlight.isEmpty)
     }
 
-    @Test("a cancelled caller returns at once; the call's late result settles its lease and keeps the client")
+    @Test("a canceled caller returns at once; the call's late result settles its lease and keeps the client")
     func cancellation() async throws {
         let fixture = Fixture()
         _ = try await fixture.provider.resolve(passwordRequest)
@@ -118,15 +118,15 @@ struct OnePasswordProviderTests {
         let task = Task { await outcome { try await fixture.provider.resolve(passwordRequest) } }
         #expect(await gate.waitUntilEntered())
         task.cancel()
-        #expect(await task.value.failure == .cancelled)
+        #expect(await task.value.failure == .canceled)
         #expect(fixture.client.snapshot.live == 1)
         gate.open()
         #expect(await eventually { fixture.client.snapshot.inFlight.isEmpty })
         #expect(fixture.bridge.released.isEmpty)
     }
 
-    @Test("a caller cancelled while waiting for approval returns at once; the creation goes on for the others")
-    func cancelledWhileWaitingForApproval() async throws {
+    @Test("a caller canceled while waiting for approval returns at once; the creation goes on for the others")
+    func canceledWhileWaitingForApproval() async throws {
         let fixture = Fixture()
         let gate = Gate()
         fixture.bridge.script(create: .block(gate, then: .success(4)))
@@ -135,7 +135,7 @@ struct OnePasswordProviderTests {
         let second = Task { await outcome { try await fixture.provider.resolve(passwordRequest) } }
         await settle()
         second.cancel()
-        #expect(await second.value.failure == .cancelled)
+        #expect(await second.value.failure == .canceled)
         gate.open()
         #expect(await first.value.value != nil)
         #expect(fixture.bridge.createCount == 1)
@@ -719,8 +719,8 @@ struct DeadlineRunnerTests {
         #expect(late.all.isEmpty)
     }
 
-    @Test("a task cancelled before the call starts never runs it, and late hears nil")
-    func cancelledBeforeStart() async {
+    @Test("a task canceled before the call starts never runs it, and late hears nil")
+    func canceledBeforeStart() async {
         let clock = ManualClock()
         let runner = DeadlineRunner(clock: clock)
         let late = EventLog()
@@ -729,8 +729,8 @@ struct DeadlineRunnerTests {
             withUnsafeCurrentTask { $0?.cancel() }
             return await runner.run(deadline: .seconds(5), { ran.set(); return 1 }, late: { late.record(String(describing: $0)) })
         }
-        guard case .cancelled = await task.value else {
-            Issue.record("expected cancelled")
+        guard case .canceled = await task.value else {
+            Issue.record("expected canceled")
             return
         }
         await settle()

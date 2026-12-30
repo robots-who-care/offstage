@@ -52,7 +52,7 @@ struct ReaderLine {
         /// The author's role (first token), when set.
         let authorRole: String?
         let joinTag: ReaderJoin.Tag?
-        let hasLabelledByKey: Bool
+        let hasLabeledByKey: Bool
         /// Any of the keys that label a control (`ReaderRenderer.labelKeys`).
         let hasLabelKey: Bool
         /// An orphan's own text (every text node below it, whitespace collapsed), for the place matcher's
@@ -80,7 +80,7 @@ struct ReaderLine {
             rect = node.rect
             authorRole = node.role
             joinTag = node.joinTag
-            hasLabelledByKey = !node.string("aria-labelledby").isEmpty
+            hasLabeledByKey = !node.string("aria-labelledby").isEmpty
             hasLabelKey = ReaderRenderer.labelKeys.contains { !node.string($0).isEmpty }
             let isOrphan = node.uid == nil && (node.nodeName == "summary" || ReaderRenderer.actionableRoles.contains(node.role ?? ""))
             orphanText = isOrphan ? ReaderRenderer.subtreeText(of: node) : nil

@@ -97,7 +97,7 @@ public struct CredentialCandidate: Equatable, Sendable {
     public var username: String?
     /// Whether the item has a one-time code; nil when its details were not read.
     public var hasOneTimeCode: Bool?
-    /// Which of the person's password manager accounts the item is in, as the person labelled it in Settings (the short
+    /// Which of the person's password manager accounts the item is in, as the person labeled it in Settings (the short
     /// name, else the account as typed); nil for a provider that has no accounts to tell apart.
     public var account: String?
 

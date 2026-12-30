@@ -4,13 +4,13 @@ import MCP
 /// What a steps call did, and the one reply it makes of it (`StepsToolHandler`).
 ///
 /// The reply's first line is Offstage's outcome for the whole call. Then each step that ran has a header line,
-/// `step 2 of 4: click` (with ` (failed)` on the one that failed, or ` (cancelled)` on one a cancel ended), followed by
+/// `step 2 of 4: click` (with ` (failed)` on the one that failed, or ` (canceled)` on one a cancel ended), followed by
 /// that step's reply exactly as the response contract rendered it, its untrusted block whole. After a stop a last line
 /// lists the steps not run: `not run: step 3 (fill), step 4 (read)`. Page text is only ever inside the steps' own blocks.
 ///
 /// Within the inline limit (`ResponseContract.spillLimit`) that is the whole reply. Above it, the whole text is saved to a
 /// `steps-` file in the session's spill folder, and the reply keeps the outcome, the file's lines and, under each header,
-/// Offstage's own lines of that step (everything before its untrusted block): every step's, or the failed (or cancelled)
+/// Offstage's own lines of that step (everything before its untrusted block): every step's, or the failed (or canceled)
 /// step's and the others' outcome lines, or every step's outcome line cut short, whichever is the first to fit. Content other than
 /// text that a step's reply carried follows the text, in step order.
 struct StepsReport {
@@ -31,10 +31,10 @@ struct StepsReport {
         case failed(at: Int)
         /// The step at this index was not started: its bound would have taken the call past its limit.
         case limit(before: Int, elapsed: Duration, bound: Duration, limit: Duration)
-        /// The call was cancelled before the step at this index started.
-        case cancelled(before: Int)
-        /// The call was cancelled while the step at this index ran, and the step replied with an error, the cancel's.
-        case cancelledStep(at: Int)
+        /// The call was canceled before the step at this index started.
+        case canceled(before: Int)
+        /// The call was canceled while the step at this index ran, and the step replied with an error, the cancel's.
+        case canceledStep(at: Int)
         /// The person paused every session while the call ran (ofs-ml8.13), so the step at this index was not started.
         case paused(before: Int)
     }
@@ -79,11 +79,11 @@ struct StepsReport {
             return "Stopped before step \(index + 1) of \(count) (\(planned[index].rawValue)): its bound of \(WaitTool.seconds(bound)) "
                 + "would take this call past its limit of \(Self.minutes(limit)) (\(WaitTool.seconds(elapsed)) have gone), so "
                 + "\(notRunPhrase(from: index) ?? ""). Run the rest in another call."
-        case .cancelled(before: let index):
-            return "The call was cancelled before step \(index + 1) of \(count), so \(notRunPhrase(from: index) ?? "")."
-        case .cancelledStep(let index):
+        case .canceled(before: let index):
+            return "The call was canceled before step \(index + 1) of \(count), so \(notRunPhrase(from: index) ?? "")."
+        case .canceledStep(let index):
             let rest = notRunPhrase(from: index + 1).map { ", so \($0)" } ?? ""
-            return "The call was cancelled during step \(index + 1) of \(count) (\(planned[index].rawValue))\(rest)."
+            return "The call was canceled during step \(index + 1) of \(count) (\(planned[index].rawValue))\(rest)."
         case .paused(before: let index):
             let done = index == 0 ? "No step ran" : (index == 1 ? "Step 1 ran and is reported below" : "Steps 1 to \(index) ran and are reported below")
             return "paused: the person paused every session from Offstage's menu bar icon while this call ran, so it stopped before "
@@ -96,7 +96,7 @@ struct StepsReport {
     func header(_ index: Int) -> String {
         let mark = switch stop {
         case .failed(index)?: " (failed)"
-        case .cancelledStep(index)?: " (cancelled)"
+        case .canceledStep(index)?: " (canceled)"
         default: ""
         }
         return "step \(index + 1) of \(planned.count): \(planned[index].rawValue)\(mark)"
@@ -105,7 +105,7 @@ struct StepsReport {
     /// The step whose error reply ended the call: the one that failed, or the one a cancel ended.
     var endingStep: Int? {
         switch stop {
-        case .failed(let index)?, .cancelledStep(let index)?: index
+        case .failed(let index)?, .canceledStep(let index)?: index
         default: nil
         }
     }

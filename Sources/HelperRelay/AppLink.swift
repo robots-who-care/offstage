@@ -11,7 +11,7 @@ struct LinkFailure: Error, Equatable, Sendable {
 /// All callbacks arrive on the queue the link was made for, so the relay core needs no locks.
 /// A link carries one connection: after `close()` or `onLost`, a new link is made.
 protocol AppLink: AnyObject, Sendable {
-    /// Connects, sends `hello`, and reports the app's acknowledgement through `completion`. After
+    /// Connects, sends `hello`, and reports the app's acknowledgment through `completion`. After
     /// that, every frame the app sends reaches `onFrame`, and the end of the connection `onLost`.
     /// `onGoodbye` fires when the app says the user quit it; `onLost` follows as the app exits.
     func open(
@@ -19,7 +19,7 @@ protocol AppLink: AnyObject, Sendable {
         onFrame: @escaping @Sendable (Data) -> Void,
         onLost: @escaping @Sendable (String) -> Void,
         onGoodbye: @escaping @Sendable () -> Void,
-        completion: @escaping @Sendable (Result<HelloAcknowledgement, LinkFailure>) -> Void
+        completion: @escaping @Sendable (Result<HelloAcknowledgment, LinkFailure>) -> Void
     )
 
     /// Sends one frame to the app. Frames reach the app in the order they were sent.
@@ -28,7 +28,7 @@ protocol AppLink: AnyObject, Sendable {
     /// Calls `completion` once every frame sent so far has left this process.
     func flush(completion: @escaping @Sendable () -> Void)
 
-    /// Ends the connection. No callback fires afterwards.
+    /// Ends the connection. No callback fires afterward.
     func close()
 }
 

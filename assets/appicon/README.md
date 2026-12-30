@@ -12,9 +12,9 @@ Chosen by the user on 2026-12-23: option A, the **Spotlight**. A stage lantern o
 | `AppIconBeamOff.png` | The same picture with the light off, for the About pane's beam toggle (`ofs-ml8.22`): `scripts/make-appicon.zsh` removes the light's elements (ids `beam-pool`, `beam-cone`, `beam-glow`) from `spotlight.svg` and fills the lens (id `lens`) with unlit glass, then renders 512 pixels square. Bundled as `Contents/Resources/AppIconBeamOff.png`. |
 | `options.html` | The comparison sheet of all four options (A Spotlight, B Curtain, C In the wings, D On stage), from which the SVGs were exported. |
 
-## Licence
+## License
 
-Original artwork made for Offstage, under the project's licence. It carries no third-party notices, so nothing goes into the Acknowledgements.
+Original artwork made for Offstage, under the project's license. It carries no third-party notices, so nothing goes into the Acknowledgments.
 
 ## Notes
 

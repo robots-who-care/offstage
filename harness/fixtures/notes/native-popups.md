@@ -54,7 +54,7 @@ Every `popup-*` case passes in both modes. Each case was first run alone, one pe
 | `popup-select-gate-only-click` | SPI click, page guard off | PopupMenuGate | gate swallowed 1, both modes |
 | `popup-select-closed-shadow` | SPI click on a select in a closed shadow root | PopupMenuGate | gate swallowed 1, both modes |
 | `popup-select-showpicker` | page `select.showPicker()` | n/a | `unsupported` in this WebKit |
-| `popup-date-click`, `-space`, `popup-time-click` | click; focus + Space | page guard | `:open` false. Before Space was cancelled on keyup too, date-space left `:open` true. |
+| `popup-date-click`, `-space`, `popup-time-click` | click; focus + Space | page guard | `:open` false. Before Space was canceled on keyup too, date-space left `:open` true. |
 | `popup-color-click`, `-enter`, `-space` | click; Enter; Space | page guard | blocked 1, `:open` false |
 | `popup-datalist-click` | click | page guard | blocked 1, `:open` false |
 | `popup-datalist-fill` | SPI text input | HostWindow (offscreen); no window (windowless) | 1 child window refused. Without HostWindow, a 10x10 window was listed at CG (0,1440): just below the 2560x1440 main display's bottom-left corner, so on screen for any display arranged below it. |
@@ -87,7 +87,7 @@ Consequence: without `popups.menu-gate`, only the page guard protects selects. A
 
 `driver/PopupSafetyNet.swift`, installed before any view exists. The product suppression is installed first; the net is the backstop:
 
-- a menu that begins tracking is cancelled at once, and the run exits 5;
+- a menu that begins tracking is canceled at once, and the run exits 5;
 - a popover about to show is closed, and the run exits 5;
 - a visible shared color panel is ordered out, and the run exits 5.
 
@@ -103,6 +103,6 @@ Sightings in this task: no window of ours was observed over a display. There was
   - context menus: no tool sends a right click;
   - form validation bubbles: an `NSPopover` anchored to the web view, which `PopoverGate` would claim, but no case was run;
   - `<input type=file>`: the UI delegate answers it.
-- Since measured in the Swift tests (ofs-5uz.15, `Tests/WebKitEngineTests/NativeSurfaceTests.swift`, docs/architecture.md "Native UI surfaces"): a validation bubble is not asked for by a windowless view and is swallowed by `PopoverGate` for a live one; file inputs are cancelled by the UI delegate; a color `showPicker()` used to leave the shared `NSColorPanel` in the process (never ordered in) before `PopoverGate` swallowed the popover, so `PickerRequestGate` now refuses a hidden session's color picker before WebKit builds it. Every picker the layers stop is reported to the agent.
+- Since measured in the Swift tests (ofs-5uz.15, `Tests/WebKitEngineTests/NativeSurfaceTests.swift`, docs/architecture.md "Native UI surfaces"): a validation bubble is not asked for by a windowless view and is swallowed by `PopoverGate` for a live one; file inputs are canceled by the UI delegate; a color `showPicker()` used to leave the shared `NSColorPanel` in the process (never ordered in) before `PopoverGate` swallowed the popover, so `PickerRequestGate` now refuses a hidden session's color picker before WebKit builds it. Every picker the layers stop is reported to the agent.
 - Fixed (ofs-bls): the driver used to hang on page loads after 63 cases in one process. Cause: closing an ordered-in host window runs the window close animation, which keeps the window server's window listed (800x600 near -30000, marked on screen) after the NSWindow is deallocated; a standalone NSWindow with an empty view leaks the same way, and `animationBehavior = .none` stops it. The driver sets that, audits leftover host windows after every case (exit 6 on a leak) and `selftest.zsh` runs all cases in one process (`FIXTURE_BATCH=N` still splits).
 - The web view factory (ofs-faf.12) must call `install(on:)` for every web view, popups from `createWebViewWith` included. It must also host live sessions in `NativePopupSuppression.HostWindow`.

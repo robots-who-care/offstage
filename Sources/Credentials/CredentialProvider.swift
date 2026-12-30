@@ -99,8 +99,8 @@ public enum CredentialError: Error, Equatable, Sendable, CustomStringConvertible
     case invalidRequest(String)
     /// The password manager refused the call for too many requests.
     case rateLimited(String)
-    /// The caller's task was cancelled; the call's result, if it comes, is dropped.
-    case cancelled
+    /// The caller's task was canceled; the call's result, if it comes, is dropped.
+    case canceled
     /// Anything else, in the provider's words.
     case failed(String)
 
@@ -109,7 +109,7 @@ public enum CredentialError: Error, Equatable, Sendable, CustomStringConvertible
 
     /// The case's name, for logs and counts that must not carry the text: `not_configured`, `locked`,
     /// `approval_required`, `timed_out`, `unavailable`, `not_found`, `origin_mismatch`, `invalid_request`,
-    /// `rate_limited`, `cancelled`, `failed`.
+    /// `rate_limited`, `canceled`, `failed`.
     public var kind: String {
         switch self {
         case .notConfigured: "not_configured"
@@ -121,7 +121,7 @@ public enum CredentialError: Error, Equatable, Sendable, CustomStringConvertible
         case .originMismatch: "origin_mismatch"
         case .invalidRequest: "invalid_request"
         case .rateLimited: "rate_limited"
-        case .cancelled: "cancelled"
+        case .canceled: "canceled"
         case .failed: "failed"
         }
     }
@@ -135,8 +135,8 @@ public enum CredentialError: Error, Equatable, Sendable, CustomStringConvertible
             Self.lockedMessage
         case .originMismatch(let origin, let websites):
             "the item is not for \(origin) (its websites: \(websites.isEmpty ? "none" : websites.joined(separator: ", "))); nothing was filled"
-        case .cancelled:
-            "the credential call was cancelled"
+        case .canceled:
+            "the credential call was canceled"
         }
     }
 }

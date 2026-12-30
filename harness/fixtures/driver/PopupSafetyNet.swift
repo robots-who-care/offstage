@@ -4,7 +4,7 @@ import AppKit
 /// suppression under test (NativePopupSuppression) is installed on every web view first; this
 /// only acts if it failed:
 ///
-/// - a menu that begins tracking is cancelled at once, and the run exits 5;
+/// - a menu that begins tracking is canceled at once, and the run exits 5;
 /// - a popover that is about to show is closed, and the run exits 5;
 /// - a visible shared color panel is ordered out, and the run exits 5.
 ///
@@ -14,8 +14,8 @@ import AppKit
 /// route to measure.
 @MainActor
 enum PopupSafetyNet {
-    /// One line per menu the net cancelled, for the case report.
-    private(set) static var cancelledMenus: [String] = []
+    /// One line per menu the net canceled, for the case report.
+    private(set) static var canceledMenus: [String] = []
     private static var observers: [NSObjectProtocol] = []
     private static var colorPanelTimer: Timer?
 
@@ -40,7 +40,7 @@ enum PopupSafetyNet {
         guard let menu else { return }
         menu.cancelTrackingWithoutAnimation()
         let titles = menu.items.prefix(4).map(\.title).joined(separator: "|")
-        cancelledMenus.append("\(menu.items.count) items: \(titles)")
+        canceledMenus.append("\(menu.items.count) items: \(titles)")
         abort("a menu began tracking (\(titles))")
     }
 

@@ -187,7 +187,7 @@ final class MenuClosureAction: NSObject {
 ///
 /// An item drawn by a view of its own (the status menu's icon row) has no entry: the window cannot copy a view, and the
 /// row's buttons send the actions of the hidden items after it, which do have entries. A hidden item is kept, so the
-/// window shows Settings… and Quit Offstage as labelled buttons (ofs-ml8.29).
+/// window shows Settings… and Quit Offstage as labeled buttons (ofs-ml8.29).
 public struct StatusMenuEntry: Sendable, Equatable {
     public enum Kind: String, Sendable, Equatable {
         case separator

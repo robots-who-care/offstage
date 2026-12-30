@@ -260,7 +260,7 @@ struct PageFocusTests {
     }
 
     /// A product tab on the focus page in `cell`'s hosting, with the engine pinned to `cell`'s route (no fallthrough). A
-    /// test cancelled before it starts makes nothing; one whose setup fails takes its tab down before the error goes on.
+    /// test canceled before it starts makes nothing; one whose setup fails takes its tab down before the error goes on.
     private func rig(_ cell: Cell) async throws -> Rig {
         try Task.checkCancellation()
         FixtureServer.inlinePages.withLock { $0[Self.pageName] = Self.page }

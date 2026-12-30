@@ -8,7 +8,7 @@
 /// capture phase, so they run before any listener on a node. A document-start script runs before every page script,
 /// so they are also the first listeners on `window` itself:
 ///
-/// - `click`, `auxclick`, `dblclick`, `contextmenu` and `mousedown` are cancelled (`preventDefault`): no link is
+/// - `click`, `auxclick`, `dblclick`, `contextmenu` and `mousedown` are canceled (`preventDefault`): no link is
 ///   followed, no form submitted, no checkbox, radio or `<details>` toggled, no label forwards its click, no focus
 ///   or selection moves, and no `<select>` menu, date, color or datalist picker or file panel is asked for (the
 ///   native popup guard does the same for pickers in its own world; this covers the case where its listener runs
@@ -17,7 +17,7 @@
 ///   `stopImmediatePropagation`: no page handler runs at all, so none can navigate by script, open a window, raise
 ///   a dialog, ask for fullscreen or change the page under the next sample. `stopPropagation` alone would still let
 ///   page listeners on `window` run; listeners of other worlds that run after this one are stopped too, which is
-///   why `mousedown` is also cancelled here rather than left to the popup guard.
+///   why `mousedown` is also canceled here rather than left to the popup guard.
 /// - Each `click` and `mousedown` is recorded with `event.composedPath()`, read in the listener on `window`. The
 ///   standard would leave out the nodes inside closed roots there, but this world is created with
 ///   `allowAccessingClosedShadowRoots`, and WebKit then builds the path as if every author root were open:
@@ -47,7 +47,7 @@ enum OracleScript {
       const present = globalThis[NAME];
       if (present && present.version === VERSION) return false;
       const state = { generation: 0, clicks: [], presses: [], blocked: 0, alive: false, relistens: 0 };
-      const CANCELLED = ['click', 'auxclick', 'dblclick', 'contextmenu', 'mousedown'];
+      const CANCELED = ['click', 'auxclick', 'dblclick', 'contextmenu', 'mousedown'];
       const STOPPED = ['pointerdown', 'pointerup', 'pointermove', 'pointerover', 'pointerout', 'pointerenter',
         'pointerleave', 'pointercancel', 'gotpointercapture', 'lostpointercapture', 'mouseup', 'mousemove',
         'mouseover', 'mouseout', 'mouseenter', 'mouseleave', 'touchstart', 'touchmove', 'touchend', 'touchcancel'];
@@ -66,7 +66,7 @@ enum OracleScript {
       const stop = event => { event.stopImmediatePropagation(); state.blocked += 1; };
       const probe = event => { event.stopImmediatePropagation(); state.alive = true; };
       const listen = () => {
-        for (const type of CANCELLED) addEventListener(type, cancel, true);
+        for (const type of CANCELED) addEventListener(type, cancel, true);
         for (const type of STOPPED) addEventListener(type, stop, true);
         addEventListener(PROBE, probe, true);
       };

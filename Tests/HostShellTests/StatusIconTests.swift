@@ -207,7 +207,7 @@ struct StatusIconRenderingTests {
         let renderer = try makeRenderer()
         let acting = try bitmap(of: renderer.icon(for: .acting), tint: .black)
         let needs = try bitmap(of: renderer.icon(for: .needsYou), tint: .black)
-        // Shape, not colour: the acting glyph tinted orange would still match the mask, so compare masks only.
+        // Shape, not color: the acting glyph tinted orange would still match the mask, so compare masks only.
         let differing = maskDifference(acting, needs)
         let dotArea = Double.pi * Double(StatusIconRenderer.badgeRadius * StatusIconRenderer.badgeRadius) * Double(Self.scale * Self.scale)
         #expect(Double(differing) > dotArea * 0.9, "the masks differ by \(differing) px, the dot alone is about \(Int(dotArea))")

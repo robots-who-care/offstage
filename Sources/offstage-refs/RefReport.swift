@@ -427,8 +427,8 @@ struct RefReport: Codable, Sendable {
             for step in preparation.steps {
                 let lock = step.scrollLockRemoved.map { $0 ? ", scroll lock removed" : ", no scroll lock to remove" } ?? ""
                 lines.append("prepared \(page.id) (\(preparation.loadsPrepared) load(s)): \(step.kind) \(step.what.prefix(48)): overlay up after "
-                    + "\(step.waitedMs) ms (centre on \(step.centreBefore ?? "nothing")), removed \(step.removed) matching \(step.overlay)\(lock); "
-                    + "checked: \(step.remainingAfter.reduce(0, +)) left, centre on \(step.centreAfter ?? "nothing")")
+                    + "\(step.waitedMs) ms (center on \(step.centerBefore ?? "nothing")), removed \(step.removed) matching \(step.overlay)\(lock); "
+                    + "checked: \(step.remainingAfter.reduce(0, +)) left, center on \(step.centerAfter ?? "nothing")")
             }
         }
         if let asIs {

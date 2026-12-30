@@ -274,7 +274,7 @@ struct RefOracleTests {
         let onInner = await rig.click(nested, clickOn("inner"))
         #expect(onInner.outcome == .hit && onInner.relation == "descendant" && onInner.target == "span#inner", "\(onInner)")
 
-        // The trusted click at the button's centre lands on the span that fills it.
+        // The trusted click at the button's center lands on the span that fills it.
         let trusted = await rig.click(nested, .route(.spi))
         #expect(trusted.outcome == .hit && trusted.relation == "descendant" && trusted.target == "span#inner" && trusted.trusted == true,
                 "\(trusted)")
@@ -488,7 +488,7 @@ struct RefOracleTests {
         #expect(state == #"{"saw":{"click":0,"change":0,"input":0,"focus":0},"checked":false,"open":false,"fullscreen":false,"menuOpen":false}"#,
                 "no page handler ran and nothing toggled: \(state ?? "nil")")
         #expect(NativePopupSuppression.safetyNetCancellationCount == safetyNet, "no menu began to track")
-        #expect(!NSApp.windows.contains { $0 is NSSavePanel || $0 is NSColorPanel }, "no file panel or colour panel was made")
+        #expect(!NSApp.windows.contains { $0 is NSSavePanel || $0 is NSColorPanel }, "no file panel or color panel was made")
         #expect(outcomes["js"]?.filter { $0 == .hit }.count == rig.read.refs.filter { $0.scriptRef != nil }.count, "every joined ref is a hit by script")
         #expect(outcomes["spi"]?.filter { $0 == .hit }.count == rig.read.refs.filter { $0.scriptRef != nil }.count,
                 "every joined ref, orphans included, is a hit by trusted click at its point")
@@ -547,7 +547,7 @@ struct RefOracleTests {
             #expect(prepared.status == "measured" && prepared.run == "prepared" && prepared.gated, "\(query): \(prepared)")
             let step = try #require(prepared.preparation?.steps.first, "\(query): no preparation report")
             #expect(step.verified && step.renderedBefore == 1 && step.removed == 1 && step.remainingAfter == [0, 0], "\(query): \(step)")
-            #expect(step.centreCoveredBefore == #"[id^="sp_message_container_"]"# && step.centreCoveredAfter == nil, "\(query): \(step)")
+            #expect(step.centerCoveredBefore == #"[id^="sp_message_container_"]"# && step.centerCoveredAfter == nil, "\(query): \(step)")
             #expect(step.scrollLockBefore == true && step.scrollLockRemoved == true && step.scrollLockAfter == false, "\(query): \(step)")
             #expect(prepared.preparation?.loadsPrepared == 1)
             // The read comes after the step: only the page's three targets, each clicked at its point.

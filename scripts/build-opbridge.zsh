@@ -42,7 +42,7 @@
 #   opbridge-stamp.h    the archive's SHA-256, included by the C target so SwiftPM recompiles it, and relinks
 #                       everything that links the bridge, whenever the archive changes
 #   notices.txt         the license text of Go and of every vendored module with code in the archive; build fails
-#                       when a module has no license file. scripts/bundle.zsh appends it to Acknowledgements.txt,
+#                       when a module has no license file. scripts/bundle.zsh appends it to Acknowledgments.txt,
 #                       since the app links the bridge (ofs-57v.2).
 #   vendor/, go.work    the vendored modules and the workspace file that points go at them
 #   gocache/, modcache/ the Go build cache, and the downloads of fetch --online

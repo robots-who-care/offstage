@@ -7,7 +7,7 @@ button{display:block;margin:8px 0}
 <!-- The person's editing keys and clipboard in a revealed page (Tests/ClipboardTests/RevealedClipboardTests.swift,
      ofs-ml8.14). Everything the page sees goes into window.__reveal (page world) and, as JSON, into data-reveal on <html>
      (readable from any world):
-     keys: each keydown with Meta (key, shift, trusted, whether the page cancelled it); setting data-cancel to a key
+     keys: each keydown with Meta (key, shift, trusted, whether the page canceled it); setting data-cancel to a key
        ("v") makes the page cancel the next Meta keydown of that key.
      pastes: each paste event (trusted, the clipboard text it carried); inputs: each input event (inputType, value).
      copies: each copy and cut event (type, trusted, the selected text).
@@ -28,7 +28,7 @@ window.addEventListener('keydown', event => {
   if (!event.metaKey) return;
   const cancel = root.dataset.cancel === event.key.toLowerCase();
   if (cancel) { event.preventDefault(); delete root.dataset.cancel; }
-  state.keys.push({ key: event.key.toLowerCase(), shift: event.shiftKey, trusted: event.isTrusted, cancelled: cancel });
+  state.keys.push({ key: event.key.toLowerCase(), shift: event.shiftKey, trusted: event.isTrusted, canceled: cancel });
   save();
 }, true);
 field.addEventListener('paste', event => {

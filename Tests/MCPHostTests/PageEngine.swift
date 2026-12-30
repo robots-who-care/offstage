@@ -234,7 +234,7 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
     /// What one scripted action does. With none queued, `perform` fails as an engine with no input route would.
     struct ScriptedAction: Sendable {
         var result: Result<ActionOutcome, EngineError>
-        /// The current page's text afterwards; nil keeps it.
+        /// The current page's text afterward; nil keeps it.
         var text: String? = nil
         /// A served page the action loads, as a link would; the load watch around it reports the load.
         var load: URL? = nil

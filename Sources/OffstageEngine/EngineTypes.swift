@@ -165,7 +165,7 @@ public enum PageAction: Sendable, Equatable {
     case hover(ElementTarget)
     /// Text entry into a field (ofs-vhe.11): `replacing` replaces the field's value, otherwise the text goes after it; `entry`
     /// says how the text goes in (`TextEntryMode`: automatic, the default, paste-style or per-key). At a ref the field's value
-    /// is read back afterwards and the outcome says whether it matches (`ActionOutcome.textEntry`).
+    /// is read back afterward and the outcome says whether it matches (`ActionOutcome.textEntry`).
     case fill(ElementTarget, text: String, replacing: Bool, entry: TextEntryMode = .automatic)
     /// Real key presses into the focused element, or into `target` after clicking it. Each key is
     /// its own interaction, so a six-box code advances between them.
@@ -175,7 +175,7 @@ public enum PageAction: Sendable, Equatable {
     /// choose nothing (`OptionMismatch`, ambiguous); matches that share one value choose the first that is enabled. The
     /// option's value goes to WebKit's `selectMenuItem` (measured: it matches by value, not by label;
     /// harness/fixtures/notes/select-change.md), the option is then made the selected one by its index when WebKit chose
-    /// another with the same value, and the page is told with `input` and `change` events afterwards; the select is never
+    /// another with the same value, and the page is told with `input` and `change` events afterward; the select is never
     /// clicked. At a ref the outcome says how the option matched (`ActionOutcome.optionMatch`); a text that chooses nothing
     /// fails with `EngineError.optionMismatch`, which lists the options.
     case select(ElementTarget, value: String)
@@ -258,7 +258,7 @@ public struct ActionOutcome: Sendable, Equatable {
     /// and fill tools can say so. Nil for an action that checks nothing (a scroll, a key press at an element with a node id,
     /// a node or point target) and for a dialog that cut the action short.
     public let actionability: ActionabilityReport?
-    /// For a fill at a ref (ofs-vhe.11), how its text went in and whether the field's value, read back afterwards, is what the
+    /// For a fill at a ref (ofs-vhe.11), how its text went in and whether the field's value, read back afterward, is what the
     /// fill should have produced (`TextEntryReport`). An ordinary fill whose value differs still succeeds, with the field's
     /// shown value in `TextEntryReport.mismatch` (page text, already redacted); a secret-carrying one fails instead. Nil for
     /// every other action, a fill at a node id or a point, and a dialog that cut the action short.
@@ -650,7 +650,7 @@ public enum TargetRefusal: Sendable, Equatable, CustomStringConvertible {
     /// ancestor's overflow) or has `pointer-events: none`. A user could not click it there either.
     case clipped(by: CoveringElement)
     /// The point passed the hit test, but the input's first pointer event then landed on another element: the
-    /// page moved or covered the element in between. Offstage's guard cancelled that event and the rest of the
+    /// page moved or covered the element in between. Offstage's guard canceled that event and the rest of the
     /// sequence before any handler on a node ran (page listeners on `window` added before the guard saw them).
     case intercepted(by: CoveringElement)
     /// The element is disabled: `:disabled`, or `aria-disabled="true"` on it or an ancestor, as the reader's element state

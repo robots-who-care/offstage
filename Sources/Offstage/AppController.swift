@@ -253,7 +253,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// - **A quit from the menubar** (or `dev-quit`, or a quit event with no reason) first tells
     ///   the attached helpers goodbye, so they stand down instead of relaunching the app the moment
     ///   its connections drop, and writes the persistent stores to disk, so a cookie set in the last
-    ///   2 s is not lost (ofs-1t4.22). Both run side by side. The first request is cancelled while
+    ///   2 s is not lost (ofs-1t4.22). Both run side by side. The first request is canceled while
     ///   they run (at most `storeFlushBudget`, normally a few milliseconds past the goodbye); when
     ///   both are done the app asks to terminate again, and that second request goes through.
     ///   `.terminateLater` is not used: the nested run loop AppKit enters for it did not service the
@@ -262,8 +262,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     ///   Core Foundation does not drain the main queue again (shown in `MainRunLoopWaitTests`).
     /// - **A logout, restart or shutdown** (a quit Apple Event carrying `kAEQuitReason`, or a
     ///   request within `QuitOrigin.powerOffWindow` of `willPowerOffNotification`) must not be
-    ///   cancelled: loginwindow would most likely stop the logout and report that Offstage
-    ///   cancelled it. So the goodbye and the flush run inside this call and it returns
+    ///   canceled: loginwindow would most likely stop the logout and report that Offstage
+    ///   canceled it. So the goodbye and the flush run inside this call and it returns
     ///   `.terminateNow` on the first request. The wait runs the main run loop (`MainRunLoopWait`)
     ///   and depends on nothing that needs the main queue: WebKit's flush completions come through
     ///   the run loop and the goodbye's on the listener's queue, so it finishes even when this
@@ -275,7 +275,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     ///   `QuitDecision`.
     /// - **The SIGTERM path** (ofs-285.10, `handleSIGTERM()`) writes the stores first and then asks
     ///   to terminate with the phase `prepared`, so its request is answered at once and no goodbye
-    ///   goes out. A request that arrives while it writes is cancelled.
+    ///   goes out. A request that arrives while it writes is canceled.
     ///
     /// The quit warning (ofs-aua) never decides anything here. It comes before the person's Quit
     /// asks AppKit to terminate at all (`HostShell.requestQuit()`), so by the time a request of the
@@ -319,7 +319,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                 logger.error("quit preparation ran out of time (\(unfinished.joined(separator: ", "), privacy: .public)): terminating")
             }
             // A system request that took over meanwhile keeps its phase (`afterPreparation`), so
-            // the request below is then cancelled and that request terminates.
+            // the request below is then canceled and that request terminates.
             self.quit.preparationFinished()
             // Out of the step's callback, as before: terminating ends the process.
             DispatchQueue.main.async { MainActor.assumeIsolated { NSApp.terminate(nil) } }
@@ -371,7 +371,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     /// From now on a SIGTERM writes the persistent stores and exits, within `sigtermBackstop`, with no goodbye (ofs-285.10;
-    /// the whole behaviour is on `SIGTERMHandler`). main.swift calls this for the app itself before the run loop starts;
+    /// the whole behavior is on `SIGTERMHandler`). main.swift calls this for the app itself before the run loop starts;
     /// the report runs keep SIGTERM's default action.
     ///
     /// The stores are written with `flushPersistentStateNow` inside the main-queue block, as a logout's quit writes them,

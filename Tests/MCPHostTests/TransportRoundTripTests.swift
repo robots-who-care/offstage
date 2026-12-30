@@ -19,8 +19,8 @@ struct TransportRoundTripTests {
     func handshakeRoundTrip() async throws {
         let fixture = HostFixture()
         let helper = fixture.connectHelper()
-        let acknowledgement = await helper.sayHello(.fake(session: "alpha"))
-        #expect(acknowledgement?.attach == .new)
+        let acknowledgment = await helper.sayHello(.fake(session: "alpha"))
+        #expect(acknowledgment?.attach == .new)
 
         let initialize = try await helper.request(id: 0, method: "initialize", params: handshakeParams)
         let serverInfo = (initialize.object["result"] as? [String: Any])?["serverInfo"] as? [String: Any]

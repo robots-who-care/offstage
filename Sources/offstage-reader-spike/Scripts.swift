@@ -64,7 +64,7 @@ enum Scripts {
         function ofsDescribe(element, name, role, url) {
           if (!element) return { resolved: false };
           const labels = element.labels ? [...element.labels].map(label => label.textContent) : [];
-          const labelledBy = (element.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+          const labeledBy = (element.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
             .map(id => { const node = element.ownerDocument.getElementById(id); return node ? node.textContent : ''; });
           // An accessible name leaves out aria-hidden content ("Issues (20)" over "Issues 20 (20)").
           const unhidden = element.cloneNode(true);
@@ -74,7 +74,7 @@ enum Scripts {
           const candidates = [element.innerText, element.textContent, unhidden.textContent, element.getAttribute('aria-label'),
             element.getAttribute('title'), element.getAttribute('alt'), element.getAttribute('placeholder'),
             typeof element.value === 'string' ? element.value : '', element.getAttribute('name'),
-            element.getAttribute('href'), ...labels, ...labelledBy, ...inner].map(ofsNorm).filter(Boolean);
+            element.getAttribute('href'), ...labels, ...labeledBy, ...inner].map(ofsNorm).filter(Boolean);
           const wanted = ofsStripEllipsis(ofsNorm(name)).slice(0, 80);
           const nameMatches = wanted ? candidates.some(text => text.includes(wanted) || ofsSqueeze(text).includes(ofsSqueeze(wanted))) : null;
           const rect = element.getBoundingClientRect();

@@ -149,8 +149,8 @@ struct DialogAnswerTests {
         #expect(try await rig.engine.tabs(in: rig.session).first?.url == rig.server.url("nav-target.html?from=dialog"))
 
         _ = try await open("ask=submit", in: rig)
-        let cancelled = try await rig.answer(["action": "dismiss"])
-        #expect(cancelled.outcome == "Answered the confirm. The answer started no new page load; read the page to see what changed.", "Cancel submits nothing")
+        let canceled = try await rig.answer(["action": "dismiss"])
+        #expect(canceled.outcome == "Answered the confirm. The answer started no new page load; read the page to see what changed.", "Cancel submits nothing")
         #expect(await state(rig.view, "confirm_result") == "false")
     }
 
@@ -182,7 +182,7 @@ struct DialogAnswerTests {
         #expect(try await rig.engine.openDialogs(in: rig.tab).isEmpty)
     }
 
-    /// Closing a tab detaches its navigation delegate, so WebKit's report of the cancelled load never arrives: the close
+    /// Closing a tab detaches its navigation delegate, so WebKit's report of the canceled load never arrives: the close
     /// ends the settle (`SettleSignals.close`) and the load watch (`NavigationTracker.endForClosedTab`) at once.
     @Test("a tab closed while the answer's load runs ends the wait at once; the reply says the tab closed", .runLimit(.minutes(1)))
     func tabClosedDuringLoad() async throws {

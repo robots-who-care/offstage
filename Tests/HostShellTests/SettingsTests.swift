@@ -78,7 +78,7 @@ struct SettingsStoreTests {
         let state = try settingsScratchState()
         let file = """
             {"version": 1, "detachedKeepSeconds": 3600, "notifications": {"sound": false},
-             "profiles": {"name:work": {"name": "work", "colour": "blue", "tools": {"evaluate": true, "screenshot": false}},
+             "profiles": {"name:work": {"name": "work", "color": "blue", "tools": {"evaluate": true, "screenshot": false}},
                           "name:later": {"name": "later", "tools": {"evaluate": false}}}}
             """
         try state.write(Data(file.utf8), named: SettingsStore.fileName)
@@ -89,7 +89,7 @@ struct SettingsStoreTests {
         let written = try json(store.fileURL)
         #expect((written["notifications"] as? [String: Any])?["sound"] as? Bool == false)
         let work = try #require((written["profiles"] as? [String: Any])?["name:work"] as? [String: Any])
-        #expect(work["colour"] as? String == "blue")
+        #expect(work["color"] as? String == "blue")
         #expect((work["tools"] as? [String: Any])?["screenshot"] as? Bool == false)
         #expect((work["tools"] as? [String: Any])?["evaluate"] as? Bool == false)
         #expect(written["detachedKeepSeconds"] as? Int == 3_600)
@@ -546,7 +546,7 @@ struct SettingsWindowTests {
         #expect(pane.mapTable.selectedRow == 0)
         rig.profiles.chosenFolder = nil
         pane.addFolder()
-        #expect(rig.profiles.saved.count == 1, "a cancelled chooser changes nothing")
+        #expect(rig.profiles.saved.count == 1, "a canceled chooser changes nothing")
         #expect(ProfilesSettingsPane.suggestedName(forFolder: "/x/.hidden") == "hidden")
         #expect(ProfilesSettingsPane.suggestedName(forFolder: "/x/---") == "profile")
     }

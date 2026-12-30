@@ -28,9 +28,9 @@ final class NavigationTracker: NSObject, WKNavigationDelegate {
         var didCommit = false
         var didStart = false
         /// The wait ended on a policy decision (a 204 or a download). WebKit may still report the
-        /// cancelled load as a failure afterwards; that callback is ignored.
+        /// canceled load as a failure afterward; that callback is ignored.
         var isSettled = false
-        /// What the wait ends with once WebKit has reported the cancelled load.
+        /// What the wait ends with once WebKit has reported the canceled load.
         var settledResult: Result<Report, EngineError>?
         /// Waits on the next load (`watchNextLoad`) that this navigation turned out to be.
         var followers: [NextLoad] = []
@@ -75,7 +75,7 @@ final class NavigationTracker: NSObject, WKNavigationDelegate {
     }
 
     /// Whether a main-frame load WebKit began for a navigation is still uncommitted: the page is about to replace its
-    /// document unless the load fails, is cancelled by policy or turns into a download. A load WebKit starts with no
+    /// document unless the load fails, is canceled by policy or turns into a download. A load WebKit starts with no
     /// navigation is not seen here.
     var hasUncommittedLoad: Bool {
         guard let provisional else { return false }
@@ -323,8 +323,8 @@ final class NavigationTracker: NSObject, WKNavigationDelegate {
 
     /// Ends a navigation from the response policy, before WebKit would report anything: `error`
     /// is its failure, or nil for a success that leaves the page unchanged. The wait ends when
-    /// WebKit reports the cancelled load, which is when the web view's URL goes back to the page
-    /// it still shows (until then it names the cancelled address), or after `settleFallback`
+    /// WebKit reports the canceled load, which is when the web view's URL goes back to the page
+    /// it still shows (until then it names the canceled address), or after `settleFallback`
     /// when WebKit reports nothing.
     private func settle(_ record: Record?, webView: WKWebView, failing error: EngineError?) {
         if let error { emit(.navigationFailed(tab, url: webView.url, message: error.description)) }
@@ -392,21 +392,21 @@ enum HTTPAuthenticationPolicy {
         let surface: NativeSurface?
     }
 
-    /// The answer to an HTTP sign-in (Basic, Digest, NTLM, Negotiate and any other password scheme): cancelling the
+    /// The answer to an HTTP sign-in (Basic, Digest, NTLM, Negotiate and any other password scheme): canceling the
     /// challenge. Measured on macOS 27.3 against a loopback 401 (NativeSurfaceTests.httpAuthenticationDispositions): every
     /// answer that gives no credential lets WebKit show the server's 401 page and hands a page's fetch the 401 with its body,
     /// but rejecting the protection space and an empty credential both make the network stack send the request a second
-    /// time (a form's POST included), where cancelling sends it once. Default handling is never used for these: it is the
+    /// time (a form's POST included), where canceling sends it once. Default handling is never used for these: it is the
     /// path that consults stored credentials. A variable only so that test can compare the dispositions.
     static var passwordDisposition = URLSession.AuthChallengeDisposition.cancelAuthenticationChallenge
 
     /// The answer to a client-certificate request: rejecting the space, meant to let the TLS handshake go on without a
-    /// certificate so the server decides (cancelling would end the handshake, and the load with it), as Apple's
+    /// certificate so the server decides (canceling would end the handshake, and the load with it), as Apple's
     /// documentation of the disposition describes. Never default handling, which may look up the keychain's identities.
     /// Offstage's own answer is checked through the delegate with a constructed challenge
     /// (NativeSurfaceTests.challengesThroughTheDelegate): this disposition, no credential, at once. What the network stack
     /// does after the reject is not measured: a loopback TLS server that asks for a certificate needs an identity, which is
-    /// keychain work. Cancelling stays the alternative until it is.
+    /// keychain work. Canceling stays the alternative until it is.
     static let clientCertificateDisposition = URLSession.AuthChallengeDisposition.rejectProtectionSpace
 
     static func decide(method: String, realm: String?, host: String?, isProxy: Bool = false) -> Decision {

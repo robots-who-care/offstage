@@ -40,7 +40,7 @@ import WebKit
 ///   main menu or a key window could act on it, and the app has neither (measured, `NSEventInputTests.metaChords`).
 /// - fill: at a ref, or a role or text target the tab resolves to a ref before routing, per key (text entry's per-key steps: clear, focus from the private world, the key guard, one key per
 ///   character with the focus checked before each, the value read back and verified, typed once more on a mismatch when
-///   replacing). Printable ASCII only. A paste-style fill, a fixed-form value (date, time, colour, range) or a field
+///   replacing). Printable ASCII only. A paste-style fill, a fixed-form value (date, time, color, range) or a field
 ///   inside a frame is not this route's: ruled out, or a route gap before anything is typed, so the script route's
 ///   editing command takes it.
 /// - scroll: one scroll wheel event (pixel deltas, one viewport) at the target's point, built from a `CGEvent` that is
@@ -106,7 +106,7 @@ enum NSEventInput {
     static let menuDetail = "the target is a <select> (or inside one), and an NSEvent click would open its native menu; "
         + "choose the option with select instead"
     static let focusedMenuReason = "the NSEvent route presses no key while a <select> has the focus, which could open its menu"
-    static let fixedFormReason = "the NSEvent route types per key, and a date, time, colour or range field takes its value whole"
+    static let fixedFormReason = "the NSEvent route types per key, and a date, time, color or range field takes its value whole"
     static let frameReason = "the NSEvent route types per key only into the main frame, where text entry's key guard runs"
     static let unreachableReason = "the NSEvent route needs the private world to focus the element, and it cannot reach it"
     static let frameDetail = "per-key entry on the NSEvent route types only into the main frame, where text entry's key guard "

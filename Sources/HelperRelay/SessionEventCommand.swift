@@ -50,9 +50,9 @@ public enum SessionEventCommand {
             return 0
         }
         switch send(event, until: deadline, log: log) {
-        case .success(let acknowledgement):
+        case .success(let acknowledgment):
             log.event("session-event", [
-                "source": event.source, "outcome": acknowledgement.outcome.rawValue, "session": event.sessionID,
+                "source": event.source, "outcome": acknowledgment.outcome.rawValue, "session": event.sessionID,
             ])
         case .failure(let failure):
             log.event("session-event-failed", ["reason": failure.reason, "session": event.sessionID])
@@ -69,26 +69,26 @@ public enum SessionEventCommand {
 
     private static func send(
         _ event: SessionStartEvent, until deadline: DispatchTime, log: any RelayLog
-    ) -> Result<SessionEventAcknowledgement, LinkFailure> {
+    ) -> Result<SessionEventAcknowledgment, LinkFailure> {
         let queue = DispatchQueue(label: "offstage-mcp.session-event")
         let connection = AppConnection.make(queue: queue, log: log)
         let outcome = ReplyBox()
         xpc_connection_set_event_handler(connection) { _ in }
         xpc_connection_activate(connection)
         xpc_connection_send_message_with_reply(connection, WireMessage.sessionEvent(event).xpcMessage(), queue) { reply in
-            outcome.finish(with: Self.acknowledgement(in: reply))
+            outcome.finish(with: Self.acknowledgment(in: reply))
         }
         let result = outcome.wait(until: deadline) ?? .failure(LinkFailure(reason: "the app did not answer in time"))
         xpc_connection_cancel(connection)
         return result
     }
 
-    private static func acknowledgement(in reply: xpc_object_t) -> Result<SessionEventAcknowledgement, LinkFailure> {
+    private static func acknowledgment(in reply: xpc_object_t) -> Result<SessionEventAcknowledgment, LinkFailure> {
         guard let json = WireMessage.json(inReply: reply),
-              let acknowledgement = try? JSONDecoder().decode(SessionEventAcknowledgement.self, from: Data(json.utf8)) else {
+              let acknowledgment = try? JSONDecoder().decode(SessionEventAcknowledgment.self, from: Data(json.utf8)) else {
             return .failure(LinkFailure(reason: "no usable answer: \(WireMessage.errorDescription(of: reply))"))
         }
-        return .success(acknowledgement)
+        return .success(acknowledgment)
     }
 }
 
@@ -108,4 +108,4 @@ private class DeadlineBox<Value: Sendable>: @unchecked Sendable {
 }
 
 private final class PayloadBox: DeadlineBox<Data>, @unchecked Sendable {}
-private final class ReplyBox: DeadlineBox<Result<SessionEventAcknowledgement, LinkFailure>>, @unchecked Sendable {}
+private final class ReplyBox: DeadlineBox<Result<SessionEventAcknowledgment, LinkFailure>>, @unchecked Sendable {}

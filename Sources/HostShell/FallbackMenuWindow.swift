@@ -6,7 +6,7 @@ import AppKit
 /// It is built from the live status menu: one control per item that has a `StatusMenuEntry`, in order. Text items
 /// ("No sessions", and the session rows while the app has set no reveal) are labels, with a session's subtitle and badge;
 /// an item with an action (Settings… and Quit Offstage, the items hidden behind the menu's icon row, and each session row
-/// once the app has set its reveal, ofs-ml8.3, dimmed while its session has no page) is a labelled button that sends the
+/// once the app has set its reveal, ofs-ml8.3, dimmed while its session has no page) is a labeled button that sends the
 /// item's own action, with its key equivalent (⌘, and ⌘Q); an item with a submenu would be a pull-down button holding copies of the
 /// submenu's items (the status menu has none since ofs-ml8.19). The icon row itself, a view, gets no control of its own
 /// (ofs-ml8.29). `update(menu:)` follows the menu while the window is open. `shownEntries()` reads back what the
@@ -127,7 +127,7 @@ final class FallbackMenuWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-/// A text item of the menu: the title, the subtitle beneath it in the secondary colour, and the badge on the right.
+/// A text item of the menu: the title, the subtitle beneath it in the secondary color, and the badge on the right.
 /// VoiceOver reads it as one element: title, subtitle, badge.
 @MainActor
 final class MenuTextRow: NSStackView {

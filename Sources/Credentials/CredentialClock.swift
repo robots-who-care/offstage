@@ -6,7 +6,7 @@ import Foundation
 public protocol CredentialClock: Sendable {
     /// Time since an arbitrary fixed origin; never goes backwards.
     func now() -> Duration
-    /// Returns once `now()` has reached `deadline`; throws `CancellationError` if the task is cancelled first.
+    /// Returns once `now()` has reached `deadline`; throws `CancellationError` if the task is canceled first.
     func sleep(until deadline: Duration) async throws
     /// The wall-clock date, which one-time codes count their periods from (RFC 6238 counts from the Unix epoch, as
     /// `OneTimeCode.remaining(at:)` does). Unlike `now()`, it jumps when the Mac's time is set. The default is `Date()`.

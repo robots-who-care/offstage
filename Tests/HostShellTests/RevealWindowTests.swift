@@ -232,9 +232,9 @@ struct RevealWindowTests {
         #expect(page.edits == cases.map(\.2))
 
         // A page that cancels the keydown: WebKit never re-sends it, so nothing more happens.
-        let cancelled = try key("v")
-        #expect(panel.performKeyEquivalent(with: cancelled))
-        #expect(page.edits.count == cases.count, "a cancelled key was edited")
+        let canceled = try key("v")
+        #expect(panel.performKeyEquivalent(with: canceled))
+        #expect(page.edits.count == cases.count, "a canceled key was edited")
         // A key for another window is not answered on either pass.
         let foreign = try key("v", windowNumber: 987_654)
         #expect(!panel.performKeyEquivalent(with: foreign) && !panel.performKeyEquivalent(with: foreign))
@@ -289,7 +289,7 @@ struct RevealPlacementTests {
     private let main = NSRect(x: 0, y: 0, width: 1440, height: 875)
     private let side = NSRect(x: 1440, y: 0, width: 1920, height: 1055)
 
-    @Test("a first reveal is the page's size, fitted to 90% of the main display, at least the minimum, centred")
+    @Test("a first reveal is the page's size, fitted to 90% of the main display, at least the minimum, centered")
     func firstReveal() {
         #expect(RevealPlacement.contentSize(for: CGSize(width: 1280, height: 800), in: main) == CGSize(width: 1280, height: 788))
         #expect(RevealPlacement.contentSize(for: CGSize(width: 200, height: 100), in: main) == RevealPanel.minimumContentSize)
@@ -306,7 +306,7 @@ struct RevealPlacementTests {
         #expect(fitted == NSRect(x: 0, y: 0, width: 1440, height: 875), "the main display became smaller: \(fitted)")
         let gone = NSRect(x: 4000, y: 100, width: 800, height: 600)
         #expect(RevealPlacement.frame(saved: gone, defaultSize: CGSize(width: 800, height: 600), screens: [main, side])
-            == NSRect(x: 320, y: 138, width: 800, height: 600), "the display it was on is gone: centred on the main one")
+            == NSRect(x: 320, y: 138, width: 800, height: 600), "the display it was on is gone: centered on the main one")
     }
 
     @Test("the subtitle is the host for https, scheme and host otherwise, nothing without a host")

@@ -253,7 +253,7 @@ struct RunLimitTrait: TestTrait, SuiteTrait {
 
     /// Runs `body` against `limit` on `clock`, the way Swift Testing runs a test against its `.timeLimit`: the body and a
     /// timer race in one task group; when the timer wins it calls `expired` (the trait records the issue there), the body
-    /// is cancelled, and the group still waits for the body to return. Whatever the body throws after the timer won is
+    /// is canceled, and the group still waits for the body to return. Whatever the body throws after the timer won is
     /// dropped, as Swift Testing drops it.
     static func enforce(_ limit: Duration, on clock: RunClock, _ body: @Sendable () async throws -> Void,
                         expired: @escaping @Sendable (String) -> Void) async throws {
@@ -325,7 +325,7 @@ final class RunClock: Sendable {
     func exceeded(_ limit: Duration) -> String {
         "Run limit of \(Self.seconds(limit)) exceeded (.runLimit, ofs-faf.38): the test ran \(Self.seconds(run)) after waiting "
             + "\(Self.seconds(lockWait)) for the registry lock (\(mode)) and \(Self.seconds(turnWait)) for unstubbed's turn; "
-            + "the test is cancelled"
+            + "the test is canceled"
     }
 
     static func seconds(_ duration: Duration) -> String { String(format: "%.1f s", value(duration)) }
@@ -585,18 +585,18 @@ struct RegistryIsolationRuleTests {
 
     /// What the run limit's children saw.
     private final class Seen: Sendable {
-        let cancelled = Mutex(false)
+        let canceled = Mutex(false)
         let expired = Mutex<[String]>([])
     }
 
-    @Test("past its run limit a body is cancelled, and the issue names the limit, the run and the lock wait; turn waits do not count")
+    @Test("past its run limit a body is canceled, and the issue names the limit, the run and the lock wait; turn waits do not count")
     func runLimitFires() async throws {
         // A clock that waited 2.5 s for the lock: the run counts from its making, so a 0.5 s limit fires about 0.5 s on.
         let clock = RunClock(mode: .shared, lockWait: .milliseconds(2500))
         let started = ContinuousClock.now
         let seen = Seen()
         try await RunLimitTrait.enforce(.milliseconds(500), on: clock) {
-            do { try await Task.sleep(for: .seconds(30)) } catch { seen.cancelled.withLock { $0 = true } }
+            do { try await Task.sleep(for: .seconds(30)) } catch { seen.canceled.withLock { $0 = true } }
         } expired: { message in
             seen.expired.withLock { $0.append(message) }
         }
@@ -604,7 +604,7 @@ struct RegistryIsolationRuleTests {
         let expired = seen.expired.withLock { $0 }
         #expect(expired.count == 1 && expired.allSatisfy { $0.hasPrefix("Run limit of 0.5 s exceeded")
                     && $0.contains("after waiting 2.5 s for the registry lock (shared) and 0.0 s for unstubbed's turn") }, "\(expired)")
-        #expect(seen.cancelled.withLock { $0 }, "the body was cancelled")
+        #expect(seen.canceled.withLock { $0 }, "the body was canceled")
         #expect(ended >= .milliseconds(450) && ended < .seconds(10), "ended after \(ended)")
 
         // The run clock stands still while the test waits for unstubbed's turn.

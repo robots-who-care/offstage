@@ -5,7 +5,7 @@ import Testing
 /// What a cdhash pin does with real code: two different tiny programs, built here and signed ad hoc with the same
 /// identifier, as a helper re-signed by someone else would be. The pin to the first's hash accepts the first and
 /// refuses the second, on disk and as a running process (ofs-7cz.17). Everything lives in a temporary folder that is
-/// removed afterwards; the only process started is this test's own child, stopped by its pid.
+/// removed afterward; the only process started is this test's own child, stopped by its pid.
 @Suite("Code hash pinning", .enabled(if: CodeFixtures.isAvailable, "needs the developer tools' clang and /usr/bin/codesign"))
 struct CodePinningTests {
     private static let identifier = "test.offstage.peer-pin"

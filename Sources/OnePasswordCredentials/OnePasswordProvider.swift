@@ -267,7 +267,7 @@ public final class OnePasswordProvider: CredentialProvider {
             for (index, entry) in listed.enumerated() {
                 group.addTask { (index, await self.accountCandidates(entry.slot, label: entry.account.candidateLabel, origin: origin)) }
             }
-            var results = [Result<[CredentialCandidate], CredentialError>](repeating: .failure(.cancelled), count: listed.count)
+            var results = [Result<[CredentialCandidate], CredentialError>](repeating: .failure(.canceled), count: listed.count)
             for await (index, result) in group { results[index] = result }
             return results
         }

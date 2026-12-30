@@ -64,7 +64,7 @@ struct TextEntrySeamTests {
             let text = TextEntryMismatch(shownValue: "x", expectedLength: 1, cause: cause).causeText
             #expect(!text.isEmpty && !text.contains("\n"), "\(cause)")
         }
-        // The focus cause claims only what Offstage does: a check before each key, and its keys cancelled in the field's frame.
+        // The focus cause claims only what Offstage does: a check before each key, and its keys canceled in the field's frame.
         let focus = TextEntryMismatch(shownValue: "ab", expectedLength: 4, cause: .focusLeft(afterKeys: 2)).causeText
         #expect(focus.contains("after Offstage had sent it 2 keys") && focus.contains("checks the focus before each key") && focus.contains("cancels a key of its own"), "\(focus)")
         #expect(!focus.contains("nothing went to another element") && !focus.contains("never"), "\(focus)")

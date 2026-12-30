@@ -242,7 +242,7 @@ final class WebKitTab {
         settle.close()
         webView.stopLoading()
         host.tearDown(webView: webView)
-        // The navigation delegate is not nil afterwards: a challenge still on its way gets Offstage's answer, not WebKit's
+        // The navigation delegate is not nil afterward: a challenge still on its way gets Offstage's answer, not WebKit's
         // default handling (ofs-5uz.15).
         detachDelegates(from: webView)
     }
@@ -295,7 +295,7 @@ final class WebKitTab {
     /// Alert beeps swallowed on this tab's pages, the views the hosting switch replaced included.
     var suppressedBeepCount: Int { beepsOnReplacedViews + BeepAttribution.suppressedBeepCount(for: webView) }
 
-    /// File choosers this tab's pages asked for and Offstage cancelled (`TabUIDelegate`).
+    /// File choosers this tab's pages asked for and Offstage canceled (`TabUIDelegate`).
     var refusedFileChoosers: Int { uiDelegate.refusedFileChoosers }
 
     var summary: TabSummary {

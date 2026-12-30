@@ -134,7 +134,7 @@ struct QuitRequestTests {
         }
     }
 
-    @Test("an older announcement (a logout another app cancelled) no longer changes how the menubar Quit is answered")
+    @Test("an older announcement (a logout another app canceled) no longer changes how the menubar Quit is answered")
     func powerOffExpires() {
         #expect(QuitOrigin.powerOffWindow == .seconds(60))
         for age in [QuitOrigin.powerOffWindow + .milliseconds(1), .seconds(61), .seconds(3600)] {
@@ -165,8 +165,8 @@ struct QuitRequestTests {
         #expect(QuitDecision.decide(origin: .system(nil), phase: .sigterm) == .cancel)
     }
 
-    @Test("a system quit is never cancelled on its first request, whatever the reason")
-    func systemNeverCancelledFirst() {
+    @Test("a system quit is never canceled on its first request, whatever the reason")
+    func systemNeverCanceledFirst() {
         for reason in QuitReason.known + [.other(Self.code("zzzz")), nil] {
             for phase in [QuitPhase.running, .preparing, .prepared] {
                 var state = QuitState()
@@ -192,7 +192,7 @@ struct QuitRequestTests {
         #expect(state.request(from: .user) == .terminate)
     }
 
-    @Test("a logout: answered at once; a request re-entering during the wait is cancelled; the next one terminates")
+    @Test("a logout: answered at once; a request re-entering during the wait is canceled; the next one terminates")
     func systemSequence() {
         var state = QuitState()
         #expect(state.request(from: .system(.reallyLogOut)) == .answerNow(sayGoodbye: true))
@@ -228,7 +228,7 @@ struct QuitRequestTests {
 
     // MARK: SIGTERM (ofs-285.10)
 
-    @Test("a SIGTERM with no quit under way writes the stores; requests meanwhile are cancelled; its own request terminates, with no goodbye")
+    @Test("a SIGTERM with no quit under way writes the stores; requests meanwhile are canceled; its own request terminates, with no goodbye")
     func sigtermSequence() {
         var state = QuitState()
         #expect(state.signalReceived() == .writeStoresThenTerminate)

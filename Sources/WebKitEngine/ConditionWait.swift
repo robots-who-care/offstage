@@ -32,7 +32,7 @@ import WebKit
 ///
 /// **Ending.** `end()` invalidates the KVO observations, stops the close watch, gives the lease back and sends the abort
 /// to any slice still armed (one fire-and-forget call that ends this wait's observers in the main frame). It runs when
-/// `run()` returns for any reason (met, timeout, tab closed, cancelled), and at once, without the abort, when a dialog ends
+/// `run()` returns for any reason (met, timeout, tab closed, canceled), and at once, without the abort, when a dialog ends
 /// the call: the page is paused then, and a call sent now would run after the answer carrying a user gesture. A slice cut
 /// off so ends itself at its own timer once the page resumes, so no observer outlives its slice.
 @MainActor
@@ -111,7 +111,7 @@ final class ConditionWait {
 
     // MARK: Running
 
-    /// Waits until the condition holds, the timeout passes, the tab closes or the task is cancelled. A dialog that pauses
+    /// Waits until the condition holds, the timeout passes, the tab closes or the task is canceled. A dialog that pauses
     /// the page is the engine's to catch (`WebKitSession.whileUnblocked` cancels this task and answers with
     /// `outcome(endingWith:)`).
     func run() async -> ConditionOutcome {
@@ -119,7 +119,7 @@ final class ConditionWait {
         defer { end() }
         while true {
             if tab.settle.isClosed || tab.isClosed { return outcome(endingWith: .tabClosed) }
-            if Task.isCancelled { return outcome(endingWith: .cancelled) }
+            if Task.isCancelled { return outcome(endingWith: .canceled) }
             if isMet() { return outcome(endingWith: .met) }
             let now = ContinuousClock.now
             // A zero timeout still gets one read of the page before it ends.

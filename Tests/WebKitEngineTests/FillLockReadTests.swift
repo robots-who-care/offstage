@@ -19,7 +19,7 @@ import WebKit
 ///
 /// Hidden product tabs on a loopback fixture server (inline pages, `FixtureServer.inlinePages`); values from the fixture
 /// provider (harness/fixtures/creds.json: test data, loopback only). Values are compared in the page with the value as a
-/// call argument, never printed. No test clicks a `<select>`, date or colour control. Every test ends with the invisibility
+/// call argument, never printed. No test clicks a `<select>`, date or color control. Every test ends with the invisibility
 /// and silence checks of `SecretFillTests`.
 @MainActor
 @Suite("Fill lock on reads", .serialized, .registryIsolated, .timeLimit(.hangBackstop))

@@ -29,7 +29,7 @@ import WebKit
 ///    every page (no exception since BBC's banner is cleared first), and each remaining line's production line is the
 ///    one on its element, by the identity cross-check (marks the production side writes from Offstage's world). The
 ///    synthesis's name-based rule (`BarCompare`, with its URL fallback, over every Playwright line) is reported beside it
-///    for information (`nameRule`), never gated; so is the previous run's judgement (`previousRun`, BarMain).
+///    for information (`nameRule`), never gated; so is the previous run's judgment (`previousRun`, BarMain).
 /// 6. The fixture: every element with an explicit role, a widget role and a `data-expect` must have a production line
 ///    with a ref and that role. ElementInternals-only widgets are exempt (decision 2026-12-24, ofs-vhe.1).
 ///
@@ -179,7 +179,7 @@ final class BarRun {
         saveRaw(id, "playwright-ai.yaml", pwText)
         saveRaw(id, "production-snapshot.txt", Self.render(snapshot))
 
-        // 3-5, the previous judgement (information): the name-based rule over every Playwright line.
+        // 3-5, the previous judgment (information): the name-based rule over every Playwright line.
         let base = webView.url
         let compare = BarCompare.run(pw: pwLines, items: items, base: base)
         row["compare"] = compare.counts
@@ -453,9 +453,9 @@ final class BarRun {
     }
 
     static func category(_ f: [String: Any], productionEmpty: Bool) -> String {
-        let labelledBy = (f["labelledby"] as? NSNumber)?.intValue ?? 0
-        if labelledBy > 32 { return "aria-labelledby text over 32 characters" }
-        if labelledBy > 0 { return "aria-labelledby" }
+        let labeledBy = (f["labelledby"] as? NSNumber)?.intValue ?? 0
+        if labeledBy > 32 { return "aria-labelledby text over 32 characters" }
+        if labeledBy > 0 { return "aria-labelledby" }
         if f["select"] as? Bool == true && ((f["labels"] as? NSNumber)?.intValue ?? 0) > 0 { return "<label> of a <select>" }
         if f["cssContent"] as? Bool == true { return "CSS generated content (::before/::after)" }
         if f["hiddenText"] as? Bool == true { return "visually hidden text (clipped 1px box)" }
@@ -546,7 +546,7 @@ final class BarRun {
 
     /// `results`: per aria-ref the census tried and resolved, whether its hit test passed and, when not, why
     /// (`no-box`, `outside-viewport`, or `hit <tag>`), for items 3-5's reachable lines. The Playwright world cannot see
-    /// closed roots, so the hits that stopped at a possible host are settled afterwards by Offstage's world
+    /// closed roots, so the hits that stopped at a possible host are settled afterward by Offstage's world
     /// (`closedHostModes`) and counted as `closedRootStops`.
     private func playwrightCensus(_ lines: [PlaywrightLine], side: PlaywrightSide, tab: TabID)
         async -> (tally: [String: Any], failures: [HitFailure], results: [String: (ok: Bool, why: String?)]) {
@@ -763,12 +763,12 @@ final class BarRun {
                 for step in preparation["steps"] as? [[String: Any]] ?? [] {
                     let remaining = (step["remainingAfter"] as? [Int] ?? []).reduce(0, +)
                     lines.append("            prepared: \(step["kind"] ?? "?") \(String(describing: step["what"] ?? "").prefix(48)): overlay up after "
-                                 + "\(step["waitedMs"] ?? "?") ms (centre on \(step["centreBefore"] ?? "nothing")), removed \(step["removed"] ?? 0) matching "
-                                 + "\(step["overlay"] ?? "?"); checked: \(remaining) left, centre on \(step["centreAfter"] ?? "nothing")")
+                                 + "\(step["waitedMs"] ?? "?") ms (center on \(step["centerBefore"] ?? "nothing")), removed \(step["removed"] ?? 0) matching "
+                                 + "\(step["overlay"] ?? "?"); checked: \(remaining) left, center on \(step["centerAfter"] ?? "nothing")")
                 }
                 for check in preparation["recheckAfterMeasuring"] as? [[String: Any]] ?? [] {
                     lines.append("            after the census: \((check["remaining"] as? [Int] ?? []).reduce(0, +)) left of \(check["overlay"] ?? "?"), "
-                                 + "centre on \(check["centre"] ?? "nothing")")
+                                 + "center on \(check["center"] ?? "nothing")")
                 }
             }
             // The previous run (information, never gated): items 2-5 as the run before these rulings judged them.

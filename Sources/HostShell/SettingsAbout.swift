@@ -4,7 +4,7 @@ import OffstageIdentity
 // MARK: Credits
 
 /// One piece of third-party software or data inside the app, as the About pane credits it (ofs-ml8.22). The list is the
-/// same set `scripts/bundle.zsh` writes full licence texts for in `Acknowledgements.txt`: the Swift packages it names in
+/// same set `scripts/bundle.zsh` writes full license texts for in `Acknowledgments.txt`: the Swift packages it names in
 /// `linked_packages`, every Go module of the 1Password bridge (`Sources/OnePasswordBridge/go/go.mod`) and Go itself, and
 /// the notices it writes by hand (the public suffix list, the Lucide glyphs). The tests check it against those files and
 /// `Package.resolved`, so a new dependency cannot ship uncredited.
@@ -23,7 +23,7 @@ struct AboutCredit: Equatable, Sendable {
 
     /// The name the pane shows.
     var name: String
-    /// The licence by name; two names joined by "and" when both apply.
+    /// The license by name; two names joined by "and" when both apply.
     var license: String
     /// Where it comes from, or what it is for: the row's tooltip.
     var detail: String
@@ -74,8 +74,8 @@ enum AboutCredits {
                     detail: "The filled menu bar glyph", origin: .bundledNotice("Lucide Extended icons")),
     ]
 
-    /// Packages `Package.resolved` pins that put no code into the app or the helper (`scripts/check-acknowledgements.zsh`
-    /// finds none of their symbols), so neither `Acknowledgements.txt` nor the pane credits them. The tests require every
+    /// Packages `Package.resolved` pins that put no code into the app or the helper (`scripts/check-acknowledgments.zsh`
+    /// finds none of their symbols), so neither `Acknowledgments.txt` nor the pane credits them. The tests require every
     /// pin to be credited or listed here, and this list to be exactly the pins `scripts/bundle.zsh` leaves out.
     static let resolvedButNotLinked: Set<String> = ["swift-asn1", "swift-atomics", "swift-collections", "swift-nio"]
 }
@@ -87,18 +87,18 @@ enum AboutResources {
     /// The icon with its beam off, `assets/appicon/AppIconBeamOff.png` (made by `scripts/make-appicon.zsh`).
     static let beamOffIconName = "AppIconBeamOff"
     static let beamOffIconExtension = "png"
-    /// Offstage's own licence, a copy of the repository's `LICENSE`.
+    /// Offstage's own license, a copy of the repository's `LICENSE`.
     static let licenseName = "LICENSE"
     static let licenseExtension = "txt"
-    /// Every third-party licence and notice in full, written at bundling.
-    static let noticesName = "Acknowledgements"
+    /// Every third-party license and notice in full, written at bundling.
+    static let noticesName = "Acknowledgments"
     static let noticesExtension = "txt"
     /// The icon's name when the bundle's Info.plist does not give `CFBundleIconFile`.
     static let iconName = "AppIcon"
 }
 
 /// What the About pane shows from the app's bundle (ofs-ml8.22): the version and build, the icon with its beam on and
-/// off, Offstage's licence and the full third-party notices. Only Offstage's own bundle is read: any other (a test
+/// off, Offstage's license and the full third-party notices. Only Offstage's own bundle is read: any other (a test
 /// runner's, a binary run outside the app) gives nothing, and the pane falls back to words that say so.
 public struct SettingsAboutSource {
     /// `CFBundleShortVersionString`; nil outside the app bundle.
@@ -109,9 +109,9 @@ public struct SettingsAboutSource {
     public var icon: NSImage?
     /// The same artwork with the beam off.
     public var beamOffIcon: NSImage?
-    /// The text of Offstage's licence.
+    /// The text of Offstage's license.
     public var licenseText: String?
-    /// The full third-party notices (`Acknowledgements.txt`).
+    /// The full third-party notices (`Acknowledgments.txt`).
     public var notices: String?
     /// Whether Reduce Motion is on now; read at each toggle of the beam.
     public var reducesMotion: @MainActor () -> Bool
@@ -188,9 +188,9 @@ final class BeamToggleButton: NSButton {
 
 /// The About pane (ofs-ml8.22), in place of an About window, menu item or the standard About panel: the Spotlight icon,
 /// which a click turns the beam off and on, the name, the version and build from the bundle, the stage line, Offstage's
-/// licence with its text behind a disclosure, and the credits (the third-party software inside the app, each with its
-/// licence) with every licence text and notice behind a second disclosure. Standard controls, system fonts and colours
-/// only. VoiceOver reads it top to bottom: the icon button, the name, the version, the stage line, the licence, then
+/// license with its text behind a disclosure, and the credits (the third-party software inside the app, each with its
+/// license) with every license text and notice behind a second disclosure. Standard controls, system fonts and colors
+/// only. VoiceOver reads it top to bottom: the icon button, the name, the version, the stage line, the license, then
 /// the credits.
 ///
 /// The beam's state lives in the pane only: nothing is stored, so each new Settings window opens with the beam on.
@@ -199,16 +199,16 @@ final class AboutSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSou
     static let name = "Offstage"
     static let stageLine = "Works offstage, so you can stay on."
     static let unbundledVersion = "Version unknown (not running from the app bundle)"
-    /// The licence's name when the bundle has no licence file; a test keeps it equal to the first line of `LICENSE`.
+    /// The license's name when the bundle has no license file; a test keeps it equal to the first line of `LICENSE`.
     static let fallbackLicenseName = "MIT License"
-    static let licenseHeading = "Licence"
-    static let licenseTextTitle = "Licence Text"
-    static let missingLicenseText = "The licence's full text ships inside the app as LICENSE.txt, a copy of the LICENSE "
+    static let licenseHeading = "License"
+    static let licenseTextTitle = "License Text"
+    static let missingLicenseText = "The license's full text ships inside the app as LICENSE.txt, a copy of the LICENSE "
         + "file in Offstage's source. This copy of Offstage is not running from its app bundle."
     static let creditsHeading = "Credits"
-    static let creditsNote = "Offstage includes this third-party software and data, each under its own licence."
-    static let noticesTitle = "Licence Texts and Notices"
-    static let missingNotices = "The full licence texts and notices ship inside the app as Acknowledgements.txt. This "
+    static let creditsNote = "Offstage includes this third-party software and data, each under its own license."
+    static let noticesTitle = "License Texts and Notices"
+    static let missingNotices = "The full license texts and notices ship inside the app as Acknowledgments.txt. This "
         + "copy of Offstage is not running from its app bundle."
     static let iconLabel = "Offstage icon"
     static let iconHelp = "Turns the stage light's beam off and on."
@@ -233,12 +233,12 @@ final class AboutSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSou
     let licenseButton = NSButton(title: AboutSettingsPane.licenseTextTitle, target: nil, action: nil)
     let licenseScroll: NSScrollView
     let licenseTextView: NSTextView
-    let creditsTable = SettingsLayout.table(columns: [(Column.software, "Software", 300), (Column.license, "Licence", 240)])
+    let creditsTable = SettingsLayout.table(columns: [(Column.software, "Software", 300), (Column.license, "License", 240)])
     let noticesButton = NSButton(title: AboutSettingsPane.noticesTitle, target: nil, action: nil)
     let noticesScroll: NSScrollView
     let noticesTextView: NSTextView
     let credits = AboutCredits.all
-    /// The licence the pane names: the first line of the bundled licence, else `fallbackLicenseName`.
+    /// The license the pane names: the first line of the bundled license, else `fallbackLicenseName`.
     let licenseName: String
     /// The two pictures the icon swaps between, at `iconSize`.
     let beamOnImage: NSImage
@@ -261,7 +261,7 @@ final class AboutSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSou
         let license = Self.textScroll(source.licenseText ?? Self.missingLicenseText, height: 150, label: "Text of the \(licenseName)")
         licenseScroll = license.scroll
         licenseTextView = license.textView
-        let notices = Self.textScroll(source.notices ?? Self.missingNotices, height: 200, label: "Third-party licence texts and notices")
+        let notices = Self.textScroll(source.notices ?? Self.missingNotices, height: 200, label: "Third-party license texts and notices")
         noticesScroll = notices.scroll
         noticesTextView = notices.textView
 
@@ -321,7 +321,7 @@ final class AboutSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSou
             scroll.isHidden = true
         }
 
-        creditsTable.setAccessibilityLabel("Third-party software and licences")
+        creditsTable.setAccessibilityLabel("Third-party software and licenses")
         creditsTable.allowsEmptySelection = true
         creditsTable.dataSource = self
         creditsTable.delegate = self
@@ -343,7 +343,7 @@ final class AboutSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSou
         }
     }
 
-    /// The licence's name: the first line of its text that is not empty.
+    /// The license's name: the first line of its text that is not empty.
     static func licenseName(from text: String?) -> String? {
         text?.split(whereSeparator: \.isNewline).lazy
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -383,7 +383,7 @@ final class AboutSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSou
         onLayoutChange?()
     }
 
-    /// Opens or closes the licence text, as its disclosure button would.
+    /// Opens or closes the license text, as its disclosure button would.
     func showLicenseText(_ shown: Bool) {
         licenseButton.state = shown ? .on : .off
         disclosureToggled(licenseButton)

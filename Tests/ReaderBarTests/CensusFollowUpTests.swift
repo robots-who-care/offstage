@@ -291,9 +291,9 @@ struct CensusFollowUpTests {
         #expect(entry(agent, "closedHost")["hitOk"] as? Bool == true && entry(agent, "closedHost")["closedStop"] as? Bool == true)
         #expect(playwright["closedButton"] is NSNull, "the Playwright world has no element inside a closed root")
         #expect(entry(playwright, "closedHost")["hitOk"] as? Bool == true && entry(playwright, "closedHost")["closedStop"] as? Bool == false,
-                "a world that cannot see closed roots cannot tell; the census asks Offstage's world afterwards")
+                "a world that cannot see closed roots cannot tell; the census asks Offstage's world afterward")
 
-        // That afterwards: the hosts the Playwright world kept, marked there and read from Offstage's world.
+        // That afterward: the hosts the Playwright world kept, marked there and read from Offstage's world.
         _ = try await webView.callAsyncJavaScript("document.querySelector('#closed').setAttribute('data-t', '0');"
             + "document.querySelector('#open').setAttribute('data-t', '1');", arguments: [:], in: nil, contentWorld: PlaywrightSide.world)
         let modes = try await webView.callAsyncJavaScript(BarScripts.hostModes, arguments: ["attr": "data-t"], in: nil,

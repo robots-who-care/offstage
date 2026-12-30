@@ -18,7 +18,7 @@ struct SessionStartMatchingTests {
 
         let answer = ledger.applySessionStart(event("new"))
 
-        #expect(answer == SessionEventAcknowledgement(outcome: .rebound, previousSessionID: "old", sessionID: "new"))
+        #expect(answer == SessionEventAcknowledgment(outcome: .rebound, previousSessionID: "old", sessionID: "new"))
         #expect(ledger.sessionID(ofConnection: attachment.connectionID) == "new")
         let old = ledger.record(for: "old")
         #expect(old?.state == .detached && old?.detachCount == 1 && old?.keepUntil != nil)
@@ -138,7 +138,7 @@ struct SessionStartWireTests {
         let answer = await helper.sendSessionEvent(event("after"))
         let second = try await helper.request(id: 2, method: "tools/call", params: #"{"name":"read","arguments":{}}"#)
 
-        #expect(answer == SessionEventAcknowledgement(outcome: .rebound, previousSessionID: "before", sessionID: "after"))
+        #expect(answer == SessionEventAcknowledgment(outcome: .rebound, previousSessionID: "before", sessionID: "after"))
         #expect(text(first) == "before")
         #expect(text(second) == "after")
         let sessions = Dictionary(uniqueKeysWithValues: fixture.ledger.snapshot().sessions.map { ($0.claudeSessionID, $0) })

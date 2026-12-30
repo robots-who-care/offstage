@@ -72,7 +72,7 @@ struct PageNoticeToolTests {
 
         let reply = try await rig.navigate("https://a.test/one")
         #expect(reply.notices.map(\.line) == [
-            "The page asked to choose files (several at once) and Offstage cancelled the chooser, as Cancel would: uploading files is not supported yet, so the page got no file.",
+            "The page asked to choose files (several at once) and Offstage canceled the chooser, as Cancel would: uploading files is not supported yet, so the page got no file.",
             "The page's color picker on tab tab-other was not shown (2 times): pages in Offstage never open native pickers. Set the value with fill as #rrggbb.",
             "A server this tab loaded from asked for an HTTP sign-in (Basic) and Offstage sent no credentials, so what asked for it (the page itself, a frame or a resource) got the server's own answer, often a 401 page. HTTP sign-in is not supported in v1.",
         ])

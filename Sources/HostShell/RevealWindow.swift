@@ -160,7 +160,7 @@ final class RevealWindowController: NSObject, NSWindowDelegate {
     }
 
     /// The saved frame when it is still on a display, else the first reveal's: the page's size, fitted to the main display
-    /// and centred on it.
+    /// and centered on it.
     private func place(saved: NSRect?, screens: [NSRect]) {
         let main = screens.first ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         panel.setContentSize(RevealPlacement.contentSize(for: request.contentSize, in: main))
@@ -174,7 +174,7 @@ final class RevealWindowController: NSObject, NSWindowDelegate {
         if panel.subtitle != subtitle { panel.subtitle = subtitle }
     }
 
-    /// Ends a sheet on the window (the open panel of a page's file chooser) as cancelled, so the page gets its answer before
+    /// Ends a sheet on the window (the open panel of a page's file chooser) as canceled, so the page gets its answer before
     /// it leaves the window.
     func endSheet() {
         if let sheet = panel.attachedSheet { panel.endSheet(sheet, returnCode: .cancel) }
@@ -220,7 +220,7 @@ enum RevealPlacement {
 
     /// The frame to open at. `saved` is the session's last frame: kept when its top edge (where the title bar is) lies on
     /// one of `screens` (their visible frames), shrunk to fit that screen if it has become smaller. Otherwise a frame of
-    /// `defaultSize` centred on the first screen, the main display.
+    /// `defaultSize` centered on the first screen, the main display.
     static func frame(saved: NSRect?, defaultSize: CGSize, screens: [NSRect]) -> NSRect {
         if let saved, saved.width > 0, saved.height > 0,
            let screen = screens.first(where: { $0.contains(NSPoint(x: saved.midX, y: saved.maxY - 1)) }) {

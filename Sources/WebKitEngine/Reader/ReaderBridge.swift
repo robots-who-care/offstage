@@ -715,9 +715,9 @@ final class ReaderBridge {
         let target = try await resolve(ref, timeout: timeout)
         guard let scriptRef = target.scriptRef, let frame = target.frame else {
             guard let rect = target.line.rect else { throw .actionFailed("the read has no box for this element") }
-            let centre = CGPoint(x: rect.midX, y: rect.midY)
+            let center = CGPoint(x: rect.midX, y: rect.midY)
             let viewport = webView.bounds
-            return ReaderHitTarget(point: centre, framePoint: centre, inViewport: viewport.contains(centre), hit: nil, hitTag: nil,
+            return ReaderHitTarget(point: center, framePoint: center, inViewport: viewport.contains(center), hit: nil, hitTag: nil,
                                    via: nil, source: .extraction)
         }
         let reply = try await callInFrame("offstageReader.point(ref)", ["ref": scriptRef], frame: frame, ref: ref, timeout: timeout)
@@ -944,7 +944,7 @@ private final class TokenHolders {
 
     /// Releases the token in every frame still listed, all at once, each within `timeout`. A failure is ignored: a
     /// frame that is gone, or holds another document, took the list with it. The calls are unstructured tasks, so a
-    /// cancelled read still releases.
+    /// canceled read still releases.
     func releaseAll(_ join: ReaderJoin, timeout: Duration = .seconds(2)) async {
         let pending = Array(frames.values)
         frames = [:]

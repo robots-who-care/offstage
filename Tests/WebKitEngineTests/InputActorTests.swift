@@ -10,7 +10,7 @@ import WebKit
 /// The input actor against real, hidden web views and the repository's fixture pages. No window is
 /// ever created; each test ends by checking that no window of this process is visible, and that
 /// the app never became active. Every engine is pinned to the SPI route (`InputRouter.spiOnly`,
-/// ofs-vhe.10): these tests are about trusted-only behaviour (the trusted sequence, WebKit's own
+/// ofs-vhe.10): these tests are about trusted-only behavior (the trusted sequence, WebKit's own
 /// focusing click, key presses, node-id targets, WebKit's summaries and failures), which the script
 /// route cannot give, so a fallthrough must never stand in for the actor here. The route-agnostic
 /// input suite runs on each route in `InputRouterTests`.

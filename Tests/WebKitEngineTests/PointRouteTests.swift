@@ -318,7 +318,7 @@ struct PointRouteTests {
             try await rig.perform(.select(.ref(try rig.ref("combobox", "Pick")), value: "b"))
             #expect(try await rig.page("return [document.getElementById('pick').value, document.getElementById('other').value]") as? [String] == ["b", "a"])
 
-            // A select by raw node id marks the element in the page world, and the page moves the mark to its neighbour:
+            // A select by raw node id marks the element in the page world, and the page moves the mark to its neighbor:
             // WebKit's identity check refuses before any script acts on either select.
             _ = try await rig.page("document.getElementById('pick').value = 'a'; window.__fixtureHits = []; return true")
             let pickUID = try #require(try rig.line("combobox", "Pick").uid)
@@ -509,7 +509,7 @@ struct PointRouteTests {
 
     // MARK: Slots, keys and scroll
 
-    @Test("a shadow button labelled by a slotted light-DOM span is clicked at the span, inside it in the flat tree (open and closed roots)",
+    @Test("a shadow button labeled by a slotted light-DOM span is clicked at the span, inside it in the flat tree (open and closed roots)",
           .runLimit(.minutes(1)))
     func slottedLabel() async throws {
         try await unstubbed {
