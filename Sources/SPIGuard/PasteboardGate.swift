@@ -22,8 +22,14 @@ import Synchronization
 /// Every method it replaces is public API, apart from `setDataProvider:forTypes:`, which NSPasteboard implements without
 /// declaring it (NSPasteboardItem declares it) and which is replaced only when present. Only the replacement is unusual,
 /// and only SPIGuard may change method implementations. Nothing here reads or writes a system pasteboard: the install checks the redirect by identity, and
-/// the backstop never calls through. There is no way to write the system clipboard while the gate is installed; M7 adds
-/// one for a session a person has taken over (`ClipboardPolicy`).
+/// the backstop never calls through.
+///
+/// **The person's own editing (ofs-fs8).** One deliberate way through: `forPersonEditing(_:)`, which the text fields of
+/// Offstage's own windows wrap around a copy, cut or paste the person gave (HostShell's `PersonFieldEditor`). While it
+/// runs, on the main thread only, the general pasteboard is the system's again, and writes to it pass; the Find, font and
+/// ruler names stay redirected. No page can write inside it: every page write is a message WebKit handles on the main
+/// thread, and the scope holds the main thread for one synchronous editing command. M7 adds another way for a session a
+/// person has taken over (`ClipboardPolicy`).
 public enum PasteboardGate {
     /// The system pasteboards the gate keeps pages away from.
     public enum Board: String, Sendable, Equatable, CaseIterable, Codable {
@@ -131,6 +137,47 @@ public enum PasteboardGate {
         pasteboard.clearContents()
     }
 
+    // MARK: The person's own editing
+
+    /// Runs `body`, one editing command a person gave in a text field of Offstage's own windows (copy, cut, paste, or the
+    /// check of whether one is possible), with the general pasteboard handed back to them: a copy reaches the system
+    /// clipboard and a paste reads it, as in any Mac app. It is the person's own action in their own window, so it is
+    /// not a page's write and is never captured for an agent.
+    ///
+    /// Only the main thread sees the change, and only until `body` returns: `+generalPasteboard` and
+    /// `+pasteboardWithName:` give the system general pasteboard (or `personEditingStandIn`), and writes to it pass the
+    /// backstop. The Find, font and ruler names stay redirected. A write that reaches one of the private pasteboards
+    /// meanwhile is dropped and counted as a backstop drop, so a person's text can never land where the engine reads a
+    /// page's write. Nothing else may call this: a page's write, an agent's action and Offstage's own code outside the
+    /// person's text fields stay behind the gate.
+    @MainActor
+    public static func forPersonEditing<Result>(_ body: () throws -> Result) rethrows -> Result {
+        state.withLock { $0.personEditing += 1 }
+        defer { state.withLock { $0.personEditing -= 1 } }
+        return try body()
+    }
+
+    /// True while `forPersonEditing(_:)` runs, on the main thread; false on every other thread.
+    public static var isPersonEditing: Bool {
+        Thread.isMainThread && state.withLock { $0.personEditing > 0 }
+    }
+
+    /// Tests only: a pasteboard that stands in for the system general pasteboard. `forPersonEditing(_:)` hands it out in
+    /// place of the system one, and the gate treats it exactly as it treats the system one: outside the scope a write to
+    /// it is dropped by the backstop. Nil (the default) is the system general pasteboard. Set it before the first
+    /// person's edit of a test, so a test never touches the person's clipboard.
+    public static var personEditingStandIn: NSPasteboard.Name? {
+        get { state.withLock { $0.personStandIn }.map { NSPasteboard.Name(rawValue: $0) } }
+        set { state.withLock { $0.personStandIn = newValue?.rawValue } }
+    }
+
+    /// The general pasteboard's name for a person's edit running on this thread now: the stand-in's or the system's.
+    /// Nil outside `forPersonEditing(_:)` and off the main thread.
+    private static func personGeneralName() -> String? {
+        guard Thread.isMainThread else { return nil }
+        return state.withLock { $0.personEditing > 0 ? ($0.personStandIn ?? Board.general.systemName.rawValue) : nil }
+    }
+
     // MARK: State
 
     private struct State {
@@ -139,6 +186,10 @@ public enum PasteboardGate {
         var blockedCount = 0
         var recentBlocked: [String] = []
         var clearing = 0
+        /// Open `forPersonEditing(_:)` calls (main thread only).
+        var personEditing = 0
+        /// `personEditingStandIn`'s name.
+        var personStandIn: String?
     }
 
     private static let state = Mutex(State())
@@ -187,12 +238,17 @@ public enum PasteboardGate {
     private typealias NamedFactory = @convention(c) (AnyObject, Selector, NSString?) -> NSPasteboard?
     private typealias GeneralGetter = @convention(c) (AnyObject, Selector) -> NSPasteboard?
 
+    /// The general name inside a person's edit gives the system general pasteboard (or the stand-in), by the original
+    /// factory; every other system name, and the general name otherwise, gives its private pasteboard.
     private static func replaceNamedFactory() -> Bool {
         let selector = NSSelectorFromString("pasteboardWithName:")
         guard let method = class_getClassMethod(NSPasteboard.self, selector) else { return false }
         let original = unsafeBitCast(method_getImplementation(method), to: NamedFactory.self)
         let replacement: @convention(block) (AnyObject, NSString?) -> NSPasteboard? = { receiver, name in
-            if let name, let board = Board(systemName: name as String), let capture = captures?.boards[board] { return capture }
+            if let name, let board = Board(systemName: name as String) {
+                if board == .general, let person = personGeneralName() { return original(receiver, selector, person as NSString) }
+                if let capture = captures?.boards[board] { return capture }
+            }
             return original(receiver, selector, name)
         }
         method_setImplementation(method, imp_implementationWithBlock(replacement))
@@ -204,7 +260,11 @@ public enum PasteboardGate {
         guard let method = class_getClassMethod(NSPasteboard.self, selector) else { return false }
         let original = unsafeBitCast(method_getImplementation(method), to: GeneralGetter.self)
         let replacement: @convention(block) (AnyObject) -> NSPasteboard? = { receiver in
-            captures?.boards[.general] ?? original(receiver, selector)
+            if let person = personGeneralName() {
+                // A stand-in's name is no system name, so the replaced factory passes it to the original.
+                return person == Board.general.systemName.rawValue ? original(receiver, selector) : NSPasteboard(name: NSPasteboard.Name(person))
+            }
+            return captures?.boards[.general] ?? original(receiver, selector)
         }
         method_setImplementation(method, imp_implementationWithBlock(replacement))
         return true
@@ -220,18 +280,33 @@ public enum PasteboardGate {
     ]
 
     private enum Route {
-        /// Not a system pasteboard and not ours: an app pasteboard, the drag pasteboard.
+        /// Not a system pasteboard and not ours (an app pasteboard, the drag pasteboard), or the general pasteboard
+        /// inside a person's edit.
         case pass
         case capture(Board)
         case block
     }
 
+    /// A private pasteboard's write is captured, except inside a person's edit, where it is dropped (a person's text
+    /// never goes where the engine reads a page's). The system general pasteboard (or the stand-in) passes inside a
+    /// person's edit; any other system pasteboard, and the general one otherwise, is dropped.
     private static func route(of receiver: AnyObject, _ selector: Selector) -> Route {
         guard let pasteboard = receiver as? NSPasteboard else { return .pass }
         let name = pasteboard.name.rawValue
-        if let board = state.withLock({ $0.captureNames[name] }) { return .capture(board) }
-        guard Board(systemName: name) != nil else { return .pass }
-        let description = "\(NSStringFromSelector(selector)) on \(name)"
+        let (capture, standIn, personEditing) = state.withLock { ($0.captureNames[name], $0.personStandIn, $0.personEditing > 0) }
+        let isPersonEditing = personEditing && Thread.isMainThread
+        if let board = capture {
+            guard isPersonEditing else { return .capture(board) }
+            return block("\(NSStringFromSelector(selector)) on \(name) during a person's edit")
+        }
+        let isGeneral = name == Board.general.systemName.rawValue || name == standIn
+        if isGeneral, isPersonEditing { return .pass }
+        guard isGeneral || Board(systemName: name) != nil else { return .pass }
+        return block("\(NSStringFromSelector(selector)) on \(name)")
+    }
+
+    /// Counts, logs and lists a dropped write.
+    private static func block(_ description: String) -> Route {
         state.withLock { state in
             state.blockedCount += 1
             state.recentBlocked = Array((state.recentBlocked + [description]).suffix(10))

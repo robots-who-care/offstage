@@ -1,4 +1,5 @@
 import AppKit
+import SPIGuard
 
 /// The words the reopen fallback window and the first run share (docs/macos-design.md: verb-led title-case buttons,
 /// sentence case elsewhere). "Allow in the Menu Bar" is System Settings' wording on macOS 26 (a secondary source,
@@ -84,22 +85,49 @@ enum PersonWindowLayout {
 
 /// A window a person asked for. Offstage has no main menu, on purpose: an agent's Meta chord that a page leaves unhandled
 /// goes back to AppKit, where a main menu's key equivalents would act on it (docs/architecture.md, "NSEvent input
-/// route"). So the shortcuts a person expects in these windows are answered by the window itself, and only while it is
-/// the key window, which an agent's input never reaches: ⌘, opens Settings (`onSettingsShortcut`), ⌘Q is the person's
-/// Quit, which warns first while sessions are connected (`onQuitShortcut`, ofs-aua; both set by
-/// `PersonWindowCoordinator`), and ⌘W closes the window. A control with the key equivalent answers it first: the
-/// fallback window's Quit button takes ⌘Q, and sends the same Quit.
+/// route"). So the shortcuts a person expects in these windows are answered by the window itself: ⌘, opens Settings
+/// (`onSettingsShortcut`), ⌘Q is the person's Quit, which warns first while sessions are connected (`onQuitShortcut`,
+/// ofs-aua; both set by `PersonWindowCoordinator`), ⌘W closes the window, and the Edit menu's keys edit the focused text
+/// field (`PersonEditingCommand`, ofs-fs8): ⌘Z undo, ⇧⌘Z redo, ⌘X cut, ⌘C copy, ⌘V paste and ⌘A select all. A control
+/// with the key equivalent answers it first: the fallback window's Quit button takes ⌘Q, and sends the same Quit.
+///
+/// **Only the person's keys.** The window answers a key only when it was sent to this window. AppKit delivers a person's
+/// key to the key window with that window's number; a key WebKit hands back to AppKit for a page carries the number of
+/// the session's parked window, which is never key, and the beep suppression drops it before any window sees it
+/// (`AppKitPatches`). The check here keeps that true without the suppression.
+///
+/// **Text fields.** Plain text fields are edited with a `PersonFieldEditor`, whose copy, cut and paste reach the
+/// person's clipboard past the clipboard gate (`PasteboardGate.forPersonEditing(_:)`); secure fields keep AppKit's.
 @MainActor
 final class PersonWindow: NSWindow {
     /// What ⌘, does; nil leaves the key to the window's controls.
     var onSettingsShortcut: (@MainActor () -> Void)?
     /// What ⌘Q does; nil leaves the key to the window's controls.
     var onQuitShortcut: (@MainActor () -> Void)?
+    /// The field editor for plain text fields, made on the first edit.
+    private var personFieldEditor: PersonFieldEditor?
+
+    override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? {
+        guard PersonFieldEditor.edits(object) else { return super.fieldEditor(createFlag, for: object) }
+        if personFieldEditor == nil, createFlag { personFieldEditor = PersonFieldEditor.make() }
+        return personFieldEditor
+    }
+
+    /// True for a key sent to another window: one with a window number that is not this window's. A key built with no
+    /// window (number 0), as the tests build them, is taken as this window's.
+    func isForAnotherWindow(_ event: NSEvent) -> Bool {
+        event.windowNumber > 0 && event.windowNumber != windowNumber
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard !isForAnotherWindow(event) else { return false }
         if super.performKeyEquivalent(with: event) { return true }
-        guard event.type == .keyDown,
-              event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]) == .command
+        guard event.type == .keyDown else { return false }
+        if let command = PersonEditingCommand(event: event) {
+            perform(command)
+            return true
+        }
+        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]) == .command
         else { return false }
         switch event.charactersIgnoringModifiers {
         case ",":
@@ -117,5 +145,31 @@ final class PersonWindow: NSWindow {
         default:
             return false
         }
+    }
+
+    /// Sends `command` as the Edit menu's item would: to the first responder in this window's chain that implements its
+    /// action (the field editor, or the window itself for undo and redo), if that responder says it is possible now (a
+    /// copy needs a selection, an undo something to undo). When it is not, nothing happens and the key is still
+    /// answered, so it never ends in the alert sound. Cut, copy and paste run inside
+    /// `PasteboardGate.forPersonEditing(_:)`, whichever responder takes them.
+    func perform(_ command: PersonEditingCommand) {
+        var responder = firstResponder
+        while let current = responder, !current.responds(to: command.action) { responder = current.nextResponder }
+        guard let target = responder else { return }
+        let send = {
+            guard Self.isEnabled(command, at: target) else { return }
+            _ = target.tryToPerform(command.action, with: nil)
+        }
+        if command.usesClipboard { PasteboardGate.forPersonEditing(send) } else { send() }
+    }
+
+    /// Asks `target` whether `command` is possible now, with a menu item that is in no menu, as a menu asks before it
+    /// sends an item's action; a target that validates nothing takes every command.
+    private static func isEnabled(_ command: PersonEditingCommand, at target: NSResponder) -> Bool {
+        let item = NSMenuItem(title: command.title, action: command.action, keyEquivalent: command.key)
+        item.keyEquivalentModifierMask = command.modifiers
+        if let validating = target as? NSMenuItemValidation { return validating.validateMenuItem(item) }
+        if let validating = target as? NSUserInterfaceValidations { return validating.validateUserInterfaceItem(item) }
+        return true
     }
 }

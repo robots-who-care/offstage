@@ -278,6 +278,61 @@ struct ClipboardTests {
         await rig.finish()
     }
 
+    // MARK: The person's own editing (ofs-fs8)
+
+    @Test("a person's copy and paste in Offstage's own text field reach their clipboard and never the capture; a page's copy stays captured",
+          .runLimit(.minutes(1)))
+    func personEditing() async throws {
+        let status = ClipboardCapture.shared.ensureInstalled()
+        try #require(status.isProtecting, "\(status)")
+        // A pasteboard with a unique name stands in for the system general one; the gate treats it as the system one.
+        let standIn = NSPasteboard.withUniqueName()
+        PasteboardGate.personEditingStandIn = standIn.name
+        defer {
+            PasteboardGate.personEditingStandIn = nil
+            standIn.releaseGlobally()
+        }
+
+        // Outside a person's edit the stand-in is behind the backstop, as the system general pasteboard is.
+        let blocked = PasteboardGate.blockedWriteCount
+        let standInCount = standIn.changeCount
+        #expect(standIn.clearContents() == 0)
+        #expect(PasteboardGate.blockedWriteCount == blocked + 1 && standIn.changeCount == standInCount)
+        // Inside one, a write that reaches the private pasteboard is dropped, so the capture never sees it.
+        let privateBoard = try #require(PasteboardGate.captureBoard(.general))
+        let privateCount = privateBoard.changeCount
+        let captured = ClipboardCapture.shared.capturedCount
+        PasteboardGate.forPersonEditing { _ = privateBoard.clearContents() }
+        #expect(PasteboardGate.blockedWriteCount == blocked + 2 && privateBoard.changeCount == privateCount)
+        #expect(PasteboardGate.recentBlockedWrites.last?.hasSuffix("during a person's edit") == true, "\(PasteboardGate.recentBlockedWrites)")
+
+        let rig = try await Rig.make()
+        try await rig.read()
+        // The person's copy, as a text field of Offstage's own windows makes it (HostShell's PersonFieldEditor).
+        let field = NSTextView()
+        field.string = "acct-person-fixture"
+        field.selectAll(nil)
+        PasteboardGate.forPersonEditing { field.copy(nil) }
+        #expect(standIn.string(forType: .string) == "acct-person-fixture")
+        #expect(privateBoard.changeCount == privateCount, "the person's copy reached the private pasteboard")
+
+        // A page's copy right after: captured for the agent exactly as before, and kept off the person's clipboard.
+        let exec = try await rig.perform(.click(.ref(try rig.ref("Copy with execCommand"))))
+        print("CLIPBOARD-RECORD page copy after a person's copy: route \(exec.route?.rawValue ?? "nil"), writes \(exec.clipboardWrites)")
+        #expect(texts(exec.clipboardWrites) == ["fx-clip-button-trusted"])
+        #expect(standIn.string(forType: .string) == "acct-person-fixture", "the page's write reached the person's clipboard")
+
+        // The person's paste reads their clipboard, never the page's write.
+        let target = NSTextView()
+        PasteboardGate.forPersonEditing { target.paste(nil) }
+        #expect(target.string == "acct-person-fixture")
+        let notices = try await rig.engine.takePageNotices(in: rig.session)
+        #expect(notices.clipboardWrites.isEmpty && notices.withheldClipboardWrites == 0, "the person's edit reached the session: \(notices)")
+        #expect(ClipboardCapture.shared.capturedCount >= captured + 1)
+        #expect(!PasteboardGate.isPersonEditing && NSPasteboard.general === privateBoard)
+        await rig.finish()
+    }
+
     // MARK: Evaluate
 
     @Test("evaluate: navigator.clipboard.writeText and execCommand with the page's copy handler, held for the next reply",
