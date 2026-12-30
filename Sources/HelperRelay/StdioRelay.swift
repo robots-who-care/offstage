@@ -221,6 +221,29 @@ public enum HelperCommands {
         return "dev-credential-provider=\(name)"
     }
 
+    /// `--dev-credentials-probe <origin> [--resolve]`: asks a dev-signed app's credential provider for the items matching
+    /// an `http` or `https` origin, and with `resolve` reads the first one's password (ofs-57v.2's sitting). The app
+    /// answers counts, states and times only. It may wait on the password manager's approval prompt (60 s for the list,
+    /// again for the read), so this waits longer than the other hooks. Prints the app's answer as JSON.
+    public static func credentialsProbeForTests(origin: String, resolve: Bool) -> Int32 {
+        guard let command = credentialsProbeCommand(origin: origin, resolve: resolve) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-credentials-probe takes an origin such as https://example.com, then optionally --resolve\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command, timeout: .seconds(200))
+    }
+
+    /// The wire command for `--dev-credentials-probe`, or nil unless `origin` is an `http` or `https` URL with a host
+    /// and nothing but an optional port and path after it.
+    static func credentialsProbeCommand(origin: String, resolve: Bool) -> String? {
+        guard origin.count <= 2048, let url = URL(string: origin), let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http", let host = url.host(percentEncoded: false), !host.isEmpty,
+              url.query == nil, url.fragment == nil, url.user == nil, url.password == nil else { return nil }
+        let request: [String: Any] = ["origin": origin, "resolve": resolve]
+        guard let data = try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys, .withoutEscapingSlashes]) else { return nil }
+        return "dev-credentials-probe=" + String(decoding: data, as: UTF8.self)
+    }
+
     /// `--dev-gate <command>`: sends `dev-gate-run=<json>` or `dev-gate-status` to a dev-signed app
     /// (harness/gate.zsh --bundle). Anything else is refused here, so the flag is no general channel.
     public static func gateCommandForTests(_ command: String) -> Int32 {

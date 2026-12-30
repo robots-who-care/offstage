@@ -26,6 +26,9 @@
 //                                              contacts nothing (dev-signed apps only; ofs-57v.2)
 //        offstage-mcp --dev-credential-provider <1password|fixture>  test hook: switch the app's credential provider
 //                                              until it quits; fixture exists in dev builds only (dev-signed apps only; ofs-57v.3)
+//        offstage-mcp --dev-credentials-probe <origin> [--resolve]  test hook: ask the app's credential provider for the
+//                                              items matching the origin, and with --resolve read the first one's password;
+//                                              prints counts, states and times only (dev-signed apps only; ofs-57v.2)
 //
 // Debug environment: OFFSTAGE_MCP_HELPER_LOG=<path> (event log) and OFFSTAGE_MCP_TRACE=<path>
 // (every frame, verbatim).
@@ -83,6 +86,11 @@ func printUsage() -> Never {
            offstage-mcp --dev-credential-provider <1password|fixture>
                                                 switch the app's credential provider until it quits; the fixture provider
                                                 (harness/fixtures/creds.json) is compiled into dev builds only (dev builds only)
+           offstage-mcp --dev-credentials-probe <https://host> [--resolve]
+                                                ask the app's credential provider for the items matching that origin (with
+                                                --resolve, also read the first one's password); prints counts, states and
+                                                times only, never an item or a value; may wait on the password manager's
+                                                approval prompt (dev builds only)
 
     """.utf8))
     exit(64)  // EX_USAGE
@@ -131,6 +139,8 @@ case ["--dev-opbridge-self-test"]:
     exit(HelperCommands.opbridgeSelfTestForTests())
 case _ where arguments.count == 2 && arguments[0] == "--dev-credential-provider":
     exit(HelperCommands.credentialProviderForTests(arguments[1]))
+case _ where arguments.first == "--dev-credentials-probe" && (arguments.count == 2 || (arguments.count == 3 && arguments[2] == "--resolve")):
+    exit(HelperCommands.credentialsProbeForTests(origin: arguments[1], resolve: arguments.count == 3))
 case _ where arguments.first == "--dev-input-route" && (arguments.count == 2 || arguments.count == 4):
     exit(HelperCommands.inputRouteForTests(Array(arguments.dropFirst())))
 case ["--identifiers"]:

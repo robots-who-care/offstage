@@ -111,7 +111,8 @@ final class AppController: NSObject, NSApplicationDelegate {
                         let previous = try credentials.select(name)
                         HostLog.credentials.notice("credential provider: \(name, privacy: .public) selected through the dev hook (was \(previous, privacy: .public))")
                         return previous
-                    }))
+                    },
+                    provider: credentials))
         })
         LaunchClock.mark("listener made")
     }

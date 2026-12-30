@@ -40,15 +40,15 @@ struct OnePasswordProviderTests {
         #expect(fixture.bridge.released.isEmpty)
     }
 
-    @Test("every bridge call carries its deadline: 60 s to create, 15 s to read a fresh client")
+    @Test("every bridge call carries its deadline: 60 s to create, 30 s to read a fresh client")
     func deadlinesReachTheBridge() async {
         let fixture = Fixture()
         _ = await outcome { try await fixture.provider.resolve(passwordRequest) }
         _ = await outcome { try await fixture.provider.oneTimeCode(for: itemA, boundTo: loginOrigin) }
         #expect(fixture.bridge.calls == [
             .create(account: placeholderAccount, deadline: .seconds(60)),
-            .password(client: 1, item: "vault1.itemA", deadline: .seconds(15)),
-            .totp(client: 1, item: "vault1.itemA", deadline: .seconds(15)),
+            .password(client: 1, item: "vault1.itemA", deadline: .seconds(30)),
+            .totp(client: 1, item: "vault1.itemA", deadline: .seconds(30)),
         ])
     }
 
@@ -67,13 +67,13 @@ struct OnePasswordProviderTests {
             return result
         }
         #expect(await gate.waitUntilEntered())
-        #expect(await fixture.clock.waitForSleeper(dueIn: .seconds(15)))
-        fixture.clock.advance(by: .seconds(14))
+        #expect(await fixture.clock.waitForSleeper(dueIn: .seconds(30)))
+        fixture.clock.advance(by: .seconds(29))
         await settle()
         #expect(!done.isSet, "the call must not fail before its deadline")
         fixture.clock.advance(by: .seconds(1))
         let result = await task.value
-        #expect(result.failure == .timedOut("1Password did not answer within 15 s; try again (1Password will ask for approval again)"))
+        #expect(result.failure == .timedOut("1Password did not answer within 30 s; try again (1Password will ask for approval again)"))
         #expect(fixture.bridge.released.isEmpty, "the stuck call still holds its client")
         #expect(fixture.provider.client.snapshot.live == nil)
         #expect(fixture.provider.state() == .needsApproval("the last 1Password call did not answer in time; the next call asks 1Password for approval again"))
@@ -95,8 +95,8 @@ struct OnePasswordProviderTests {
             value: SecretValue(lateSecret)))))
         let task = Task { await outcome { try await fixture.provider.resolve(passwordRequest) } }
         #expect(await gate.waitUntilEntered())
-        #expect(await fixture.clock.waitForSleeper(dueIn: .seconds(15)))
-        fixture.clock.advance(by: .seconds(15))
+        #expect(await fixture.clock.waitForSleeper(dueIn: .seconds(30)))
+        fixture.clock.advance(by: .seconds(30))
         let result = await task.value
         #expect(result.value == nil)
         let linesAtTimeout = fixture.events.all
@@ -265,7 +265,7 @@ struct OnePasswordProviderTests {
         (BridgeFailure(code: "bad-request", message: "itemId must be ASCII letters and digits", isBadRequest: true),
          CredentialError.failed("the 1Password bridge refused the request: itemId must be ASCII letters and digits"), false),
         (BridgeFailure(code: "timeout", message: "1Password did not answer in time"),
-         CredentialError.timedOut("1Password did not answer within 15 s; try again (1Password will ask for approval again)"), true),
+         CredentialError.timedOut("1Password did not answer within 30 s; try again (1Password will ask for approval again)"), true),
         (BridgeFailure(code: "totp-failed", message: "1Password could not compute the item's one-time code"),
          CredentialError.failed("1Password could not compute the item's one-time code"), false),
     ])
@@ -392,8 +392,8 @@ struct OnePasswordProviderTests {
             username: "user@example.test", hasOneTimeCode: true)])
         #expect(fixture.bridge.calls == [
             .create(account: placeholderAccount, deadline: .seconds(60)),
-            .list(client: 1, deadline: .seconds(15)),
-            .details(client: 1, item: "vault1.itemA", deadline: .seconds(15)),
+            .list(client: 1, deadline: .seconds(30)),
+            .details(client: 1, item: "vault1.itemA", deadline: .seconds(30)),
         ])
     }
 
@@ -446,11 +446,11 @@ struct OnePasswordProviderTests {
         #expect(again.first?.username == "user@example.test", "usernames are read per item, not cached")
         #expect(fixture.bridge.calls == [
             .create(account: placeholderAccount, deadline: .seconds(60)),
-            .list(client: 1, deadline: .seconds(15)),
-            .details(client: 1, item: "vault1.itemA", deadline: .seconds(15)),
-            .password(client: 1, item: "vault1.itemA", deadline: .seconds(15)),
-            .totp(client: 1, item: "vault1.itemA", deadline: .seconds(15)),
-            .details(client: 1, item: "vault1.itemA", deadline: .seconds(15)),
+            .list(client: 1, deadline: .seconds(30)),
+            .details(client: 1, item: "vault1.itemA", deadline: .seconds(30)),
+            .password(client: 1, item: "vault1.itemA", deadline: .seconds(30)),
+            .totp(client: 1, item: "vault1.itemA", deadline: .seconds(30)),
+            .details(client: 1, item: "vault1.itemA", deadline: .seconds(30)),
         ])
         let cached = try #require(fixture.provider.overviews.overviews(listedBy: 1))
         #expect(cached == [CachedItemOverview(id: itemA, title: "Example",
@@ -461,7 +461,7 @@ struct OnePasswordProviderTests {
         // Past the lifetime (5 minutes by default) the next candidates list again.
         fixture.clock.advance(by: .seconds(60))
         _ = try await fixture.provider.candidates(for: loginOrigin)
-        #expect(fixture.bridge.calls.suffix(2) == [.list(client: 1, deadline: .seconds(15)), .details(client: 1, item: "vault1.itemA", deadline: .seconds(15))])
+        #expect(fixture.bridge.calls.suffix(2) == [.list(client: 1, deadline: .seconds(30)), .details(client: 1, item: "vault1.itemA", deadline: .seconds(30))])
     }
 
     @Test("a cached list with no match for the frame is listed again, so an item just added is found")
@@ -488,7 +488,7 @@ struct OnePasswordProviderTests {
         fixture.clock.advance(by: .seconds(9 * 60))
         _ = try await fixture.provider.candidates(for: loginOrigin)
         #expect(fixture.bridge.calls.filter { if case .list = $0 { true } else { false } }
-            == [.list(client: 1, deadline: .seconds(15)), .list(client: 1, deadline: .seconds(60))])
+            == [.list(client: 1, deadline: .seconds(30)), .list(client: 1, deadline: .seconds(60))])
         // A locked Mac: refused before the cache or the bridge, and the list is dropped.
         let before = fixture.bridge.calls.count
         fixture.lock.set(true)

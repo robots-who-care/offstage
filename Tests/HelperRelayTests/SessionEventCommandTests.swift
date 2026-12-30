@@ -147,3 +147,24 @@ struct DevQuitReasonCommandTests {
         #expect(HelperCommands.quitWithReasonForTests("") == 64)
     }
 }
+
+@Suite("offstage-mcp --dev-credentials-probe")
+struct DevCredentialsProbeCommandTests {
+    @Test("the wire command carries the origin and whether to resolve, as JSON; the app checks the origin again")
+    func buildsCommand() {
+        #expect(HelperCommands.credentialsProbeCommand(origin: "https://example.com", resolve: false)
+                == #"dev-credentials-probe={"origin":"https://example.com","resolve":false}"#)
+        #expect(HelperCommands.credentialsProbeCommand(origin: "http://127.0.0.1:8080/login", resolve: true)
+                == #"dev-credentials-probe={"origin":"http://127.0.0.1:8080/login","resolve":true}"#)
+    }
+
+    @Test("anything but an http or https URL with a host, and nothing after its path, builds nothing; the command exits 64")
+    func refusesBadInput() {
+        for origin in ["", "example.com", "ftp://example.com", "https://", "file:///etc/hosts", "https://example.com/?q=1",
+                       "https://example.com/#a", "https://user:pw@example.com", "javascript:alert(1)",
+                       "https://" + String(repeating: "a", count: 2048) + ".com"] {
+            #expect(HelperCommands.credentialsProbeCommand(origin: origin, resolve: false) == nil, "\(origin)")
+        }
+        #expect(HelperCommands.credentialsProbeForTests(origin: "example.com", resolve: false) == 64)
+    }
+}

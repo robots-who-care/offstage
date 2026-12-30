@@ -27,6 +27,7 @@ import WebKitEngine
 /// | `dev-silent-sound` | `{"played":true,"sound_id":4097}` after asking the system sound server to play a sound of all-zero samples, which it logs as a request from the app (dev builds only; ofs-285.15, `SilentSystemSound`) |
 /// | `dev-opbridge-self-test` | the 1Password SDK core's self-test run inside this app: `{"self_test":{...},"status":0,"process_hardened":true,"archive_api_version":2,...}`; it creates no client and contacts nothing (dev builds only; ofs-57v.2) |
 /// | `dev-credential-provider=<1password\|fixture>` | `{"provider":"fixture","previous":"1password","state":"ready","available":["1password","fixture"]}` (plus `detail` when the state has one) after the app's credential provider was switched until it quits; in a build without the fixture provider, `fixture` answers `{"error":"this build has no fixture provider: ..."}` and changes nothing (dev builds only; ofs-57v.3) |
+/// | `dev-credentials-probe=<json>` | `{"origin":"https://example.com","resolve":true}`: asks the selected credential provider for the items matching that origin and, with `resolve`, reads the first match's password; answers counts, states and times only (`CredentialProbe.Answer`: no item, name or value, not even a length), so a sitting can watch the approval prompt, a re-prompt and call times (dev builds only; ofs-57v.2) |
 ///
 /// `dev-force-activation` is the e2e runner's `OFFSTAGE_TEST_ACTIVATE=1` hook (harness/e2e.zsh). It
 /// takes the same counting path as `Offstage --shell-report --force-activation`: the notification
@@ -45,6 +46,7 @@ final class AppHostCommands: HostCommandAnswering {
     private static let inputRoutePrefix = "dev-input-route="
     private static let spiDisablePrefix = "dev-spi-disable="
     private static let credentialProviderPrefix = "dev-credential-provider="
+    private static let credentialsProbePrefix = "dev-credentials-probe="
 
     /// Switches a Claude session's hosting and returns what each tab's switch did; throws what went wrong. Runs off the
     /// main actor.
@@ -91,6 +93,8 @@ final class AppHostCommands: HostCommandAnswering {
         var select: @Sendable (_ name: String) throws(CredentialSelectionError) -> String = { name throws(CredentialSelectionError) in
             throw .notInThisBuild(name: name, available: [])
         }
+        /// The provider `dev-credentials-probe` asks: the app's selectable provider, so it follows `select`.
+        var provider: (any CredentialProvider)?
 
         static let unavailable = CredentialHooks(status: { nil }, selfTest: { #"{"error":"this app has no credential provider"}"# })
     }
@@ -194,6 +198,30 @@ final class AppHostCommands: HostCommandAnswering {
         return Self.encode(DevCredentialProviderAnswer(
             provider: status?.provider ?? name, previous: previous, state: status?.state ?? "unknown", detail: status?.detail,
             available: credentials.available))
+    }
+
+    /// `dev-credentials-probe` waits on the password manager (an approval prompt can take 60 s for the item list and
+    /// again for the read), so the connection answers it from a task, off the listener's queue.
+    func answerLater(command: String) -> (@Sendable () async -> String)? {
+        guard command.hasPrefix(Self.credentialsProbePrefix) else { return nil }
+        return probeCredentials(String(command.dropFirst(Self.credentialsProbePrefix.count)))
+    }
+
+    /// Asks the selected provider for one origin's items (`CredentialProbe`). Refusals are decided here, at once; only
+    /// the provider's calls run later.
+    private func probeCredentials(_ argument: String) -> @Sendable () async -> String {
+        guard hooksAreEnabled() else { return { Self.encode(["error": "dev hooks are disabled in this build"]) } }
+        guard let provider = credentials.provider else { return { Self.encode(["error": "this app has no credential provider"]) } }
+        guard let request = try? JSONDecoder().decode(CredentialProbe.Request.self, from: Data(argument.utf8)),
+              let origin = CredentialProbe.origin(of: request.origin) else {
+            return { Self.encode(["error": "dev-credentials-probe needs {\"origin\": \"https://<host>\", \"resolve\": false}"]) }
+        }
+        let resolve = request.resolve ?? false
+        return {
+            let answer = await CredentialProbe(provider: provider).run(origin: origin, resolve: resolve)
+            HostLog.credentials.notice("credentials probe through the dev hook: \(answer.candidates ?? -1, privacy: .public) candidates in \(answer.candidatesMs ?? -1, privacy: .public) ms, resolved \(answer.resolved.map(String.init) ?? "not asked", privacy: .public), error \(answer.errorKind ?? "none", privacy: .public)")
+            return Self.encode(answer)
+        }
     }
 
     /// What `dev-credential-provider=fixture` answers in a build without the fixture provider.

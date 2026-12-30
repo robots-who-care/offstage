@@ -45,7 +45,8 @@ public final class OnePasswordProvider: CredentialProvider {
 
     /// The provider's time limits.
     public struct Deadlines: Equatable, Sendable {
-        /// A read on a client that succeeded within `possibleLapseAfter`. Spike 4's reads took 0.5 to 0.95 s.
+        /// A read on a client that succeeded within `possibleLapseAfter`. Spike 4's reads took 0.5 to 0.95 s; 30 s leaves room
+        /// for a slow or busy 1Password.
         public var read: Duration
         /// How long a call waits for the person to approve in 1Password: creating a client, a read 1Password may
         /// re-authorize inside (after `possibleLapseAfter` unused), and a new client after a lapse (ofs-1t4.11: 60 s).
@@ -56,7 +57,7 @@ public final class OnePasswordProvider: CredentialProvider {
         /// How long an item list serves later candidates (`ItemOverviewCache`).
         public var overviewLifetime: Duration
 
-        public init(read: Duration = .seconds(15), approvalWindow: Duration = .seconds(60), possibleLapseAfter: Duration = .seconds(9 * 60),
+        public init(read: Duration = .seconds(30), approvalWindow: Duration = .seconds(60), possibleLapseAfter: Duration = .seconds(9 * 60),
                     overviewLifetime: Duration = .seconds(5 * 60)) {
             self.read = read
             self.approvalWindow = approvalWindow

@@ -238,8 +238,17 @@ final class HelperConnection: @unchecked Sendable {
     }
 
     /// Asks the app's answerer; a command nobody knows gets an error reply, so the caller does not
-    /// wait out its timeout.
+    /// wait out its timeout. A command the answerer takes later is answered from a task, off the listener's queue.
     private func answerThroughHost(command: String, replyingTo event: xpc_object_t) {
+        if let later = context.commands?.answerLater(command: command) {
+            nonisolated(unsafe) let event = event
+            let peer = peer
+            Task {
+                let json = await later()
+                if let reply = WireMessage.jsonReply(to: event, json: json) { xpc_connection_send_message(peer, reply) }
+            }
+            return
+        }
         let json = context.commands?.answer(command: command)
         if json == nil {
             context.logger.error("unknown command \(command, privacy: .public) from pid \(self.peerPID, privacy: .public)")
