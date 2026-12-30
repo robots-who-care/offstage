@@ -31,9 +31,8 @@
 // Error codes the SDK calls return (with OPBRIDGE_FAILED): "needs-approval" (1Password's approval lapsed, was revoked
 // or refused: "invalid client id", "Denied authorization for SDK client", the SDK's DesktopSessionExpired and
 // AuthExpired), "unavailable" (1Password is not installed, not running, or its SDK integration is off), "timeout",
-// "rate-limited", "not-found", "account-changed" (the SDK keeps the first account it was given for the life of the
-// process), "totp-failed" and "failed". A message never carries a secret value; for the two secret reads, a message
-// the bridge cannot classify is withheld.
+// "rate-limited", "not-found", "totp-failed" and "failed". A message never carries a secret value; for the two secret
+// reads, a message the bridge cannot classify is withheld.
 //
 // Linking this archive starts a Go runtime in the process when the image loads (its threads, and signal handlers
 // for SIGSEGV, SIGBUS, SIGFPE and SIGPIPE that pass faults in non-Go code on to the handlers installed before).
@@ -100,9 +99,9 @@ opbridge_status opbridge_wasm_self_test(const char *_Nullable request, char *_Nu
 /// blocks until the person approves, refuses, or the deadline passes. Request: {"account": "<account name as shown
 /// in 1Password's sidebar, or its id>", "integrationName": "Offstage", "integrationVersion": "0.0.1",
 /// "deadlineMilliseconds": 60000}; every field is required. On OPBRIDGE_OK, *out_handle is the client (never 0) and
-/// the response is {"handle": N}; on any other status *out_handle is 0. The SDK keeps the first account it was given
-/// for the life of the process, so a request for another account fails with "account-changed" before the SDK runs.
-/// A NULL out_handle is OPBRIDGE_BAD_REQUEST.
+/// the response is {"handle": N}; on any other status *out_handle is 0. Each client keeps the account it was created
+/// for, so clients of several accounts can be held at once, each with its own approval (the SDK as patched by
+/// scripts/build-opbridge.zsh, ofs-o8t). A NULL out_handle is OPBRIDGE_BAD_REQUEST.
 opbridge_status opbridge_client_new(const char *_Nullable request, opbridge_handle *_Nullable out_handle,
                                     char *_Nullable *_Nonnull response);
 

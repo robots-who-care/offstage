@@ -92,6 +92,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         let registry = toolHost.registry
         shell?.setProfilesSource(SettingsProfilesWiring.source(
             selector: toolHost.profiles, sessionProfiles: { registry.knownProfiles() }, stateDirectory: stateDirectory))
+        shell?.setPasswordsSource(SettingsPasswordsWiring.source(provider: onePassword, stateDirectory: stateDirectory))
         serviceListener = ServiceListener(toolHost: toolHost, commands: shell.map { shell in
             let registry = toolHost.registry
             return AppHostCommands(

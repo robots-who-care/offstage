@@ -97,13 +97,47 @@ public struct CredentialCandidate: Equatable, Sendable {
     public var username: String?
     /// Whether the item has a one-time code; nil when its details were not read.
     public var hasOneTimeCode: Bool?
+    /// Which of the person's password manager accounts the item is in, as the person labelled it in Settings (the short
+    /// name, else the account as typed); nil for a provider that has no accounts to tell apart.
+    public var account: String?
 
-    public init(id: CredentialItemID, title: String, websites: [CredentialWebsite], username: String?, hasOneTimeCode: Bool?) {
+    public init(id: CredentialItemID, title: String, websites: [CredentialWebsite], username: String?, hasOneTimeCode: Bool?,
+                account: String? = nil) {
         self.id = id
         self.title = title
         self.websites = websites
         self.username = username
         self.hasOneTimeCode = hasOneTimeCode
+        self.account = account
+    }
+}
+
+/// An account that did not answer a candidate search, and why (`CredentialProvider.searchCandidates(for:)`).
+public struct UnansweredAccount: Equatable, Sendable {
+    /// The account's place in the person's list, from 1: what logs and status name it by.
+    public var position: Int
+    /// The account's label, as candidates carry it (`CredentialCandidate.account`).
+    public var label: String
+    /// Why it did not answer. Its text can quote the account, so show only its `kind` unless the text is scrubbed first.
+    public var error: CredentialError
+
+    public init(position: Int, label: String, error: CredentialError) {
+        self.position = position
+        self.label = label
+        self.error = error
+    }
+}
+
+/// What a candidate search gave: the candidates of every account that answered, and the accounts that did not.
+public struct CandidateSearch: Equatable, Sendable {
+    /// The matching items of the accounts that answered, in the order of the person's account list.
+    public var candidates: [CredentialCandidate]
+    /// The accounts that did not answer, in list order; empty when every account answered.
+    public var unanswered: [UnansweredAccount]
+
+    public init(candidates: [CredentialCandidate], unanswered: [UnansweredAccount] = []) {
+        self.candidates = candidates
+        self.unanswered = unanswered
     }
 }
 

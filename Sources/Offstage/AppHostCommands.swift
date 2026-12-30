@@ -27,7 +27,7 @@ import WebKitEngine
 /// | `dev-silent-sound` | `{"played":true,"sound_id":4097}` after asking the system sound server to play a sound of all-zero samples, which it logs as a request from the app (dev builds only; ofs-285.15, `SilentSystemSound`) |
 /// | `dev-opbridge-self-test` | the 1Password SDK core's self-test run inside this app: `{"self_test":{...},"status":0,"process_hardened":true,"archive_api_version":2,...}`; it creates no client and contacts nothing (dev builds only; ofs-57v.2) |
 /// | `dev-credential-provider=<1password\|fixture>` | `{"provider":"fixture","previous":"1password","state":"ready","available":["1password","fixture"]}` (plus `detail` when the state has one) after the app's credential provider was switched until it quits; in a build without the fixture provider, `fixture` answers `{"error":"this build has no fixture provider: ..."}` and changes nothing (dev builds only; ofs-57v.3) |
-/// | `dev-credentials-probe=<json>` | `{"origin":"https://example.com","resolve":true}`: asks the selected credential provider for the items matching that origin and, with `resolve`, reads the first match's password; answers counts, states and times only (`CredentialProbe.Answer`: no item, name or value, not even a length), so a sitting can watch the approval prompt, a re-prompt and call times (dev builds only; ofs-57v.2) |
+/// | `dev-credentials-probe=<json>` | `{"origin":"https://example.com","resolve":true}`: asks the selected credential provider for the items matching that origin and, with `resolve`, reads the first match's password; answers counts, states and times only (`CredentialProbe.Answer`: no item, name or value, not even a length; an account that did not answer while others did by position, `accounts_unanswered`), so a sitting can watch the approval prompt, a re-prompt and call times (dev builds only; ofs-57v.2, ofs-o8t) |
 ///
 /// `dev-force-activation` is the e2e runner's `OFFSTAGE_TEST_ACTIVATE=1` hook (harness/e2e.zsh). It
 /// takes the same counting path as `Offstage --shell-report --force-activation`: the notification
@@ -220,7 +220,8 @@ final class AppHostCommands: HostCommandAnswering {
         let resolve = request.resolve ?? false
         return {
             let answer = await CredentialProbe(provider: provider).run(origin: origin, resolve: resolve)
-            HostLog.credentials.notice("credentials probe through the dev hook: \(answer.candidates ?? -1, privacy: .public) candidates in \(answer.candidatesMs ?? -1, privacy: .public) ms, resolved \(answer.resolved.map(String.init) ?? "not asked", privacy: .public), error \(answer.errorKind ?? "none", privacy: .public)")
+            let unanswered = answer.accountsUnanswered?.map { "account \($0.position) (\($0.errorKind))" }.joined(separator: ", ") ?? "none"
+            HostLog.credentials.notice("credentials probe through the dev hook: \(answer.candidates ?? -1, privacy: .public) candidates in \(answer.candidatesMs ?? -1, privacy: .public) ms, resolved \(answer.resolved.map(String.init) ?? "not asked", privacy: .public), error \(answer.errorKind ?? "none", privacy: .public), accounts without an answer \(unanswered, privacy: .public)")
             return Self.encode(answer)
         }
     }

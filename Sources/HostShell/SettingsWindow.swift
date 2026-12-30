@@ -1,16 +1,20 @@
 import AppKit
 
-/// What the Settings window reads and changes (ofs-ml8.19): the stored settings, the app's side of the Profiles pane, and
-/// the capability rows the Advanced pane shows.
+/// What the Settings window reads and changes (ofs-ml8.19): the stored settings, the app's side of the Profiles pane and
+/// of the General pane's Passwords group (ofs-o8t), and the capability rows the Advanced pane shows.
 public struct SettingsWindowSource {
     public var store: SettingsStore
     /// Nil in runs with no tool host; the Profiles pane then says profiles are not available.
     public var profiles: SettingsProfilesSource?
+    /// Nil in runs without the app's credential provider; the Passwords group then says passwords are not available.
+    public var passwords: SettingsPasswordsSource?
     public var capabilityRows: @MainActor () -> [CapabilityMenuRow]
 
-    public init(store: SettingsStore, profiles: SettingsProfilesSource?, capabilityRows: @escaping @MainActor () -> [CapabilityMenuRow]) {
+    public init(store: SettingsStore, profiles: SettingsProfilesSource?, passwords: SettingsPasswordsSource? = nil,
+                capabilityRows: @escaping @MainActor () -> [CapabilityMenuRow]) {
         self.store = store
         self.profiles = profiles
+        self.passwords = passwords
         self.capabilityRows = capabilityRows
     }
 }
@@ -41,7 +45,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         self.log = log
         self.onClose = onClose
         window = PersonWindowLayout.makeWindow(title: SettingsPane.general.title, width: SettingsLayout.width)
-        general = GeneralSettingsPane(store: source.store, log: log)
+        general = GeneralSettingsPane(store: source.store, passwords: source.passwords, log: log)
         profiles = ProfilesSettingsPane(store: source.store, source: source.profiles, log: log)
         advanced = AdvancedSettingsPane(rows: source.capabilityRows)
         super.init()
@@ -54,6 +58,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         toolbar.autosavesConfiguration = false
         window.toolbar = toolbar
         profiles.window = window
+        general.passwords.onLayoutChange = { [weak self] in
+            guard let self, self.pane == .general else { return }
+            self.fitWindow()
+        }
         show(source.store.current.lastPane ?? .general, remember: false)
     }
 
@@ -67,12 +75,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         content.refresh()
         let view = content.view
         if window.contentView !== view {
-            let top = window.frame.maxY
             window.contentView = view
-            let size = view.fittingSize
-            var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
-            frame.origin = NSPoint(x: window.frame.minX, y: top - frame.height)
-            window.setFrame(frame, display: window.isVisible, animate: window.isVisible)
+            fitWindow()
         }
         // The file is replaced only when a setting changes: never for the pane alone while it cannot be read.
         guard remember, store.problem == nil, store.current.lastPane != pane else { return }
@@ -81,6 +85,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         } catch {
             log("settings: cannot store the last pane: \(error)")
         }
+    }
+
+    /// Fits the window to the shown pane's content, keeping its top edge where it is (a pane shown, or the Passwords
+    /// group's rows added or removed).
+    func fitWindow() {
+        guard let view = window.contentView else { return }
+        let top = window.frame.maxY
+        let size = view.fittingSize
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+        frame.origin = NSPoint(x: window.frame.minX, y: top - frame.height)
+        window.setFrame(frame, display: window.isVisible, animate: window.isVisible)
     }
 
     private func content(_ pane: SettingsPane) -> any SettingsPaneContent {

@@ -75,7 +75,7 @@ struct OnePasswordProviderTests {
         let result = await task.value
         #expect(result.failure == .timedOut("1Password did not answer within 30 s; try again (1Password will ask for approval again)"))
         #expect(fixture.bridge.released.isEmpty, "the stuck call still holds its client")
-        #expect(fixture.provider.client.snapshot.live == nil)
+        #expect(fixture.client.snapshot.live == nil)
         #expect(fixture.provider.state() == .needsApproval("the last 1Password call did not answer in time; the next call asks 1Password for approval again"))
         gate.open()
         #expect(await eventually { fixture.bridge.released == [1] }, "released once the stuck call returned")
@@ -106,7 +106,7 @@ struct OnePasswordProviderTests {
         #expect(fixture.events.all == linesAtTimeout, "the late result is not logged")
         #expect(!fixture.events.all.joined().contains(lateSecret))
         #expect(!"\(result)".contains(lateSecret))
-        #expect(fixture.provider.client.snapshot.inFlight.isEmpty)
+        #expect(fixture.client.snapshot.inFlight.isEmpty)
     }
 
     @Test("a cancelled caller returns at once; the call's late result settles its lease and keeps the client")
@@ -119,9 +119,9 @@ struct OnePasswordProviderTests {
         #expect(await gate.waitUntilEntered())
         task.cancel()
         #expect(await task.value.failure == .cancelled)
-        #expect(fixture.provider.client.snapshot.live == 1)
+        #expect(fixture.client.snapshot.live == 1)
         gate.open()
-        #expect(await eventually { fixture.provider.client.snapshot.inFlight.isEmpty })
+        #expect(await eventually { fixture.client.snapshot.inFlight.isEmpty })
         #expect(fixture.bridge.released.isEmpty)
     }
 
@@ -228,7 +228,7 @@ struct OnePasswordProviderTests {
         #expect(fixture.bridge.sdkCalls.count == 4, "create, read, the read that found the lapse, the new client")
         gate.open()
         #expect(await eventually { fixture.bridge.released == [1, 2] }, "the approval that came late is released, never used")
-        #expect(fixture.provider.client.snapshot.live == nil)
+        #expect(fixture.client.snapshot.live == nil)
     }
 
     @Test("a revoked approval recovers when the person approves within the window: a new client, the call once more")
@@ -241,7 +241,7 @@ struct OnePasswordProviderTests {
         #expect(fixture.bridge.createCount == 2)
         #expect(fixture.bridge.released == [1])
         #expect(fixture.provider.state() == .ready)
-        #expect(fixture.events.all.contains("waiting for 1Password's approval again"))
+        #expect(fixture.events.all.contains("account 1: waiting for 1Password's approval again"))
     }
 
     @Test("a second lapse right after the new approval fails with the approval text, not a retry loop")
@@ -275,7 +275,7 @@ struct OnePasswordProviderTests {
         fixture.bridge.script(password: .answer(.failure(failure)))
         #expect(await outcome { try await fixture.provider.resolve(passwordRequest) }.failure == expected)
         #expect(fixture.bridge.released == (retires ? [1] : []))
-        #expect(fixture.provider.client.snapshot.live == (retires ? nil : 1))
+        #expect(fixture.client.snapshot.live == (retires ? nil : 1))
     }
 
     @Test("a client creation's bridge failures map to credential errors", arguments: [
@@ -283,7 +283,6 @@ struct OnePasswordProviderTests {
         (BridgeFailure(code: "timeout", message: "1Password did not answer in time"), CredentialError.approvalRequired("approve Offstage in 1Password")),
         (BridgeFailure(code: "unavailable", message: "1Password desktop application not found"),
          CredentialError.unavailable("1Password is not available: 1Password desktop application not found")),
-        (BridgeFailure(code: "account-changed", message: "the 1Password SDK keeps the first account"), CredentialError.unavailable("the 1Password SDK keeps the first account")),
         (BridgeFailure(code: "rate-limited", message: "slow"), CredentialError.rateLimited("1Password refused for too many requests: slow")),
         (BridgeFailure(code: "panic", message: "the SDK panicked"), CredentialError.failed("1Password could not create a client: the SDK panicked")),
     ])
@@ -361,7 +360,8 @@ struct OnePasswordProviderTests {
         let http = CredentialOrigin(scheme: "http", host: "login.example.test", port: nil)!
         let refusedOrigin = await outcome { try await fixture.provider.candidates(for: http) }.failure
         #expect(refusedOrigin == .invalidRequest("http://login.example.test cannot be filled from 1Password: only https frames, or http on this Mac (localhost), can be"))
-        for raw in ["vault1/itemA", "vault1.", ".itemA", "a.b.c", "vault1.item-A", ""] {
+        for raw in ["vault1/itemA", "vault1.", ".itemA", "a.b.c", "vault1.item-A", "", "vault1.itemA", "b1.vault1.itemA", "a1.vault1",
+                    "a.vault1.itemA", "a1234567890.vault1.itemA"] {
             let request = SecretRequest(item: CredentialItemID(rawValue: raw), field: .password, origin: loginOrigin)
             let error = await outcome { try await fixture.provider.resolve(request) }.failure
             #expect(error == .invalidRequest("\(raw) is not an item id from 1Password's candidate list"), "\(raw)")
@@ -389,7 +389,8 @@ struct OnePasswordProviderTests {
         let candidates = try await fixture.provider.candidates(for: loginOrigin)
         #expect(candidates == [CredentialCandidate(
             id: itemA, title: "Example", websites: [CredentialWebsite(url: "https://login.example.test/signin", autofill: .anywhereOnWebsite)],
-            username: "user@example.test", hasOneTimeCode: true)])
+            username: "user@example.test", hasOneTimeCode: true, account: placeholderAccount)],
+            "the id names the account by its token; the label is the account as typed when it has no short name")
         #expect(fixture.bridge.calls == [
             .create(account: placeholderAccount, deadline: .seconds(60)),
             .list(client: 1, deadline: .seconds(30)),
@@ -406,7 +407,7 @@ struct OnePasswordProviderTests {
 
     @Test("the cached item type holds an id, a title and websites with their autofill rules, and nothing that could hold a secret")
     func cachedOverviewHoldsNoSecret() {
-        let overview = CachedItemOverview(id: itemA, title: "Example",
+        let overview = CachedItemOverview(id: cachedItemA, title: "Example",
                                           websites: [CredentialWebsite(url: "https://login.example.test", autofill: .exactDomain)])
         // The stored properties and their types, all the way down: strings, the autofill rule, and containers of them.
         let fields = Mirror(reflecting: overview).children.map { ($0.label, ObjectIdentifier(type(of: $0.value))) }
@@ -452,8 +453,8 @@ struct OnePasswordProviderTests {
             .totp(client: 1, item: "vault1.itemA", deadline: .seconds(30)),
             .details(client: 1, item: "vault1.itemA", deadline: .seconds(30)),
         ])
-        let cached = try #require(fixture.provider.overviews.overviews(listedBy: 1))
-        #expect(cached == [CachedItemOverview(id: itemA, title: "Example",
+        let cached = try #require(fixture.overviews.overviews(listedBy: 1))
+        #expect(cached == [CachedItemOverview(id: cachedItemA, title: "Example",
                                               websites: [CredentialWebsite(url: "https://login.example.test", autofill: .anywhereOnWebsite)])])
         var dumped = ""
         dump(cached, to: &dumped)
@@ -473,9 +474,9 @@ struct OnePasswordProviderTests {
                                                    websites: [.init(url: "https://new.other.test", label: "", autofillBehavior: "AnywhereOnWebsite")])
         fixture.bridge.setDefaultItems([Self.listedItem, added])
         let other = try #require(CredentialOrigin(scheme: "https", host: "new.other.test", port: nil))
-        #expect(try await fixture.provider.candidates(for: other).map(\.id.rawValue) == ["vault1.itemB"])
+        #expect(try await fixture.provider.candidates(for: other).map(\.id.rawValue) == ["a1.vault1.itemB"])
         #expect(fixture.bridge.calls.filter { if case .list = $0 { true } else { false } }.count == 2)
-        #expect(fixture.provider.overviews.overviews(listedBy: 1)?.count == 2, "the new list replaced the old one")
+        #expect(fixture.overviews.overviews(listedBy: 1)?.count == 2, "the new list replaced the old one")
     }
 
     @Test("a list serves only while its client is approved and in use, and a locked Mac clears it and still fails at once")
@@ -494,7 +495,7 @@ struct OnePasswordProviderTests {
         fixture.lock.set(true)
         #expect(await outcome { try await fixture.provider.candidates(for: loginOrigin) }.failure == .locked)
         #expect(fixture.bridge.calls.count == before)
-        #expect(!fixture.provider.overviews.hasFreshList)
+        #expect(!fixture.overviews.hasFreshList)
         fixture.lock.set(false)
         _ = try await fixture.provider.candidates(for: loginOrigin)
         #expect(fixture.bridge.calls.filter { if case .list = $0 { true } else { false } }.count == 3)
@@ -537,34 +538,42 @@ struct OnePasswordProviderTests {
 
     // MARK: Configuration
 
-    @Test("no credentials.json, or no 1password section, is not configured, says where and how, and calls nothing")
+    @Test("no credentials.json, no 1password section or no account is not configured, points at Settings, and calls nothing")
     func notConfigured() async throws {
         let fixture = Fixture(config: nil)
-        guard case .notConfigured(let text) = fixture.provider.state() else {
-            Issue.record("expected notConfigured, got \(fixture.provider.state())")
-            return
+        let expected = "1Password is not set up: add your 1Password account in Offstage Settings > General > Passwords"
+        #expect(OnePasswordProvider.notSetUp == expected)
+        #expect(fixture.provider.state() == .notConfigured(expected))
+        #expect(await outcome { try await fixture.provider.resolve(passwordRequest) }.failure == .notConfigured(expected))
+        #expect(await outcome { try await fixture.provider.candidates(for: loginOrigin) }.failure == .notConfigured(expected))
+        for config in [#"{"version": 1, "providers": {"other": {}}}"#, #"{"version": 1}"#,
+                       #"{"version": 1, "providers": {"1password": {}}}"#, #"{"version": 1, "providers": {"1password": {"accounts": []}}}"#] {
+            fixture.writeConfig(config)
+            #expect(fixture.provider.state() == .notConfigured(expected), "\(config)")
+            #expect(await outcome { try await fixture.provider.searchCandidates(for: loginOrigin) }.failure == .notConfigured(expected))
         }
-        #expect(text.contains("credentials.json"))
-        #expect(text.contains(#"{"version": 1, "providers": {"1password": {"account": "#))
-        #expect(await outcome { try await fixture.provider.resolve(passwordRequest) }.failure == .notConfigured(text))
-        fixture.writeConfig(#"{"version": 1, "providers": {"other": {}}}"#)
-        guard case .notConfigured(let sectionText) = fixture.provider.state() else {
-            Issue.record("expected notConfigured")
-            return
-        }
-        #expect(sectionText.contains("has no \"1password\" provider"))
+        #expect(!expected.contains("credentials.json"), "the person is sent to Settings, not to the file")
         #expect(fixture.bridge.calls.isEmpty)
     }
 
-    @Test("a malformed credentials.json is unavailable with the reason, never quoting the account", arguments: [
+    @Test("a malformed credentials.json is unavailable with the reason, never quoting an account", arguments: [
         (#"{"version": 1, "providers": {"1password": {"account": " Personal Fixture"}}}"#, "has white space at an end or a control character"),
         (#"{"version": 1, "providers": {"1password": {"account": "Personal\u0007Fixture"}}}"#, "has white space at an end or a control character"),
         (#"{"version": 1, "providers": {"1password": {"account": ""}}}"#, "\"account\" is empty"),
         (#"{"version": 1, "providers": {"1password": {"account": 42}}}"#, "\"account\" is not a string"),
-        (#"{"version": 1, "providers": {"1password": {}}}"#, "has no \"account\""),
         (#"{"version": 1, "providers": {"1password": []}}"#, "is not an object"),
         (#"{"version": 2, "providers": {}}"#, "its \"version\" is not 1"),
         ("{not json", "it is not valid JSON"),
+        (#"{"version": 1, "providers": {"1password": {"accounts": "Personal Fixture"}}}"#, "\"accounts\" is not a list"),
+        (#"{"version": 1, "providers": {"1password": {"accounts": ["Personal Fixture"]}}}"#, "\"accounts\" entry 1 is not an object"),
+        (#"{"version": 1, "providers": {"1password": {"accounts": [{"account": "Personal Fixture"}, {"label": "work"}]}}}"#,
+         "\"accounts\" entry 2 has no \"account\""),
+        (#"{"version": 1, "providers": {"1password": {"accounts": [{"account": "Personal Fixture "}]}}}"#,
+         "\"accounts\" entry 1 has an \"account\" that has white space at an end or a control character"),
+        (#"{"version": 1, "providers": {"1password": {"accounts": [{"account": "Personal Fixture", "label": 7}]}}}"#,
+         "\"accounts\" entry 1 has a \"label\" that is not a string"),
+        (#"{"version": 1, "providers": {"1password": {"accounts": [{"account": "Personal Fixture", "label": "Personal\u0007"}]}}}"#,
+         "\"accounts\" entry 1 has a \"label\" that has a control character"),
     ])
     func malformedConfig(config: String, reason: String) async {
         let fixture = Fixture(config: config)
@@ -579,30 +588,35 @@ struct OnePasswordProviderTests {
         #expect(fixture.bridge.calls.isEmpty)
     }
 
+    @Test("status text replaces an account as a whole word only, so a short account leaves other words alone")
+    func scrubsWholeWords() {
+        let state = CredentialProviderState.unavailable("Work vault: network is down; the work.example account")
+        let scrubbed = OnePasswordProvider.scrubbed(state, account: "work", position: 2)
+        #expect(scrubbed == .unavailable("account 2 vault: network is down; the account 2.example account"))
+        #expect(OnePasswordProvider.scrubbed(.unavailable("networking"), account: "work", position: 1) == .unavailable("networking"))
+    }
+
     @Test("a longer account than 256 characters is refused")
     func overlongAccount() {
         let fixture = Fixture(config: #"{"version": 1, "providers": {"1password": {"account": "\#(String(repeating: "a", count: 257))"}}}"#)
         #expect(fixture.provider.state() == .unavailable("\(OnePasswordProvider.displayPath(CredentialsConfigFile(stateFolder: fixture.folder).url)) cannot be used: its \"1password\" \"account\" is longer than 256 characters"))
     }
 
-    @Test("an account changed after a client was created is unavailable until a relaunch, even once that client is gone")
+    @Test("a changed account needs no relaunch: the next call makes the new account's client and releases the old one")
     func accountChanged() async throws {
         let fixture = Fixture()
         _ = try await fixture.provider.resolve(passwordRequest)
         fixture.writeConfig(#"{"version": 1, "providers": {"1password": {"account": "another-placeholder"}}}"#)
-        #expect(fixture.provider.state() == .unavailable(SharedClient.accountChanged))
-        #expect(await outcome { try await fixture.provider.resolve(passwordRequest) }.failure == .unavailable(SharedClient.accountChanged))
-        // Retire the client (a lapse), then try again: still refused, and no client is created for the other account.
-        fixture.writeConfig(Fixture.standardConfig)
-        fixture.bridge.script(password: .answer(.failure(BridgeFailure(code: "unavailable", message: "connection was unexpectedly dropped"))))
-        _ = await outcome { try await fixture.provider.resolve(passwordRequest) }
-        fixture.writeConfig(#"{"version": 1, "providers": {"1password": {"account": "another-placeholder"}}}"#)
-        #expect(await outcome { try await fixture.provider.resolve(passwordRequest) }.failure == .unavailable(SharedClient.accountChanged))
-        #expect(fixture.provider.state() == .unavailable(SharedClient.accountChanged))
-        #expect(fixture.bridge.createCount == 1)
-        fixture.writeConfig(Fixture.standardConfig)
-        _ = try await fixture.provider.resolve(passwordRequest)
-        #expect(fixture.bridge.createCount == 2, "the first account works again")
+        #expect(fixture.provider.state() == .needsApproval("no 1Password approval yet in this run of Offstage; the first call asks for one"))
+        fixture.bridge.setDefaultItems([Self.listedItem])
+        let found = try await fixture.provider.candidates(for: loginOrigin)
+        #expect(found.map(\.id.rawValue) == ["a2.vault1.itemA"], "a new account gets the next token, so an old id never reaches it")
+        #expect(fixture.bridge.createdAccounts == [placeholderAccount, "another-placeholder"])
+        #expect(fixture.bridge.released == [1], "the first account's client is released at the next use")
+        #expect(await outcome { try await fixture.provider.resolve(passwordRequest) }.failure
+            == .notFound("the item's 1Password account is no longer listed in Offstage Settings > General > Passwords"))
+        #expect(fixture.provider.state() == .ready)
+        #expect(!fixture.events.all.joined(separator: "\n").contains("placeholder"), "accounts are logged by position only")
     }
 
     // MARK: Status
@@ -656,7 +670,7 @@ struct OnePasswordProviderTests {
         let state = provider.state()
         let expected: Set<String> = OnePasswordProvider.libraryInstalled() ? ["needs_approval", "locked"] : ["unavailable"]
         #expect(expected.contains(state.name), "\(state)")
-        #expect(provider.client.snapshot.created == 0)
+        #expect(provider.clientsCreated == 0)
         #expect(events.all.isEmpty)
     }
 

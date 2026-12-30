@@ -9,8 +9,11 @@ enum CallFailure: Error, Equatable {
     case failed(CredentialError)
 }
 
-/// The app process's one DesktopAuth client (ofs-57v.2), so one 1Password approval covers every session.
+/// One account's DesktopAuth client (ofs-57v.2; one per listed account since ofs-o8t), so one 1Password approval per
+/// account covers every session.
 ///
+/// - **One account.** Each instance is bound to the account it was made for; the provider holds one per listed account
+///   and closes the instance of an account taken off the list (`close()`).
 /// - **Lazy.** Nothing is created until a call needs a client; creation is single-flight (concurrent callers wait for
 ///   the one creation) and runs under the caller's approval window, because creating a client is what makes 1Password
 ///   ask the person.
@@ -31,8 +34,8 @@ final class SharedClient: Sendable {
 
     private struct State {
         var live: UInt64?
-        /// The account of the first client created in this process, which the SDK keeps (set once).
-        var account: String?
+        /// Set by `close()`: no new client is created, and one that comes from a creation already running is released.
+        var closed = false
         var inFlight: [UInt64: Int] = [:]
         var retired: Set<UInt64> = []
         var creation: Task<Result<Void, CallFailure>, Never>?
@@ -44,14 +47,17 @@ final class SharedClient: Sendable {
     }
 
     private let state = Mutex(State())
+    /// The account every client this instance creates is for. Personal: never logged.
+    let account: String
     private let bridge: any OnePasswordBridging
     private let runner: DeadlineRunner
     private let clock: any CredentialClock
     private let possibleLapseAfter: Duration
     private let events: @Sendable (String) -> Void
 
-    init(bridge: any OnePasswordBridging, runner: DeadlineRunner, clock: any CredentialClock, possibleLapseAfter: Duration,
+    init(account: String, bridge: any OnePasswordBridging, runner: DeadlineRunner, clock: any CredentialClock, possibleLapseAfter: Duration,
          events: @escaping @Sendable (String) -> Void) {
+        self.account = account
         self.bridge = bridge
         self.runner = runner
         self.clock = clock
@@ -65,11 +71,11 @@ final class SharedClient: Sendable {
     /// read deadline, or under what is left of the approval window when 1Password may ask again inside the call.
     /// `check` runs before every bridge call that could reach 1Password (the provider's lock check).
     func call<Value: Sendable>(
-        account: String, approvalEnd: Duration, readDeadline: Duration,
+        approvalEnd: Duration, readDeadline: Duration,
         check: @Sendable () throws(CredentialError) -> Void,
         _ operation: @escaping @Sendable (_ client: UInt64, _ deadline: Duration) -> Result<Value, BridgeFailure>
     ) async throws(CallFailure) -> Value {
-        let lease = try await self.lease(account: account, approvalEnd: approvalEnd, check: check)
+        let lease = try await self.lease(approvalEnd: approvalEnd, check: check)
         do {
             try check()
         } catch {
@@ -111,7 +117,7 @@ final class SharedClient: Sendable {
     }
 
     /// Takes a lease on the live client, waiting for or starting its creation.
-    private func lease(account: String, approvalEnd: Duration, check: @Sendable () throws(CredentialError) -> Void) async throws(CallFailure) -> Lease {
+    private func lease(approvalEnd: Duration, check: @Sendable () throws(CredentialError) -> Void) async throws(CallFailure) -> Lease {
         enum Step {
             case leased(Lease)
             case wait(Task<Result<Void, CallFailure>, Never>)
@@ -126,8 +132,7 @@ final class SharedClient: Sendable {
             let window = approvalEnd - clock.now()
             let now = clock.now()
             let step: Step = state.withLock { state in
-                // The SDK keeps the account of its first client for the process, retired or not.
-                if let pinned = state.account, pinned != account { return .failed(.failed(.unavailable(Self.accountChanged))) }
+                if state.closed { return .failed(.failed(.unavailable(Self.removedAccount))) }
                 if let live = state.live {
                     state.inFlight[live, default: 0] += 1
                     let idle = state.lastSuccess.map { now - $0 }
@@ -135,7 +140,7 @@ final class SharedClient: Sendable {
                 }
                 if let creation = state.creation { return .wait(creation) }
                 guard window > .zero else { return .failed(.failed(.approvalRequired(OnePasswordProvider.approvalMessage))) }
-                let creation = Task { await self.create(account: account, deadline: window) }
+                let creation = Task { await self.create(deadline: window) }
                 state.creation = creation
                 return .wait(creation)
             }
@@ -151,8 +156,9 @@ final class SharedClient: Sendable {
     }
 
     /// Creates the client: 1Password shows its approval panel, and this waits at most `deadline` for the person.
-    private func create(account: String, deadline: Duration) async -> Result<Void, CallFailure> {
+    private func create(deadline: Duration) async -> Result<Void, CallFailure> {
         let bridge = bridge
+        let account = account
         let started = clock.now()
         events("asking 1Password for approval (a new client), waiting at most \(Self.seconds(deadline))")
         let outcome = await runner.run(deadline: deadline, { bridge.createClient(account: account, deadline: deadline) }, late: { result in
@@ -163,14 +169,23 @@ final class SharedClient: Sendable {
         switch outcome {
         case .finished(.success(let handle)):
             let now = clock.now()
-            state.withLock { state in
+            let kept: Bool = state.withLock { state in
+                state.creation = nil
+                state.created += 1
+                // The account was taken off the list while 1Password asked: the client is never used.
+                guard !state.closed else {
+                    state.released.append(handle)
+                    return false
+                }
                 state.live = handle
-                state.account = account
                 state.inFlight[handle] = 0
                 state.lastSuccess = now
                 state.problem = nil
-                state.created += 1
-                state.creation = nil
+                return true
+            }
+            guard kept else {
+                releaseClient(handle)
+                return .failure(.failed(.unavailable(Self.removedAccount)))
             }
             events("1Password approved a new client in \(Self.seconds(now - started))")
             return .success(())
@@ -199,7 +214,6 @@ final class SharedClient: Sendable {
         switch failure.code {
         case BridgeFailure.needsApproval, BridgeFailure.timeout: .approvalRequired(OnePasswordProvider.approvalMessage)
         case BridgeFailure.unavailable: .unavailable("1Password is not available: \(failure.message)")
-        case BridgeFailure.accountChanged: .unavailable(failure.message)
         case BridgeFailure.rateLimited: .rateLimited("1Password refused for too many requests: \(failure.message)")
         default: failure.isBadRequest
             ? .failed("the 1Password bridge refused the client request: \(failure.message)")
@@ -278,18 +292,34 @@ final class SharedClient: Sendable {
         state.withLock { $0.problem = problem }
     }
 
+    // MARK: Closing
+
+    /// Drops this account's client for good (the account was taken off the list): the live client is retired and
+    /// released once no call holds it, a creation still waiting for 1Password releases its client when it comes, and
+    /// every later call fails at once without asking 1Password.
+    func close() {
+        let release: UInt64? = state.withLock { state in
+            state.closed = true
+            guard let live = state.live else { return nil }
+            Self.retire(live, in: &state)
+            return Self.takeReleasable(live, from: &state) ? live : nil
+        }
+        if let release { releaseClient(release) }
+    }
+
+    /// Whether `close()` ran.
+    var isClosed: Bool { state.withLock { $0.closed } }
+
     // MARK: State
 
     /// The approval part of `state()`: never creates a client or calls the bridge.
-    func approvalState(account: String) -> CredentialProviderState {
+    func approvalState() -> CredentialProviderState {
         let now = clock.now()
         return state.withLock { state in
-            if let pinned = state.account, pinned != account { return .unavailable(Self.accountChanged) }
+            if state.closed { return .unavailable(Self.removedAccount) }
             if state.creation != nil { return .needsApproval("waiting for approval in 1Password") }
             if let problem = state.problem { return problem }
-            guard state.live != nil, let last = state.lastSuccess else {
-                return .needsApproval("no 1Password approval yet in this run of Offstage; the first call asks for one")
-            }
+            guard state.live != nil, let last = state.lastSuccess else { return Self.noApprovalYet }
             let idle = now - last
             if idle >= possibleLapseAfter {
                 return .needsApproval("unused for \(idle.components.seconds / 60) minutes; 1Password asks again after 10 idle minutes")
@@ -300,8 +330,8 @@ final class SharedClient: Sendable {
 
     /// The live client's handle while `approvalState` is `ready` (approved, and used within the lapse margin); nil
     /// otherwise. The item overview cache serves a list only to the client this names.
-    func readyClient(account: String) -> UInt64? {
-        guard approvalState(account: account) == .ready else { return nil }
+    func readyClient() -> UInt64? {
+        guard approvalState() == .ready else { return nil }
         return state.withLock { $0.live }
     }
 
@@ -310,7 +340,11 @@ final class SharedClient: Sendable {
         state.withLock { ($0.created, $0.live, $0.inFlight.filter { $0.value > 0 }, $0.released) }
     }
 
-    static let accountChanged = "the 1Password account in credentials.json changed while Offstage was running; the SDK keeps the first account, so quit and reopen Offstage"
+    /// The state of an account with no client yet, and of one whose client never came.
+    static let noApprovalYet = CredentialProviderState.needsApproval("no 1Password approval yet in this run of Offstage; the first call asks for one")
+
+    /// What a call on a closed instance fails with: its account was taken off the list while the call ran.
+    static let removedAccount = "this 1Password account was taken off the list in Offstage Settings > General > Passwords"
 
     static func seconds(_ duration: Duration) -> String {
         let value = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18

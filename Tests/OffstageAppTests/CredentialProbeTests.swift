@@ -37,6 +37,27 @@ private final class ScriptedProvider: CredentialProvider, @unchecked Sendable {
     }
 }
 
+/// A provider with several accounts where one did not answer: its search gives the others' candidates and the account
+/// that did not, which a plain candidate list cannot show.
+private final class PartlyAnsweringProvider: CredentialProvider, @unchecked Sendable {
+    let name = "stand-in"
+    let found: [CredentialCandidate]
+
+    init(found: [CredentialCandidate]) { self.found = found }
+
+    func state() -> CredentialProviderState { .needsApproval("account 1 ready; account 2 needs approval: approve Offstage") }
+    func searchCandidates(for origin: CredentialOrigin) async throws(CredentialError) -> CandidateSearch {
+        CandidateSearch(candidates: found, unanswered: [UnansweredAccount(position: 2, label: "probe-account-work", error: .approvalRequired("approve Offstage"))])
+    }
+    func candidates(for origin: CredentialOrigin) async throws(CredentialError) -> [CredentialCandidate] {
+        try await searchCandidates(for: origin).candidates
+    }
+    func resolve(_ request: SecretRequest) async throws(CredentialError) -> SecretValue { SecretValue("value-never-shown-8") }
+    func oneTimeCode(for item: CredentialItemID, boundTo origin: CredentialOrigin) async throws(CredentialError) -> OneTimeCode {
+        throw .notFound("stand-in")
+    }
+}
+
 /// `dev-credentials-probe` (ofs-57v.2's sitting): counts, states and times only, answered off the listener's queue.
 @MainActor
 @Suite("Dev credentials probe")
@@ -49,7 +70,7 @@ struct CredentialProbeTests {
                             websites: [CredentialWebsite(url: "https://example.com", autofill: .anywhereOnWebsite)],
                             username: nil, hasOneTimeCode: nil),
     ]
-    private static let secretWords = ["vault-1", "item-alpha", "item-beta", "Probe Title", "probe-user", "value-never-shown"]
+    private static let secretWords = ["vault-1", "item-alpha", "item-beta", "Probe Title", "probe-user", "value-never-shown", "probe-account"]
 
     private static func commands(hooksAreEnabled: Bool = true, provider: (any CredentialProvider)?) -> AppHostCommands {
         AppHostCommands(
@@ -63,6 +84,22 @@ struct CredentialProbeTests {
         let json = await later()
         for word in secretWords { #expect(!json.contains(word), "the answer names \(word): \(json)") }
         return try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+    }
+
+    @Test("an account that did not answer while others did is given by position and error kind, never by name (ofs-o8t)")
+    func unansweredAccounts() async throws {
+        let target = Self.commands(provider: PartlyAnsweringProvider(found: Self.candidates))
+        let answer = try #require(await Self.answer(target, #"dev-credentials-probe={"origin":"https://example.com","resolve":true}"#))
+        #expect(answer["candidates"] as? Int == 2)
+        #expect(answer["resolved"] as? Bool == true)
+        let unanswered = try #require(answer["accounts_unanswered"] as? [[String: Any]])
+        #expect(unanswered.count == 1)
+        #expect(unanswered.first?["position"] as? Int == 2)
+        #expect(unanswered.first?["error_kind"] as? String == "approval_required")
+        #expect(answer["error"] == nil && answer["error_kind"] == nil, "a partial answer is not an error")
+        let everyone = try #require(await Self.answer(Self.commands(provider: ScriptedProvider(found: .success(Self.candidates))),
+                                                      #"dev-credentials-probe={"origin":"https://example.com"}"#))
+        #expect(everyone["accounts_unanswered"] == nil, "absent when every account answered")
     }
 
     @Test("it lists one origin's items and reads the first password, answering counts, states and times only")

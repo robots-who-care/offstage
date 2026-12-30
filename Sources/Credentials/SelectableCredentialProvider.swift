@@ -54,6 +54,10 @@ public final class SelectableCredentialProvider: CredentialProvider {
         try await selected.candidates(for: origin)
     }
 
+    public func searchCandidates(for origin: CredentialOrigin) async throws(CredentialError) -> CandidateSearch {
+        try await selected.searchCandidates(for: origin)
+    }
+
     public func resolve(_ request: SecretRequest) async throws(CredentialError) -> SecretValue {
         try await selected.resolve(request)
     }

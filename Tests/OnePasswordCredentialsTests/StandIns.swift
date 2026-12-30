@@ -7,6 +7,8 @@ import Testing
 
 /// A placeholder account name: a real one is personal and never appears in the repository.
 let placeholderAccount = "placeholder-account"
+/// A second made-up account, for the tests of several accounts.
+let secondPlaceholderAccount = "second-placeholder"
 
 /// A gate a stand-in call waits at until the test opens it, so the test can hold a bridge call "stuck in IPC".
 final class Gate: Sendable {
@@ -40,8 +42,8 @@ enum Behavior<Value: Sendable>: Sendable {
     case block(Gate, then: Result<Value, BridgeFailure>)
 }
 
-/// The bridge seam with no bridge behind it: records every call with its deadline and plays scripted behaviors.
-/// Nothing here reaches the Go archive, the SDK or 1Password.
+/// The bridge seam with no bridge behind it: records every call with its deadline and plays scripted behaviors, per
+/// account where a test scripts one (creations, item lists). Nothing here reaches the Go archive, the SDK or 1Password.
 final class StandInBridge: OnePasswordBridging, Sendable {
     enum Call: Equatable, Sendable {
         case create(account: String, deadline: Duration)
@@ -67,6 +69,12 @@ final class StandInBridge: OnePasswordBridging, Sendable {
         var defaultDetails: OnePasswordBridge.ItemDetails?
         var defaultPassword = "fixture-password-1"
         var defaultWebsites = [OnePasswordBridge.Website(url: "https://login.example.test", label: "website", autofillBehavior: "AnywhereOnWebsite")]
+        /// Creations scripted for one account, played before the shared `create` queue.
+        var createByAccount: [String: [Behavior<UInt64>]] = [:]
+        /// Items listed for the clients of one account, instead of `defaultItems`.
+        var itemsByAccount: [String: [OnePasswordBridge.ItemOverview]] = [:]
+        /// The account each client handle was created for.
+        var handleAccounts: [UInt64: String] = [:]
     }
 
     private let state = Mutex(State())
@@ -87,6 +95,16 @@ final class StandInBridge: OnePasswordBridging, Sendable {
     func setDefaultItems(_ items: [OnePasswordBridge.ItemOverview]) { state.withLock { $0.defaultItems = items } }
     func setDefaultDetails(_ details: OnePasswordBridge.ItemDetails) { state.withLock { $0.defaultDetails = details } }
     func setDefaultWebsites(_ websites: [OnePasswordBridge.Website]) { state.withLock { $0.defaultWebsites = websites } }
+    func script(create: Behavior<UInt64>, forAccount account: String) { state.withLock { $0.createByAccount[account, default: []].append(create) } }
+    func setItems(_ items: [OnePasswordBridge.ItemOverview], forAccount account: String) { state.withLock { $0.itemsByAccount[account] = items } }
+    /// The handles created for an account, in order.
+    func handles(of account: String) -> [UInt64] {
+        state.withLock { state in state.handleAccounts.filter { $0.value == account }.keys.sorted() }
+    }
+    /// The account a client handle was created for.
+    func account(of handle: UInt64) -> String? { state.withLock { $0.handleAccounts[handle] } }
+    /// The accounts of the creations asked for, in order.
+    var createdAccounts: [String] { calls.compactMap { if case .create(let account, _) = $0 { account } else { nil } } }
 
     private func play<Value>(_ behavior: Behavior<Value>?, default fallback: () -> Result<Value, BridgeFailure>) -> Result<Value, BridgeFailure> {
         switch behavior {
@@ -101,14 +119,21 @@ final class StandInBridge: OnePasswordBridging, Sendable {
     func createClient(account: String, deadline: Duration) -> Result<UInt64, BridgeFailure> {
         let behavior: Behavior<UInt64>? = state.withLock { state in
             state.calls.append(.create(account: account, deadline: deadline))
+            if var scripted = state.createByAccount[account], !scripted.isEmpty {
+                let first = scripted.removeFirst()
+                state.createByAccount[account] = scripted
+                return first
+            }
             return state.create.isEmpty ? nil : state.create.removeFirst()
         }
-        return play(behavior) {
+        let result = play(behavior) {
             .success(state.withLock { state in
                 defer { state.nextHandle += 1 }
                 return state.nextHandle
             })
         }
+        if case .success(let handle) = result { state.withLock { $0.handleAccounts[handle] = account } }
+        return result
     }
 
     func releaseClient(_ handle: UInt64) {
@@ -118,7 +143,8 @@ final class StandInBridge: OnePasswordBridging, Sendable {
     func listItems(client: UInt64, deadline: Duration) -> Result<[OnePasswordBridge.ItemOverview], BridgeFailure> {
         let (behavior, items) = state.withLock { state in
             state.calls.append(.list(client: client, deadline: deadline))
-            return (state.list.isEmpty ? nil : state.list.removeFirst(), state.defaultItems)
+            let items = state.handleAccounts[client].flatMap { state.itemsByAccount[$0] } ?? state.defaultItems
+            return (state.list.isEmpty ? nil : state.list.removeFirst(), items)
         }
         return play(behavior) { .success(items) }
     }
@@ -286,6 +312,29 @@ final class Fixture: Sendable {
 
     deinit { try? FileManager.default.removeItem(at: folder) }
 
+    /// The client of the standard account; the first operation makes it.
+    var client: SharedClient {
+        guard let slot = provider.slot(forAccount: placeholderAccount) else {
+            Issue.record("no operation has used the account yet")
+            return SharedClient(account: placeholderAccount, bridge: bridge, runner: DeadlineRunner(clock: clock), clock: clock,
+                                possibleLapseAfter: .seconds(60), events: { _ in })
+        }
+        return slot.client
+    }
+
+    /// The item overview cache of the standard account.
+    var overviews: ItemOverviewCache {
+        provider.slot(forAccount: placeholderAccount)?.overviews ?? ItemOverviewCache(lifetime: .zero, clock: clock)
+    }
+
+    /// A configuration listing `accounts` (account, optional short name), in order.
+    static func accountsConfig(_ accounts: [(String, String?)]) -> String {
+        let entries = accounts.map { account, label in
+            label.map { #"{"account": "\#(account)", "label": "\#($0)"}"# } ?? #"{"account": "\#(account)"}"#
+        }
+        return #"{"version": 1, "providers": {"1password": {"accounts": [\#(entries.joined(separator: ", "))]}}}"#
+    }
+
     func writeConfig(_ text: String) {
         try? Data(text.utf8).write(to: CredentialsConfigFile(stateFolder: folder).url)
     }
@@ -296,7 +345,10 @@ final class Fixture: Sendable {
 }
 
 let loginOrigin = CredentialOrigin(scheme: "https", host: "login.example.test", port: nil)!
-let itemA = CredentialItemID(rawValue: "vault1.itemA")
+/// The standard account's item `vault1.itemA`, as candidates give it (qualified by the account's token, `a1`).
+let itemA = CredentialItemID(rawValue: "a1.vault1.itemA")
+/// The same item as the overview cache keeps it (vault and item only).
+let cachedItemA = CredentialItemID(rawValue: "vault1.itemA")
 let passwordRequest = SecretRequest(item: itemA, field: .password, origin: loginOrigin)
 
 /// Runs a credential call and returns its outcome. The provider throws only `CredentialError` (typed throws); a test

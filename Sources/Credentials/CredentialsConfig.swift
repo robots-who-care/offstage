@@ -1,8 +1,8 @@
 import Foundation
 
 /// The credentials configuration: `credentials.json` in Offstage's state folder
-/// (`~/Library/Application Support/Offstage/credentials.json`), which the person writes until the Settings window
-/// has a pane for it (ofs-ml8.19).
+/// (`~/Library/Application Support/Offstage/credentials.json`). The Settings window writes it (General, Passwords;
+/// ofs-o8t), keeping every key it does not change; a person may still edit it by hand.
 ///
 /// ```json
 /// {"version": 1, "providers": {"<provider name>": {...}}}
@@ -41,22 +41,39 @@ public struct CredentialsConfigFile: Sendable {
         case section(Data)
     }
 
-    /// Reads the file and returns the named provider's section.
-    public func section(for provider: String) -> Lookup {
-        let data: Data
+    /// What reading the whole file gave: for the section lookup, and for a writer that must keep what it does not change.
+    public enum Contents: Equatable, Sendable {
+        /// There is no file.
+        case missingFile
+        /// The file is there and cannot be used as it is; the reason is Offstage's text, without the path or any value.
+        case unusable(String)
+        /// The file's bytes, at most `maximumBytes`.
+        case data(Data)
+    }
+
+    /// Reads the whole file.
+    public func contents() -> Contents {
         do {
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
             if let size = attributes[.size] as? Int, size > Self.maximumBytes {
-                return .malformed("it is larger than \(Self.maximumBytes) bytes")
+                return .unusable("it is larger than \(Self.maximumBytes) bytes")
             }
-            data = try Data(contentsOf: url)
+            return .data(try Data(contentsOf: url))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             return .missingFile
         } catch {
             if !FileManager.default.fileExists(atPath: url.path) { return .missingFile }
-            return .malformed("it cannot be read (\((error as NSError).localizedDescription))")
+            return .unusable("it cannot be read (\((error as NSError).localizedDescription))")
         }
-        return Self.section(for: provider, in: data)
+    }
+
+    /// Reads the file and returns the named provider's section.
+    public func section(for provider: String) -> Lookup {
+        switch contents() {
+        case .missingFile: .missingFile
+        case .unusable(let reason): .malformed(reason)
+        case .data(let data): Self.section(for: provider, in: data)
+        }
     }
 
     /// The named provider's section of a file's bytes.

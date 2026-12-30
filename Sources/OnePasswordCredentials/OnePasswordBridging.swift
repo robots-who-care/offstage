@@ -22,14 +22,14 @@ struct BridgeFailure: Error, Equatable, Sendable {
     static let timeout = "timeout"
     static let rateLimited = "rate-limited"
     static let notFound = "not-found"
-    static let accountChanged = "account-changed"
     static let totpFailed = "totp-failed"
 
     /// The client behind the call can no longer be used: its approval lapsed or was revoked, or 1Password went away.
     var retiresClient: Bool { code == Self.needsApproval || code == Self.unavailable || code == Self.timeout }
 }
 
-/// A 1Password item by its vault and item ids, which the provider's `CredentialItemID` encodes as `<vault>.<item>`.
+/// A 1Password item by its vault and item ids, encoded as `<vault>.<item>` (what the item overview cache keeps; a
+/// candidate's id also names the account, `QualifiedItemID`).
 struct ItemReference: Equatable, Sendable {
     var vaultID: String
     var itemID: String
@@ -51,6 +51,39 @@ struct ItemReference: Equatable, Sendable {
 
     private static func isIdentifier(_ text: Substring) -> Bool {
         (1...64).contains(text.count) && text.unicodeScalars.allSatisfy { $0.isASCII && CharacterSet.alphanumerics.contains($0) }
+    }
+}
+
+/// An item id as candidates give it (ofs-o8t): the account's token, then the item, `<token>.<vault>.<item>`
+/// (`a1.vault1.itemA`). The token is the provider's for the account (`a` and a number, given the first time the account is
+/// listed in this process), so `resolve` and `oneTimeCode` reach the account the item is in, and the id never carries
+/// the account's name.
+struct QualifiedItemID: Equatable, Sendable {
+    var token: String
+    var reference: ItemReference
+
+    init(token: String, reference: ItemReference) {
+        self.token = token
+        self.reference = reference
+    }
+
+    /// Nil unless the id is a token (`a` and 1 to 9 digits), a dot, and an `ItemReference`.
+    init?(_ id: CredentialItemID) {
+        guard let dot = id.rawValue.firstIndex(of: ".") else { return nil }
+        let token = String(id.rawValue[..<dot])
+        guard Self.isToken(token), let reference = ItemReference(CredentialItemID(rawValue: String(id.rawValue[id.rawValue.index(after: dot)...]))) else {
+            return nil
+        }
+        self.token = token
+        self.reference = reference
+    }
+
+    var id: CredentialItemID { CredentialItemID(rawValue: "\(token).\(reference.id.rawValue)") }
+
+    static func isToken(_ text: String) -> Bool {
+        guard text.first == "a" else { return false }
+        let digits = text.dropFirst()
+        return (1...9).contains(digits.count) && digits.allSatisfy { $0.isASCII && $0.isNumber }
     }
 }
 

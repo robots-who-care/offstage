@@ -5,8 +5,8 @@ import Foundation
 /// and optionally reads the first match's password, so a person can watch the password manager's approval prompt, the
 /// re-prompt after a lapse or a screen lock, and the call times, from the real signed app.
 ///
-/// The answer carries counts, states and times only: no item id, title, username, website or value, and not a value's
-/// length. An error carries its kind always and its text only for kinds whose text is the provider's instruction to the
+/// The answer carries counts, states and times only: no item id, title, username, website, account or value, and not a
+/// value's length; an account that did not answer while others did is given by its position. An error carries its kind always and its text only for kinds whose text is the provider's instruction to the
 /// person (`notFound`, `originMismatch`, `invalidRequest` and `failed` may name items or carry the password manager's
 /// own words, so they give the kind alone).
 struct CredentialProbe: Sendable {
@@ -33,12 +33,27 @@ struct CredentialProbe: Sendable {
         var failedStep: String?
         var errorKind: String?
         var error: String?
+        /// The accounts that did not answer the candidate search while others did (ofs-o8t), by position and error kind
+        /// only; absent when every account answered.
+        var accountsUnanswered: [UnansweredAccountAnswer]?
 
         enum CodingKeys: String, CodingKey {
             case provider, origin, candidates, resolved, error
             case stateBefore = "state_before", stateAfter = "state_after", withUsername = "with_username"
             case withOneTimeCode = "with_one_time_code", candidatesMs = "candidates_ms", resolveMs = "resolve_ms"
-            case failedStep = "failed_step", errorKind = "error_kind"
+            case failedStep = "failed_step", errorKind = "error_kind", accountsUnanswered = "accounts_unanswered"
+        }
+    }
+
+    /// An account that did not answer, as the answer gives it: its position in the person's list and the error's kind,
+    /// never its name or the error's text.
+    struct UnansweredAccountAnswer: Encodable, Equatable, Sendable {
+        var position: Int
+        var errorKind: String
+
+        enum CodingKeys: String, CodingKey {
+            case position
+            case errorKind = "error_kind"
         }
     }
 
@@ -57,7 +72,11 @@ struct CredentialProbe: Sendable {
         let found: [CredentialCandidate]
         let listStart = clock.now
         do throws(CredentialError) {
-            found = try await provider.candidates(for: origin)
+            let search = try await provider.searchCandidates(for: origin)
+            found = search.candidates
+            if !search.unanswered.isEmpty {
+                answer.accountsUnanswered = search.unanswered.map { UnansweredAccountAnswer(position: $0.position, errorKind: $0.error.kind) }
+            }
         } catch {
             answer.candidatesMs = Self.milliseconds(clock.now - listStart)
             Self.record(error, step: "candidates", in: &answer)
@@ -85,20 +104,11 @@ struct CredentialProbe: Sendable {
 
     private static func record(_ error: CredentialError, step: String, in answer: inout Answer) {
         answer.failedStep = step
-        let (kind, sayable) = switch error {
-        case .notConfigured: ("not_configured", true)
-        case .locked: ("locked", true)
-        case .approvalRequired: ("approval_required", true)
-        case .timedOut: ("timed_out", true)
-        case .unavailable: ("unavailable", true)
-        case .rateLimited: ("rate_limited", true)
-        case .cancelled: ("cancelled", true)
-        case .notFound: ("not_found", false)
-        case .originMismatch: ("origin_mismatch", false)
-        case .invalidRequest: ("invalid_request", false)
-        case .failed: ("failed", false)
+        let sayable = switch error {
+        case .notConfigured, .locked, .approvalRequired, .timedOut, .unavailable, .rateLimited, .cancelled: true
+        case .notFound, .originMismatch, .invalidRequest, .failed: false
         }
-        answer.errorKind = kind
+        answer.errorKind = error.kind
         answer.error = sayable ? error.description : nil
     }
 

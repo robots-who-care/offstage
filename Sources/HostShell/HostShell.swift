@@ -30,6 +30,8 @@ public final class HostShell {
     private var capabilityRows: [CapabilityMenuRow] = []
     /// The app's side of the Profiles pane, set before `start()`.
     private var profilesSource: SettingsProfilesSource?
+    /// The app's side of the General pane's Passwords group, set before `start()`.
+    private var passwordsSource: SettingsPasswordsSource?
     private var iconOverride: StatusIconState?
     private var iconTimer: DispatchSourceTimer?
 
@@ -49,8 +51,16 @@ public final class HostShell {
         personWindows?.settingsSource = settingsSource()
     }
 
+    /// Gives the General pane's Passwords group the app's side: the accounts in credentials.json, their states and Check,
+    /// through the credential provider, which the shell does not import (ofs-o8t). Call before `start()`.
+    public func setPasswordsSource(_ source: SettingsPasswordsSource) {
+        passwordsSource = source
+        personWindows?.settingsSource = settingsSource()
+    }
+
     private func settingsSource() -> SettingsWindowSource {
-        SettingsWindowSource(store: settings, profiles: profilesSource, capabilityRows: { [weak self] in self?.capabilityRows ?? [] })
+        SettingsWindowSource(store: settings, profiles: profilesSource, passwords: passwordsSource,
+                             capabilityRows: { [weak self] in self?.capabilityRows ?? [] })
     }
 
     /// Makes the process private by default, prepares the state folder, starts the counters and

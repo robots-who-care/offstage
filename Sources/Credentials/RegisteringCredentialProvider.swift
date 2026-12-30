@@ -29,7 +29,7 @@ public enum ResolvedSecretRetention: Equatable, Sendable {
 ///   candidate list, a page that says who is signed in stays readable, and a short or common one ("admin") would turn
 ///   unrelated text into the placeholder for the rest of the process. The call that fills it hides it in its own reply
 ///   (`sign_in`, ofs-57v.8, through the call's own redaction).
-/// - Candidates are passed through untouched.
+/// - Candidates, and a search's unanswered accounts, are passed through untouched.
 /// - `name` and `state()` are the wrapped provider's, so status shows which provider answers.
 public final class RegisteringCredentialProvider: CredentialProvider {
     /// The provider that resolves.
@@ -55,6 +55,10 @@ public final class RegisteringCredentialProvider: CredentialProvider {
 
     public func candidates(for origin: CredentialOrigin) async throws(CredentialError) -> [CredentialCandidate] {
         try await base.candidates(for: origin)
+    }
+
+    public func searchCandidates(for origin: CredentialOrigin) async throws(CredentialError) -> CandidateSearch {
+        try await base.searchCandidates(for: origin)
     }
 
     public func resolve(_ request: SecretRequest) async throws(CredentialError) -> SecretValue {

@@ -33,15 +33,13 @@ import (
 // maximumDeadlineMilliseconds bounds a request's deadline: ten minutes, far above the 60 s approval window.
 const maximumDeadlineMilliseconds = 600_000
 
-// The clients the bridge holds, by handle, and the account the SDK's shared core keeps.
+// The clients the bridge holds, by handle. Each was created for its own account: the SDK loads 1Password's IPC library
+// once per process, and Offstage's patch to it (patches/onepassword-sdk-go-accounts.patch, ofs-o8t) makes every
+// request a client sends name that client's account, so clients of different accounts live side by side.
 var (
 	clientsMutex sync.Mutex
 	clients             = map[uint64]*onepassword.Client{}
 	nextHandle   uint64 = 1
-	// The SDK loads 1Password's IPC library once per process and keeps the account name of the first client it loads
-	// it for (internal.GetSharedLibCore), whatever later clients ask for. The bridge pins that account at the first
-	// client_new that may have loaded the library and refuses another account rather than silently use the first.
-	pinnedAccount string
 )
 
 // lookupClient returns the client behind a handle. 0 and unknown handles are bad requests; nothing reaches the SDK.
@@ -141,8 +139,8 @@ func runWithDeadline[Value any](ctx context.Context, what string, work func(cont
 	}
 }
 
-// isLibraryLoadError tells whether NewClient failed before the SDK loaded 1Password's IPC library (so the SDK kept no
-// account): the messages of internal.find1PasswordLibPath and internal.loadCore.
+// isLibraryLoadError tells whether NewClient failed because 1Password's IPC library could not be found or loaded: the
+// messages of internal.find1PasswordLibPath and internal.loadCore.
 func isLibraryLoadError(err error) bool {
 	text := err.Error()
 	return strings.Contains(text, "1Password desktop application not found") || strings.Contains(text, "failed to open library") ||
@@ -219,30 +217,6 @@ func (r clientRequest) check() error {
 	return r.deadline.check()
 }
 
-// pinAccount refuses an account other than the one pinned, and pins this one when none is. Returns whether this call
-// pinned it, so a failure before the SDK loaded its library can unpin.
-func pinAccount(account string) (pinnedNow bool, err error) {
-	clientsMutex.Lock()
-	defer clientsMutex.Unlock()
-	if pinnedAccount != "" && pinnedAccount != account {
-		return false, failure(C.OPBRIDGE_FAILED, "account-changed",
-			"the 1Password SDK keeps the first account it was given in this process; quit and reopen Offstage to use another")
-	}
-	if pinnedAccount == "" {
-		pinnedAccount = account
-		return true, nil
-	}
-	return false, nil
-}
-
-func unpinAccount(account string) {
-	clientsMutex.Lock()
-	defer clientsMutex.Unlock()
-	if pinnedAccount == account && len(clients) == 0 {
-		pinnedAccount = ""
-	}
-}
-
 func newClient(request *C.char, outHandle *C.opbridge_handle) (any, error) {
 	if outHandle == nil {
 		return nil, failure(C.OPBRIDGE_BAD_REQUEST, "bad-request", "out_handle is NULL")
@@ -254,11 +228,7 @@ func newClient(request *C.char, outHandle *C.opbridge_handle) (any, error) {
 	if err := parsed.check(); err != nil {
 		return nil, err
 	}
-	pinnedNow, err := pinAccount(parsed.Account)
-	if err != nil {
-		return nil, err
-	}
-	// From here on the SDK runs: this is the call that asks 1Password.
+	// From here on the SDK runs: this is the call that asks 1Password. Each account gets its own client and approval.
 	ctx, cancel := parsed.deadline.context()
 	defer cancel()
 	client, err := runWithDeadline(ctx, "creating a client", func(ctx context.Context) (*onepassword.Client, error) {
@@ -266,9 +236,6 @@ func newClient(request *C.char, outHandle *C.opbridge_handle) (any, error) {
 			onepassword.WithIntegrationInfo(parsed.IntegrationName, parsed.IntegrationVersion))
 	})
 	if err != nil {
-		if pinnedNow && isLibraryLoadError(err) {
-			unpinAccount(parsed.Account)
-		}
 		return nil, classify(ctx, err, "creating a client", false)
 	}
 	clientsMutex.Lock()

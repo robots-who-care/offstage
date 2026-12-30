@@ -16,8 +16,14 @@ public protocol CredentialProvider: Sendable {
     func state() -> CredentialProviderState
 
     /// The items whose websites match `origin` (the target frame's security origin), with non-secret details only.
-    /// An empty list means no item matches.
+    /// An empty list means no item matches. A provider with several accounts returns the candidates of the accounts that
+    /// answered; `searchCandidates(for:)` also says which did not.
     func candidates(for origin: CredentialOrigin) async throws(CredentialError) -> [CredentialCandidate]
+
+    /// The candidates, as `candidates(for:)`, with the accounts that did not answer and why (a sign-in lists what
+    /// answered and names the rest). Throws only when no account answers. The default, for a provider without accounts,
+    /// is `candidates(for:)` with nothing unanswered; a provider that wraps another forwards it.
+    func searchCandidates(for origin: CredentialOrigin) async throws(CredentialError) -> CandidateSearch
 
     /// One field of an item, for a fill into a frame whose origin is `request.origin`. Refused with
     /// `CredentialError.originMismatch` unless the item matches that origin when it is read, so a fill stays bound to
@@ -26,6 +32,12 @@ public protocol CredentialProvider: Sendable {
 
     /// The current one-time code of an item, bound to the frame's origin the same way.
     func oneTimeCode(for item: CredentialItemID, boundTo origin: CredentialOrigin) async throws(CredentialError) -> OneTimeCode
+}
+
+extension CredentialProvider {
+    public func searchCandidates(for origin: CredentialOrigin) async throws(CredentialError) -> CandidateSearch {
+        CandidateSearch(candidates: try await candidates(for: origin))
+    }
 }
 
 /// What a provider can do right now, as `CredentialProvider.state()` reports it (and `offstage-mcp status --json`).
@@ -94,6 +106,25 @@ public enum CredentialError: Error, Equatable, Sendable, CustomStringConvertible
 
     /// The text of `locked` (docs/decisions.md 2026-12-26, ofs-1t4.11).
     public static let lockedMessage = "the Mac is locked; try again after unlocking"
+
+    /// The case's name, for logs and counts that must not carry the text: `not_configured`, `locked`,
+    /// `approval_required`, `timed_out`, `unavailable`, `not_found`, `origin_mismatch`, `invalid_request`,
+    /// `rate_limited`, `cancelled`, `failed`.
+    public var kind: String {
+        switch self {
+        case .notConfigured: "not_configured"
+        case .locked: "locked"
+        case .approvalRequired: "approval_required"
+        case .timedOut: "timed_out"
+        case .unavailable: "unavailable"
+        case .notFound: "not_found"
+        case .originMismatch: "origin_mismatch"
+        case .invalidRequest: "invalid_request"
+        case .rateLimited: "rate_limited"
+        case .cancelled: "cancelled"
+        case .failed: "failed"
+        }
+    }
 
     public var description: String {
         switch self {

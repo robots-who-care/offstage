@@ -5,7 +5,7 @@ import Testing
 
 /// The client and item calls (ofs-57v.2), on the real archive, through their bad-request paths only. Each request
 /// here fails in Go before any SDK function runs (client.go: `newClient` checks `out_handle`, decodes and checks the
-/// request before `pinAccount` and `onepassword.NewClient`; every item call decodes and checks its request, then
+/// request before `onepassword.NewClient`; every item call decodes and checks its request, then
 /// `lookupClient` refuses handle 0 and every handle, since this process never creates a client). No test sends
 /// `opbridge_client_new` a request that passes its checks.
 ///

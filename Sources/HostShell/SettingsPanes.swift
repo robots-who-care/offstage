@@ -181,7 +181,8 @@ protocol SettingsPaneContent: AnyObject {
 
 // MARK: General
 
-/// The General pane: how long a session is kept after Claude Code detaches.
+/// The General pane: how long a session is kept after Claude Code detaches, and the Passwords group (the 1Password
+/// accounts Offstage fills from, ofs-o8t).
 @MainActor
 final class GeneralSettingsPane: SettingsPaneContent {
     static let keepLabel = "Keep detached sessions for:"
@@ -198,12 +199,14 @@ final class GeneralSettingsPane: SettingsPaneContent {
     let view: NSView
     let keepPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     let problem = SettingsLayout.problemLabel()
+    let passwords: PasswordsSettingsGroup
     private let store: SettingsStore
     private let log: @MainActor (String) -> Void
 
-    init(store: SettingsStore, log: @escaping @MainActor (String) -> Void) {
+    init(store: SettingsStore, passwords: SettingsPasswordsSource? = nil, log: @escaping @MainActor (String) -> Void) {
         self.store = store
         self.log = log
+        self.passwords = PasswordsSettingsGroup(source: passwords, log: log)
         keepPopUp.addItems(withTitles: DetachedKeep.allCases.map(\.title))
         keepPopUp.setAccessibilityLabel("Keep detached sessions for")
         let label = NSTextField(labelWithString: Self.keepLabel)
@@ -211,7 +214,8 @@ final class GeneralSettingsPane: SettingsPaneContent {
         row.orientation = .horizontal
         row.alignment = .firstBaseline
         row.spacing = 8
-        view = SettingsLayout.stack([row, SettingsLayout.note(Self.keepNote), problem])
+        view = SettingsLayout.stack([row, SettingsLayout.note(Self.keepNote), problem, self.passwords.view])
+        if let stack = view as? NSStackView { stack.setCustomSpacing(22, after: problem) }
         keepPopUp.target = self
         keepPopUp.action = #selector(keepChosen(_:))
         refresh()
@@ -221,6 +225,7 @@ final class GeneralSettingsPane: SettingsPaneContent {
         let settings = store.current
         keepPopUp.selectItem(at: DetachedKeep.allCases.firstIndex(of: settings.detachedKeep) ?? 0)
         SettingsLayout.show(store.problem.map(Self.problemText), in: problem)
+        passwords.refresh()
     }
 
     /// The keep time the pop-up shows.

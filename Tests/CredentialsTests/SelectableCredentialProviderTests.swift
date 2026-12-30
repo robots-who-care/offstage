@@ -89,10 +89,39 @@ struct SelectableCredentialProviderTests {
         #expect(selectable.providers.count == 2)
     }
 
+    @Test("a search reaches the selected provider whole, the accounts that did not answer included (ofs-o8t)")
+    func searchForwards() async throws {
+        let partial = PartialSearch()
+        let selectable = SelectableCredentialProvider(default: partial)
+        let origin = try #require(CredentialOrigin(scheme: "https", host: "example.test", port: nil))
+        let search = try await selectable.searchCandidates(for: origin)
+        #expect(search == PartialSearch.answer)
+        let registering = RegisteringCredentialProvider(selectable) { _, _ in }
+        #expect(try await registering.searchCandidates(for: origin) == PartialSearch.answer)
+        // A provider with one source answers its plain list through the default search, with nothing unanswered.
+        let plain = NamedStandIn("plain")
+        #expect(try await plain.searchCandidates(for: origin) == CandidateSearch(candidates: try await plain.candidates(for: origin)))
+    }
+
     @Test("the clock's date defaults to the wall clock")
     func clockDateDefault() {
         let before = Date()
         let date = SystemCredentialClock().currentDate()
         #expect(date >= before && date.timeIntervalSince(before) < 5)
+    }
+}
+
+/// A provider whose search says one of its accounts did not answer.
+private final class PartialSearch: CredentialProvider {
+    static let answer = CandidateSearch(
+        candidates: [CredentialCandidate(id: CredentialItemID(rawValue: "a1.v.i"), title: "One", websites: [], username: nil, hasOneTimeCode: nil, account: "first")],
+        unanswered: [UnansweredAccount(position: 2, label: "second", error: .timedOut("no answer in 60 s"))])
+    let name = "partial"
+    func state() -> CredentialProviderState { .ready }
+    func searchCandidates(for origin: CredentialOrigin) async throws(CredentialError) -> CandidateSearch { Self.answer }
+    func candidates(for origin: CredentialOrigin) async throws(CredentialError) -> [CredentialCandidate] { Self.answer.candidates }
+    func resolve(_ request: SecretRequest) async throws(CredentialError) -> SecretValue { throw .notFound("none") }
+    func oneTimeCode(for item: CredentialItemID, boundTo origin: CredentialOrigin) async throws(CredentialError) -> OneTimeCode {
+        throw .notFound("none")
     }
 }

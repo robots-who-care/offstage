@@ -32,6 +32,66 @@ struct OnePasswordBridgeTests {
         return versions
     }
 
+    /// The repository, read by path.
+    static let repository = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    static let vendoredSDK = repository.appending(path: "build/opbridge/vendor/github.com/1password/onepassword-sdk-go/internal")
+
+    /// Runs `scripts/build-opbridge.zsh check-patches <vendor>` (read-only: it greps the vendored files) and answers its
+    /// exit status and output.
+    static func checkPatches(_ vendor: URL) throws -> (status: Int32, output: String) {
+        let process = Process()
+        process.executableURL = URL(filePath: "/bin/zsh")
+        process.arguments = [repository.appending(path: "scripts/build-opbridge.zsh").path, "check-patches", vendor.path]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        try process.run()
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: output, as: UTF8.self))
+    }
+
+    /// The SDK pins the first account a process names unless the accounts patch is in (ofs-o8t): the check passes on the
+    /// vendored tree, and fails on a copy with the patch taken out or with the requests changed back.
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: vendoredSDK.appending(path: "shared_lib_core.go").path),
+                   "nothing vendored yet (scripts/build-opbridge.zsh fetch)"))
+    func accountsPatchIsChecked() throws {
+        #expect(try Self.checkPatches(Self.repository.appending(path: "build/opbridge/vendor")).status == 0)
+        let scratch = FileManager.default.temporaryDirectory.appending(path: "offstage-patch-check-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let internalFolder = scratch.appending(path: "github.com/1password/onepassword-sdk-go/internal")
+        try FileManager.default.createDirectory(at: internalFolder, withIntermediateDirectories: true)
+        for name in ["extism_core.go", "shared_lib_core.go"] {
+            try FileManager.default.copyItem(at: Self.vendoredSDK.appending(path: name), to: internalFolder.appending(path: name))
+        }
+        let copy = try Self.checkPatches(scratch)
+        #expect(copy.status == 0, "\(copy.output)")
+        #expect(copy.output.contains("patched lines present"))
+
+        // The requests changed back to the pin: each names the loaded core's account.
+        let shared = internalFolder.appending(path: "shared_lib_core.go")
+        let patched = try String(contentsOf: shared, encoding: .utf8)
+        try patched.replacingOccurrences(of: "\t\tAccountName: accountName,\n", with: "\t\tAccountName: slc.accountName,\n")
+            .write(to: shared, atomically: true, encoding: .utf8)
+        let changed = try Self.checkPatches(scratch)
+        #expect(changed.status != 0)
+        #expect(changed.output.contains("still pins one account per process"), "\(changed.output)")
+
+        // The patch taken out: the SDK as published.
+        try patched.write(to: shared, atomically: true, encoding: .utf8)
+        let reverse = Process()
+        reverse.executableURL = URL(filePath: "/usr/bin/patch")
+        reverse.arguments = ["-R", "-p1", "-F0", "-s", "--no-backup-if-mismatch", "-d", scratch.path,
+                             "-i", Self.goModule.appending(path: "patches/onepassword-sdk-go-accounts.patch").path]
+        try reverse.run()
+        reverse.waitUntilExit()
+        #expect(reverse.terminationStatus == 0)
+        let pristine = try Self.checkPatches(scratch)
+        #expect(pristine.status != 0)
+        #expect(pristine.output.contains("still pins one account per process"), "\(pristine.output)")
+        #expect(pristine.output.contains("coreLibMutex"))
+    }
+
     @Test func archiveAPIVersionMatchesTheHeader() {
         #expect(OnePasswordBridge.archiveAPIVersion == OnePasswordBridge.headerAPIVersion)
         #expect(OnePasswordBridge.headerAPIVersion == 2)

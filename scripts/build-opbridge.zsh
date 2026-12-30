@@ -11,6 +11,10 @@
 #                                                      which checks only the patched lines)
 #        scripts/build-opbridge.zsh prototypes <header> print the opbridge_ functions a header declares, normalized as
 #                                                      build compares them (read-only; OnePasswordBridgeTests uses it)
+#        scripts/build-opbridge.zsh check-patches [<vendor folder>]
+#                                                      check that the patched lines are in a vendored tree (default
+#                                                      build/opbridge/vendor), as build does before every compile;
+#                                                      read-only, takes no lock (OnePasswordBridgeTests uses it)
 #
 #   fetch            Offline: reads only the Go module cache (GOPROXY=off). A module missing from the cache is an
 #                    error that names --online; nothing is downloaded.
@@ -25,9 +29,11 @@
 # Patches: fetch applies every Sources/OnePasswordBridge/go/patches/*.patch to the vendored copy (patch -p1 -F0
 # inside build/opbridge/vendor: no fuzz), after go.sum has checked the downloads and before the vendored tree is
 # hashed. A patch that does not apply exactly fails the fetch, and build re-checks the result before every compile and every up-to-date
-# answer, so an SDK upgrade cannot quietly drop one. Today there is one: the SDK runs its WebAssembly core with
+# answer, so an SDK upgrade cannot quietly drop one. Today there are two: the SDK runs its WebAssembly core with
 # wazero's interpreter instead of its compiler, whose code the kernel kills under the app's hardened runtime
-# (onepassword-sdk-go-interpreter.patch, ofs-1t4.25).
+# (onepassword-sdk-go-interpreter.patch, ofs-1t4.25); and each desktop-app client names its own account in every
+# request to 1Password's IPC library, instead of the first client's account for the whole process
+# (onepassword-sdk-go-accounts.patch, ofs-o8t).
 #
 # Output (all under build/opbridge; nothing is written anywhere else in the repository):
 #   libopbridge.a       the c-archive the COnePasswordBridge target links (Package.swift)
@@ -120,11 +126,18 @@ apply_patches() {
   (( ${#leftovers} == 0 )) || fail "patching left ${leftovers[1]#$out/} behind"
 }
 
-# What the patches must have produced. Checked before every build and up-to-date answer: the SDK's core loader
-# builds exactly one extism configuration, as code (not a comment), and it is the interpreter's; and the loader keeps
-# the signature bridge.go's //go:linkname declares, which the linker does not compare.
+# What the patches must have produced, in the vendored tree $1 (default build/opbridge/vendor). Checked before every
+# build and up-to-date answer:
+#   - the interpreter patch: the SDK's core loader builds exactly one extism configuration, as code (not a comment),
+#     and it is the interpreter's; and the loader keeps the signature bridge.go's //go:linkname declares, which the
+#     linker does not compare.
+#   - the accounts patch: GetSharedLibCore loads the library under coreLibMutex and hands each client an accountCore
+#     carrying its own account; the three requests (init_client, invoke, release_client) name the account they were
+#     given, and nothing reads or sets the loaded core's own accountName (the unpatched pin).
 check_patches() {
-  local core=$out/vendor/github.com/1password/onepassword-sdk-go/internal/extism_core.go
+  local vendor=${1:-$out/vendor}
+  local sdk=$vendor/github.com/1password/onepassword-sdk-go/internal
+  local core=$sdk/extism_core.go
   [[ -f $core ]] || fail "the vendored SDK has no internal/extism_core.go: an SDK upgrade must carry the interpreter patch forward"
   local config_lines=$(grep -c 'PluginConfig{' $core)
   local interpreter_lines=$(grep -c -E '^[[:space:]]*extismConfig := extism\.PluginConfig\{RuntimeConfig: wazero\.NewRuntimeConfigInterpreter\(\)\}$' $core)
@@ -133,6 +146,35 @@ check_patches() {
   local loader_lines=$(grep -c -E '^func loadWASM\(ctx context\.Context\) \(\*extism\.Plugin, error\) \{$' $core)
   [[ $loader_lines == 1 ]] \
     || fail "the SDK's loadWASM no longer has the signature Sources/OnePasswordBridge/go/bridge.go links to (sdkLoadWASM); update both"
+
+  local shared=$sdk/shared_lib_core.go
+  [[ -f $shared ]] || fail "the vendored SDK has no internal/shared_lib_core.go: an SDK upgrade must carry the accounts patch forward"
+  local -a missing=()
+  local line
+  # Each pattern must match exactly one line of code.
+  for line in \
+    '^var coreLibMutex sync\.Mutex$' \
+    '^[[:space:]]+coreLibMutex\.Lock\(\)$' \
+    '^[[:space:]]+defer coreLibMutex\.Unlock\(\)$' \
+    '^[[:space:]]+coreLib = loaded$' \
+    '^[[:space:]]+coreWrapper := CoreWrapper\{InnerCore: &accountCore\{lib: coreLib, accountName: accountName\}\}$' \
+    '^func \(c \*accountCore\) InitClient\(ctx context\.Context, config \[\]byte\) \(\[\]byte, error\) \{$' \
+    '^[[:space:]]+return c\.lib\.InitClient\(ctx, c\.accountName, config\)$' \
+    '^func \(c \*accountCore\) Invoke\(ctx context\.Context, invokeConfig \[\]byte\) \(\[\]byte, error\) \{$' \
+    '^[[:space:]]+return c\.lib\.Invoke\(ctx, c\.accountName, invokeConfig\)$' \
+    '^func \(c \*accountCore\) ReleaseClient\(clientID \[\]byte\) \{$' \
+    '^[[:space:]]+c\.lib\.ReleaseClient\(c\.accountName, clientID\)$' \
+    '^func \(slc \*SharedLibCore\) InitClient\(ctx context\.Context, accountName string, config \[\]byte\) \(\[\]byte, error\) \{$' \
+    '^func \(slc \*SharedLibCore\) Invoke\(ctx context\.Context, accountName string, invokeConfig \[\]byte\) \(\[\]byte, error\) \{$' \
+    '^func \(slc \*SharedLibCore\) ReleaseClient\(accountName string, clientID \[\]byte\) \{$'
+  do
+    [[ $(grep -c -E "$line" $shared) == 1 ]] || missing+=("$line")
+  done
+  # The three requests name the account they were given, and the unpatched pin is gone.
+  [[ $(grep -c -E '^[[:space:]]*AccountName: accountName,$' $shared) == 3 ]] || missing+=('three requests with AccountName: accountName')
+  [[ $(grep -c -E '(slc|coreLib)\.accountName' $shared) == 0 ]] || missing+=('no read or write of the loaded core'"'"'s accountName')
+  (( ${#missing} == 0 )) \
+    || fail "the vendored SDK still pins one account per process (${shared#$root/}; missing: ${(j:; :)missing}); run 'scripts/build-opbridge.zsh fetch'"
 }
 
 # The slow check: the whole vendored tree against the hash fetch wrote, then the patches.
@@ -395,5 +437,10 @@ case $command in
   notices) (( $# == 0 )) || fail "notices takes no arguments"; notices ;;
   verify) (( $# == 0 )) || fail "verify takes no arguments"; verify ;;
   prototypes) (( $# == 1 )) && [[ -f $1 ]] || fail "prototypes takes one header file"; prototypes $1 ;;
-  *) print -u2 "usage: scripts/build-opbridge.zsh fetch [--online] | build | notices | verify | prototypes <header>"; exit 64 ;;
+  check-patches)
+    (( $# <= 1 )) || fail "check-patches takes at most one vendor folder"
+    (( $# == 0 )) || [[ -d $1 ]] || fail "check-patches: $1 is not a folder"
+    check_patches "$@"
+    print "build-opbridge.zsh: patched lines present" ;;
+  *) print -u2 "usage: scripts/build-opbridge.zsh fetch [--online] | build | notices | verify | prototypes <header> | check-patches [<vendor folder>]"; exit 64 ;;
 esac
