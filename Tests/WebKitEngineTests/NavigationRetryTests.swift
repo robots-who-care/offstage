@@ -9,13 +9,19 @@ import WebKit
 @_spi(Check) @testable import WebKitEngine
 
 /// Calls lost to a navigation (ofs-5uz.4; docs/architecture.md, "Calls lost to a navigation") in hidden tabs on
-/// `nav-retry.html`, a page that loads its next document by itself on a timer. A read the page interrupts is read again,
-/// once, in the new document and says so; a page that loads yet another during the second read fails the read as one that
-/// kept navigating; the agent's script runs twice only when the call says it is repeatable, and then once per document.
-/// The navigation is the page's own; a test hook only holds the read (`ReaderBridge.stepHook`, `WebKitTab.readAttemptHook`)
-/// until the page's commit has come, so it lands inside the read every run, and a script's witness request to the server
-/// says when it began, so the page's own `__navRetry.go()` can be called while it awaits. Fenced to loopback; every test
-/// ends with no window of this process visible, no panel, the app never active and no beep.
+/// `nav-retry.html`, a page that loads its next document by itself, on a timer or when its `__navRetry.go()` is called. A
+/// read the page interrupts is read again, once, in the new document and says so; a page that loads yet another during the
+/// second read fails the read as one that kept navigating; the agent's script runs twice only when the call says it is
+/// repeatable, and then once per document.
+///
+/// The navigation is always the page's own (`location.assign`, a form or a meta refresh). A read's test hook
+/// (`ReaderBridge.stepHook`, `WebKitTab.readAttemptHook`) has the page start it, by `__navRetry.go()`, where the hook holds
+/// the read, and holds the read there until the commit, so the commit lands inside the read every run: a timer started at
+/// the page's load raced the read, which under full-run load reached its held step after the timer's commit (ofs-5sb). A
+/// script's witness request to the server says when it began, so `__navRetry.go()` can be called while it awaits; a
+/// script sent while the next load is uncommitted uses the page's timer with no delay, and the server's late answer keeps
+/// that load uncommitted for seconds. Fenced to loopback; every test ends with no window of this process visible, no
+/// panel, the app never active and no beep.
 @MainActor
 @Suite("Calls lost to a navigation", .serialized, .registryIsolated, .timeLimit(.hangBackstop))
 struct NavigationRetryTests {
@@ -41,6 +47,14 @@ struct NavigationRetryTests {
                 try? await Task.sleep(for: .milliseconds(10))
             }
             return webKitTab.mainFrameCommits > commits
+        }
+
+        /// Has the page load its next document by its own `__navRetry.go()` (`location.assign`, a form or a meta refresh, as
+        /// the page's `via` says), then waits for that document to commit: true when it did.
+        func loadNext() async -> Bool {
+            let commits = webKitTab.mainFrameCommits
+            _ = try? await pageScript("window.__navRetry.go()")
+            return await waitForCommit(after: commits)
         }
 
         /// Waits up to `limit` for a main-frame load that has begun and not committed: true when there is one.
@@ -133,14 +147,25 @@ struct NavigationRetryTests {
         var attemptErrors: [EngineError?] = []
     }
 
-    /// A step hook that, at `step` of each read in `reads` (counted from 1), holds the read until the page's next commit.
-    private func holdForCommit(_ rig: Rig, at step: ReaderReadStep = .tagged, reads: Set<Int>,
-                               log: HookLog) -> @MainActor (ReaderReadStep, String) async throws(EngineError) -> Void {
+    /// A step hook that counts the reads reaching `step` and, at that step of each read in `reads` (counted from 1), has the
+    /// page load its next document and holds the read until it commits (`Rig.loadNext`), so the commit lands at that step
+    /// however late the read reaches it.
+    private func navigateAt(_ rig: Rig, step: ReaderReadStep = .tagged, reads: Set<Int> = [1],
+                            log: HookLog) -> @MainActor (ReaderReadStep, String) async throws(EngineError) -> Void {
         { at, _ in
             guard at == step else { return }
             log.calls += 1
             guard reads.contains(log.calls) else { return }
-            if await rig.waitForCommit(after: rig.webKitTab.mainFrameCommits) { log.commitsSeen += 1 }
+            if await rig.loadNext() { log.commitsSeen += 1 }
+        }
+    }
+
+    /// A read attempt hook that counts the attempts and, after each attempt in `attempts`, has the page load its next
+    /// document and holds the read until it commits (`Rig.loadNext`), so that attempt is judged lost to the commit.
+    private func navigateAfter(_ rig: Rig, attempts: Set<Int> = [1], log: HookLog) -> @MainActor (Int, EngineError?) async -> Void {
+        { attempt, _ in
+            log.calls += 1
+            if attempts.contains(attempt), await rig.loadNext() { log.commitsSeen += 1 }
         }
     }
 
@@ -154,10 +179,10 @@ struct NavigationRetryTests {
     func snapshotReadAgain() async throws {
         for (via, step) in [("assign", ReaderReadStep.frameCalls), ("form", .frameCalls), ("meta", .frameCalls), ("assign", .tagged)] {
             let label = "\(via), held at \(step)"
-            let rig = try await rig("nav-retry.html?hops=1&after=300&via=\(via)")
+            let rig = try await rig("nav-retry.html?via=\(via)")
             defer { rig.finish() }
             let log = HookLog()
-            rig.bridge.stepHook = holdForCommit(rig, at: step, reads: [1], log: log)
+            rig.bridge.stepHook = navigateAt(rig, step: step, log: log)
             rig.webKitTab.readAttemptHook = { _, error in log.attemptErrors.append(error) }
             let commits = rig.webKitTab.mainFrameCommits
 
@@ -188,13 +213,10 @@ struct NavigationRetryTests {
           .runLimit(.minutes(1)))
     func textReadAgain() async throws {
         for mode in [ReadMode.text, .markdown] {
-            let rig = try await rig("nav-retry.html?hops=1&after=300")
+            let rig = try await rig("nav-retry.html")
             defer { rig.finish() }
             let log = HookLog()
-            rig.webKitTab.readAttemptHook = { attempt, _ in
-                log.calls += 1
-                if attempt == 1, await rig.waitForCommit(after: rig.webKitTab.mainFrameCommits) { log.commitsSeen += 1 }
-            }
+            rig.webKitTab.readAttemptHook = navigateAfter(rig, log: log)
 
             let content = try await rig.engine.read(rig.tab, as: mode, timeout: .seconds(15))
 
@@ -222,10 +244,10 @@ struct NavigationRetryTests {
     @Test("a page that loads another document during the second read too fails the read as one that kept navigating, through the engine and the read tool",
           .runLimit(.minutes(2)))
     func keptNavigating() async throws {
-        let rig = try await rig("nav-retry.html?hops=12&after=1000")
+        let rig = try await rig("nav-retry.html")
         defer { rig.finish() }
         let log = HookLog()
-        rig.bridge.stepHook = holdForCommit(rig, reads: Set(1...20), log: log)
+        rig.bridge.stepHook = navigateAt(rig, reads: Set(1...20), log: log)
 
         await #expect(throws: EngineError.pageKeptNavigating(operation: "read")) {
             _ = try await rig.engine.read(rig.tab, as: .snapshot, timeout: .seconds(15))
@@ -240,23 +262,23 @@ struct NavigationRetryTests {
         #expect(text.contains("Wait for the page it is going to"), "\(text)")
         #expect(log.calls == 4 && log.commitsSeen == 4, "\(log.calls) reads, \(log.commitsSeen) commits")
 
-        // Text mode, held after each attempt instead.
+        // Text mode, the page loading another document after each attempt instead.
         rig.bridge.stepHook = nil
-        rig.webKitTab.readAttemptHook = { _, _ in _ = await rig.waitForCommit(after: rig.webKitTab.mainFrameCommits) }
+        let textLog = HookLog()
+        rig.webKitTab.readAttemptHook = navigateAfter(rig, attempts: [1, 2], log: textLog)
         await #expect(throws: EngineError.pageKeptNavigating(operation: "read")) {
             _ = try await rig.engine.read(rig.tab, as: .text, timeout: .seconds(15))
         }
+        #expect(textLog.calls == 2 && textLog.commitsSeen == 2, "\(textLog.calls) attempts, \(textLog.commitsSeen) commits")
     }
 
     @Test("the read tool's reply says the page was read again, first among its details, and shows the new document", .runLimit(.minutes(1)))
     func toolSaysReadAgain() async throws {
         for mode in ["snapshot", "text", "markdown"] {
-            let rig = try await rig("nav-retry.html?hops=1&after=300")
+            let rig = try await rig("nav-retry.html")
             defer { rig.finish() }
             let log = HookLog()
-            rig.webKitTab.readAttemptHook = { attempt, _ in
-                if attempt == 1, await rig.waitForCommit(after: rig.webKitTab.mainFrameCommits) { log.commitsSeen += 1 }
-            }
+            rig.webKitTab.readAttemptHook = navigateAfter(rig, log: log)
             let reply = try await ReadTool(engine: rig.engine, tabs: OneTab(target: TabTarget(session: rig.session, tab: rig.tab)))
                 .run(ToolCall(tool: .read, arguments: ["mode": .string(mode)], caller: Self.caller))
             let text = Self.text(ResponseContract(redaction: RedactionSet(), spillStore: MemorySpill()).render(reply, tool: .read, caller: Self.caller))
@@ -277,10 +299,10 @@ struct NavigationRetryTests {
     @Test("a click at a role target whose read the page interrupts finds the target in the new document, says so, and clicks once there",
           .runLimit(.minutes(1)))
     func roleTargetFoundAgain() async throws {
-        let rig = try await rig("nav-retry.html?hops=1&after=300")
+        let rig = try await rig("nav-retry.html")
         defer { rig.finish() }
         let log = HookLog()
-        rig.bridge.stepHook = holdForCommit(rig, reads: [1], log: log)
+        rig.bridge.stepHook = navigateAt(rig, log: log)
 
         let outcome = try await rig.engine.perform(.click(.role("button", name: "second")), in: rig.tab, timeout: .seconds(20))
         let resolved = try #require(outcome.resolvedTarget)

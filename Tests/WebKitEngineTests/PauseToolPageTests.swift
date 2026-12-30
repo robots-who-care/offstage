@@ -13,8 +13,9 @@ import WebKit
 /// The person's pause of every session (ofs-ml8.13) in a hidden product tab: the real session registry over the real
 /// engine, every call through the router, the contract handler (with the pause) and the steps handler, on `steps.html`
 /// from a loopback fixture server, whose button counts its clicks and whose field counts its input. While paused, click,
-/// fill, press, navigate, evaluate, a dialog answer, tabs new and close, and steps are refused within 100 ms and the page
-/// sees none of them; read, wait, tabs list and screenshot still answer; once resumed the click lands.
+/// fill, press, navigate, evaluate, a dialog answer, tabs new and close, and steps are refused within 100 ms (less the
+/// main actor's lag) and the page sees none of them; read, wait, tabs list and screenshot still answer; once resumed the
+/// click lands.
 ///
 /// No test touches a `<select>`, a date, color or datalist control, or writes the clipboard. Every test ends with the
 /// page-policy checks: no visible window, no panel or modal window, the app never active, no beep, and no timer lease left.
@@ -147,14 +148,24 @@ struct PauseToolPageTests {
             (.tabs, ["action": "close", "tab": .string(tab.rawValue)]),
             (.steps, ["steps": [["tool": "click", "arguments": ["role": "button", "name": "FxStepsAdd"]]], "tab": .string(tab.rawValue)]),
         ]
+        // The bound is on each call's time less the main actor's lag over it (`MainActorLag`): the handlers run off the main
+        // actor, and this test resumes on it, behind whatever other suites' jobs hold it. Alone each refusal took under
+        // 1 ms; with the other suites running the same refusals took 6 to 197 ms, and the lag left 12 to 15 ms of each
+        // (the heartbeat's first interval and its allowance). The reply's text and the page's state below show that no call
+        // reached a tool.
         var timings: [String: Double] = [:]
         for (tool, arguments) in actions {
+            let lag = MainActorLag()
             let started = ContinuousClock.now
             let (text, isError) = try await rig.call(tool, arguments)
             let elapsed = ContinuousClock.now - started
+            let mainActor = lag.stop()
             timings["\(tool.rawValue) \(arguments["action"]?.stringValue ?? "")"] = Double(elapsed / .microseconds(1)) / 1000
             #expect(isError && text == SessionPause.refusal, "\(tool.rawValue) \(arguments): \(text)")
-            #expect(elapsed < .milliseconds(100), "\(tool.rawValue) took \(elapsed)")
+            #expect(elapsed - mainActor.total < .milliseconds(100),
+                    "\(tool.rawValue) took \(elapsed), with main-actor lag \(mainActor.total) (worst beat \(mainActor.worst))")
+            // A loose absolute ceiling, so a hang that overlaps main-actor lag still fails.
+            #expect(elapsed < .seconds(2), "\(tool.rawValue) took \(elapsed) in all")
         }
         // Give anything that slipped through time to land: the page's fetch takes 50 ms.
         try await Task.sleep(for: .milliseconds(300))

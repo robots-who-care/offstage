@@ -5,9 +5,11 @@
      in the field; so are Home, End, PageUp and PageDown (ofs-pn5), which on a live tab would try to scroll this page that
      cannot scroll and be left unhandled. The arrows, Backspace, Delete, Space and Meta chords keep their default action,
      so Meta+ArrowRight moves the caret to the end. reset() puts the focus back in the field with the caret after its
-     third character. No picker, no clipboard. -->
+     third character. The page's script focuses the field at load; there is no autofocus attribute: WebKit applies autofocus
+     at a later rendering update when nothing has the focus by then, so it undid a blur that came before that update (one
+     at the end of parsing every time, and a test's blur under full-run load, ofs-5sb). No picker, no clipboard. -->
 <label for="field">Press field</label>
-<input id="field" aria-label="Press field" value="fx-caret-text" autofocus>
+<input id="field" aria-label="Press field" value="fx-caret-text">
 <p id="status">fx-press-ready</p>
 <script>
 const field = document.getElementById('field');
