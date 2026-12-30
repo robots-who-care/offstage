@@ -94,6 +94,12 @@ public final class StatusItemController {
         set { statusMenu.onSettings = newValue }
     }
 
+    /// What choosing Quit Offstage does (`PersonWindowCoordinator.requestQuit()`, set by `HostShell`).
+    public var onQuit: (@MainActor () -> Void)? {
+        get { statusMenu.onQuit }
+        set { statusMenu.onQuit = newValue }
+    }
+
     /// Whether the icon is in the menu bar, as far as the app can tell (`StatusItemPresence`).
     public func presence() -> StatusItemPresence {
         StatusItemPresence(

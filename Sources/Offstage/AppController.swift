@@ -181,6 +181,10 @@ final class AppController: NSObject, NSApplicationDelegate {
             let now = Date()
             return listener.activity().sessions.map { SessionMenuRow(SessionMenuFacts($0), now: now) }
         }
+        // The person's Quit warns while a session has a helper attached (ofs-aua); it reads the sessions when asked.
+        shell?.setQuitWarningSessions {
+            listener.activity().sessions.map { QuitWarningSession(SessionMenuFacts($0)) }
+        }
     }
 
     /// Makes the icon and the menu's session rows follow a call starting, ending or changing phase, a helper
@@ -224,11 +228,18 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// - **The SIGTERM path** (ofs-285.10, `handleSIGTERM()`) writes the stores first and then asks
     ///   to terminate with the phase `prepared`, so its request is answered at once and no goodbye
     ///   goes out. A request that arrives while it writes is cancelled.
+    ///
+    /// The quit warning (ofs-aua) never decides anything here. It comes before the person's Quit
+    /// asks AppKit to terminate at all (`HostShell.requestQuit()`), so by the time a request of the
+    /// person's arrives it has been answered. Any request that arrives while it is up (a logout, a
+    /// `dev-quit`, a quit event from another process) takes it down first and is then answered
+    /// exactly as it would be with no alert.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         terminateRequests += 1
         let facts = QuitEventFacts(NSAppleEventManager.shared().currentAppleEvent)
         let powerOffAge = powerOffAnnouncedAt.map { ContinuousClock.now - $0 }
         let origin = QuitOrigin.classify(facts, powerOffAge: powerOffAge)
+        shell?.closeQuitWarning(because: "terminate request \(terminateRequests), origin \(origin.description)")
         let phase = quit.phase
         let decision = quit.request(from: origin)
         let placement = facts.placement.map { " (\($0.rawValue))" } ?? ""
@@ -324,7 +335,14 @@ final class AppController: NSObject, NSApplicationDelegate {
         let logger = logger
         let steps = SIGTERMHandler.Steps(
             onMain: { body in DispatchQueue.main.async(execute: body) },
-            begin: { MainActor.assumeIsolated { self.quit.signalReceived() } },
+            begin: {
+                MainActor.assumeIsolated {
+                    // A SIGTERM wins over a quit warning that is up (ofs-aua): the alert goes, the signal's path is
+                    // unchanged.
+                    self.shell?.closeQuitWarning(because: "SIGTERM")
+                    return self.quit.signalReceived()
+                }
+            },
             writeStores: { budget in
                 MainActor.assumeIsolated { Self.logStores(self.engine.flushPersistentStateNow(timeout: budget), logger: logger) }
             },

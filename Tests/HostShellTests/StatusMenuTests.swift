@@ -125,8 +125,8 @@ struct StatusMenuLayoutTests {
         withExtendedLifetime(menu) {}
     }
 
-    @Test("the quit button sends the hidden Quit item's action: terminate(_:) to the application")
-    func quitTargetsTerminate() throws {
+    @Test("the quit button sends the hidden Quit item's action, which runs the shell's person's Quit (ofs-aua), never terminate(_:) directly")
+    func quitRunsPersonQuit() throws {
         _ = NSApplication.shared
         let menu = StatusMenu()
         let quit = try #require(menu.actionRow.controls.last)
@@ -134,8 +134,17 @@ struct StatusMenuLayoutTests {
         #expect(quit.button.target === menu.actionRow)
         #expect(quit.button.action.map(NSStringFromSelector) == "chooseControl:")
         #expect(quit.item === menu.menu.items.last)
-        #expect(quit.item.action == #selector(NSApplication.terminate(_:)))
-        #expect(quit.item.target === NSApp)
+        #expect(quit.item.action.map(NSStringFromSelector) == "runClosureAction:")
+        #expect(quit.item.action != #selector(NSApplication.terminate(_:)))
+        #expect(quit.item.target is MenuClosureAction && quit.item.target !== NSApp)
+        #expect(quit.item.representedObject as AnyObject === quit.item.target as AnyObject, "the item keeps its target alive")
+        // Unset, Quit does nothing; set, choosing it (or ⌘Q while the menu is open) runs the handler. Nothing terminates.
+        menu.menu.performActionForItem(at: menu.menu.items.count - 1)
+        var chosen = 0
+        menu.onQuit = { chosen += 1 }
+        menu.menu.performActionForItem(at: menu.menu.items.count - 1)
+        #expect(chosen == 1)
+        withExtendedLifetime(menu) {}
     }
 
     @Test("outside a menu a button sends its item's action at once, whatever that action is")

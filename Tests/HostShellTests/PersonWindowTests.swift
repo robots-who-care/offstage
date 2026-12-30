@@ -517,15 +517,20 @@ struct PersonWindowContentTests {
         _ = NSApplication.shared
         let menu = StatusMenu()
         var settingsChosen = 0
+        var quitChosen = 0
         menu.onSettings = { settingsChosen += 1 }
+        menu.onQuit = { quitChosen += 1 }
         let controller = FallbackMenuWindowController(menu: menu.menu) {}
         let quit = try #require(controller.actionButtons.first { $0.title == "Quit Offstage" })
         #expect(quit.keyEquivalent == "q" && quit.keyEquivalentModifierMask == .command)
         let action = try #require(quit.target as? MenuItemAction)
-        #expect(action.item.action == #selector(NSApplication.terminate(_:)))
+        #expect(action.item.action.map(NSStringFromSelector) == "runClosureAction:", "the person's Quit, which may warn first (ofs-aua)")
         // The button's selector is the action's own method, not NSObject's performSelector: (which would crash).
         #expect(quit.action.map(NSStringFromSelector) == "sendItemAction:")
         #expect(action.responds(to: try #require(quit.action)))
+        // A click runs the menu's Quit handler, as choosing the item does; nothing terminates.
+        #expect(NSApplication.shared.sendAction(try #require(quit.action), to: quit.target, from: quit))
+        #expect(quitChosen == 1)
         let settings = try #require(controller.actionButtons.first { $0.title == "Settings…" })
         #expect(settings.keyEquivalent == "," && settings.keyEquivalentModifierMask == .command)
         #expect(settings.action.map(NSStringFromSelector) == "sendItemAction:")

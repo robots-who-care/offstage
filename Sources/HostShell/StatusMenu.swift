@@ -29,8 +29,9 @@ public final class StatusMenu {
     /// The row of icon buttons at the bottom of the menu.
     let actionRow: StatusMenuActionRow
     private var sessionRows: [SessionMenuRow]?
-    /// The target of Settings…; menu items hold their targets weakly.
+    /// The targets of Settings… and Quit Offstage; menu items hold their targets weakly.
     private let settingsAction = MenuClosureAction()
+    private let quitAction = MenuClosureAction()
 
     public init() {
         menu = NSMenu(title: Self.title)
@@ -44,8 +45,11 @@ public final class StatusMenu {
         // A menu item does not retain its target. The item keeps it, so the fallback window's button, which holds the
         // item, can send its action even if this object goes first.
         settings.representedObject = settingsAction
-        let quit = NSMenuItem(title: Self.quitTitle, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        quit.target = NSApp
+        // Quit runs `onQuit` (the person's Quit, which may warn first, ofs-aua) rather than sending `terminate(_:)` to
+        // the application itself; the item keeps its target alive, as Settings… does.
+        let quit = NSMenuItem(title: Self.quitTitle, action: #selector(MenuClosureAction.runClosureAction(_:)), keyEquivalent: "q")
+        quit.target = quitAction
+        quit.representedObject = quitAction
         actionRow = StatusMenuActionRow([(.settings, settings), (.quit, quit)])
         let rowItem = NSMenuItem(title: StatusMenuActionRow.itemTitle, action: nil, keyEquivalent: "")
         rowItem.view = actionRow
@@ -62,6 +66,14 @@ public final class StatusMenu {
     public var onSettings: (@MainActor () -> Void)? {
         get { settingsAction.body }
         set { settingsAction.body = newValue }
+    }
+
+    /// What choosing Quit Offstage does (the icon row's ✕, ⌘Q while the menu is open, the fallback window's Quit):
+    /// `HostShell` points it at `PersonWindowCoordinator.requestQuit()`, which warns first while sessions are connected
+    /// and otherwise asks AppKit to terminate at once. Unset, Quit does nothing.
+    public var onQuit: (@MainActor () -> Void)? {
+        get { quitAction.body }
+        set { quitAction.body = newValue }
     }
 
     /// The session rows the menu holds now, in order; empty before the first `showSessions`.

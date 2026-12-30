@@ -37,8 +37,9 @@ public protocol PersonWindowPresenting: AnyObject {
 }
 
 /// Shows what a person asks to see and nothing else (ofs-ml8.18): the status menu or the fallback window on a reopen,
-/// the first run on the first launch a person started, and the Settings window when the person chooses Settings… or
-/// presses ⌘, in one of these windows (ofs-ml8.19).
+/// the first run on the first launch a person started, the Settings window when the person chooses Settings… or
+/// presses ⌘, in one of these windows (ofs-ml8.19), and the quit warning when the person quits while Claude Code
+/// sessions are connected (ofs-aua).
 ///
 /// **Attribution.** Each of these is person-initiated, so it may activate the app and come forward, and the counters
 /// must file it as attributed, never as a steal. The coordinator holds one person-initiated span
@@ -74,12 +75,17 @@ public final class PersonWindowCoordinator {
     private let firstRunStore: FirstRunStore
     private let iconRenderer: StatusIconRenderer?
     private let log: @MainActor (String) -> Void
-    /// What the Settings window reads and changes; nil until `HostShell` provides it.
+    /// What the Settings window reads and changes; nil until `HostShell` provides it. Its store also holds the quit
+    /// warning's setting.
     var settingsSource: SettingsWindowSource?
+    /// What the person's Quit needs from the app; nil in runs that cannot quit this way (the person's Quit then does
+    /// nothing).
+    private let quit: QuitAccess?
 
     private var fallback: FallbackMenuWindowController?
     private var firstRun: FirstRunWindowController?
     private var settings: SettingsWindowController?
+    private var quitWarning: QuitWarningAlertController?
     private var isFirstRunPending = false
     /// A person's launch that is not the first run: after the launch checks it is answered as a reopen.
     private var isLaunchReopenPending = false
@@ -95,10 +101,24 @@ public final class PersonWindowCoordinator {
     /// Bumped by every hold and release, so a scheduled close of the span that is no longer the latest does nothing.
     private var spanGeneration = 0
 
+    /// What the person's Quit needs from the app (ofs-aua).
+    public struct QuitAccess {
+        /// The sessions Offstage hosts now, attached and detached, in the menu's order.
+        public var sessions: @MainActor () -> [QuitWarningSession]
+        /// Starts the quit as Offstage always has. The app's closure asks AppKit to terminate (`NSApp.terminate`), and
+        /// `applicationShouldTerminate` answers it (the goodbye, the store flush, then the exit).
+        public var terminate: @MainActor () -> Void
+
+        public init(sessions: @escaping @MainActor () -> [QuitWarningSession], terminate: @escaping @MainActor () -> Void) {
+            self.sessions = sessions
+            self.terminate = terminate
+        }
+    }
+
     public init(
         counters: HostCounters, presenter: any PersonWindowPresenting, statusMenu: StatusMenuAccess,
         firstRunStore: FirstRunStore, iconRenderer: StatusIconRenderer?, settings: SettingsWindowSource? = nil,
-        log: @escaping @MainActor (String) -> Void = { _ in }
+        quit: QuitAccess? = nil, log: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.counters = counters
         self.presenter = presenter
@@ -106,6 +126,7 @@ public final class PersonWindowCoordinator {
         self.firstRunStore = firstRunStore
         self.iconRenderer = iconRenderer
         self.settingsSource = settings
+        self.quit = quit
         self.log = log
     }
 
@@ -117,6 +138,8 @@ public final class PersonWindowCoordinator {
     /// The Settings window and its controller, while it is open.
     var settingsWindow: NSWindow? { settings?.window }
     var settingsController: SettingsWindowController? { settings }
+    /// The quit warning's alert, while it is up.
+    var quitWarningController: QuitWarningAlertController? { quitWarning }
 
     // MARK: Reopen
 
@@ -134,11 +157,11 @@ public final class PersonWindowCoordinator {
             return
         }
         hold()
-        let response = ReopenResponse.decide(presence: statusMenu.presence(), hasOpenPersonWindow: fallback != nil || firstRun != nil)
+        let response = ReopenResponse.decide(presence: statusMenu.presence(), hasOpenPersonWindow: fallback != nil || firstRun != nil || quitWarning != nil)
         switch response {
         case .bringForward:
             log("reopen: bringing the open window forward")
-            for window in [firstRun?.window, fallback?.window].compactMap({ $0 }) { presenter.bringForward(window) }
+            for window in [firstRun?.window, fallback?.window, quitWarning?.window].compactMap({ $0 }) { presenter.bringForward(window) }
             release()
         case .statusMenu:
             log("reopen: opening the status menu")
@@ -231,6 +254,87 @@ public final class PersonWindowCoordinator {
         retire(closing)
         log("settings: closed")
         release()
+    }
+
+    // MARK: Quit
+
+    /// The person's Quit (ofs-aua): the status menu's Quit (⌘Q while it is open too), the fallback window's Quit, or ⌘Q
+    /// in a window of Offstage's while it is the key window. Nothing else calls this: a logout, restart or shutdown, a
+    /// SIGTERM, `--dev-quit` and a quit event from another process ask AppKit to terminate directly.
+    ///
+    /// While at least one session has a helper attached and the warning is on, the alert comes first, and nothing of the
+    /// quit starts (no goodbye, no flush, no change to the quit state) until the person chooses Quit. Otherwise, and on
+    /// Quit, `QuitAccess.terminate` starts the quit exactly as before. The alert is the person's: it holds the
+    /// person-initiated span and is attributed before the presenter activates the app and orders it in, as Settings is;
+    /// answering it gives activation back and closes the span `leaveGrace` later. A second Quit while it is up brings it
+    /// forward.
+    public func requestQuit() {
+        guard let quit else {
+            log("quit: not available in this run")
+            return
+        }
+        if let quitWarning {
+            log("quit: the warning is already up; bringing it forward")
+            presenter.bringForward(quitWarning.window)
+            return
+        }
+        let isEnabled = settingsSource?.store.current.warnsBeforeQuitting ?? true
+        switch QuitWarningDecision.decide(asker: .person, sessions: quit.sessions(), isEnabled: isEnabled) {
+        case .quitNow(let skip):
+            log("quit: \(skip.rawValue); quitting")
+            quit.terminate()
+        case .warn(let warning):
+            log("quit: \(warning.sessionCount) connected session\(warning.sessionCount == 1 ? "" : "s"); asking first")
+            let controller = QuitWarningAlertController(warning: warning) { [weak self] answer in
+                self?.quitWarningAnswered(answer)
+            }
+            quitWarning = controller
+            present(controller.window)
+        }
+    }
+
+    /// Takes the quit warning down unanswered, if it is up: a quit that does not wait for the person came (a logout,
+    /// restart or shutdown, a SIGTERM, or any other terminate request), and it goes on exactly as it would with no alert.
+    /// Nothing is stored and nothing more starts here; `reason` is for the log.
+    public func closeQuitWarning(because reason: String) {
+        guard let closing = quitWarning else { return }
+        quitWarning = nil
+        closing.close()
+        retire(closing)
+        log("quit: the warning closed unanswered: \(reason)")
+        release()
+    }
+
+    private func quitWarningAnswered(_ answer: QuitWarningAnswer) {
+        guard let answering = quitWarning else { return }
+        quitWarning = nil
+        answering.close()
+        retire(answering)
+        if answer.dontAskAgain { stopWarning() }
+        release()
+        switch answer {
+        case .quit:
+            log("quit: the person chose Quit; quitting")
+            quit?.terminate()
+        case .cancel:
+            log("quit: the person chose Cancel; nothing changes")
+        }
+    }
+
+    /// "Don't ask again": turns the warning off in settings.json, until the General pane's switch turns it back on.
+    private func stopWarning() {
+        guard let store = settingsSource?.store else {
+            log("quit: Don't ask again cannot be stored in this run")
+            return
+        }
+        do {
+            try store.update { $0.warnsBeforeQuitting = false }
+            log("quit: the warning is off from now on (Don't ask again)")
+            // An open Settings window shows the switch Off at once, not at the next time the window becomes key.
+            settings?.general.refresh()
+        } catch {
+            log("quit: cannot store Don't ask again: \(error)")
+        }
     }
 
     // MARK: First run
@@ -329,6 +433,7 @@ public final class PersonWindowCoordinator {
         hold()
         counters.attributePersonWindow(window)
         (window as? PersonWindow)?.onSettingsShortcut = { [weak self] in self?.showSettings() }
+        (window as? PersonWindow)?.onQuitShortcut = { [weak self] in self?.requestQuit() }
         presenter.present(window)
     }
 

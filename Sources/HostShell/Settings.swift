@@ -73,11 +73,18 @@ public struct OffstageSettings: Sendable, Equatable {
     public var profiles: [String: ProfileToolSettings]
     /// The pane the Settings window showed last, restored when it opens again.
     public var lastPane: SettingsPane?
+    /// Whether the person's Quit asks first while a Claude Code session is connected (ofs-aua). On by default; the quit
+    /// warning's "Don't ask again" turns it off, and the General pane's switch shows and changes it.
+    public var warnsBeforeQuitting: Bool
 
-    public init(detachedKeep: DetachedKeep = .standard, profiles: [String: ProfileToolSettings] = [:], lastPane: SettingsPane? = nil) {
+    public init(
+        detachedKeep: DetachedKeep = .standard, profiles: [String: ProfileToolSettings] = [:], lastPane: SettingsPane? = nil,
+        warnsBeforeQuitting: Bool = true
+    ) {
         self.detachedKeep = detachedKeep
         self.profiles = profiles
         self.lastPane = lastPane
+        self.warnsBeforeQuitting = warnsBeforeQuitting
     }
 
     /// Whether `evaluate` may run in the profile with identity `storeKey`.
@@ -91,7 +98,7 @@ public struct OffstageSettings: Sendable, Equatable {
 /// ```json
 /// {"version": 1, "detachedKeepSeconds": 86400,
 ///  "profiles": {"name:work": {"name": "work", "tools": {"evaluate": false}}},
-///  "settingsPane": "profiles"}
+///  "settingsPane": "profiles", "warnBeforeQuitting": true}
 /// ```
 ///
 /// - Read once, on first use, and kept in memory: every reader (the policy provider on each tool call, the ledger at each
@@ -229,6 +236,7 @@ public final class SettingsStore: Sendable {
                 name: entry[Key.name] as? String ?? storeKey, allowsEvaluate: boolean(tools[Key.evaluate]) ?? true)
         }
         settings.lastPane = (top[Key.pane] as? String).flatMap(SettingsPane.init(rawValue:))
+        settings.warnsBeforeQuitting = boolean(top[Key.warnBeforeQuitting]) ?? true
         return settings
     }
 
@@ -248,6 +256,7 @@ public final class SettingsStore: Sendable {
         }
         top[Key.profiles] = profiles
         if let pane = settings.lastPane { top[Key.pane] = pane.rawValue }
+        top[Key.warnBeforeQuitting] = settings.warnsBeforeQuitting
         return try JSONSerialization.data(withJSONObject: top, options: [.prettyPrinted, .sortedKeys])
     }
 
@@ -270,5 +279,6 @@ public final class SettingsStore: Sendable {
         static let tools = "tools"
         static let evaluate = "evaluate"
         static let pane = "settingsPane"
+        static let warnBeforeQuitting = "warnBeforeQuitting"
     }
 }

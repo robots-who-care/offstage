@@ -84,13 +84,17 @@ enum PersonWindowLayout {
 
 /// A window a person asked for. Offstage has no main menu, on purpose: an agent's Meta chord that a page leaves unhandled
 /// goes back to AppKit, where a main menu's key equivalents would act on it (docs/architecture.md, "NSEvent input
-/// route"). So the two shortcuts a person expects in these windows are answered by the window itself, and only while it
-/// is the key window, which an agent's input never reaches: ⌘, opens Settings (`onSettingsShortcut`, which
-/// `PersonWindowCoordinator` sets) and ⌘W closes the window.
+/// route"). So the shortcuts a person expects in these windows are answered by the window itself, and only while it is
+/// the key window, which an agent's input never reaches: ⌘, opens Settings (`onSettingsShortcut`), ⌘Q is the person's
+/// Quit, which warns first while sessions are connected (`onQuitShortcut`, ofs-aua; both set by
+/// `PersonWindowCoordinator`), and ⌘W closes the window. A control with the key equivalent answers it first: the
+/// fallback window's Quit button takes ⌘Q, and sends the same Quit.
 @MainActor
 final class PersonWindow: NSWindow {
     /// What ⌘, does; nil leaves the key to the window's controls.
     var onSettingsShortcut: (@MainActor () -> Void)?
+    /// What ⌘Q does; nil leaves the key to the window's controls.
+    var onQuitShortcut: (@MainActor () -> Void)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if super.performKeyEquivalent(with: event) { return true }
@@ -101,6 +105,10 @@ final class PersonWindow: NSWindow {
         case ",":
             guard let onSettingsShortcut else { return false }
             onSettingsShortcut()
+            return true
+        case "q":
+            guard let onQuitShortcut else { return false }
+            onQuitShortcut()
             return true
         case "w":
             guard styleMask.contains(.closable) else { return false }

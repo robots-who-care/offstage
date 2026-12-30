@@ -181,13 +181,17 @@ protocol SettingsPaneContent: AnyObject {
 
 // MARK: General
 
-/// The General pane: how long a session is kept after Claude Code detaches, and the Passwords group (the 1Password
-/// accounts Offstage fills from, ofs-o8t).
+/// The General pane: how long a session is kept after Claude Code detaches, whether Quit warns while sessions are
+/// connected (ofs-aua), and the Passwords group (the 1Password accounts Offstage fills from, ofs-o8t).
 @MainActor
 final class GeneralSettingsPane: SettingsPaneContent {
     static let keepLabel = "Keep detached sessions for:"
     static let keepNote = "When Claude Code exits or disconnects, its Offstage session stays open this long, so the agent "
         + "finds its tabs again if the session resumes. A change applies to sessions that detach from now on."
+    static let quitWarningLabel = "Warn before quitting while sessions are connected"
+    static let quitWarningNote = "Quitting Offstage closes the pages of every connected Claude Code session and stops any "
+        + "calls they are making; Offstage starts again on an agent's next browser call. When this is on, Quit asks first. "
+        + "Logging out, restarting and shutting down never ask."
 
     /// What the pane says while settings.json cannot be used. The tools a profile can switch off are refused meanwhile,
     /// for every profile (ofs-dc5), so it says that too.
@@ -198,6 +202,7 @@ final class GeneralSettingsPane: SettingsPaneContent {
 
     let view: NSView
     let keepPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
+    let quitWarningSwitch = NSSwitch()
     let problem = SettingsLayout.problemLabel()
     let passwords: PasswordsSettingsGroup
     private let store: SettingsStore
@@ -214,18 +219,50 @@ final class GeneralSettingsPane: SettingsPaneContent {
         row.orientation = .horizontal
         row.alignment = .firstBaseline
         row.spacing = 8
-        view = SettingsLayout.stack([row, SettingsLayout.note(Self.keepNote), problem, self.passwords.view])
-        if let stack = view as? NSStackView { stack.setCustomSpacing(22, after: problem) }
+        let quitWarningLabel = NSTextField(labelWithString: Self.quitWarningLabel)
+        let quitWarningRow = NSStackView(views: [quitWarningLabel, quitWarningSwitch])
+        quitWarningRow.orientation = .horizontal
+        quitWarningRow.alignment = .centerY
+        quitWarningRow.spacing = 8
+        let keepNote = SettingsLayout.note(Self.keepNote)
+        view = SettingsLayout.stack([row, keepNote, quitWarningRow, SettingsLayout.note(Self.quitWarningNote), problem,
+                                     self.passwords.view])
+        if let stack = view as? NSStackView {
+            stack.setCustomSpacing(18, after: keepNote)
+            stack.setCustomSpacing(22, after: problem)
+        }
         keepPopUp.target = self
         keepPopUp.action = #selector(keepChosen(_:))
+        // VoiceOver reads the switch by the row's words, and the note as its help; the label beside it is its title.
+        quitWarningSwitch.setAccessibilityLabel(Self.quitWarningLabel)
+        quitWarningSwitch.setAccessibilityHelp(Self.quitWarningNote)
+        quitWarningSwitch.setAccessibilityTitleUIElement(quitWarningLabel)
+        quitWarningSwitch.target = self
+        quitWarningSwitch.action = #selector(quitWarningSwitched(_:))
         refresh()
     }
 
     func refresh() {
         let settings = store.current
         keepPopUp.selectItem(at: DetachedKeep.allCases.firstIndex(of: settings.detachedKeep) ?? 0)
+        quitWarningSwitch.state = settings.warnsBeforeQuitting ? .on : .off
         SettingsLayout.show(store.problem.map(Self.problemText), in: problem)
         passwords.refresh()
+    }
+
+    /// Whether the switch shows the quit warning on.
+    var shownWarnsBeforeQuitting: Bool { quitWarningSwitch.state == .on }
+
+    @objc func quitWarningSwitched(_ sender: Any?) {
+        let isOn = shownWarnsBeforeQuitting
+        do {
+            try store.update { $0.warnsBeforeQuitting = isOn }
+            SettingsLayout.show(nil, in: problem)
+            log("settings: Quit \(isOn ? "warns" : "does not warn") while sessions are connected from now on")
+        } catch {
+            SettingsLayout.show("Offstage couldn't save this setting (\(error)). It applies until Offstage quits.", in: problem)
+            log("settings: cannot save the quit warning: \(error)")
+        }
     }
 
     /// The keep time the pop-up shows.

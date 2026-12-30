@@ -4,7 +4,7 @@ import SPIGuard
 
 /// The app's shell: the private state folder, the status item, the invisibility counters, the stored settings and the
 /// windows a person asks for (the reopen fallback window and the first run, ofs-ml8.18; the Settings window, ofs-ml8.19;
-/// all through `PersonWindowCoordinator`).
+/// the quit warning, ofs-aua; all through `PersonWindowCoordinator`).
 /// `AppController` owns one and calls `start()` at launch and `stop()` at quit; later modules
 /// reach the counters and the state folder through it.
 @MainActor
@@ -25,6 +25,7 @@ public final class HostShell {
     private var stateProblem: String?
     private var iconInputs: @MainActor () -> StatusIconInputs = { StatusIconInputs() }
     private var sessionRows: @MainActor () -> [SessionMenuRow] = { [] }
+    private var quitSessions: @MainActor () -> [QuitWarningSession] = { [] }
     private var capabilityProblems: [String] = []
     /// The launch report's rows, for Settings' Advanced pane; empty while the checks run.
     private var capabilityRows: [CapabilityMenuRow] = []
@@ -79,8 +80,12 @@ public final class HostShell {
             statusMenu: PersonWindowCoordinator.StatusMenuAccess(
                 presence: { [weak self] in self?.statusItem?.presence() }, menu: { [weak self] in self?.statusItem?.menu }),
             firstRunStore: FirstRunStore(stateDirectory: stateDirectory), iconRenderer: StatusIconRenderer.bundled(),
-            settings: settingsSource(), log: { HostLog.host.notice("\($0, privacy: .public)") })
+            settings: settingsSource(),
+            quit: PersonWindowCoordinator.QuitAccess(
+                sessions: { [weak self] in self?.quitSessions() ?? [] }, terminate: { NSApp.terminate(nil) }),
+            log: { HostLog.host.notice("\($0, privacy: .public)") })
         statusItem?.onSettings = { [weak self] in self?.showSettings() }
+        statusItem?.onQuit = { [weak self] in self?.requestQuit() }
         startIconTimer()
         HostLog.host.info("host shell started, version \(self.version, privacy: .public)")
     }
@@ -109,6 +114,24 @@ public final class HostShell {
     /// does nothing.
     public func showSettings() {
         personWindows?.showSettings()
+    }
+
+    /// The person's Quit (ofs-aua): the status menu's Quit, the fallback window's and ⌘Q in a window of Offstage's. It
+    /// warns first while a Claude Code session is connected and the warning is on, and otherwise asks AppKit to terminate
+    /// at once (`PersonWindowCoordinator.requestQuit()`). Before `start()` it does nothing.
+    public func requestQuit() {
+        personWindows?.requestQuit()
+    }
+
+    /// Takes the quit warning down unanswered, if it is up, because a quit that does not wait for the person came: a
+    /// logout, restart or shutdown, a SIGTERM, or another terminate request. That quit goes on as it would with no alert.
+    public func closeQuitWarning(because reason: String) {
+        personWindows?.closeQuitWarning(because: reason)
+    }
+
+    /// Tells the shell where the quit warning reads the sessions from, attached and detached (it counts the attached).
+    public func setQuitWarningSessions(_ sessions: @escaping @MainActor () -> [QuitWarningSession]) {
+        quitSessions = sessions
     }
 
     /// Keeps the launch report's rows for Settings' Advanced pane (until ofs-ml8.19 the status menu's Capabilities
