@@ -108,7 +108,9 @@ enum PersonWindowLayout {
 /// (`AppKitPatches`). The check here keeps that true without the suppression.
 ///
 /// **Text fields.** Plain text fields are edited with a `PersonFieldEditor`, whose copy, cut and paste reach the
-/// person's clipboard past the clipboard gate (`PasteboardGate.forPersonEditing(_:)`); secure fields keep AppKit's.
+/// person's clipboard past the clipboard gate (`PasteboardGate.forPersonEditing(_:)`), and whose undo and redo stay in
+/// the field being edited; secure fields keep AppKit's. With no field being edited, ⌘Z and ⇧⌘Z reach the window's undo
+/// manager (the Settings window's holds the Profiles pane's changes, ofs-ml8.26).
 @MainActor
 final class PersonWindow: NSWindow {
     /// What ⌘, does; nil leaves the key to the window's controls.
@@ -159,8 +161,9 @@ final class PersonWindow: NSWindow {
     }
 
     /// Sends `command` as the Edit menu's item would: to the first responder in this window's chain that implements its
-    /// action (the field editor, or the window itself for undo and redo), if that responder says it is possible now (a
-    /// copy needs a selection, an undo something to undo). When it is not, nothing happens and the key is still
+    /// action (the field editor while a text field is being edited, for undo and redo too, else the window itself for
+    /// undo and redo, with the window's undo manager), if that responder says it is possible now (a copy needs a
+    /// selection, an undo something to undo). When it is not, nothing happens and the key is still
     /// answered, so it never ends in the alert sound. Cut, copy and paste run inside
     /// `PasteboardGate.forPersonEditing(_:)`, whichever responder takes them.
     func perform(_ command: PersonEditingCommand) {

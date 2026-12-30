@@ -39,11 +39,15 @@ public enum SettingsProfiles {
         public var name: String
         /// Where it comes from, for the row's tooltip.
         public var detail: String
+        /// Whether a session uses it now, attached or detached. A rename leaves such a profile's switches where they are,
+        /// since the session keeps the profile it attached with (ofs-m15).
+        public var isUsedBySession: Bool
 
-        public init(storeKey: String, name: String, detail: String) {
+        public init(storeKey: String, name: String, detail: String, isUsedBySession: Bool = false) {
             self.storeKey = storeKey
             self.name = name
             self.detail = detail
+            self.isUsedBySession = isUsedBySession
         }
     }
 }
@@ -62,6 +66,9 @@ public struct SettingsProfilesSource {
     public var validateName: @MainActor (String) -> String?
     /// The name rule in words, for the pane's message.
     public var nameRule: String
+    /// The identity (`storeKey`) of the profile a valid name (as `validateName` gives it) names: what its tool switches
+    /// are stored under, so a rename can carry them (ofs-m15).
+    public var storeKey: @MainActor (_ name: String) -> String
     /// Lets the person choose a folder (the app's is an open panel as a sheet on `window`), then calls back with its
     /// path, or nil when they cancel.
     public var chooseFolder: @MainActor (_ window: NSWindow, _ chosen: @escaping @MainActor (String?) -> Void) -> Void
@@ -71,6 +78,7 @@ public struct SettingsProfilesSource {
         saveMap: @escaping @MainActor ([SettingsProfiles.MapRow]) throws -> Void,
         profiles: @escaping @MainActor () -> [SettingsProfiles.Profile],
         validateName: @escaping @MainActor (String) -> String?, nameRule: String,
+        storeKey: @escaping @MainActor (String) -> String,
         chooseFolder: @escaping @MainActor (NSWindow, @escaping @MainActor (String?) -> Void) -> Void = SettingsProfilesSource.openPanel
     ) {
         self.map = map
@@ -78,6 +86,7 @@ public struct SettingsProfilesSource {
         self.profiles = profiles
         self.validateName = validateName
         self.nameRule = nameRule
+        self.storeKey = storeKey
         self.chooseFolder = chooseFolder
     }
 
@@ -285,12 +294,18 @@ final class GeneralSettingsPane: SettingsPaneContent {
 
 /// The Profiles pane: which folders map to which profile (the profile map, with its problems), and each profile's tool
 /// switches.
+///
+/// Every change is one step of the Settings window's undo manager (ofs-ml8.26; `ProfilesPaneChange`, applied by
+/// `apply(_:)` in SettingsProfilesEditing.swift), and folders dropped from the Finder onto the map table are added as + adds
+/// them (ofs-ml8.27).
 @MainActor
-final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSource, NSTableViewDelegate {
+final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate,
+    NSMenuItemValidation {
     static let foldersHeading = "Folders"
     static let foldersNote = "Claude Code sessions in a listed folder, or in a folder inside it, use its profile, with its "
         + "own logins. Every other folder gets a profile of its own. A session started with --profile or OFFSTAGE_PROFILE "
-        + "uses that profile instead. A change applies to sessions that start or reconnect from now on."
+        + "uses that profile instead. A change applies to sessions that start or reconnect from now on. You can also drag "
+        + "folders from the Finder into the list."
     static let toolsHeading = "Tools"
     static let toolsNote = "What the agent may do in each profile's sessions. Evaluate runs the agent's own JavaScript in "
         + "a page. A change applies to the next call."
@@ -309,19 +324,28 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
     let mapTable = SettingsLayout.table(columns: [(Column.folder, "Folder", 360), (Column.profile, "Profile", 180)])
     let toolsTable = SettingsLayout.table(columns: [(Column.name, "Profile", 380), (Column.evaluate, "Evaluate", 120)])
     let addRemove = NSSegmentedControl()
+    /// What the last change did that the tables alone do not show: folders a drop or + found listed already, or a
+    /// renamed folder's switches that did not carry over. Hidden while there is nothing to say.
+    let notice = SettingsLayout.note("")
     let problemsLabel = SettingsLayout.note("")
     let noProfilesLabel = SettingsLayout.note(ProfilesSettingsPane.noProfiles)
     let problem = SettingsLayout.problemLabel()
+    /// The tables' context menu: Undo and Redo, each named for the step it takes.
+    let editMenu = NSMenu(title: "Profiles")
 
     /// What the tables show now.
     private(set) var map = SettingsProfiles.Map(rows: [], problems: [])
     private(set) var profiles: [SettingsProfiles.Profile] = []
 
-    private let store: SettingsStore
-    private let source: SettingsProfilesSource?
-    private let log: @MainActor (String) -> Void
+    let store: SettingsStore
+    let source: SettingsProfilesSource?
+    let log: @MainActor (String) -> Void
     /// The window the folder chooser's sheet attaches to.
     weak var window: NSWindow?
+    /// The Settings window's undo manager, which holds this pane's steps; nil leaves the changes without undo.
+    weak var undoManager: UndoManager?
+    /// Says a drop's outcome to VoiceOver (`announceToVoiceOver`, only while the window is on screen); tests read it here.
+    var announce: @MainActor (_ text: String, _ element: NSView) -> Void = ProfilesSettingsPane.announceToVoiceOver
 
     init(store: SettingsStore, source: SettingsProfilesSource?, log: @escaping @MainActor (String) -> Void) {
         self.store = store
@@ -332,7 +356,7 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
         let mapScroll = SettingsLayout.scrolled(mapTable, height: 130)
         let toolsScroll = SettingsLayout.scrolled(toolsTable, height: 130)
         view = SettingsLayout.stack([
-            foldersHeading, SettingsLayout.note(Self.foldersNote), mapScroll, addRemove, problemsLabel,
+            foldersHeading, SettingsLayout.note(Self.foldersNote), mapScroll, addRemove, notice, problemsLabel,
             toolsHeading, SettingsLayout.note(Self.toolsNote), toolsScroll, noProfilesLabel, problem,
         ])
         super.init()
@@ -340,13 +364,21 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
             stack.setCustomSpacing(4, after: mapScroll)
             stack.setCustomSpacing(18, after: problemsLabel)
         }
+        notice.textColor = .labelColor
+        notice.isHidden = true
         mapTable.setAccessibilityLabel("Folders and their profiles")
         toolsTable.setAccessibilityLabel("Tool switches by profile")
         toolsTable.tableColumns.last?.headerToolTip = "Lets the agent run its own JavaScript in this profile's pages"
         for table in [mapTable, toolsTable] {
             table.dataSource = self
             table.delegate = self
+            table.menu = editMenu
         }
+        // Folders dragged from the Finder: the table checks each drag (`validateDrop`) and refuses anything else.
+        mapTable.registerForDraggedTypes([.fileURL])
+        editMenu.delegate = self
+        editMenu.addItem(withTitle: "Undo", action: #selector(undoStep(_:)), keyEquivalent: "").target = self
+        editMenu.addItem(withTitle: "Redo", action: #selector(redoStep(_:)), keyEquivalent: "").target = self
         addRemove.segmentCount = 2
         addRemove.trackingMode = .momentary
         addRemove.segmentStyle = .smallSquare
@@ -378,8 +410,11 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
         return byKey.values.sorted { ($0.name.lowercased(), $0.storeKey) < ($1.name.lowercased(), $1.storeKey) }
     }
 
+    /// Whether the map may be changed now: there is a source and the file can be used.
+    var canEditMap: Bool { source != nil && map.lockedReason == nil }
+
     private func updateControls() {
-        let editable = map.lockedReason == nil && source != nil
+        let editable = canEditMap
         mapTable.isEnabled = editable
         addRemove.setEnabled(editable, forSegment: 0)
         addRemove.setEnabled(editable && mapTable.selectedRow >= 0, forSegment: 1)
@@ -387,6 +422,17 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
         problemsLabel.stringValue = lines.isEmpty ? Self.noProblems : lines.map { "⚠︎ " + $0 }.joined(separator: "\n")
         problemsLabel.textColor = lines.isEmpty ? .secondaryLabelColor : .labelColor
         noProfilesLabel.isHidden = !profiles.isEmpty
+    }
+
+    /// Selects the first of `folders` the map lists, as the file spells it, and scrolls to it; with none listed, nothing
+    /// is selected.
+    func select(folders: [String]) {
+        guard let index = folders.lazy.compactMap({ folder in self.map.rows.firstIndex { $0.folder == folder } }).first else {
+            mapTable.deselectAll(nil)
+            return
+        }
+        mapTable.selectRowIndexes([index], byExtendingSelection: false)
+        mapTable.scrollRowToVisible(index)
     }
 
     // MARK: Changing the map
@@ -397,7 +443,7 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
 
     /// Asks for a folder and adds it with a profile named after it; a folder already listed is selected instead.
     func addFolder() {
-        guard let source, map.lockedReason == nil, let window else { return }
+        guard let source, canEditMap, let window else { return }
         source.chooseFolder(window) { [weak self] path in
             guard let self, let path else { return }
             self.add(folder: (path as NSString).abbreviatingWithTildeInPath)
@@ -405,24 +451,19 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
     }
 
     func add(folder: String) {
-        guard let source else { return }
-        if let index = map.rows.firstIndex(where: { $0.folder == folder }) {
-            mapTable.selectRowIndexes([index], byExtendingSelection: false)
-            return
-        }
-        let name = source.validateName(Self.suggestedName(forFolder: folder)) ?? "profile"
-        save(map.rows + [SettingsProfiles.MapRow(folder: folder, profile: name)], select: map.rows.count)
+        add(folders: [folder])
     }
 
     func removeSelectedFolder() {
         let index = mapTable.selectedRow
         guard map.rows.indices.contains(index) else { return }
-        var rows = map.rows
-        rows.remove(at: index)
-        save(rows, select: nil)
+        let row = map.rows[index]
+        perform(ProfilesPaneChange(actionName: ProfilesPaneChange.Name.removeFolder,
+                                   folders: [.init(folder: row.folder, before: row, after: nil)]))
     }
 
-    /// The profile name typed into row `row`: saved when it keeps the rule, else put back with the rule shown.
+    /// The profile name typed into row `row`: saved when it keeps the rule, else put back with the rule shown. The
+    /// profile's tool switches go with it (`renameChange(of:to:)`, ofs-m15).
     func rename(row: Int, to text: String) {
         guard let source, map.rows.indices.contains(row) else { return }
         guard let name = source.validateName(text.trimmingCharacters(in: .whitespaces)) else {
@@ -431,25 +472,14 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
             return
         }
         guard name != map.rows[row].profile else { return }
-        var rows = map.rows
-        rows[row].profile = name
-        save(rows, select: row)
+        perform(renameChange(of: map.rows[row], to: name))
     }
 
-    private func save(_ rows: [SettingsProfiles.MapRow], select: Int?) {
-        guard let source else { return }
-        do {
-            try source.saveMap(rows)
-            SettingsLayout.show(nil, in: problem)
-            log("settings: profile map saved, \(rows.count) entries")
-        } catch {
-            SettingsLayout.show("Offstage couldn't change the profile map (\(error)).", in: problem)
-            log("settings: cannot save the profile map: \(error)")
-        }
-        refresh()
-        if let select, map.rows.indices.contains(select) {
-            mapTable.selectRowIndexes([select], byExtendingSelection: false)
-        }
+    /// The profile name typed for `folder`, found by its key: the table may have changed between the field's edit and
+    /// this call.
+    func rename(folder: String, to text: String) {
+        guard let row = map.rows.firstIndex(where: { $0.folder == folder }) else { return }
+        rename(row: row, to: text)
     }
 
     /// A profile name from a folder's last component: lowercase, other characters as `-`, starting with a letter or digit.
@@ -466,15 +496,14 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
     func setEvaluate(_ allowed: Bool, row: Int) {
         guard profiles.indices.contains(row) else { return }
         let profile = profiles[row]
-        do {
-            try store.update { $0.profiles[profile.storeKey] = ProfileToolSettings(name: profile.name, allowsEvaluate: allowed) }
-            SettingsLayout.show(nil, in: problem)
-            log("settings: evaluate \(allowed ? "allowed" : "switched off") for profile \(profile.name)")
-        } catch {
-            SettingsLayout.show("Offstage couldn't save this setting (\(error)). It applies until Offstage quits.", in: problem)
-            log("settings: cannot save a tool switch: \(error)")
+        guard store.current.allowsEvaluate(storeKey: profile.storeKey) != allowed else {
+            toolsTable.reloadData(forRowIndexes: [row], columnIndexes: IndexSet(integersIn: 0..<toolsTable.numberOfColumns))
+            return
         }
-        toolsTable.reloadData(forRowIndexes: [row], columnIndexes: IndexSet(integersIn: 0..<toolsTable.numberOfColumns))
+        perform(ProfilesPaneChange(
+            actionName: ProfilesPaneChange.Name.toolSwitch("Evaluate", on: allowed),
+            switches: [.init(storeKey: profile.storeKey, before: store.current.profiles[profile.storeKey],
+                             after: ProfileToolSettings(name: profile.name, allowsEvaluate: allowed))]))
     }
 
     @objc func evaluateToggled(_ sender: NSButton) {
@@ -482,12 +511,55 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
     }
 
     /// Return or leaving the field. The save reloads the table the field is in, so it runs on the next turn of the main
-    /// queue, after the field has ended editing.
+    /// queue, after the field has ended editing, for the folder the row showed when the edit ended.
     @objc func profileEdited(_ sender: NSTextField) {
         let row = sender.tag, text = sender.stringValue
+        guard map.rows.indices.contains(row) else { return }
+        let folder = map.rows[row].folder
         DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated { self?.rename(row: row, to: text) }
+            MainActor.assumeIsolated { self?.rename(folder: folder, to: text) }
         }
+    }
+
+    // MARK: Undo and redo from the context menu
+
+    @objc func undoStep(_ sender: Any?) {
+        if undoManager?.canUndo == true { undoManager?.undo() }
+    }
+
+    @objc func redoStep(_ sender: Any?) {
+        if undoManager?.canRedo == true { undoManager?.redo() }
+    }
+
+    /// Names the items for the steps they would take ("Undo Remove Folder"), as an Edit menu does.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === editMenu else { return }
+        menu.items.first { $0.action == #selector(undoStep(_:)) }?.title = undoManager?.undoMenuItemTitle ?? "Undo"
+        menu.items.first { $0.action == #selector(redoStep(_:)) }?.title = undoManager?.redoMenuItemTitle ?? "Redo"
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(undoStep(_:))?: undoManager?.canUndo == true
+        case #selector(redoStep(_:))?: undoManager?.canRedo == true
+        default: true
+        }
+    }
+
+    // MARK: Dropping folders
+
+    func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
+        let operation = dragOperation(for: info, on: tableView)
+        // The whole table is the target: a drop adds rows, it does not go between or onto them.
+        if !operation.isEmpty { tableView.setDropRow(-1, dropOperation: .on) }
+        return operation
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int,
+                   dropOperation: NSTableView.DropOperation) -> Bool {
+        guard tableView === mapTable else { return false }
+        return acceptDrop(info.draggingPasteboard)
     }
 
     // MARK: Tables

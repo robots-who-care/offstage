@@ -111,7 +111,8 @@ public struct OffstageSettings: Sendable, Equatable {
 ///   detach, the window) reads the copy in memory, so a change made through `update` applies at the next read, with no
 ///   restart. The app is the file's only writer.
 /// - Keys this version does not know are kept when it writes, at the top level, in each profile and in `tools`, so a
-///   later version's settings survive a round trip through this one.
+///   later version's settings survive a round trip through this one. A profile entry removed in memory is removed from
+///   the file, unknown keys and all.
 /// - A file that cannot be read or decoded gives the defaults and a `problem`; it is replaced only when the person changes
 ///   a setting. A value that is not one of the offered choices (a keep time of 2 hours) reads as its default. While
 ///   there is a problem the tools a profile can switch off are refused (the app's policy provider, ofs-dc5), so the file
@@ -248,11 +249,18 @@ public final class SettingsStore: Sendable {
     }
 
     /// The file for `settings`, keeping every key of `raw` (the previous file) that this version does not set.
+    ///
+    /// A profile entry that `decode` read from `raw` but `settings` no longer holds was removed in memory (an undone
+    /// switch, a renamed profile's switches carried to its new name), so it leaves the file too, with any keys this
+    /// version does not know. A profile value that is not a JSON object was never read, and is kept.
     static func encode(_ settings: OffstageSettings, over raw: Data?) throws -> Data {
         var top = raw.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
         top["version"] = OffstageSettings.currentVersion
         top[Key.keep] = settings.detachedKeep.rawValue
         var profiles = top[Key.profiles] as? [String: Any] ?? [:]
+        for (storeKey, value) in profiles where value is [String: Any] && settings.profiles[storeKey] == nil {
+            profiles.removeValue(forKey: storeKey)
+        }
         for (storeKey, profile) in settings.profiles {
             var entry = profiles[storeKey] as? [String: Any] ?? [:]
             entry[Key.name] = profile.name

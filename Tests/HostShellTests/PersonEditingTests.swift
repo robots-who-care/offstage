@@ -104,7 +104,8 @@ private struct SettingsFields {
         var accountRows = [SettingsPasswords.Account(account: "acct-one", fileIndex: 0)]
         let profiles = SettingsProfilesSource(
             map: { SettingsProfiles.Map(rows: mapRows, problems: []) }, saveMap: { mapRows = $0 }, profiles: { [] },
-            validateName: { $0.isEmpty ? nil : $0 }, nameRule: "the rule", chooseFolder: { _, chosen in chosen(nil) })
+            validateName: { $0.isEmpty ? nil : $0 }, nameRule: "the rule", storeKey: { "name:" + $0 },
+            chooseFolder: { _, chosen in chosen(nil) })
         let passwords = SettingsPasswordsSource(
             accounts: { SettingsPasswords.Accounts(rows: accountRows) }, saveAccounts: { accountRows = $0 },
             state: { _ in SettingsPasswords.State(kind: .notSetUp) }, check: { _ in .listed(items: 0) },

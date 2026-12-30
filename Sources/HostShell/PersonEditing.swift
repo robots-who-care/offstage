@@ -7,8 +7,9 @@ import SPIGuard
 public enum PersonEditingCommand: String, CaseIterable, Sendable {
     case undo, redo, cut, copy, paste, selectAll
 
-    /// The responder action the Edit menu's item sends. The window answers undo and redo, with the undo manager of the
-    /// field being edited; the field editor answers the rest.
+    /// The responder action the Edit menu's item sends. While a plain text field is being edited its field editor
+    /// (`PersonFieldEditor`) answers all six, undo and redo with its own undo manager; otherwise the window answers undo
+    /// and redo, with the window's.
     var action: Selector {
         switch self {
         // Standard actions that no AppKit header declares; NSWindow implements both.
@@ -77,12 +78,54 @@ public enum PersonEditingCommand: String, CaseIterable, Sendable {
 ///
 /// `PersonWindow` gives it to plain text fields (`edits(_:)`); the window makes one and keeps it, as AppKit keeps its
 /// own. The text field configures it for each edit, as it does the system's field editor.
+///
+/// **Undo stays in the field (ofs-ml8.26).** The editor keeps its own undo manager and answers `undo:` and `redo:`
+/// itself, so ⌘Z and ⇧⌘Z while a field is being edited undo and redo that field's typing and nothing else. AppKit's field
+/// editor uses an undo manager of the text field's that falls through to the window's once the typing is undone, which
+/// would undo a step of the window's (a Profiles pane change) under the field being edited. The manager is emptied when
+/// an edit begins and when it ends, since one editor serves every field of the window.
 final class PersonFieldEditor: NSTextView {
     /// The responder actions that read or write the general pasteboard.
     static let clipboardActions: Set<Selector> = [
         #selector(NSText.copy(_:)), #selector(NSText.cut(_:)), #selector(NSText.paste(_:)),
         #selector(NSTextView.pasteAsPlainText(_:)), #selector(NSTextView.pasteAsRichText(_:)),
     ]
+
+    /// The undo of the edit in progress: the typing, cuts and pastes in the field being edited.
+    private let fieldUndoManager = UndoManager()
+
+    override var undoManager: UndoManager? { fieldUndoManager }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        fieldUndoManager.removeAllActions()
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        fieldUndoManager.removeAllActions()
+        return true
+    }
+
+    /// Undoes the field's last edit, if it has one; never a step of the window's.
+    @objc func undo(_ sender: Any?) {
+        if fieldUndoManager.canUndo { fieldUndoManager.undo() }
+    }
+
+    /// Redoes the field's last undone edit, if it has one.
+    @objc func redo(_ sender: Any?) {
+        if fieldUndoManager.canRedo { fieldUndoManager.redo() }
+    }
+
+    /// Whether `action` is the field's undo or redo, and if so whether it can run now; nil for any other action.
+    private func validateFieldUndo(_ action: Selector?) -> Bool? {
+        switch action {
+        case PersonEditingCommand.undo.action?: fieldUndoManager.canUndo
+        case PersonEditingCommand.redo.action?: fieldUndoManager.canRedo
+        default: nil
+        }
+    }
 
     /// A field editor set up as AppKit sets up a window's own: TextKit 2, marked as a field editor.
     static func make() -> PersonFieldEditor {
@@ -120,11 +163,13 @@ final class PersonFieldEditor: NSTextView {
 
     /// Paste is possible when the person's clipboard holds text, not the gate's private pasteboard.
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if let undoable = validateFieldUndo(menuItem.action) { return undoable }
         guard let action = menuItem.action, Self.clipboardActions.contains(action) else { return super.validateMenuItem(menuItem) }
         return PasteboardGate.forPersonEditing { super.validateMenuItem(menuItem) }
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if let undoable = validateFieldUndo(item.action) { return undoable }
         guard let action = item.action, Self.clipboardActions.contains(action) else { return super.validateUserInterfaceItem(item) }
         return PasteboardGate.forPersonEditing { super.validateUserInterfaceItem(item) }
     }

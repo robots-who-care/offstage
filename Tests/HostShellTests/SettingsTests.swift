@@ -272,6 +272,7 @@ private final class StandInProfiles {
                 return text.lowercased()
             },
             nameRule: "the rule",
+            storeKey: { "name:" + $0 },
             chooseFolder: { _, chosen in
                 self.chooserCalls += 1
                 chosen(self.chosenFolder)

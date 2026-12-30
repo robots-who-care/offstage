@@ -31,6 +31,11 @@ public struct SettingsWindowSource {
 /// A person opens it, from Settings… in the status menu or with ⌘, in a window of Offstage's
 /// (`PersonWindowCoordinator.showSettings()`, which presents it and attributes it). Building it shows nothing: the
 /// window is deferred and reaches the window server only when the coordinator's presenter orders it in.
+///
+/// **Undo (ofs-ml8.26).** The window's undo manager is the controller's `undoManager`, which holds the Profiles pane's
+/// changes, one step each. The window offers it only while the Profiles pane shows, so ⌘Z never undoes a change the
+/// person cannot see; the steps stay while another pane shows and are there again when Profiles comes back. Closing
+/// the window empties it.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     static let toolbarIdentifier = NSToolbar.Identifier("offstage.settings")
@@ -41,6 +46,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     let profiles: ProfilesSettingsPane
     let advanced: AdvancedSettingsPane
     let about: AboutSettingsPane
+    /// The Profiles pane's steps, for ⌘Z and ⇧⌘Z and the tables' context menu.
+    let undoManager = UndoManager()
+    /// What the window offers while another pane shows, so ⌘Z there finds nothing to undo. (Answering nil instead makes
+    /// the window create an undo manager of its own and keep it, without asking again.)
+    let otherPanesUndoManager = UndoManager()
     private(set) var pane: SettingsPane = .general
     private let store: SettingsStore
     private let log: @MainActor (String) -> Void
@@ -65,6 +75,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         toolbar.autosavesConfiguration = false
         window.toolbar = toolbar
         profiles.window = window
+        profiles.undoManager = undoManager
         general.passwords.onLayoutChange = { [weak self] in
             guard let self, self.pane == .general else { return }
             self.fitWindow()
@@ -126,7 +137,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     // MARK: Window
 
     func windowWillClose(_ notification: Notification) {
+        undoManager.removeAllActions()
         onClose()
+    }
+
+    /// The window's undo manager: the Profiles pane's steps while that pane shows, else one with nothing in it.
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
+        pane == .profiles ? undoManager : otherPanesUndoManager
     }
 
     /// The Profiles pane reads the map and the sessions again when the person comes back to the window.

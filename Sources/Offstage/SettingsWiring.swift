@@ -34,7 +34,8 @@ struct StoredProfilePolicies: ProfilePolicyProviding {
 }
 
 /// The app's side of the Profiles pane: the profile map through the tool host's `ProfileSelector` (listed, and rewritten
-/// with `StateDirectory.write` keeping the file's other keys), the profiles the registry's sessions use, and the name rule.
+/// with `StateDirectory.write` keeping the file's other keys), the profiles the registry's sessions use, the name rule,
+/// and a named profile's identity, so a rename can carry the profile's switches (ofs-m15).
 @MainActor
 enum SettingsProfilesWiring {
     static let mapPath = "~/Library/Application Support/Offstage/profiles.json"
@@ -51,7 +52,8 @@ enum SettingsProfilesWiring {
             },
             profiles: { profiles(listing: selector.mapListing(), sessions: sessionProfiles()) },
             validateName: { ProfileName($0)?.value },
-            nameRule: ProfileName.rule)
+            nameRule: ProfileName.rule,
+            storeKey: { ProfileIdentity.named($0).storeKey })
     }
 
     static func map(_ listing: ProfileMapListing?) -> SettingsProfiles.Map {
@@ -76,7 +78,8 @@ enum SettingsProfilesWiring {
             SettingsProfiles.Profile(storeKey: ProfileIdentity.named(name.value).storeKey, name: name.value, detail: "Named in the profile map")
         }
         let used = sessions.map { profile in
-            SettingsProfiles.Profile(storeKey: profile.identity.storeKey, name: profile.name, detail: detail(of: profile))
+            SettingsProfiles.Profile(
+                storeKey: profile.identity.storeKey, name: profile.name, detail: detail(of: profile), isUsedBySession: true)
         }
         return named + used
     }

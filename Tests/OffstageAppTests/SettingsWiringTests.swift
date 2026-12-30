@@ -146,13 +146,14 @@ struct SettingsWiringTests {
         #expect(SettingsProfilesWiring.map(nil).lockedReason != nil)
     }
 
-    @Test("the pane's profiles: valid names in the map first, then the sessions' profiles")
+    @Test("the pane's profiles: valid names in the map first, then the sessions' profiles, marked as used by a session")
     func profilesConversion() {
         let listing = ProfileMapListing(state: .loaded, entries: [.init(key: "/x", profile: "Acme"), .init(key: "/y", profile: "bad name")],
                                         problems: [])
         let profiles = SettingsProfilesWiring.profiles(listing: listing, sessions: [work, site])
         #expect(profiles.map(\.storeKey) == ["name:acme", "name:work", "folder:/a/site"])
         #expect(profiles.map(\.name) == ["acme", "work", "site~3f9a2c1d5e6b"])
+        #expect(profiles.map(\.isUsedBySession) == [false, true, true], "a rename leaves a session's profile its switches (ofs-m15)")
     }
 
     @Test("the source writes profiles.json in the state folder, keeping its other keys, and the selector reads it")
@@ -175,6 +176,8 @@ struct SettingsWiringTests {
         sessions = [site]
         #expect(source.profiles().map(\.name) == ["work", "site~3f9a2c1d5e6b"], "the sessions' profiles are read each time")
         #expect(source.validateName("Work") == "work" && source.validateName("not valid!") == nil)
+        #expect(source.storeKey("work") == ProfileIdentity.named("work").storeKey && source.storeKey("work") == work.identity.storeKey,
+                "a named profile's switches are found by the identity the policy provider reads (ofs-m15)")
     }
 }
 
