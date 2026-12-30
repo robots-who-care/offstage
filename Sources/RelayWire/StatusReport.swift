@@ -91,14 +91,18 @@ public struct AppStatus: Codable, Equatable, Sendable {
     /// The sessions shown to the person in a reveal window and what their reveals refused or lent (ofs-ml8.3, ofs-ml8.14,
     /// ofs-925). Nil from an app that predates it.
     public var reveal: RevealStatus?
+    /// Whether a reopen counts the menubar icon as shown, and the dev switch that can count it as hidden (ofs-wfs). Nil
+    /// from an app that predates it.
+    public var statusItem: StatusItemStatus?
 
     public init(
         pid: Int, version: String, iconState: String, iconReasons: [String], counters: [String: Int],
         suppression: [String: Int], footprint: FootprintStatus, sharedProcesses: [ProcessStatus],
         windows: [WindowStatus]?, launchMs: Double? = nil, menuSessions: [MenuSessionStatus]? = nil,
         credentials: CredentialStatus? = nil, iconDescription: String? = nil, iconDescriptions: [String: String]? = nil,
-        pause: PauseStatus? = nil, reveal: RevealStatus? = nil
+        pause: PauseStatus? = nil, reveal: RevealStatus? = nil, statusItem: StatusItemStatus? = nil
     ) {
+        self.statusItem = statusItem
         self.reveal = reveal
         self.pause = pause
         self.iconDescription = iconDescription
@@ -126,6 +130,37 @@ public struct AppStatus: Codable, Equatable, Sendable {
         case iconDescriptions = "icon_descriptions"
         case sharedProcesses = "shared_processes"
         case menuSessions = "menu_sessions"
+        case statusItem = "status_item"
+    }
+}
+
+/// The menubar icon's presence as `status` reports it (ofs-wfs): what a reopen goes by, the dev switch behind
+/// `offstage-mcp --dev-status-item`, and the app's own reading without it. `offstage-mcp --dev-status-item` answers the
+/// same object, with `changed` for `hidden` and `auto`.
+public struct StatusItemStatus: Codable, Equatable, Sendable {
+    /// The dev switch: `hidden` while it counts the icon as hidden, `auto` otherwise.
+    public var mode: String
+    /// Whether a reopen counts the icon as shown now (it opens the menu) or hidden (it shows the fallback window).
+    public var shown: Bool
+    /// Whether the app's own reading, without the switch, says shown: nothing it can read says hidden.
+    public var realShown: Bool
+    /// Why the app's own reading says hidden; empty when it says shown.
+    public var realReasons: [String]
+    /// Whether the dev hook's `hidden` or `auto` changed the switch; nil in `status` and for the hook's `status`.
+    public var changed: Bool?
+
+    public init(mode: String, shown: Bool, realShown: Bool, realReasons: [String], changed: Bool? = nil) {
+        self.mode = mode
+        self.shown = shown
+        self.realShown = realShown
+        self.realReasons = realReasons
+        self.changed = changed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case mode, shown, changed
+        case realShown = "real_shown"
+        case realReasons = "real_reasons"
     }
 }
 

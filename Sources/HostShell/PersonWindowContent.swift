@@ -2,13 +2,24 @@ import AppKit
 import SPIGuard
 
 /// The words the reopen fallback window and the first run share (docs/macos-design.md: verb-led title-case buttons,
-/// sentence case elsewhere). "Allow in the Menu Bar" is System Settings' wording on macOS 26 (a secondary source,
-/// docs/macos-design.md); the sitting checks it on macOS 27 (ofs-ml8.18).
+/// sentence case elsewhere). Each names only what macOS 27 shows, in its own capitalization (ofs-wfs):
+///
+/// - Menu Bar is System Settings' pane, and Menu Bar Controls… the button at its foot that opens the sheet of apps with
+///   switches (the pane's strings on macOS 27.3, and the sitting of 2026-12-29). The macOS 26 section "Allow in the Menu
+///   Bar" is not in that pane on macOS 27.3. An app is listed in the sheet only once the menu bar host tracks it, and a
+///   dev-signed build was not, so the step says "if it is listed".
+/// - When the bar is full, macOS 27 hides icons behind an overflow arrow, which shows them when clicked (VoiceOver reads
+///   it as "Show Hidden Menu Bar Items").
+/// - A hidden menu bar (a full-screen app, or "Automatically hide and show the menu bar") comes back when the pointer
+///   reaches the top of the screen.
 enum MenuBarIconHelp {
-    /// How to bring the icon back.
-    static let restoreSteps = "Open System Settings, choose Menu Bar, and turn on Offstage under Allow in the Menu Bar."
-    /// Why it can be missing even when it is allowed.
-    static let crowdedBar = "When the menu bar is full, macOS hides some icons until there is room."
+    /// How to turn the icon back on in System Settings.
+    static let restoreSteps =
+        "To turn the icon back on, open System Settings, choose Menu Bar, click Menu Bar Controls…, and turn on Offstage if it is listed."
+    /// Why it can be missing even when it is on, and how to see it then.
+    static let crowdedBar = "When the menu bar is full, macOS hides some icons behind an arrow in the menu bar; click the arrow to show them."
+    /// When the whole menu bar is hidden.
+    static let hiddenMenuBar = "If the menu bar itself is hidden, as in a full-screen app, move the pointer to the top of the screen."
     /// The second way in.
     static let reopen = "You can always open Offstage again from Finder or Spotlight to reach its menu."
 }

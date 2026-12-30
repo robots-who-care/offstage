@@ -121,6 +121,26 @@ struct StatusReportTests {
         #expect(!StatusRenderer.render(sampleReport()).contains("Reveal:"))
     }
 
+    @Test("the status item's presence and dev switch round-trip under snake_case keys, show in the listing, and are left out when absent (ofs-wfs)")
+    func statusItem() throws {
+        var report = sampleReport()
+        report.app.statusItem = StatusItemStatus(mode: "hidden", shown: false, realShown: true, realReasons: [])
+        let json = report.jsonString()
+        #expect(json.contains(#""status_item":{"mode":"hidden","real_reasons":[],"real_shown":true,"shown":false}"#), "\(json)")
+        #expect(!json.contains("changed"), "status leaves the dev hook's changed out")
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+        #expect(StatusRenderer.render(report).contains(
+            "Status item: counted as hidden by the dev switch (hidden), so a reopen shows the fallback window; the app's own reading: shown"))
+        report.app.statusItem = StatusItemStatus(mode: "auto", shown: true, realShown: true, realReasons: [])
+        #expect(StatusRenderer.render(report).contains("Status item: shown, so a reopen opens the menu"))
+        report.app.statusItem = StatusItemStatus(mode: "auto", shown: false, realShown: false, realReasons: ["one", "two"])
+        #expect(StatusRenderer.render(report).contains("Status item: hidden (one; two), so a reopen shows the fallback window"))
+        let answer = StatusItemStatus(mode: "auto", shown: true, realShown: true, realReasons: [], changed: true)
+        #expect(StatusJSON.string(from: answer) == #"{"changed":true,"mode":"auto","real_reasons":[],"real_shown":true,"shown":true}"#)
+        #expect(!sampleReport().jsonString().contains("status_item"), "an app that predates the switch reports none")
+        #expect(!StatusRenderer.render(sampleReport()).contains("Status item:"))
+    }
+
     @Test("the listing names the processes, footprints, state times and non-zero counters")
     func rendering() {
         let text = StatusRenderer.render(sampleReport())

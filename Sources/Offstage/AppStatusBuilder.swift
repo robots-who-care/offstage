@@ -32,7 +32,17 @@ struct AppStatusBuilder {
             menuSessions: shell.shownSessionRows()?.map(Self.menuSessionStatus(from:)),
             credentials: credentials, iconDescription: shell.iconDescription(),
             iconDescriptions: Dictionary(uniqueKeysWithValues: StatusIconState.allCases.map { ($0.rawValue, $0.accessibilityDescription) }),
-            pause: pause, reveal: reveal)
+            pause: pause, reveal: reveal, statusItem: Self.statusItemStatus(of: shell))
+    }
+
+    /// The icon's presence and the dev switch (ofs-wfs), as `status` and `--dev-status-item` report them. Without a status
+    /// item both readings say hidden, as a reopen does.
+    static func statusItemStatus(of shell: HostShell, changed: Bool? = nil) -> StatusItemStatus {
+        let presences = shell.statusItemPresences()
+        return StatusItemStatus(
+            mode: shell.statusItemDevSwitchMode.rawValue, shown: presences.effective?.isShown ?? false,
+            realShown: presences.real?.isShown ?? false, realReasons: presences.real?.reasons ?? ["there is no status item"],
+            changed: changed)
     }
 
     // MARK: Pieces

@@ -39,6 +39,9 @@ public final class HostShell {
     private var pauseSwitch: PauseSwitch?
     /// What choosing a session row does (ofs-ml8.3): the app's reveal; nil until the app sets it.
     private var revealHandler: (@MainActor (String) -> Void)?
+    /// The dev switch that can make a reopen count the icon as hidden (ofs-wfs): `auto` until the dev hook says otherwise,
+    /// in memory only.
+    let statusItemDevSwitch = StatusItemDevSwitch(log: { HostLog.host.notice("\($0, privacy: .public)") })
 
     /// How the shell reads and changes the pause of every session (ofs-ml8.13). The pause itself lives with the tool
     /// calls, which the shell does not import; the app stores it and logs each change.
@@ -102,6 +105,7 @@ public final class HostShell {
             quit: PersonWindowCoordinator.QuitAccess(
                 sessions: { [weak self] in self?.quitSessions() ?? [] }, terminate: { NSApp.terminate(nil) }),
             revealFrames: RevealFrameMemory(stateDirectory: stateProblem == nil ? stateDirectory : nil),
+            statusItemDevSwitch: statusItemDevSwitch,
             log: { HostLog.host.notice("\($0, privacy: .public)") })
         statusItem?.onSettings = { [weak self] in self?.showSettings() }
         statusItem?.onRevealSession = revealHandler
@@ -225,6 +229,27 @@ public final class HostShell {
     public func overrideIconState(_ state: StatusIconState?) {
         iconOverride = state
         refreshStatusIcon()
+    }
+
+    // MARK: The status item's dev switch (ofs-wfs)
+
+    /// Makes a reopen count the icon as hidden (`.hidden`), so it shows the fallback window, or follows the app's own
+    /// reading again (`.auto`). For the dev hook `offstage-mcp --dev-status-item` only, in Apple Development builds (the
+    /// caller checks); nothing else calls it. In memory only: it changes no setting, and the icon itself stays in the menu
+    /// bar. Each change is logged in the `host` category. Returns whether it changed.
+    @discardableResult
+    public func setStatusItemDevSwitch(_ mode: StatusItemDevSwitch.Mode) -> Bool {
+        statusItemDevSwitch.set(mode, real: statusItem?.presence())
+    }
+
+    /// The dev switch's mode now.
+    public var statusItemDevSwitchMode: StatusItemDevSwitch.Mode { statusItemDevSwitch.mode }
+
+    /// The icon's presence as a reopen goes by it (through the dev switch) and as the app itself reads it; both nil
+    /// without a status item.
+    public func statusItemPresences() -> (effective: StatusItemPresence?, real: StatusItemPresence?) {
+        let real = statusItem?.presence()
+        return (statusItemDevSwitch.applied(to: real), real)
     }
 
     /// The session rows the status menu holds now, for `status --json`; nil without a status item.

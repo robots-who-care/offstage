@@ -83,6 +83,8 @@ public final class PersonWindowCoordinator {
     private let counters: HostCounters
     private let presenter: any PersonWindowPresenting
     private let statusMenu: StatusMenuAccess
+    /// The dev switch that can make a reopen count the icon as hidden (ofs-wfs); nil leaves the reading alone.
+    private let statusItemDevSwitch: StatusItemDevSwitch?
     private let firstRunStore: FirstRunStore
     private let iconRenderer: StatusIconRenderer?
     private let log: @MainActor (String) -> Void
@@ -137,8 +139,10 @@ public final class PersonWindowCoordinator {
         firstRunStore: FirstRunStore, iconRenderer: StatusIconRenderer?, settings: SettingsWindowSource? = nil,
         quit: QuitAccess? = nil, revealFrames: RevealFrameMemory? = nil,
         screens: @escaping @MainActor () -> [NSRect] = { NSScreen.screens.map(\.visibleFrame) },
+        statusItemDevSwitch: StatusItemDevSwitch? = nil,
         log: @escaping @MainActor (String) -> Void = { _ in }
     ) {
+        self.statusItemDevSwitch = statusItemDevSwitch
         self.revealFrames = revealFrames ?? RevealFrameMemory(stateDirectory: nil)
         self.screens = screens
         self.counters = counters
@@ -166,7 +170,8 @@ public final class PersonWindowCoordinator {
 
     /// Answers a reopen: the first run if a person has never seen it (the helper usually starts the app through launchd
     /// before the person opens it, so their first open is a reopen), else the menu when the icon is shown, the fallback
-    /// window when it is not (or when the menu does not open in time), or the open window brought forward.
+    /// window when it is not (or when the menu does not open in time), or the open window brought forward. The icon's
+    /// presence goes through the dev switch, when there is one, so `hidden` gives the fallback window (ofs-wfs).
     public func handleReopen() {
         guard !isMenuInProgress else {
             log("reopen: the menu is already opening or open")
@@ -178,7 +183,9 @@ public final class PersonWindowCoordinator {
             return
         }
         hold()
-        let response = ReopenResponse.decide(presence: statusMenu.presence(), hasOpenPersonWindow: fallback != nil || firstRun != nil || quitWarning != nil)
+        let real = statusMenu.presence()
+        let presence = statusItemDevSwitch.map { $0.applied(to: real) } ?? real
+        let response = ReopenResponse.decide(presence: presence, hasOpenPersonWindow: fallback != nil || firstRun != nil || quitWarning != nil)
         switch response {
         case .bringForward:
             log("reopen: bringing the open window forward")

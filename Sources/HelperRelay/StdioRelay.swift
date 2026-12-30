@@ -72,6 +72,23 @@ public enum HelperCommands {
         ["on", "off", "status"].contains(state) ? "dev-pause=\(state)" : nil
     }
 
+    /// `--dev-status-item hidden|auto|status`: in a dev-signed app, makes a reopen count the menubar icon as hidden, so it
+    /// shows the fallback window (`hidden`), follows the app's own reading again (`auto`), or only reads the switch
+    /// (ofs-wfs). In memory only: nothing of the person's or the system's changes, and a relaunch is back to `auto`.
+    /// Prints the app's answer as JSON (`StatusItemStatus`).
+    public static func statusItemForTests(_ state: String) -> Int32 {
+        guard let command = statusItemCommand(state: state) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-status-item takes hidden, auto or status\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-status-item`, or nil for anything but `hidden`, `auto` or `status`.
+    static func statusItemCommand(state: String) -> String? {
+        ["hidden", "auto", "status"].contains(state) ? "dev-status-item=\(state)" : nil
+    }
+
     /// `--dev-force-activation`: asks a dev-signed app to count one activation without activating
     /// (the e2e runner's `OFFSTAGE_TEST_ACTIVATE=1` hook). Prints the app's answer as JSON.
     public static func forceActivationForTests() -> Int32 {

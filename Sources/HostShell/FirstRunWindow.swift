@@ -11,7 +11,8 @@ final class FirstRunWindowController: NSObject, NSWindowDelegate {
     static let windowTitle = "Welcome to Offstage"
     static let statesHeading = "What the icon shows"
     static let restoreHeading = "If you can't find the icon"
-    static let restore = MenuBarIconHelp.restoreSteps + " " + MenuBarIconHelp.crowdedBar + " " + MenuBarIconHelp.reopen
+    static let restore = [MenuBarIconHelp.restoreSteps, MenuBarIconHelp.crowdedBar, MenuBarIconHelp.hiddenMenuBar,
+                          MenuBarIconHelp.reopen].joined(separator: " ")
     static let skipTitle = "Skip"
     static let showMenuTitle = "Show Menu"
 

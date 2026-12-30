@@ -17,6 +17,7 @@ import WebKitEngine
 /// | `app-status`, `app-status:windows` | `AppStatus` for `offstage-mcp status`, with or without the window listing |
 /// | `dev-icon-state=<state>` | forces the menubar icon to a `StatusIconState`, or `auto` to follow the registry (dev builds only) |
 /// | `dev-pause=<on\|off\|status>` | `{"paused":true,"changed":true,"refused_calls":0,"refused_since_paused":0,"refused_by_tool":{}}` (`PauseStatus`): pauses or resumes every session as the status menu's Pause All Sessions and Resume All Sessions do (stored in settings.json, logged, shown on the icon and the menu), or only reads the pause; `changed` is absent for `status` (dev builds only; ofs-ml8.13) |
+/// | `dev-status-item=<hidden\|auto\|status>` | `{"changed":true,"mode":"hidden","real_reasons":[],"real_shown":true,"shown":false}` (`StatusItemStatus`): `hidden` makes a reopen count the menubar icon as hidden, so it shows the fallback window; `auto` returns to the app's own reading; `status` only reads it, with no `changed`. In memory only: no setting changes and the icon stays in the menu bar; each change is logged (dev builds only; ofs-wfs) |
 /// | `dev-gate-run=<json>`, `dev-gate-status` | start the input gate's cases inside this app, and read its state (dev builds only; `DevGateHook`) |
 /// | `dev-quit` | `{"quitting":true}`, then quits the app as the menubar's Quit item does, through `NSApp.terminate` (dev builds only; ofs-gck) |
 /// | `dev-quit-reason=<reason>[:parameter][:run-loop]` | `{"quitting":true,"reason":"rlgo","from":"main-queue"}`, then sends this process the quit Apple Event a logout, restart or shutdown sends, with that `kAEQuitReason` (an attribute, or a parameter with `:parameter`), from a main-queue block or, with `:run-loop`, from a run-loop block; `none` sends it with no reason (dev builds only; ofs-285.11, `QuitEventSender`) |
@@ -50,6 +51,7 @@ final class AppHostCommands: HostCommandAnswering {
     private static let credentialProviderPrefix = "dev-credential-provider="
     private static let credentialsProbePrefix = "dev-credentials-probe="
     private static let pausePrefix = "dev-pause="
+    private static let statusItemPrefix = "dev-status-item="
 
     /// Switches a Claude session's hosting and returns what each tab's switch did; throws what went wrong. Runs off the
     /// main actor.
@@ -153,6 +155,7 @@ final class AppHostCommands: HostCommandAnswering {
         case _ where command.hasPrefix(Self.credentialProviderPrefix):
             selectCredentialProvider(String(command.dropFirst(Self.credentialProviderPrefix.count)))
         case _ where command.hasPrefix(Self.pausePrefix): setPause(String(command.dropFirst(Self.pausePrefix.count)))
+        case _ where command.hasPrefix(Self.statusItemPrefix): setStatusItem(String(command.dropFirst(Self.statusItemPrefix.count)))
         case "dev-gate-status": gateHook { $0.statusJSON() }
         case _ where command.hasPrefix(Self.gateRunPrefix):
             gateHook { [shell] in $0.start(requestJSON: String(command.dropFirst(Self.gateRunPrefix.count)), scopes: shell.counters.scopes) }
@@ -207,6 +210,22 @@ final class AppHostCommands: HostCommandAnswering {
         if answer.changed == true {
             let shell = shell
             DispatchQueue.main.async { MainActor.assumeIsolated { shell.refreshStatusIcon() } }
+        }
+        return Self.encode(answer)
+    }
+
+    /// Counts the menubar icon as hidden for a reopen, or follows the app's own reading again, or reads the switch
+    /// (ofs-wfs). The switch lives on the main actor, so the listener's queue waits for it; the change is logged there.
+    private func setStatusItem(_ argument: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        // `status` reads only; a mode sets it.
+        let mode = StatusItemDevSwitch.Mode(rawValue: argument)
+        guard mode != nil || argument == "status" else { return Self.encode(["error": "dev-status-item takes hidden, auto or status"]) }
+        let answer = DispatchQueue.main.sync {
+            MainActor.assumeIsolated { [shell] in
+                let changed = mode.map { shell.setStatusItemDevSwitch($0) }
+                return AppStatusBuilder.statusItemStatus(of: shell, changed: changed)
+            }
         }
         return Self.encode(answer)
     }

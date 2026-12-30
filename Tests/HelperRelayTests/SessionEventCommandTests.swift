@@ -111,6 +111,24 @@ struct DevPauseCommandTests {
     }
 }
 
+@Suite("offstage-mcp --dev-status-item (ofs-wfs)")
+struct DevStatusItemFlagTests {
+    @Test("hidden, auto and status each become the app's dev-status-item command")
+    func buildsCommand() {
+        #expect(HelperCommands.statusItemCommand(state: "hidden") == "dev-status-item=hidden")
+        #expect(HelperCommands.statusItemCommand(state: "auto") == "dev-status-item=auto")
+        #expect(HelperCommands.statusItemCommand(state: "status") == "dev-status-item=status")
+    }
+
+    @Test("anything else builds nothing, and the command exits 64 without asking the app")
+    func refusesBadInput() {
+        for state in ["", "Hidden", "shown", "on", "hidden=auto", "auto "] {
+            #expect(HelperCommands.statusItemCommand(state: state) == nil, "\(state)")
+        }
+        #expect(HelperCommands.statusItemForTests("shown") == 64)
+    }
+}
+
 @Suite("offstage-mcp --dev-store and --dev-end-session")
 struct DevSessionCommandTests {
     @Test("the wire commands carry the store (upper case) and this process's Claude session id")

@@ -32,7 +32,18 @@ public enum StatusRenderer {
         }
         if let pause = app.pause { lines.append(pauseLine(pause)) }
         if let reveal = app.reveal { lines.append(revealLine(reveal)) }
+        if let statusItem = app.statusItem { lines.append(statusItemLine(statusItem)) }
         return lines
+    }
+
+    /// Whether a reopen counts the menubar icon as shown, and the dev switch that can count it as hidden (ofs-wfs).
+    static func statusItemLine(_ status: StatusItemStatus) -> String {
+        let real = status.realShown ? "shown" : "hidden (" + status.realReasons.joined(separator: "; ") + ")"
+        guard status.mode == "auto" else {
+            return "Status item: counted as \(status.shown ? "shown" : "hidden") by the dev switch (\(status.mode)), so a reopen "
+                + (status.shown ? "opens the menu" : "shows the fallback window") + "; the app's own reading: \(real)"
+        }
+        return "Status item: \(real), so a reopen " + (status.shown ? "opens the menu" : "shows the fallback window")
     }
 
     /// How many sessions the person has in a reveal window (ofs-925), what their reveals refused and what they lent.

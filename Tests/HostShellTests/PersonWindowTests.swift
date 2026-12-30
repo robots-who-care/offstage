@@ -599,3 +599,183 @@ struct PersonWindowContentTests {
         #expect(outcomes == [.skipped])
     }
 }
+
+// MARK: - The status item's dev switch and the restore steps (ofs-wfs)
+
+/// Every label's text in `view`, depth first.
+@MainActor
+private func labelTexts(in view: NSView) -> [String] {
+    var found: [String] = []
+    var pending: [NSView] = [view]
+    while let next = pending.popLast() {
+        if let field = next as? NSTextField { found.append(field.stringValue) }
+        pending.append(contentsOf: next.subviews)
+    }
+    return found
+}
+
+/// Log lines, kept in memory.
+@MainActor
+private final class Lines {
+    var all: [String] = []
+    var write: @MainActor (String) -> Void { { [unowned self] in self.all.append($0) } }
+}
+
+@MainActor
+@Suite("Status item dev switch: a reopen counts the icon as hidden, nothing else changes (ofs-wfs)")
+struct StatusItemDevSwitchTests {
+    @Test("auto passes the app's reading through; hidden marks it forced, with the switch's reason first; no status item stays nil")
+    func applies() {
+        let devSwitch = StatusItemDevSwitch()
+        #expect(devSwitch.mode == .auto)
+        #expect(devSwitch.applied(to: shown) == shown)
+        #expect(devSwitch.applied(to: hiddenBySystem) == hiddenBySystem)
+        #expect(devSwitch.applied(to: nil) == nil)
+        devSwitch.set(.hidden, real: shown)
+        let forced = devSwitch.applied(to: shown)
+        #expect(forced?.forcedHidden == true && forced?.isShown == false)
+        #expect(forced?.reasons == [StatusItemDevSwitch.forcedReason])
+        #expect(devSwitch.applied(to: hiddenBySystem)?.reasons == [StatusItemDevSwitch.forcedReason] + hiddenBySystem.reasons)
+        #expect(devSwitch.applied(to: nil) == nil, "no status item is answered with the fallback window already")
+        #expect(forced.map { ReopenResponse.decide(presence: $0, hasOpenPersonWindow: false) }
+            == .fallbackWindow(reasons: [StatusItemDevSwitch.forcedReason]))
+        devSwitch.set(.auto, real: shown)
+        #expect(devSwitch.applied(to: shown) == shown)
+    }
+
+    @Test("each change is logged once with the app's own reading; setting the mode in force changes and logs nothing")
+    func logsChanges() {
+        let lines = Lines()
+        let devSwitch = StatusItemDevSwitch(log: lines.write)
+        #expect(!devSwitch.set(.auto, real: shown))
+        #expect(lines.all.isEmpty)
+        #expect(devSwitch.set(.hidden, real: shown))
+        #expect(!devSwitch.set(.hidden, real: shown))
+        #expect(devSwitch.set(.auto, real: hiddenBySystem))
+        #expect(devSwitch.set(.hidden, real: nil))
+        #expect(lines.all == [
+            "status item: counted as hidden by the dev switch from now on; a reopen shows the fallback window (the app's own reading: shown)",
+            "status item: the dev switch is off; a reopen follows the app's own reading again (hidden: \(hiddenBySystem.reasons[0]))",
+            "status item: counted as hidden by the dev switch from now on; a reopen shows the fallback window (the app's own reading: hidden: there is no status item)",
+        ])
+    }
+
+    @Test("a forced presence encodes its mark; the app's own reading keeps its keys, and both round-trip")
+    func encodes() throws {
+        let forced = shown.forcedToHidden()
+        let object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(forced)) as? [String: Any])
+        #expect(object["forcedHidden"] as? Bool == true && object["isShown"] as? Bool == false)
+        #expect(try JSONDecoder().decode(StatusItemPresence.self, from: JSONEncoder().encode(forced)) == forced)
+        let plain = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(shown)) as? [String: Any])
+        #expect(plain["forcedHidden"] == nil)
+        #expect(try JSONDecoder().decode(StatusItemPresence.self, from: JSONEncoder().encode(shown)) == shown)
+    }
+
+    @Test("with the icon really shown, hidden makes a reopen show the fallback window and never try the menu; auto opens the menu again")
+    func reopenFollowsSwitch() throws {
+        let store = FirstRunStore(stateDirectory: try scratchState())
+        try store.record(.skipped)
+        let counters = HostCounters()
+        let presenter = StandInPresenter()
+        let menu = StatusMenu()
+        let lines = Lines()
+        let devSwitch = StatusItemDevSwitch()
+        let coordinator = PersonWindowCoordinator(
+            counters: counters, presenter: presenter, statusMenu: .init(presence: { shown }, menu: { menu.menu }),
+            firstRunStore: store, iconRenderer: nil, statusItemDevSwitch: devSwitch, log: lines.write)
+
+        devSwitch.set(.hidden, real: shown)
+        coordinator.handleReopen()
+        #expect(presenter.menuOpenings == 0, "the menu is not tried")
+        let window = try #require(coordinator.fallbackWindow)
+        #expect(presenter.presented.count == 1 && presenter.presented.first === window)
+        #expect(counters.isPersonWindow(window))
+        #expect(lines.all.contains("reopen: the icon is not in the menu bar (\(StatusItemDevSwitch.forcedReason)); showing the fallback window"))
+        // The window has the menu's Settings… and Quit buttons and no pull-down (ofs-ml8.19, item 9).
+        var views: [NSView] = [try #require(window.contentView)]
+        var buttons: [NSButton] = []
+        while let view = views.popLast() {
+            if let button = view as? NSButton { buttons.append(button) }
+            views.append(contentsOf: view.subviews)
+        }
+        #expect(Set(buttons.map(\.title)).isSuperset(of: ["Settings…", "Quit Offstage"]), "\(buttons.map(\.title))")
+        #expect(!buttons.contains { $0 is NSPopUpButton }, "no pull-down")
+        for presented in presenter.presented + presenter.broughtForward {
+            #expect(!presented.isVisible && presented.windowNumber <= 0, "the window reached the window server")
+        }
+        window.close()
+        presenter.runScheduled()
+        #expect(coordinator.fallbackWindow == nil && !counters.scopes.isOpen(.humanReveal))
+
+        devSwitch.set(.auto, real: shown)
+        coordinator.handleReopen()
+        #expect(presenter.menuOpenings == 1, "auto follows the app's own reading: the menu opens")
+        #expect(presenter.presented.count == 1, "no second window")
+        presenter.closeMenu()
+        presenter.runScheduled()
+        #expect(!counters.scopes.isOpen(.humanReveal))
+        withExtendedLifetime(menu) {}
+    }
+
+    @Test("a person's first launch after the first run follows the switch too: the fallback window, not the menu")
+    func launchFollowsSwitch() throws {
+        let store = FirstRunStore(stateDirectory: try scratchState())
+        try store.record(.finished)
+        let presenter = StandInPresenter()
+        let menu = StatusMenu()
+        let devSwitch = StatusItemDevSwitch()
+        devSwitch.set(.hidden, real: shown)
+        let coordinator = PersonWindowCoordinator(
+            counters: HostCounters(), presenter: presenter, statusMenu: .init(presence: { shown }, menu: { menu.menu }),
+            firstRunStore: store, iconRenderer: nil, statusItemDevSwitch: devSwitch)
+        #expect(coordinator.prepareFirstRun(origin: .person) != .show)
+        coordinator.presentPendingFirstRun()
+        #expect(presenter.menuOpenings == 0 && coordinator.fallbackWindow != nil)
+        coordinator.fallbackWindow?.close()
+        withExtendedLifetime(menu) {}
+    }
+}
+
+@MainActor
+@Suite("Restore steps name only what macOS 27 shows (ofs-wfs)")
+struct RestoreStepsTests {
+    @Test("the steps name System Settings' Menu Bar pane and its Menu Bar Controls… button, with Apple's ellipsis, and never the macOS 26 list")
+    func wording() {
+        let steps = MenuBarIconHelp.restoreSteps
+        #expect(steps.contains("System Settings") && steps.contains("choose Menu Bar,"))
+        #expect(steps.contains("Menu Bar Controls\u{2026}"), "the button's label ends in the ellipsis character, as System Settings writes it")
+        #expect(!steps.contains("Menu Bar Controls..."))
+        #expect(steps.contains("if it is listed"), "true whether or not Offstage is in the sheet")
+        let every = [MenuBarIconHelp.restoreSteps, MenuBarIconHelp.crowdedBar, MenuBarIconHelp.hiddenMenuBar, MenuBarIconHelp.reopen]
+        for text in every {
+            #expect(!text.contains("Allow in the Menu Bar"), "\(text)")
+            #expect(!text.localizedCaseInsensitiveContains("drag"), "Offstage does not allow its item to be dragged off: \(text)")
+        }
+        #expect(MenuBarIconHelp.crowdedBar.contains("arrow"))
+    }
+
+    @Test("the fallback window shows the restore steps and the crowded bar note under its heading")
+    func fallbackShowsSteps() throws {
+        let controller = FallbackMenuWindowController(menu: StatusMenu().menu) {}
+        let shown = labelTexts(in: try #require(controller.window.contentView))
+        #expect(shown.contains(FallbackMenuWindowController.heading))
+        let note = try #require(shown.first { $0.hasPrefix("Here is its menu.") })
+        #expect(note == FallbackMenuWindowController.note)
+        #expect(note.contains(MenuBarIconHelp.restoreSteps) && note.contains(MenuBarIconHelp.crowdedBar))
+        #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)
+    }
+
+    @Test("the first run's help popover shows the restore steps, the crowded bar, the hidden menu bar and the reopen")
+    func firstRunHelpShowsSteps() {
+        let controller = FirstRunWindowController(renderer: nil) { _ in }
+        var presented = 0
+        controller.presentHelp = { _, _ in presented += 1 }
+        controller.showHelp(controller.helpButton)
+        #expect(presented == 1)
+        let body = controller.helpTexts.last ?? ""
+        for part in [MenuBarIconHelp.restoreSteps, MenuBarIconHelp.crowdedBar, MenuBarIconHelp.hiddenMenuBar, MenuBarIconHelp.reopen] {
+            #expect(body.contains(part), "\(part)")
+        }
+        #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)
+    }
+}
