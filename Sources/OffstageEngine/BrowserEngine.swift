@@ -73,11 +73,12 @@ public protocol BrowserEngine: AnyObject, Sendable {
     /// The fill lock that blocks `tab`: its own, or one held by a tab its page can reach by script (a popup and its
     /// opener). Nil when the tab may be read and scripted. Throws `unknownTab` for a tab that does not exist.
     ///
-    /// A lock engages when an action carrying a secret begins on a tab (ofs-57v.7) and is released when that tab's main
-    /// frame commits another document (a submit completes so), or once the tab's page holds no filled secret any more:
-    /// each field a secret went into was cleared or taken out of the document. A submit the page handles by script and
-    /// that leaves the fields filled (a failed sign-in) keeps it. An engine that learns the second only by asking the page
-    /// asks it here and before each read, script and screenshot.
+    /// A lock engages when an action carrying a secret begins on a tab (ofs-57v.7), and again when a history navigation
+    /// brings back a document a secret went into (ofs-fph). It is released when that tab's main frame commits another
+    /// document (a submit completes so), or once the tab's page holds no filled secret any more: each field a secret went
+    /// into was cleared or taken out of the document. A submit the page handles by script and that leaves the fields
+    /// filled (a failed sign-in) keeps it. An engine that learns the second only by asking the page asks it here and
+    /// before each read, script and screenshot.
     func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock?
 
     /// Captures the tab's viewport, or one element's box cut to the viewport, as a PNG of the page's own pixels

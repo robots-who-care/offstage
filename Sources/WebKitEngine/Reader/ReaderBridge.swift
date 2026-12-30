@@ -222,7 +222,8 @@ final class ReaderBridge {
         var inSubframe = false
         /// The main-frame commit generation of the latest secret fill whose field the private world could not reach (a uid
         /// line the join missed), so could not register: until the main frame commits another document, the page counts as
-        /// holding a filled secret.
+        /// holding a filled secret. A history navigation that brings that document back sets it again
+        /// (`WebKitTab.noteDocumentChange`).
         var unregisteredGeneration: Int?
     }
 

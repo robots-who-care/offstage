@@ -126,11 +126,12 @@ extension ScriptValue {
 /// Every action carrying a secret engages it (ofs-57v.7); it is released when the tab's main frame commits another
 /// document (a submit completes so), or once the page holds no filled secret (each field was cleared or taken out of the
 /// document), which the engine learns by asking the page before each of those calls. A submit event alone does not
-/// release it, so a sign-in that fails without clearing its fields keeps it until they are cleared.
+/// release it, so a sign-in that fails without clearing its fields keeps it until they are cleared. A history navigation
+/// that brings back a document a secret was filled into (a page restored from the back-forward cache) engages it again,
+/// and it is released the same ways (ofs-fph).
 ///
 /// A field that still holds a secret Offstage filled refuses `evaluate` the same way (ofs-57v.5, `Reason.filledField`):
-/// after the lock was released while a field still holds its value (a page restored from the back-forward cache), a
-/// script could still read the field's value.
+/// after the lock was released while a field still holds its value, a script could still read the field's value.
 public struct FillLock: Sendable, Equatable {
     /// What holds the page.
     public enum Reason: Sendable, Equatable {

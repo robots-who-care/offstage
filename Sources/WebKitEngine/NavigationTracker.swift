@@ -43,7 +43,7 @@ final class NavigationTracker: NSObject, WKNavigationDelegate {
     private let tab: TabID
     private let emit: EventSink
     /// Called on every main-frame commit, back-forward restores from the page cache included: the reader bridge's
-    /// document counter (`ReaderBridge.mainFrameCommitted`).
+    /// document counter (`ReaderBridge.mainFrameCommitted`) and the tab's fill lock (`WebKitTab.noteMainFrameCommit`).
     var onMainFrameCommit: (@MainActor () -> Void)?
     /// Called for every document response WebKit lets into a frame below the main frame, before that frame can commit the
     /// document: a provider-resolved secret fill bound to a subframe counts them (`WebKitTab.subframeResponses`).

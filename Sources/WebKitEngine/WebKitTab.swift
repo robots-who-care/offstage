@@ -127,9 +127,17 @@ final class WebKitTab {
     /// binding, and per-key entry goes to whatever holds the focus). The filled-field check counts such an action as
     /// holding a secret too (`holdsFilledSecret`), and the lock then lifts at the first check after it ends that finds no
     /// filled field (`releaseFillLockIfSpent`), or at the next commit.
+    ///
+    /// The lock engages again when the commit is a history navigation back to a document a secret went into
+    /// (`noteDocumentChange`, ofs-fph): restored from the back-forward cache, its fields may still hold the secret. It then
+    /// lifts as an engaged lock does: at the first check that finds no filled field (a document loaded again from the
+    /// network has none), or at the next commit.
     private func noteMainFrameCommit() {
         mainFrameCommits += 1
+        // After the reader's commit counter moved on (`onMainFrameCommit` calls the reader first).
+        let broughtBackSecretDocument = noteDocumentChange()
         if secretFills.inFlight == 0 { releaseFillLock() }
+        if broughtBackSecretDocument { engageFillLock() }
         for watcher in commitWatchers.values { watcher() }
         guard settle.requests.lastCommittedDocumentMethod?.uppercased() == "POST", let item = webView.backForwardList.currentItem else { return }
         formSubmissionItems.add(item)
@@ -138,8 +146,7 @@ final class WebKitTab {
     /// Whether the current view's history holds a page that came from a form POST; nil when Offstage cannot tell (the
     /// resource-load observer does not tell main-frame documents apart) and the view has any history.
     var historyHoldsFormSubmission: Bool? {
-        let list = webView.backForwardList
-        let items = list.backList + [list.currentItem].compactMap { $0 } + list.forwardList
+        let items = historyItems
         guard !items.isEmpty else { return false }
         if items.contains(where: formSubmissionItems.contains) { return true }
         return settle.requests.seesMainFrameDocuments ? false : nil
@@ -148,6 +155,12 @@ final class WebKitTab {
     /// Whether the current history item's page came from a form POST.
     var currentPageCameFromFormSubmission: Bool {
         webView.backForwardList.currentItem.map(formSubmissionItems.contains) ?? false
+    }
+
+    /// Every item of the current view's back-forward list, oldest first.
+    private var historyItems: [WKBackForwardListItem] {
+        let list = webView.backForwardList
+        return list.backList + [list.currentItem].compactMap { $0 } + list.forwardList
     }
 
     /// Moves the tab to `replacement`, a view the factory built from the current one's configuration, and returns the view
@@ -174,6 +187,7 @@ final class WebKitTab {
         if !keepsWindowPlace { host.tearDown(webView: old) }
         webView = replacement
         formSubmissionItems = NSHashTable<WKBackForwardListItem>.weakObjects()
+        forgetDocumentHistory()
         input.rebind(to: replacement)
         reader.rebind(to: replacement)
         settle.rebind(to: replacement)
@@ -565,13 +579,15 @@ final class WebKitTab {
     /// An action carrying a secret is counted (`secretFills`), from its start to its end, for evaluate's filled-field check
     /// (ofs-57v.5): it may leave a field holding the secret. It engages the tab's fill lock before anything is sent
     /// (ofs-57v.7): reads, scripts and screenshots of this page and the pages that can reach it are refused until the
-    /// fields it filled are cleared or the page loads another document (as a submit does).
+    /// fields it filled are cleared or the page loads another document (as a submit does). The document is remembered by
+    /// its history items, so the lock engages again if a history navigation brings it back (`noteDocumentChange`, ofs-fph).
     func perform(_ action: PageAction, sensitivity: ActionSensitivity, redact: @escaping @Sendable (String) -> String,
                  timeout: Duration, attempt: InputAttempt? = nil) async throws(EngineError) -> ActionOutcome {
         let attempt = attempt ?? InputAttempt()
         if sensitivity == .carriesSecret {
             secretFills.started += 1
             secretFills.inFlight += 1
+            documentHadSecretFill = true
             engageFillLock()
         }
         defer { if sensitivity == .carriesSecret { secretFills.inFlight -= 1 } }
@@ -819,6 +835,83 @@ final class WebKitTab {
         releaseFillLock()
     }
 
+    // MARK: Documents a history navigation brings back (ofs-fph)
+
+    // A secret filled into a page and submitted leaves the page in the back-forward cache, its fields often still filled
+    // and its private world's registry (`offstageSecretFields`) with it. Going back restores that same document, which
+    // WebKit reports as an ordinary main-frame commit. The tab remembers such documents by their back-forward items and
+    // engages the lock again when a history navigation commits one of them; the lock is then lifted by the usual check,
+    // so a document loaded again from the network (its registry new and empty) holds nothing and reads go on.
+    //
+    // How a history navigation is told apart, measured on macOS 27.3 with the public API: at the commit, the back-forward
+    // list's current item is the target's own item, the object the list already held; a new load's item is a new object,
+    // added at its commit; a reload and `location.replace` keep the item the document had. Every item a document adds
+    // while it is shown (`pushState`, frame navigations) is new since its commit, and moving to one of them is a
+    // same-document navigation with no commit. So a main-frame commit is a history navigation when its item was in the
+    // list right after the previous main-frame commit and is not that commit's item.
+
+    /// Back-forward items of main-frame documents a secret went into: the item each document committed with and every item
+    /// it added while it was shown, unless the commit that left it reused the item (a reload, a replace). Weak, as WebKit
+    /// drops items it prunes.
+    private var secretDocumentItems = NSHashTable<WKBackForwardListItem>.weakObjects()
+    /// Of those, the items of documents where a secret went into a field the private world could not register
+    /// (`ReaderBridge.SecretFillRecord.unregisteredGeneration`): brought back, such a document counts as holding a secret
+    /// until the main frame commits another one, as it did when it was filled.
+    private var unregisteredSecretItems = NSHashTable<WKBackForwardListItem>.weakObjects()
+    /// Whether an action carrying a secret ran in the current main-frame document: one began since its commit, one was
+    /// still running at that commit, or the document was brought back holding one.
+    private var documentHadSecretFill = false
+    /// The current item right after the last main-frame commit.
+    private weak var itemAtCommit: WKBackForwardListItem?
+    /// Every item of the list right after the last main-frame commit.
+    private var itemsAtCommit = NSHashTable<WKBackForwardListItem>.weakObjects()
+
+    /// At a main-frame commit: remembers the items of the document just left when a secret went into it, and returns
+    /// whether this commit is a history navigation to an item of a document a secret went into (see the notes above).
+    /// When it is, and a secret went into a field there the private world could not register, the document counts as
+    /// holding a secret again until the next commit. Runs after the reader bridge counted the commit.
+    private func noteDocumentChange() -> Bool {
+        let items = historyItems
+        let committed = webView.backForwardList.currentItem
+        if documentHadSecretFill {
+            // The reader counted this commit already, so the document left is one generation back.
+            let unregistered = reader.secretFillRecord.unregisteredGeneration == reader.commitGeneration - 1
+            var left = items.filter { !itemsAtCommit.contains($0) }
+            if let itemAtCommit { left.append(itemAtCommit) }
+            // The committed item is the new document's, even when a reload or a replace reused the left one's.
+            for item in left where item !== committed {
+                secretDocumentItems.add(item)
+                if unregistered { unregisteredSecretItems.add(item) }
+            }
+        }
+        var broughtBack = false
+        if let committed, committed !== itemAtCommit, itemsAtCommit.contains(committed) {
+            broughtBack = secretDocumentItems.contains(committed)
+            if broughtBack, unregisteredSecretItems.contains(committed) {
+                reader.secretFillRecord.unregisteredGeneration = reader.commitGeneration
+            }
+        }
+        itemAtCommit = committed
+        itemsAtCommit = Self.weakTable(items)
+        documentHadSecretFill = secretFills.inFlight > 0 || broughtBack
+        return broughtBack
+    }
+
+    /// Forgets every item: the hosting switch gave the tab a new view, whose history is new objects with no page cache.
+    private func forgetDocumentHistory() {
+        secretDocumentItems = NSHashTable<WKBackForwardListItem>.weakObjects()
+        unregisteredSecretItems = NSHashTable<WKBackForwardListItem>.weakObjects()
+        documentHadSecretFill = false
+        itemAtCommit = nil
+        itemsAtCommit = NSHashTable<WKBackForwardListItem>.weakObjects()
+    }
+
+    private static func weakTable(_ items: [WKBackForwardListItem]) -> NSHashTable<WKBackForwardListItem> {
+        let table = NSHashTable<WKBackForwardListItem>.weakObjects()
+        for item in items { table.add(item) }
+        return table
+    }
+
     // MARK: Filled secrets (ofs-57v.5)
 
     /// The actions carrying a secret this tab has run: how many began, and how many are running now.
@@ -831,7 +924,8 @@ final class WebKitTab {
 
     /// Whether this page may still hold a secret an action filled (ofs-57v.5), for evaluate's refusal
     /// (`WebKitSession.filledFieldLock`): a secret fill is running; or one went into a field the private world could not
-    /// register and the main frame has not committed another document since; or a frame's secret field registry
+    /// register and the main frame has not committed another document since (or a history navigation brought that
+    /// document back, `noteDocumentChange`); or a frame's secret field registry
     /// (`offstageSecretFields.heldCount`) counts a field that is still in its document and not empty. A tab that never ran
     /// one holds none and is not asked. Fails safe: when the main frame does not answer, or a frame does not answer (or
     /// the enumeration leaves frames out) after a secret went into a frame below the main one, the page counts as holding

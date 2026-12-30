@@ -568,8 +568,8 @@ struct SecretFillTests {
                 }
                 _ = try await rig.engine.perform(.fill(.ref(try rig.ref("Secret note")), text: values[2].revealedString(), replacing: true),
                                                  sensitivity: .carriesSecret, in: rig.tab, timeout: .seconds(20))
-                // The fill lock refuses every read (ofs-57v.7) before anything is sent to the page; released by hand, as when
-                // the page came back from the back-forward cache with its fields still filled, the reads run and scrub.
+                // The fill lock refuses every read (ofs-57v.7) before anything is sent to the page; released by hand, as a lock
+                // lifted while the fields keep their values, the reads run and scrub.
                 for mode in [ReadMode.snapshot, .text, .markdown] {
                     await #expect(throws: EngineError.fillLocked(FillLock(tab: rig.tab))) {
                         _ = try await rig.engine.read(rig.tab, as: mode, timeout: .seconds(20))
@@ -759,8 +759,8 @@ struct SecretFillTests {
                         offstageSecretFields.holds(document.getElementById('pass'))];
                 """) as? [Any]
             #expect(held?.first as? Int == 2 && held?.dropFirst().allSatisfy { $0 as? Bool == true } == true, "\(String(describing: held))")
-            // Released by hand (a lock lifted while the values stay, as after a back-forward cache restore), evaluate is still
-            // refused for the held fields, and reads leave their values out.
+            // Released by hand (a lock lifted while the values stay), evaluate is still refused for the held fields, and reads
+            // leave their values out.
             try rig.engine.releaseFillLock(on: rig.tab)
             await #expect(throws: refusal) {
                 _ = try await rig.engine.evaluate("return 1", arguments: [:], world: .page, in: rig.tab, timeout: .seconds(10))
