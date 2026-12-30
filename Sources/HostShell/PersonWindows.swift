@@ -563,9 +563,12 @@ public final class PersonWindowCoordinator {
 @MainActor
 final class AppKitPersonPresenter: PersonWindowPresenting {
     private let statusItem: () -> StatusItemController?
+    /// The app the person was using when Offstage came forward for them, which gets activation back (ofs-ml8.15).
+    private let handBack: ActivationHandBack
 
-    init(statusItem: @escaping () -> StatusItemController?) {
+    init(statusItem: @escaping () -> StatusItemController?, handBack: ActivationHandBack = ActivationHandBack()) {
         self.statusItem = statusItem
+        self.handBack = handBack
     }
 
     func openStatusMenu(deadline: Duration, opened: @escaping @MainActor (Bool) -> Void, closed: @escaping @MainActor () -> Void) {
@@ -577,23 +580,30 @@ final class AppKitPersonPresenter: PersonWindowPresenting {
     }
 
     func present(_ window: NSWindow) {
-        NSApp.activate()
+        activateForPerson()
         window.center()
         window.makeKeyAndOrderFront(nil)
     }
 
     func presentInPlace(_ window: NSWindow) {
-        NSApp.activate()
+        activateForPerson()
         window.makeKeyAndOrderFront(nil)
     }
 
     func bringForward(_ window: NSWindow) {
-        NSApp.activate()
+        activateForPerson()
         window.makeKeyAndOrderFront(nil)
     }
 
+    /// Hands activation back to the app the person was using before Offstage came forward, or deactivates when that app
+    /// is gone (`ActivationHandBack`).
     func yieldActivation() {
-        if NSApp.isActive { NSApp.deactivate() }
+        handBack.handBack()
+    }
+
+    private func activateForPerson() {
+        handBack.willActivate()
+        NSApp.activate()
     }
 
     func schedule(after delay: Duration, _ body: @escaping @MainActor () -> Void) {
