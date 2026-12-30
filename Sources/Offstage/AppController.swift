@@ -24,9 +24,10 @@ final class AppController: NSObject, NSApplicationDelegate {
     private let shell: HostShell?
     private let engine: WebKitEngine
     /// The credential provider (ofs-57v.2): 1Password, the one place the app names it, behind a selection that a dev
-    /// build's hook can switch to the fixture provider (ofs-57v.3, `DevCredentialProviders`). Constructing them creates no
-    /// client and reads nothing; the first credential call does (the tools come with ofs-57v.8 and .9).
-    private let credentials: SelectableCredentialProvider
+    /// build's hook can switch to the fixture provider (ofs-57v.3, `DevCredentialProviders`), and every value it resolves
+    /// registered in `RedactionSet.shared` before the caller gets it (ofs-57v.6, `AppCredentials`). Constructing them
+    /// creates no client and reads nothing; the first credential call does (the tools come with ofs-57v.8 and .9).
+    private let credentials: AppCredentials
     private var quit = QuitState()
     private var terminateRequests = 0
     /// When NSWorkspace last announced a logout, restart or shutdown (`followPowerOff`).
@@ -74,8 +75,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         let onePassword = OnePasswordProvider(
             stateFolder: (shell?.stateDirectory ?? .standard()).root, appVersion: Self.bundleVersion,
             events: { HostLog.credentials.info("\($0, privacy: .public)") })
-        let credentials = SelectableCredentialProvider(default: onePassword, alternatives: DevCredentialProviders.alternatives())
-        self.credentials = credentials
+        let appCredentials = AppCredentials(default: onePassword, alternatives: DevCredentialProviders.alternatives())
+        self.credentials = appCredentials
+        let credentials = appCredentials.selectable
         LaunchClock.mark("credentials made")
         // The stored settings (ofs-ml8.19) are read lazily: nothing touches settings.json until a tool call, a detach or
         // the Settings window needs it.
@@ -112,7 +114,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                         HostLog.credentials.notice("credential provider: \(name, privacy: .public) selected through the dev hook (was \(previous, privacy: .public))")
                         return previous
                     },
-                    provider: credentials))
+                    provider: appCredentials.provider))
         })
         LaunchClock.mark("listener made")
     }

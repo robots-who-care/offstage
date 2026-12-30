@@ -341,6 +341,18 @@ final class WebKitSession: TabLifecycleHandling {
         return scriptReachable(from: tab).first { $0.fillLockState.isHeld }.map { FillLock(tab: $0.id) }
     }
 
+    /// The fill lock that blocks `tab`, once every lock in its opener family that guards nothing any more has been lifted
+    /// (ofs-57v.7): each held lock's page is asked, within `timeout`, whether a field it holds still has a filled secret
+    /// (`WebKitTab.releaseFillLockIfSpent`), and a page a held dialog pauses is not asked (it could not answer; its lock
+    /// stays). No page is asked while no lock is held. Reads, evaluate and screenshots check this before they start.
+    func fillLock(blocking tab: WebKitTab, liftingSpentWithin timeout: Duration) async -> FillLock? {
+        guard fillLock(blocking: tab) != nil else { return nil }
+        for page in scriptReachable(from: tab) where page.fillLockState.isHeld && blockingDialog(for: page) == nil {
+            await page.releaseFillLockIfSpent(timeout: timeout)
+        }
+        return fillLock(blocking: tab)
+    }
+
     /// The mark to compare against when a call that reads the page ends.
     func fillLockMark(for tab: WebKitTab) -> FillLockMark {
         let reachable = scriptReachable(from: tab)

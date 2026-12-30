@@ -54,7 +54,16 @@ public struct StepsToolHandler: ToolHandling {
     }
 
     public func handle(_ call: ToolCall) async throws -> CallTool.Result {
-        guard call.tool == .steps else { return try await handler.handle(call) }
+        guard call.tool == .steps else {
+            do {
+                return try await handler.handle(call)
+            } catch where !(error is CancellationError) && !Task.isCancelled {
+                // Left to the MCP SDK, the error would go out as its own error result, its description unredacted and outside
+                // any untrusted block (ofs-57v.6): it goes through the contract instead, named as a step's is.
+                return handler.contract.render(.failure(Self.unreported(error, by: call.tool, asStep: false)), tool: call.tool,
+                                               caller: call.caller)
+            }
+        }
         let plan: StepsPlan
         do {
             // The gate admits the steps call here and then each step, as a call alone, so a session refused while the call
@@ -102,14 +111,15 @@ public struct StepsToolHandler: ToolHandling {
         return report.result(contract: handler.contract, caller: call.caller)
     }
 
-    /// The failure line for a step whose handler threw instead of replying. It is Offstage's own line, outside any untrusted
-    /// block, and an error's description can carry page text (a WebKit error's address, say), so it names the error only
-    /// by its domain and code: a Swift error's domain is its type's name, and an `NSError`'s is a constant of the framework
-    /// that made it.
-    static func unreported(_ error: any Error, by tool: V1Tool) -> String {
-        if error is CancellationError { return "The \(tool.rawValue) step was cancelled before it replied." }
+    /// The failure line for a step (or, with `asStep` false, a call alone) whose handler threw instead of replying. It is
+    /// Offstage's own line, outside any untrusted block, and an error's description can carry page text (a WebKit error's
+    /// address, say), so it names the error only by its domain and code: a Swift error's domain is its type's name, and an
+    /// `NSError`'s is a constant of the framework that made it.
+    static func unreported(_ error: any Error, by tool: V1Tool, asStep: Bool = true) -> String {
+        let what = asStep ? "step" : "call"
+        if error is CancellationError { return "The \(tool.rawValue) \(what) was cancelled before it replied." }
         let error = error as NSError
-        return "The \(tool.rawValue) step ended with an error its tool did not report (\(error.domain) \(error.code))."
+        return "The \(tool.rawValue) \(what) ended with an error its tool did not report (\(error.domain) \(error.code))."
     }
 
     /// A call refused before any step ran, with the session's pending notices as every reply has them.

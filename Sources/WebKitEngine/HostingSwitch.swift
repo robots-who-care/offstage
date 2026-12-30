@@ -523,6 +523,8 @@ extension WebKitSession {
     /// Checked in this order, the cheap ones first; the last one runs a script in every frame. The page runs meanwhile, so
     /// `replaceView` makes the checks that need no await again right before the swap (`lastRefusal`).
     func replacementRefusal(for tab: WebKitTab) async -> String? {
+        // A fill lock whose fields were cleared since is lifted first, as a read would lift it (ofs-57v.7).
+        if tab.fillLockState.isHeld, blockingDialog(for: tab) == nil { await tab.releaseFillLockIfSpent(timeout: .seconds(2)) }
         if let refusal = immediateRefusal(for: tab) { return refusal }
         if let unsaved = await tab.unsavedFormInput() { return unsaved }
         return nil

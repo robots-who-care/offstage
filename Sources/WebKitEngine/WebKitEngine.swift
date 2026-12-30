@@ -105,11 +105,29 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
 
     /// A pure read: the clipboard capture counts it only while it runs and briefly after (ofs-vhe.35,
     /// `ClipboardCapture.CallKind.read`), since its scripts run in the agent world and no page code runs inside them.
+    ///
+    /// The fill lock applies as it does to `evaluate` (ofs-57v.7), in every mode: a lock held on the tab or on a tab its page
+    /// can reach (its opener family) refuses the read before it starts, once the locks that guard nothing any more have been
+    /// lifted (`WebKitSession.fillLock(blocking:liftingSpentWithin:)`), and a lock that engaged while the read ran (a
+    /// secret fill that began meanwhile) drops what it read. A page script that copies a filled value into visible text in
+    /// any encoding therefore gets nothing read between the fill and the commit of the document its submit loads, or the
+    /// fields' clearing; the reader's scrubbing of filled fields (ofs-57v.5) still applies after the lock lifts.
     public func read(_ tab: TabID, as mode: ReadMode, timeout: Duration) async throws(EngineError) -> PageContent {
         let (session, target) = try lookup(tab)
-        return try await session.whileUnblocked(target, kind: .read) { () async throws(EngineError) in
-            try await target.read(as: mode, timeout: timeout)
+        if let lock = await session.fillLock(blocking: target, liftingSpentWithin: min(timeout, Self.filledFieldCheckLimit)) {
+            throw .fillLocked(lock)
         }
+        let mark = session.fillLockMark(for: target)
+        let outcome: Result<PageContent, EngineError>
+        do {
+            outcome = .success(try await session.whileUnblocked(target, kind: .read) { () async throws(EngineError) in
+                try await target.read(as: mode, timeout: timeout)
+            })
+        } catch {
+            outcome = .failure(error)
+        }
+        if let lock = session.fillLock(blocking: target, engagedSince: mark) { throw .fillLocked(lock) }
+        return try outcome.get()
     }
 
     public func perform(_ action: PageAction, in tab: TabID, timeout: Duration) async throws(EngineError) -> ActionOutcome {
@@ -214,7 +232,9 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     public func evaluate(_ script: String, arguments: [String: ScriptValue], world: ScriptWorld, repeatable: Bool, in tab: TabID,
                          timeout: Duration) async throws(EngineError) -> ScriptResult {
         let (session, target) = try lookup(tab)
-        if let lock = session.fillLock(blocking: target) { throw .fillLocked(lock) }
+        if let lock = await session.fillLock(blocking: target, liftingSpentWithin: min(timeout, Self.filledFieldCheckLimit)) {
+            throw .fillLocked(lock)
+        }
         let mark = session.fillLockMark(for: target)
         let outcome: Result<ScriptResult, EngineError>
         do {
@@ -272,7 +292,9 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
             throw .invalidRequest("an element screenshot needs a ref from a read of the page")
         }
         let (session, page) = try lookup(tab)
-        if let lock = session.fillLock(blocking: page) { throw .fillLocked(lock) }
+        if let lock = await session.fillLock(blocking: page, liftingSpentWithin: min(timeout, Self.filledFieldCheckLimit)) {
+            throw .fillLocked(lock)
+        }
         let mark = session.fillLockMark(for: page)
         let outcome: Result<Screenshot, EngineError>
         do {
@@ -284,20 +306,21 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         return try outcome.get()
     }
 
-    // MARK: Fill lock (the seam, ofs-5uz.7)
+    // MARK: Fill lock (the seam, ofs-5uz.7; engaged and released since ofs-57v.7)
 
+    /// The lock a read would meet now: the locks of `tab`'s opener family that guard nothing any more are lifted first, as
+    /// a read lifts them (`WebKitSession.fillLock(blocking:liftingSpentWithin:)`).
     public func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock? {
         let (session, target) = try lookup(tab)
-        return session.fillLock(blocking: target)
+        return await session.fillLock(blocking: target, liftingSpentWithin: Self.filledFieldCheckLimit)
     }
 
-    /// Engages the fill lock on `tab`. ofs-57v.7 calls it from a secret fill (`perform` with `.carriesSecret`); until
-    /// then only tests do.
+    /// Engages the fill lock on `tab`, as an action carrying a secret does (`WebKitTab.perform`). For tests.
     func engageFillLock(on tab: TabID) throws(EngineError) {
         try self.tab(tab).engageFillLock()
     }
 
-    /// Releases it: ofs-57v.7, when the submit completes or the filled field clears.
+    /// Releases it at once, as a main-frame commit does. For tests.
     func releaseFillLock(on tab: TabID) throws(EngineError) {
         try self.tab(tab).releaseFillLock()
     }

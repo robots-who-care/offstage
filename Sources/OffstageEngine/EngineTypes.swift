@@ -561,7 +561,7 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
                 + "are not scripted until the field is cleared or the page loads another document"
         case .fillLocked(let lock):
             "fill-locked: a secret filled on tab \(lock.tab) has not been submitted yet, so that page, and pages that can reach it, "
-                + "are not read or scripted until the form is submitted or the field is cleared"
+                + "are not read or scripted until the form's submit loads another page or the field is cleared"
         case .scriptException(let exception):
             exception.didRun ? "the script threw \(exception.label)\(exception.place)"
                 : "the script did not run: \(exception.label)\(exception.place)"

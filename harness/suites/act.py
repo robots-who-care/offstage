@@ -36,8 +36,8 @@ two inputs, a text area, a select by option label and a select by option value, 
 each field's outcome line; input and change events; submit's Enter submits the form; then per key into a six-box code
 with six trusted keydowns), fill-readonly, fill-at-button (refused at once; mid-call it stops the call), fill-enabled-by-
 timer (the waited line), fill-secret-readonly (the category only), fill-phone-mask (the shown value only in the block),
-fill-no-paste, and fill-secret-nowhere (the secret in no reply, trace, helper log or spill file; the page holds it, by
-length and checksum). They run on the SPI route and on --route js, where per key and the submit's Enter are refused with
+fill-no-paste, and fill-secret-nowhere (the secret in no reply, trace, helper log or spill file; evaluate and read in
+every mode refused by the fill lock until the filled fields are cleared, ofs-57v.7). They run on the SPI route and on --route js, where per key and the submit's Enter are refused with
 the route's reasons (no key press) and selects are chosen by script events. On --route nsevent (ofs-5uz.25) each page is
 made live after it loads (`load`: the dev hook, the window parked at alpha 0 off every display), text goes in per key
 from the start (no paste-style entry), and a select is the route's gap, refused before anything is sent. Options are
@@ -1214,9 +1214,11 @@ def fill_no_paste(ctx):
 
 def fill_secret_nowhere(ctx):
     """A secret fill into text-entry.html's password field, in a call with an ordinary field: the reply verifies it without
-    showing it, evaluate is then refused in both worlds while the field holds it (ofs-57v.5), and it appears in no reply,
-    not in the trace (which keeps its length), the helper log or the spill folder. Then a secret the field does not keep
-    (the short password field keeps 4 characters) fails 'fill failed: value not accepted', still nowhere."""
+    showing it; the fill lock then refuses evaluate in both worlds and read in every mode until the submit's next page
+    loads or the fields are cleared (ofs-57v.5, ofs-57v.7); and it appears in no reply, not in the trace (which keeps
+    its length), the helper log or the spill folder. Then a secret the field does not keep (the short password field keeps
+    4 characters) fails 'fill failed: value not accepted', still nowhere. Once both fields are cleared, read works again
+    and shows neither."""
     check_fill_route(ctx)
     ensure_fixture_server()
     helper = ctx.helper()
@@ -1226,15 +1228,32 @@ def fill_secret_nowhere(ctx):
     outside, _ = split(reply.text)
     ctx.expect(not reply.is_error and reply.outcome == "Filled 2 fields.", f"outcome {reply.text}")
     ctx.expect(f"field 2: filled the field at ref {password}" in outside and f"field 2 {VERIFIED}" in outside, f"{outside}")
-    # The field now holds a secret Offstage filled (ofs-57v.5), so evaluate is refused, in either world: no script reads it
-    # back, not even its length. The reply's verified line is the page's answer (compared in Offstage's private world).
+    # The field now holds a secret Offstage filled and its form was not submitted (ofs-57v.5, ofs-57v.7), so evaluate is
+    # refused, in either world: no script reads it back, not even its length. The reply's verified line is the page's answer
+    # (compared in Offstage's private world).
+    replies = [reply]
     for world in ("page", "isolated"):
         refused = Reply(helper.call("evaluate", {"script": CHECK_SCRIPT, "world": world, "arguments": {"id": "secret"}}, timeout=60))
-        ctx.expect(refused.is_error and "still holds a secret Offstage filled" in refused.text,
+        ctx.expect(refused.is_error and refused.outcome.startswith("fill-locked: "),
                    f"evaluate in the {world} world was not refused: {refused.text[:300]!r}")
+        replies.append(refused)
+    # And so is read, in every mode (ofs-57v.7): a page script that copied the value into visible text gets nothing read.
+    for mode in ("text", "markdown", "snapshot"):
+        locked = Reply(helper.call("read", {"mode": mode}, timeout=60))
+        ctx.expect(locked.is_error and locked.outcome.startswith("fill-locked: a secret filled on tab ")
+                   and "has not been submitted yet" in locked.outcome, f"a {mode} read was not refused: {locked.text[:300]!r}")
+        replies.append(locked)
     rejected = fill(helper, [{"ref": short, "value": FAKE_SECRET, "secret": True}])
     ctx.expect(rejected.is_error and rejected.outcome == "fill failed: value not accepted", f"outcome {rejected.outcome!r}")
-    expect_secret_nowhere(ctx, helper, [reply, rejected])
+    replies.append(rejected)
+    # Cleared (an ordinary fill with an empty value), neither field holds a secret any more: the lock lifts.
+    cleared = fill(helper, [{"ref": password, "value": ""}, {"ref": short, "value": ""}])
+    ctx.expect(not cleared.is_error, f"clearing the fields failed: {cleared.text[:300]!r}")
+    replies.append(cleared)
+    after = Reply(helper.call("read", {"mode": "snapshot"}, timeout=60))
+    ctx.expect(not after.is_error and "Password" in after.text, f"the read after clearing failed: {after.text[:300]!r}")
+    replies.append(after)
+    expect_secret_nowhere(ctx, helper, replies)
 
 # The press and wait tools (ofs-vhe.20).
 

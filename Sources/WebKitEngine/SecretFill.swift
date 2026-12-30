@@ -29,7 +29,12 @@ import WebKit
 // 5. The value goes in as a fill carrying a secret (`ActionSensitivity.carriesSecret`): only as a call argument into
 //    the frame's private world or as the SPI route's text, never in a script's source; WebKit's summary and error text
 //    are dropped; the reply is `filled` or `fill failed: <category>`. The field is registered and marked as holding a
-//    secret (offstage-text-entry.js), so reads leave its value out and evaluate is refused while it holds one.
+//    secret (offstage-text-entry.js), so reads leave its value out and evaluate is refused while it holds one, and the
+//    fill engages the tab's fill lock (ofs-57v.7): reads, scripts and screenshots of the page and its opener family are
+//    refused until the page loads another document (as a submit does) or the field is cleared.
+//
+// The provider is the caller's. The app's (`AppCredentials.provider`) registers every value it resolves in the process-wide
+// redaction set before it answers (ofs-57v.6), so the engine's redactor and every reply already replace it here.
 
 /// What a provider-resolved secret fill fills (ofs-57v.5): which field, from which item, and how it is typed.
 public struct SecretFillRequest: Sendable, Equatable {

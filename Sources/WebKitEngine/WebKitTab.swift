@@ -118,10 +118,18 @@ final class WebKitTab {
         BeepAttribution.untrack(view)
     }
 
-    /// Counts the commit that just happened, tells the script runs waiting on one (`commitWatchers`) and records whether
-    /// its document came from a form POST (see `formSubmissionItems`).
+    /// Counts the commit that just happened, tells the script runs waiting on one (`commitWatchers`), releases the fill lock
+    /// (the document a secret was filled into is gone, ofs-57v.7) and records whether its document came from a form POST
+    /// (see `formSubmissionItems`).
+    ///
+    /// The lock stays when an action carrying a secret is still running: WebKit reports a commit after the web process has
+    /// made it, so that action's input may already have gone into the new document (a fill tool's secret has no frame
+    /// binding, and per-key entry goes to whatever holds the focus). The filled-field check counts such an action as
+    /// holding a secret too (`holdsFilledSecret`), and the lock then lifts at the first check after it ends that finds no
+    /// filled field (`releaseFillLockIfSpent`), or at the next commit.
     private func noteMainFrameCommit() {
         mainFrameCommits += 1
+        if secretFills.inFlight == 0 { releaseFillLock() }
         for watcher in commitWatchers.values { watcher() }
         guard settle.requests.lastCommittedDocumentMethod?.uppercased() == "POST", let item = webView.backForwardList.currentItem else { return }
         formSubmissionItems.add(item)
@@ -552,15 +560,19 @@ final class WebKitTab {
     /// out, then the router, whose routes, fallthrough and refusals are those of a ref.
     ///
     /// An action carrying a secret is counted (`secretFills`), from its start to its end, for evaluate's filled-field check
-    /// (ofs-57v.5): it may leave a field holding the secret.
+    /// (ofs-57v.5): it may leave a field holding the secret. It engages the tab's fill lock before anything is sent
+    /// (ofs-57v.7): reads, scripts and screenshots of this page and the pages that can reach it are refused until the
+    /// fields it filled are cleared or the page loads another document (as a submit does).
     func perform(_ action: PageAction, sensitivity: ActionSensitivity, redact: @escaping @Sendable (String) -> String,
                  timeout: Duration, attempt: InputAttempt? = nil) async throws(EngineError) -> ActionOutcome {
         let attempt = attempt ?? InputAttempt()
         if sensitivity == .carriesSecret {
             secretFills.started += 1
             secretFills.inFlight += 1
+            engageFillLock()
         }
         defer { if sensitivity == .carriesSecret { secretFills.inFlight -= 1 } }
+        if sensitivity == .carriesSecret, let hook = secretActionHook { await hook() }
         // With no input route left the router fails at once, before anything is sent: no read and no check for a target it
         // cannot act on.
         guard firstInputRoute(for: action) != nil else {
@@ -760,7 +772,7 @@ final class WebKitTab {
     /// each attempt ended.
     var readAttemptHook: (@MainActor (Int, EngineError?) async -> Void)?
 
-    // MARK: Fill lock (the seam, ofs-5uz.7)
+    // MARK: Fill lock (the seam, ofs-5uz.7; engaged and released since ofs-57v.7)
 
     /// Whether a secret filled on this page waits for its submit, and how many times a lock has engaged here, so a call
     /// that ran while one engaged and released can still tell (`WebKitSession.fillLock(blocking:engagedSince:)`).
@@ -771,16 +783,37 @@ final class WebKitTab {
 
     private(set) var fillLockState = FillLockState()
 
-    /// Engages the tab's fill lock. ofs-57v.7 calls it on a secret fill; until then only tests do.
+    /// Tests only (nil in the product): awaited in `perform` once an action carrying a secret has engaged the lock and before
+    /// it sends anything, so a test can let a main-frame commit land while the action runs.
+    var secretActionHook: (@MainActor () async -> Void)?
+
+    /// Engages the tab's fill lock: every action carrying a secret does, before anything is sent (`perform`).
     func engageFillLock() {
         guard !fillLockState.isHeld else { return }
         fillLockState.isHeld = true
         fillLockState.engagements += 1
     }
 
-    /// Releases it: ofs-57v.7, when the submit completes or the field clears.
+    /// Releases it: when the main frame commits another document with no action carrying a secret running
+    /// (`noteMainFrameCommit`), or once nothing it guards is left (`releaseFillLockIfSpent`).
     func releaseFillLock() {
         fillLockState.isHeld = false
+    }
+
+    /// Releases the fill lock when no field this page holds a filled secret any more (`holdsFilledSecret`): every field a
+    /// secret went into was cleared, or taken out of the document with nothing found to replace it, and no action carrying
+    /// a secret is running. A submit event does not release it: it starts a submit, which completes when the main frame
+    /// commits the answer's document (`noteMainFrameCommit`), so a submit the page handles by script and that leaves the
+    /// fields filled, as a failed sign-in may, keeps the lock until they are cleared. The lock stays when a secret fill
+    /// began while the page was asked, and when the page cannot tell (it does not answer, or the secret went where the
+    /// registry could not follow), so a lock is only ever lifted on the page's own answer, within `timeout`. A lock engaged
+    /// on a tab that has run no action carrying a secret (only tests engage one so) is left to `releaseFillLock` and the
+    /// next main-frame commit.
+    func releaseFillLockIfSpent(timeout: Duration) async {
+        guard fillLockState.isHeld, secretFills.started > 0 else { return }
+        let started = secretFills.started
+        guard !(await holdsFilledSecret(timeout: timeout)), fillLockState.isHeld, secretFills.started == started else { return }
+        releaseFillLock()
     }
 
     // MARK: Filled secrets (ofs-57v.5)

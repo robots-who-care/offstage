@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import MCPTools
 import OffstageEngine
 import RelayWire
 
@@ -17,6 +18,10 @@ struct StatusReporter: Sendable {
     let registry: SessionRegistry?
     let commands: (any HostCommandAnswering)?
     var isProcessAlive: @Sendable (Int) -> Bool = StatusReporter.processIsAlive
+    /// Applied to each tab's address and title, which came from the web: the report leaves the app (the helper prints it, and
+    /// an agent can run `offstage-mcp status`), so a resolved secret a page put in its title or address is replaced here as
+    /// in every tool reply (ofs-57v.6).
+    var redaction: RedactionSet = .shared
 
     func report(includeWindows: Bool) async -> StatusReport {
         let snapshot = ledger.snapshot()
@@ -39,7 +44,9 @@ struct StatusReporter: Sendable {
             isHelperAlive: isProcessAlive(record.lastHelperPID),
             profile: record.profile, toolCalls: record.calls, toolCallsByMode: record.callsByMode,
             toolCallsInSteps: record.callsInSteps.isEmpty ? nil : record.callsInSteps,
-            tabs: record.tabs.map { SessionStatus.Tab(id: $0.tab.rawValue, url: $0.url?.absoluteString, title: $0.title) },
+            tabs: record.tabs.map {
+                SessionStatus.Tab(id: $0.tab.rawValue, url: $0.url.map { redaction.redact($0.absoluteString) }, title: $0.title.map(redaction.redact))
+            },
             browser: browser, browserProblem: problem, sessionName: record.sessionName,
             profileSource: record.profileChoice?.resolution.source.rawValue,
             profileProblem: record.profileChoice?.resolution.problem?.message)

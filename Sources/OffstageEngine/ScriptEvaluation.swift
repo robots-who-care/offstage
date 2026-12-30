@@ -121,19 +121,21 @@ extension ScriptValue {
 /// back to the agent, on `tab` and on every tab whose page can reach it by script (a popup and its opener), with
 /// `EngineError.fillLocked`.
 ///
-/// Where it stands (ofs-5uz.7): the per-tab state, the query (`BrowserEngine.fillLock(blocking:)`) and the refusal
-/// exist; `evaluate` checks the lock before it runs and again when the script returns, and `screenshot` does the same
-/// around its capture (ofs-5uz.11, the screenshot part of ofs-5uz.12). Nothing engages a lock yet: ofs-57v.7 engages it
-/// on a secret fill, releases it when the submit completes or the field clears, and adds `read`; ofs-5uz.12 adds fetch
-/// bodies.
+/// Where it stands: `read` in every mode (ofs-57v.7), `evaluate` (ofs-5uz.7) and `screenshot` (ofs-5uz.11) check the lock
+/// before they start and again when they end, against the engagements since they started; ofs-5uz.12 adds fetch bodies.
+/// Every action carrying a secret engages it (ofs-57v.7); it is released when the tab's main frame commits another
+/// document (a submit completes so), or once the page holds no filled secret (each field was cleared or taken out of the
+/// document), which the engine learns by asking the page before each of those calls. A submit event alone does not
+/// release it, so a sign-in that fails without clearing its fields keeps it until they are cleared.
 ///
 /// A field that still holds a secret Offstage filled refuses `evaluate` the same way (ofs-57v.5, `Reason.filledField`):
-/// after a sign-in that failed without clearing the form, the lock may have lifted, but a script could still read the
-/// field's value.
+/// after the lock was released while a field still holds its value (a page restored from the back-forward cache), a
+/// script could still read the field's value.
 public struct FillLock: Sendable, Equatable {
     /// What holds the page.
     public enum Reason: Sendable, Equatable {
-        /// A secret filled on the tab has not been submitted yet (ofs-57v.7 engages and releases it).
+        /// A secret filled on the tab has not been submitted yet (engaged by an action carrying a secret, ofs-57v.7): no
+        /// document has been committed in the main frame since, and a filled field still holds its value.
         case awaitingSubmit
         /// A field on the tab still holds a secret Offstage filled into it, in the document it was filled in (ofs-57v.5),
         /// or a secret fill on the tab is under way.

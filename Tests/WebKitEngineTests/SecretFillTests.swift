@@ -568,9 +568,18 @@ struct SecretFillTests {
                 }
                 _ = try await rig.engine.perform(.fill(.ref(try rig.ref("Secret note")), text: values[2].revealedString(), replacing: true),
                                                  sensitivity: .carriesSecret, in: rig.tab, timeout: .seconds(20))
+                // The fill lock refuses every read (ofs-57v.7) before anything is sent to the page; released by hand, as when
+                // the page came back from the back-forward cache with its fields still filled, the reads run and scrub.
+                for mode in [ReadMode.snapshot, .text, .markdown] {
+                    await #expect(throws: EngineError.fillLocked(FillLock(tab: rig.tab))) {
+                        _ = try await rig.engine.read(rig.tab, as: mode, timeout: .seconds(20))
+                    }
+                }
+                try rig.engine.releaseFillLock(on: rig.tab)
                 for mode in [ReadMode.snapshot, .text, .markdown] {
                     let body = try await rig.engine.read(rig.tab, as: mode, timeout: .seconds(20)).body
-                    #expect(!values.contains { body.contains($0.revealedString()) }, "a \(mode) read holds a value")
+                    let leaked = values.contains { body.contains($0.revealedString()) }
+                    #expect(!leaked, "a \(mode) read holds a value")
                 }
                 await #expect(throws: EngineError.self) {
                     _ = try await rig.engine.evaluate("return document.getElementById('pass').value", arguments: [:], world: .page,
@@ -648,20 +657,29 @@ struct SecretFillTests {
             _ = try await rig.engine.perform(.click(.ref(try rig.ref("Sign in"))), in: rig.tab, timeout: .seconds(20))
             let values = [try await rig.secret("fixture/login-a", .username, at: rig.mainOrigin).revealedString(),
                           try await rig.secret("fixture/login-a", .password, at: rig.mainOrigin).revealedString(), note]
-            // No fill lock is held (ofs-57v.7 engages one; here it has lifted): what follows rests on the filled fields alone.
+            // The page handled the submit by script and kept every field filled, so the fill lock holds (ofs-57v.7): a submit
+            // completes only with the document it loads. Released by hand, as when the page comes back from the back-forward
+            // cache with its fields still filled, what follows rests on the filled fields alone.
+            #expect(try await rig.agent("return offstageSecretFields.heldCount()") as? Int == 3)
+            #expect(try await rig.engine.fillLock(blocking: rig.tab) == FillLock(tab: rig.tab))
+            try rig.engine.releaseFillLock(on: rig.tab)
             #expect(try await rig.engine.fillLock(blocking: rig.tab) == nil)
 
             let snapshot = try await rig.engine.read(rig.tab, as: .snapshot, timeout: .seconds(20)).body
             #expect(snapshot.contains("Wrong password, try again"), "the submit failed on the page")
             for mode in [ReadMode.snapshot, .text, .markdown] {
                 let body = try await rig.engine.read(rig.tab, as: mode, timeout: .seconds(20)).body
-                for value in values { #expect(!body.contains(value), "a \(mode) read holds a filled value (\(value.count) characters)") }
+                for value in values {
+                    let leaked = body.contains(value)
+                    #expect(!leaked, "a \(mode) read holds a filled value (\(value.count) characters)")
+                }
             }
             // The DOM reader, which reads when WebKit's extraction cannot be used.
             rig.bridge.extractionTextHook = { _ in "not json" }
             let dom = try await rig.engine.read(rig.tab, as: .snapshot, timeout: .seconds(20)).body
             rig.bridge.extractionTextHook = nil
-            #expect(dom.contains("Username") && !values.contains { dom.contains($0) }, "the DOM reader's read holds a filled value")
+            let domLeaked = values.contains { dom.contains($0) }
+            #expect(dom.contains("Username") && !domLeaked, "the DOM reader's read holds a filled value")
             // Names never take a filled field's value either.
             let names = try await rig.agent("""
                 return ['user', 'pass', 'note', 'login'].map(id => offstageReader.nameOf(document.getElementById(id)).name);
@@ -698,10 +716,11 @@ struct SecretFillTests {
             #expect(registry?.first as? Int == 0 && registry?.last as? Bool == false, "\(String(describing: registry))")
 
             // A field filled again (from a new read: the DOM reader's gave script refs only, which a secret fill on the SPI route
-            // cannot use), then the page loads another document: the old document's field is gone with it.
+            // cannot use), then the page loads another document: the old document's field is gone with it, and the fill lock
+            // the fill engaged with it.
             try await rig.read()
             try await rig.fill("Password", item: "fixture/login-a", field: .password)
-            await #expect(throws: refusal) {
+            await #expect(throws: EngineError.fillLocked(FillLock(tab: rig.tab))) {
                 _ = try await rig.engine.evaluate("return 1", arguments: [:], world: .page, in: rig.tab, timeout: .seconds(10))
             }
             try await rig.load(rig.mainURL)
@@ -727,19 +746,31 @@ struct SecretFillTests {
                 }
                 return true;
                 """)
-            await #expect(throws: refusal) {
+            // The replacements still hold the values (ofs-57v.7): the fill lock holds, for evaluate and every read.
+            let locked = EngineError.fillLocked(FillLock(tab: rig.tab))
+            await #expect(throws: locked) {
                 _ = try await rig.engine.evaluate("return 1", arguments: [:], world: .page, in: rig.tab, timeout: .seconds(10))
+            }
+            for mode in [ReadMode.snapshot, .text, .markdown] {
+                await #expect(throws: locked) { _ = try await rig.engine.read(rig.tab, as: mode, timeout: .seconds(20)) }
             }
             let held = try await rig.agent("""
                 return [offstageSecretFields.heldCount(), offstageSecretFields.holds(document.getElementById('user')),
                         offstageSecretFields.holds(document.getElementById('pass'))];
                 """) as? [Any]
             #expect(held?.first as? Int == 2 && held?.dropFirst().allSatisfy { $0 as? Bool == true } == true, "\(String(describing: held))")
+            // Released by hand (a lock lifted while the values stay, as after a back-forward cache restore), evaluate is still
+            // refused for the held fields, and reads leave their values out.
+            try rig.engine.releaseFillLock(on: rig.tab)
+            await #expect(throws: refusal) {
+                _ = try await rig.engine.evaluate("return 1", arguments: [:], world: .page, in: rig.tab, timeout: .seconds(10))
+            }
             for mode in [ReadMode.snapshot, .text, .markdown] {
                 let body = try await rig.engine.read(rig.tab, as: mode, timeout: .seconds(20)).body
                 for item in [SecretField.username, .password] {
                     let value = try await rig.secret("fixture/login-a", item, at: rig.mainOrigin).revealedString()
-                    #expect(!body.contains(value), "a \(mode) read holds a filled value (\(value.count) characters)")
+                    let leaked = body.contains(value)
+                    #expect(!leaked, "a \(mode) read holds a filled value (\(value.count) characters)")
                 }
             }
 

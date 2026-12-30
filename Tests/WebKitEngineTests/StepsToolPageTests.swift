@@ -275,7 +275,7 @@ struct StepsToolPageTests {
         await finish(rig, tabs: [tab])
     }
 
-    @Test("a fill step's secret is kept out of every step's reply, the read's that shows the page echoing it included",
+    @Test("a fill step's secret is kept out of every step's reply: a read after it, of a page that echoes it, is refused by the fill lock until the field is cleared",
           .runLimit(.minutes(2)))
     func secretRedacted() async throws {
         let rig = try await rig()
@@ -285,14 +285,27 @@ struct StepsToolPageTests {
             Self.fillNote(Self.secret, secret: true),
             Self.step("read"),
         ])
-        #expect(!isError, "\(text)")
-        #expect(!text.contains(Self.secret) && !text.contains("Steps-Secret"), "the secret is in the combined reply: \(text)")
-        let read = Self.sections(text).bodies["step 3 of 3: read"] ?? []
-        #expect(read.contains("fx-steps-note [redacted]"), "\(read)")
+        // The page copies the note into visible text, so the read after the secret fill is refused (ofs-57v.7): the field is
+        // in no form, so nothing but clearing it or leaving the page lifts the lock.
+        #expect(isError, "\(text)")
+        #expect(text.hasPrefix("Step 3 of 3 (read) failed."), "\(text)")
+        let read = Self.sections(text).bodies["step 3 of 3: read (failed)"] ?? []
+        #expect(read.first?.hasPrefix("fill-locked: a secret filled on tab \(tab) has not been submitted yet") == true, "\(read)")
+        let leaked = text.contains(Self.secret) || text.contains("Steps-Secret")
+        #expect(!leaked, "the secret is in the combined reply (\(text.count) characters)")
         // Not vacuous: the page holds the secret and shows it.
         let state = try await rig.state(in: tab)
-        #expect(state["note"] as? String == Self.secret && state["echo"] as? String == "fx-steps-note \(Self.secret)")
-        #expect(rig.spills.texts.allSatisfy { !$0.contains(Self.secret) })
+        let shown = state["note"] as? String == Self.secret && state["echo"] as? String == "fx-steps-note \(Self.secret)"
+        #expect(shown, "the page does not hold and show the secret")
+        // Cleared, the field holds nothing and the page's copy follows it: the lock lifts and the read runs.
+        let (after, afterIsError) = try await rig.steps([Self.fillNote(""), Self.step("read")], tab: tab)
+        #expect(!afterIsError, "\(after)")
+        let afterRead = Self.sections(after).bodies["step 2 of 2: read"] ?? []
+        #expect(afterRead.contains { $0.hasPrefix("fx-steps-note") }, "\(afterRead)")
+        let leakedAfter = after.contains(Self.secret)
+        #expect(!leakedAfter, "the secret is in the later reply (\(after.count) characters)")
+        let spilled = rig.spills.texts.contains { $0.contains(Self.secret) }
+        #expect(!spilled, "a spill file holds the secret")
         await finish(rig, tabs: [tab])
     }
 

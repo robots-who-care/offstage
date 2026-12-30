@@ -31,6 +31,9 @@ public protocol BrowserEngine: AnyObject, Sendable {
     func navigate(_ tab: TabID, to target: NavigationTarget, timeout: Duration) async throws(EngineError) -> NavigationOutcome
 
     /// Reads the page's content in the requested form.
+    ///
+    /// A fill lock on the tab, or on a tab its page can reach, refuses the read with `fillLocked`, in every mode; a lock that
+    /// engaged while the read ran drops what it read the same way (ofs-57v.7, `fillLock(blocking:)`).
     func read(_ tab: TabID, as mode: ReadMode, timeout: Duration) async throws(EngineError) -> PageContent
 
     /// Performs one input action on the page as trusted user input.
@@ -40,7 +43,8 @@ public protocol BrowserEngine: AnyObject, Sendable {
     /// outcome is `ActionOutcome.filledSummary` (`unverifiedFillSummary` for a fill whose field could not be read back,
     /// ofs-vhe.11) and a failure is `fill failed: <category>`: the
     /// engine's own summary and error text can quote the typed value, so they never leave the
-    /// engine. An engine that cannot promise that must not be given secrets.
+    /// engine. An engine that cannot promise that must not be given secrets. A `carriesSecret` action engages the tab's fill
+    /// lock before anything is sent (ofs-57v.7, `fillLock(blocking:)`).
     func perform(_ action: PageAction, sensitivity: ActionSensitivity, in tab: TabID,
                  timeout: Duration) async throws(EngineError) -> ActionOutcome
 
@@ -68,6 +72,12 @@ public protocol BrowserEngine: AnyObject, Sendable {
 
     /// The fill lock that blocks `tab`: its own, or one held by a tab its page can reach by script (a popup and its
     /// opener). Nil when the tab may be read and scripted. Throws `unknownTab` for a tab that does not exist.
+    ///
+    /// A lock engages when an action carrying a secret begins on a tab (ofs-57v.7) and is released when that tab's main
+    /// frame commits another document (a submit completes so), or once the tab's page holds no filled secret any more:
+    /// each field a secret went into was cleared or taken out of the document. A submit the page handles by script and
+    /// that leaves the fields filled (a failed sign-in) keeps it. An engine that learns the second only by asking the page
+    /// asks it here and before each read, script and screenshot.
     func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock?
 
     /// Captures the tab's viewport, or one element's box cut to the viewport, as a PNG of the page's own pixels

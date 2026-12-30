@@ -287,7 +287,7 @@ struct EvaluateToolTests {
 
         #expect(reply.isError)
         #expect(reply.outcome.hasPrefix("fill-locked: a secret filled on tab \(tab) has not been submitted yet"))
-        #expect(reply.outcome.hasSuffix("Finish the sign-in first: submit the form (or clear the filled field), then try again."))
+        #expect(reply.outcome.hasSuffix("Finish the sign-in first: submit the form and wait for the next page (or clear the filled field), then try again."))
         #expect(reply.page == nil)
     }
 

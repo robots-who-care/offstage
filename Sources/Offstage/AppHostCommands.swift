@@ -93,7 +93,8 @@ final class AppHostCommands: HostCommandAnswering {
         var select: @Sendable (_ name: String) throws(CredentialSelectionError) -> String = { name throws(CredentialSelectionError) in
             throw .notInThisBuild(name: name, available: [])
         }
-        /// The provider `dev-credentials-probe` asks: the app's selectable provider, so it follows `select`.
+        /// The provider `dev-credentials-probe` asks: the app's (`AppCredentials.provider`), which forwards to the selectable
+        /// provider, so it follows `select`, and registers a password it reads in the redaction set (ofs-57v.6).
         var provider: (any CredentialProvider)?
 
         static let unavailable = CredentialHooks(status: { nil }, selfTest: { #"{"error":"this app has no credential provider"}"# })
