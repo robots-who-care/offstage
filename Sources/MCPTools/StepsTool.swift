@@ -22,6 +22,9 @@ import OffstageEngine
 ///   reply says which step failed, by number and tool, carries its reply, and lists the steps not run, which nothing
 ///   touched. The combined reply is an error then (`StepsReport`). A cancel also ends the call, as a cancel before the next
 ///   step or, when the step running when it lands replies with an error, as a cancel during that step, not its failure.
+/// - **Pause.** While the person has paused every session (ofs-ml8.13, `SessionPause`) a steps call is refused whole, before
+///   its plan is read. A pause that begins while a call runs lets the running step finish and stops the call before the next
+///   one; the reply begins `paused:`, reports the steps that ran and lists the rest as not run.
 /// - **Secrets.** A fill step's secret fields are redacted from every step's reply, the spill files of later steps
 ///   included, not only from the fill's own (`ResponseContract.redactingAlso`): from what came from the page or the agent,
 ///   as the fill redacts its own, so a short secret leaves later steps' refs and timings alone (`CallSecretRedaction`,
@@ -66,6 +69,8 @@ public struct StepsToolHandler: ToolHandling {
         }
         let plan: StepsPlan
         do {
+            // While every session is paused (ofs-ml8.13) the call is refused whole, before its plan is read.
+            if handler.pause?.refuses(call) == true { throw SessionRefusal(message: SessionPause.refusal) }
             // The gate admits the steps call here and then each step, as a call alone, so a session refused while the call
             // runs starts no further step. Admitting one request several times is harmless: `admit` only checks
             // (`SessionCallGate`), and notices are taken once, by the reply they land in.
@@ -76,6 +81,7 @@ public struct StepsToolHandler: ToolHandling {
         } catch let refusal as SessionRefusal {
             return await refused(refusal.message, for: call)
         }
+        // The steps handler checks the pause itself, between steps, so a step is never refused halfway as a failure of its own.
         let stepHandler = ContractToolHandler(
             runner: handler.runner, contract: handler.contract.redactingAlso(plan.secrets),
             gate: handler.gate)
@@ -84,6 +90,12 @@ public struct StepsToolHandler: ToolHandling {
         for (index, step) in plan.steps.enumerated() {
             if Task.isCancelled {
                 report.stop = .cancelled(before: index)
+                break
+            }
+            // A pause that began while the call ran (ofs-ml8.13) stops it here: the step before it finished as it would
+            // have, and this one does not start.
+            if handler.pause?.stopsSteps() == true {
+                report.stop = .paused(before: index)
                 break
             }
             let bound = StepBound.of(step)

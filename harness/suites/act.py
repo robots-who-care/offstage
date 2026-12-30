@@ -57,6 +57,12 @@ the tab is live from its load, so press-chord sends every press, the chord and H
 --route spi the live tab's chord and Home are the no-route refusal. The click cases run on --route nsevent too, and tabs-several-require-tab's two callers take turns
 there, each tab made live before its clicks (a session hosts one tab live at a time). No case keys into a select, date, color or datalist control, and no page here
 writes the clipboard.
+
+Pause all sessions (ofs-ml8.13): pause-all-sessions. With every session paused through the dev hook (`offstage-mcp
+--dev-pause on`, what the status menu's Pause All Sessions does), click, fill, press and navigate on targeting.html are each
+the paused refusal within 100 ms and the page counts nothing; a read still answers; status shows the slashed icon state
+("paused by you" first), the refusals counted and the session's menu row saying paused; `--dev-pause off` resumes and the
+click lands once. The pause is turned off however the case ends.
 """
 
 import json
@@ -1509,6 +1515,101 @@ def wait_4_conditions(ctx):
     ctx.record(wait_seconds=timings, tool_calls=calls)
 
 
+# Pause all sessions (ofs-ml8.13).
+
+PAUSED_REFUSAL = ("paused: the person paused every session from Offstage's menu bar icon. Nothing was done. "
+                  "Wait for them to choose Resume All Sessions, or ask them; retrying gets the same answer until then.")
+# Each action is refused within this, timed around the whole tools/call through the helper.
+PAUSE_REFUSAL_SECONDS = 0.1
+
+
+def dev_pause(ctx, state):
+    """`--dev-pause <state>`: the status menu's Pause All Sessions (on) or Resume All Sessions (off), or the pause alone
+    (status). Skips the case when the app is not signed for development."""
+    answer = ctx.scenarios.dev_pause(state)
+    if "dev hooks are disabled" in answer.get("error", ""):
+        ctx.skip("the app is not signed for development, so the pause hook is off")
+    wanted = {"on": True, "off": False}.get(state)
+    ctx.expect("error" not in answer and isinstance(answer.get("paused"), bool) and wanted in (None, answer["paused"]),
+               f"--dev-pause {state} answered {answer}")
+    return answer
+
+
+def pause_tally(helper):
+    """targeting.html's counters and every input event it saw: what a refused action must leave untouched."""
+    return page_value(helper, "const r = __fixture.report(); return { href: location.href, total: r.state.click_total ?? 0, "
+                      "work_email: r.state.work_email ?? '', events: Object.keys(r.events).filter(k => "
+                      "['pointerdown', 'mousedown', 'click', 'keydown', 'keyup', 'input', 'change', 'beforeinput'].includes(k)).sort() }")
+
+
+def pause_all_sessions(ctx):
+    """ofs-ml8.13's acceptance, through the real helper and app: with every session paused (the dev hook does what the status
+    menu's Pause All Sessions does), click, fill, press and navigate each come back as the paused refusal within 100 ms and
+    the page sees none of them (its click count, its field and its input events unchanged, still at its address); a read
+    still answers; status shows the slashed icon state with "paused by you" first, the refusals counted, and the session's
+    menu row saying paused. Resumed, the same click lands. The pause is turned off however the case ends, since it is stored
+    in settings.json and outlives the app."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "targeting.html")
+    reset_fixture(helper)
+    before = pause_tally(helper)
+    ctx.expect(before is not None and before["total"] == 0 and not before["events"], f"the fixture did not start clean: {before}")
+    timings = {}
+    try:
+        paused = dev_pause(ctx, "on")
+        ctx.expect(paused.get("changed") is True, f"the pause was already on at the start of the case: {paused}")
+        actions = [
+            ("click", {"role": "button", "name": "Bravo"}),
+            ("fill", {"fields": [{"role": "textbox", "name": "Work email", "value": "fx-paused@example.test"}]}),
+            ("press", {"key": "Enter"}),
+            ("navigate", {"url": f"{ORIGIN}/nav-target.html"}),
+        ]
+        for tool, arguments in actions:
+            started = time.monotonic()
+            reply = Reply(helper.call(tool, arguments, timeout=60))
+            took = time.monotonic() - started
+            timings[tool] = round(took * 1000, 1)
+            ctx.expect(reply.is_error and reply.outcome == PAUSED_REFUSAL, f"{tool} was not refused as paused: {reply.text}")
+            ctx.expect(not split(reply.text)[1], f"{tool}'s refusal carried page content: {reply.text}")
+            ctx.expect(took < PAUSE_REFUSAL_SECONDS, f"{tool}'s refusal took {took * 1000:.0f} ms, over 100 ms")
+        time.sleep(0.3)  # anything that slipped through would land by now
+        read = call(helper, "read")
+        ctx.expect(not read.is_error and not read.outcome.startswith("paused:"), f"a read was refused while paused: {read.text}")
+        ctx.expect(f"url: {ORIGIN}/targeting.html" in split(read.text)[1], f"the page moved while paused: {read.text[:600]}")
+
+        report = ctx.scenarios.status_report(windows=False) or {}
+        app = report.get("app") or {}
+        ctx.expect(app.get("icon_state") == "paused_or_error" and (app.get("icon_reasons") or [None])[0] == "paused by you",
+                   f"status does not show the pause on the icon: {app.get('icon_state')} {app.get('icon_reasons')}")
+        pause = app.get("pause") or {}
+        refused = pause.get("refused_by_tool") or {}
+        ctx.expect(pause.get("paused") is True and pause.get("refused_since_paused", 0) >= 4
+                   and all(refused.get(tool, 0) >= 1 for tool, _ in actions), f"status does not count the refusals: {pause}")
+        # A row's title is `project · <6-character id> · profile`, or the session's name with that label as its tooltip.
+        label = f" · {helper.session[:6]} · "
+        row = next((r for r in app.get("menu_sessions") or [] if label in (r.get("title") or "") + (r.get("tool_tip") or "")), None)
+        ctx.expect(row is not None and row.get("badge") == "paused", f"the session's menu row does not say paused: {row}")
+
+        resumed = dev_pause(ctx, "off")
+        ctx.expect(resumed.get("changed") is True and resumed.get("paused") is False, f"--dev-pause off answered {resumed}")
+        after = pause_tally(helper)
+        ctx.expect(after == before, f"the page saw a refused action: before {before}, after {after}")
+        clicked = click(helper, role="button", name="Bravo")
+        ctx.expect(not clicked.is_error, f"the click after Resume did not go through: {clicked.text}")
+        tally = pause_tally(helper) or {}
+        ctx.expect(tally.get("total") == 1, f"the click after Resume did not land once: {tally}")
+        final = ctx.scenarios.status_report(windows=False) or {}
+        ctx.expect((final.get("app") or {}).get("icon_state") != "paused_or_error"
+                   or "paused by you" not in ((final.get("app") or {}).get("icon_reasons") or []),
+                   f"the icon still shows the pause after Resume: {(final.get('app') or {}).get('icon_reasons')}")
+    finally:
+        ctx.record(refusal_ms=timings)
+        answer = ctx.scenarios.dev_pause("off")
+        if answer.get("paused") is not False and "dev hooks are disabled" not in answer.get("error", ""):
+            ctx.record(pause_left_on=answer)
+
+
 CASES = {
     "click-trusted-seq": click_trusted_seq,
     "dialog-confirm": dialog_confirm,
@@ -1539,4 +1640,5 @@ CASES = {
     "fill-secret-nowhere": fill_secret_nowhere,
     "press-chord": press_chord,
     "wait-4-conditions": wait_4_conditions,
+    "pause-all-sessions": pause_all_sessions,
 }

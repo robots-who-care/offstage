@@ -35,6 +35,8 @@ struct StepsReport {
         case cancelled(before: Int)
         /// The call was cancelled while the step at this index ran, and the step replied with an error, the cancel's.
         case cancelledStep(at: Int)
+        /// The person paused every session while the call ran (ofs-ml8.13), so the step at this index was not started.
+        case paused(before: Int)
     }
 
     /// How a step's reply appears in the inline reply.
@@ -82,6 +84,11 @@ struct StepsReport {
         case .cancelledStep(let index):
             let rest = notRunPhrase(from: index + 1).map { ", so \($0)" } ?? ""
             return "The call was cancelled during step \(index + 1) of \(count) (\(planned[index].rawValue))\(rest)."
+        case .paused(before: let index):
+            let done = index == 0 ? "No step ran" : (index == 1 ? "Step 1 ran and is reported below" : "Steps 1 to \(index) ran and are reported below")
+            return "paused: the person paused every session from Offstage's menu bar icon while this call ran, so it stopped before "
+                + "step \(index + 1) of \(count) (\(planned[index].rawValue)) and \(notRunPhrase(from: index) ?? ""). \(done). "
+                + SessionPause.nextStep
         }
     }
 

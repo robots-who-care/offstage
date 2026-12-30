@@ -85,13 +85,18 @@ public struct AppStatus: Codable, Equatable, Sendable {
     /// The credential provider's state, read without creating a client or asking the password manager anything
     /// (ofs-57v.2). Nil from an app that predates it.
     public var credentials: CredentialStatus?
+    /// Whether the person has paused every session, and the calls refused since (ofs-ml8.13). Nil from an app that
+    /// predates it.
+    public var pause: PauseStatus?
 
     public init(
         pid: Int, version: String, iconState: String, iconReasons: [String], counters: [String: Int],
         suppression: [String: Int], footprint: FootprintStatus, sharedProcesses: [ProcessStatus],
         windows: [WindowStatus]?, launchMs: Double? = nil, menuSessions: [MenuSessionStatus]? = nil,
-        credentials: CredentialStatus? = nil, iconDescription: String? = nil, iconDescriptions: [String: String]? = nil
+        credentials: CredentialStatus? = nil, iconDescription: String? = nil, iconDescriptions: [String: String]? = nil,
+        pause: PauseStatus? = nil
     ) {
+        self.pause = pause
         self.iconDescription = iconDescription
         self.iconDescriptions = iconDescriptions
         self.credentials = credentials
@@ -109,7 +114,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case pid, version, counters, suppression, footprint, windows, credentials
+        case pid, version, counters, suppression, footprint, windows, credentials, pause
         case launchMs = "launch_ms"
         case iconState = "icon_state"
         case iconReasons = "icon_reasons"
@@ -117,6 +122,36 @@ public struct AppStatus: Codable, Equatable, Sendable {
         case iconDescriptions = "icon_descriptions"
         case sharedProcesses = "shared_processes"
         case menuSessions = "menu_sessions"
+    }
+}
+
+/// The person's pause of every session as `status` reports it (ofs-ml8.13), and what it refused. Counts only: no call's
+/// arguments and nothing of a page. `offstage-mcp --dev-pause` answers the same object, with `changed` for `on` and `off`.
+public struct PauseStatus: Codable, Equatable, Sendable {
+    /// True while every session is paused.
+    public var paused: Bool
+    /// Calls refused since the app started, a steps call stopped between its steps included.
+    public var refusedCalls: Int
+    /// Calls refused since the pause now in force began; 0 while not paused.
+    public var refusedSincePaused: Int
+    /// `refusedCalls` by tool name.
+    public var refusedByTool: [String: Int]
+    /// Whether the dev hook's `on` or `off` changed the pause; nil in `status` and for the hook's `status`.
+    public var changed: Bool?
+
+    public init(paused: Bool, refusedCalls: Int, refusedSincePaused: Int, refusedByTool: [String: Int], changed: Bool? = nil) {
+        self.paused = paused
+        self.refusedCalls = refusedCalls
+        self.refusedSincePaused = refusedSincePaused
+        self.refusedByTool = refusedByTool
+        self.changed = changed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case paused, changed
+        case refusedCalls = "refused_calls"
+        case refusedSincePaused = "refused_since_paused"
+        case refusedByTool = "refused_by_tool"
     }
 }
 

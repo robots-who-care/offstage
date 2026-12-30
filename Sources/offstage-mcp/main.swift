@@ -12,6 +12,8 @@
 //        offstage-mcp --identifiers print every Offstage identifier as JSON
 //        offstage-mcp --counters    print the app's invisibility counters as JSON
 //        offstage-mcp --dev-gate <dev-gate-status|dev-gate-run=json>   run the input gate inside the app (dev builds only)
+//        offstage-mcp --dev-pause on|off|status  test hook: pause or resume every session as the menu does, or read it
+//                                              (dev-signed apps only; ofs-ml8.13)
 //        offstage-mcp --dev-force-activation   test hook: count one activation (dev-signed apps only)
 //        offstage-mcp --dev-silent-sound       test hook: one inaudible sound-server request from the app (dev-signed apps only)
 //        offstage-mcp --dev-hosting live|hidden  test hook: host this CLAUDE_CODE_SESSION_ID's tabs live or hidden (dev-signed apps only)
@@ -66,6 +68,8 @@ func printUsage() -> Never {
            offstage-mcp --counters     print the app's invisibility counters as JSON
            offstage-mcp --dev-icon-state <state|auto>  force the menubar icon (dev builds only)
            offstage-mcp --dev-gate <command>  dev-gate-status or dev-gate-run=<json>: the input gate inside the app (dev builds only)
+           offstage-mcp --dev-pause <on|off|status>  pause or resume every session as the menu's Pause All Sessions and
+                                                Resume All Sessions do, or only read the pause; answers it as JSON (dev builds only)
            offstage-mcp --dev-force-activation  count one activation without activating (dev builds only)
            offstage-mcp --dev-silent-sound      the app asks the sound server for a sound of all-zero samples, which
                                                 nobody hears (dev builds only)
@@ -119,6 +123,8 @@ case ["--status"]:
     exit(HelperCommands.printStatus())
 case ["--counters"]:
     exit(HelperCommands.printCounters())
+case _ where arguments.count == 2 && arguments[0] == "--dev-pause":
+    exit(HelperCommands.pauseForTests(arguments[1]))
 case ["--dev-force-activation"]:
     exit(HelperCommands.forceActivationForTests())
 case ["--dev-silent-sound"]:

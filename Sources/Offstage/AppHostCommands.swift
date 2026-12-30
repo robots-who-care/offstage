@@ -15,6 +15,7 @@ import WebKitEngine
 /// | `counters` | the invisibility counters (`CounterSnapshot`, snake_case keys) |
 /// | `app-status`, `app-status:windows` | `AppStatus` for `offstage-mcp status`, with or without the window listing |
 /// | `dev-icon-state=<state>` | forces the menubar icon to a `StatusIconState`, or `auto` to follow the registry (dev builds only) |
+/// | `dev-pause=<on\|off\|status>` | `{"paused":true,"changed":true,"refused_calls":0,"refused_since_paused":0,"refused_by_tool":{}}` (`PauseStatus`): pauses or resumes every session as the status menu's Pause All Sessions and Resume All Sessions do (stored in settings.json, logged, shown on the icon and the menu), or only reads the pause; `changed` is absent for `status` (dev builds only; ofs-ml8.13) |
 /// | `dev-gate-run=<json>`, `dev-gate-status` | start the input gate's cases inside this app, and read its state (dev builds only; `DevGateHook`) |
 /// | `dev-quit` | `{"quitting":true}`, then quits the app as the menubar's Quit item does, through `NSApp.terminate` (dev builds only; ofs-gck) |
 /// | `dev-quit-reason=<reason>[:parameter][:run-loop]` | `{"quitting":true,"reason":"rlgo","from":"main-queue"}`, then sends this process the quit Apple Event a logout, restart or shutdown sends, with that `kAEQuitReason` (an attribute, or a parameter with `:parameter`), from a main-queue block or, with `:run-loop`, from a run-loop block; `none` sends it with no reason (dev builds only; ofs-285.11, `QuitEventSender`) |
@@ -47,6 +48,7 @@ final class AppHostCommands: HostCommandAnswering {
     private static let spiDisablePrefix = "dev-spi-disable="
     private static let credentialProviderPrefix = "dev-credential-provider="
     private static let credentialsProbePrefix = "dev-credentials-probe="
+    private static let pausePrefix = "dev-pause="
 
     /// Switches a Claude session's hosting and returns what each tab's switch did; throws what went wrong. Runs off the
     /// main actor.
@@ -101,6 +103,8 @@ final class AppHostCommands: HostCommandAnswering {
     }
 
     private let credentials: CredentialHooks
+    /// The person's pause of every session (ofs-ml8.13), for `app-status` and `dev-pause`; nil in an app built without it.
+    private let pause: AppPause?
     /// One gate run at a time, for the life of the app.
     @MainActor private static let gate = DevGateHook()
 
@@ -112,8 +116,10 @@ final class AppHostCommands: HostCommandAnswering {
         disableSPI: @escaping @Sendable (_ names: [String]) -> SPIRegistry.DisableOutcome = { names in
             DispatchQueue.main.sync { MainActor.assumeIsolated { SPIRegistry.disable(adding: names) } }
         },
-        credentials: CredentialHooks = .unavailable
+        credentials: CredentialHooks = .unavailable,
+        pause: AppPause? = nil
     ) {
+        self.pause = pause
         self.credentials = credentials
         self.shell = shell
         self.version = version
@@ -141,6 +147,7 @@ final class AppHostCommands: HostCommandAnswering {
         case _ where command.hasPrefix(Self.inputRoutePrefix): pinInputRoute(String(command.dropFirst(Self.inputRoutePrefix.count)))
         case _ where command.hasPrefix(Self.credentialProviderPrefix):
             selectCredentialProvider(String(command.dropFirst(Self.credentialProviderPrefix.count)))
+        case _ where command.hasPrefix(Self.pausePrefix): setPause(String(command.dropFirst(Self.pausePrefix.count)))
         case "dev-gate-status": gateHook { $0.statusJSON() }
         case _ where command.hasPrefix(Self.gateRunPrefix):
             gateHook { [shell] in $0.start(requestJSON: String(command.dropFirst(Self.gateRunPrefix.count)), scopes: shell.counters.scopes) }
@@ -161,12 +168,33 @@ final class AppHostCommands: HostCommandAnswering {
     /// never creates a client.
     private func appStatusJSON(includeWindows: Bool) -> String {
         let credentialStatus = credentials.status()
+        let pauseStatus = pause?.status()
         let status = DispatchQueue.main.sync {
             MainActor.assumeIsolated {
-                AppStatusBuilder(shell: shell, version: version, credentials: credentialStatus).build(includeWindows: includeWindows)
+                AppStatusBuilder(shell: shell, version: version, credentials: credentialStatus, pause: pauseStatus)
+                    .build(includeWindows: includeWindows)
             }
         }
         return StatusJSON.string(from: status)
+    }
+
+    /// Pauses or resumes every session as the status menu does (ofs-ml8.13), or reads the pause. The change is stored and
+    /// logged by `AppPause`; the icon and the menu then follow at once, on the main thread, without waiting for this answer.
+    private func setPause(_ argument: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        guard let pause else { return Self.encode(["error": "this app has no pause"]) }
+        let answer: PauseStatus
+        switch argument {
+        case "on": answer = pause.setPaused(true, from: .devHook)
+        case "off": answer = pause.setPaused(false, from: .devHook)
+        case "status": answer = pause.status()
+        default: return Self.encode(["error": "dev-pause takes on, off or status"])
+        }
+        if answer.changed == true {
+            let shell = shell
+            DispatchQueue.main.async { MainActor.assumeIsolated { shell.refreshStatusIcon() } }
+        }
+        return Self.encode(answer)
     }
 
     /// The SDK core's self-test inside this process (about 0.2 s: it loads the 13 MB core). It runs on the listener's

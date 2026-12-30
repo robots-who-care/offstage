@@ -24,11 +24,13 @@ struct ToolHost {
     ///     profile map lives (`profiles.json`, ofs-5mq.1).
     ///   - settings: The Settings window's stored settings (ofs-ml8.19): the per-profile tool switches, read on every call,
     ///     and the keep time for detached sessions, read at each detach. A change applies without a restart.
+    ///   - pause: The person's pause of every session (ofs-ml8.13): while it is on, every action call is refused before it
+    ///     reaches the session gate or a page, and a running steps call stops before its next step.
     ///   - sessionNamed: Called (off the main actor) when a session gets a new name, so the menu
     ///     can show it at once.
     init(
         engine: any BrowserEngine & SessionAudioControl & SessionHostingControl, stateDirectory: StateDirectory,
-        settings: SettingsStore, sessionNamed: @escaping @Sendable () -> Void = {}
+        settings: SettingsStore, pause: SessionPause = SessionPause(), sessionNamed: @escaping @Sendable () -> Void = {}
     ) {
         // Each session's profile is chosen when its helper attaches: --profile, OFFSTAGE_PROFILE, the state folder's
         // profile map, else the project folder's own.
@@ -39,7 +41,7 @@ struct ToolHost {
         self.profiles = profiles
         // The steps tool (ofs-5uz.10) runs each step through the handler every other call goes to.
         handler = StepsToolHandler(around: ContractToolHandler(runner: ToolRouter.standard(engine: engine, tabs: registry),
-                                                               contract: contract, gate: registry))
+                                                               contract: contract, gate: registry, pause: pause))
     }
 
     /// The registry the product runs, wired to the stored settings: the per-profile policy answers from the store on

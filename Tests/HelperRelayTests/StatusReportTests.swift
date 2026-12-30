@@ -86,6 +86,22 @@ struct StatusReportTests {
         #expect(!StatusRenderer.render(sampleReport()).contains("Credentials:"))
     }
 
+    @Test("the pause of every session round-trips under snake_case keys, shows in the listing, and is left out when absent (ofs-ml8.13)")
+    func pause() throws {
+        var report = sampleReport()
+        report.app.pause = PauseStatus(paused: true, refusedCalls: 5, refusedSincePaused: 3, refusedByTool: ["click": 2, "navigate": 3])
+        let json = report.jsonString()
+        #expect(json.contains(#""pause":{"paused":true,"refused_by_tool":{"click":2,"navigate":3},"refused_calls":5,"refused_since_paused":3}"#),
+                "\(json)")
+        #expect(!json.contains("changed"), "status leaves the dev hook's changed out")
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+        #expect(StatusRenderer.render(report).contains("Pause: every session paused from the menu bar icon, 3 call(s) refused since; 5 call(s) refused since launch"))
+        report.app.pause = PauseStatus(paused: false, refusedCalls: 5, refusedSincePaused: 0, refusedByTool: ["click": 2, "navigate": 3])
+        #expect(StatusRenderer.render(report).contains("Pause: off; 5 call(s) refused since launch"))
+        #expect(!sampleReport().jsonString().contains("pause"), "an app that predates the pause reports none")
+        #expect(!StatusRenderer.render(sampleReport()).contains("Pause:"))
+    }
+
     @Test("the listing names the processes, footprints, state times and non-zero counters")
     func rendering() {
         let text = StatusRenderer.render(sampleReport())

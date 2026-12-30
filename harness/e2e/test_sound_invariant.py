@@ -98,6 +98,8 @@ class SilentSoundHookTests(unittest.TestCase):
         session.helper_binary = Path("/nonexistent/offstage-mcp")
         session.activates_for_test = False
         session.plays_silent_sound = plays_silent_sound
+        session.arguments = ARGUMENTS
+        session.provider = argparse.Namespace(before_case=lambda: "")  # the provider switch has nothing to do here
         return session
 
     def test_the_hook_fires_before_each_case_only_when_asked(self):

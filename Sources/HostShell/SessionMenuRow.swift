@@ -2,8 +2,8 @@ import Foundation
 
 /// What a session in the menubar list is doing, shown as the badge on its row.
 ///
-/// Only the badges the registry can tell today are produced: `driving`, `idle`, `needsYou` and
-/// `detached`. `suspended` and `unloaded` need the engine's hosting state, `waitingForApproval`
+/// Only the badges the registry can tell today are produced: `driving`, `idle`, `needsYou`, `detached`
+/// and `paused` (ofs-ml8.13). `suspended` and `unloaded` need the engine's hosting state, `waitingForApproval`
 /// needs the 1Password approval (ofs-ml8.7) and `optedOut` needs the opt-out action (ofs-ml8.9);
 /// each later task supplies its own input and the row already knows its wording.
 public enum SessionBadge: String, CaseIterable, Sendable, Equatable {
@@ -15,6 +15,8 @@ public enum SessionBadge: String, CaseIterable, Sendable, Equatable {
     case waitingForApproval = "waiting for approval"
     case optedOut = "opted out"
     case detached
+    /// The person paused every session from the status menu (ofs-ml8.13): the agent's actions are refused.
+    case paused
 }
 
 /// The facts of one session that the menu row is made from.
@@ -29,11 +31,15 @@ public struct SessionMenuFacts: Sendable, Equatable {
     public var keepUntil: Date?
     public var callsWorking: Int
     public var callsWaitingForHuman: Int
+    /// Whether the person has paused every session (ofs-ml8.13).
+    public var isPaused: Bool
 
     public init(
         claudeSessionID: String, sessionName: String? = nil, projectFolder: String, profile: String, tabTitle: String? = nil,
-        isDetached: Bool = false, keepUntil: Date? = nil, callsWorking: Int = 0, callsWaitingForHuman: Int = 0
+        isDetached: Bool = false, keepUntil: Date? = nil, callsWorking: Int = 0, callsWaitingForHuman: Int = 0,
+        isPaused: Bool = false
     ) {
+        self.isPaused = isPaused
         self.claudeSessionID = claudeSessionID
         self.sessionName = sessionName
         self.projectFolder = projectFolder
@@ -91,10 +97,12 @@ public struct SessionMenuRow: Sendable, Equatable {
     }
 
     /// A detached session is shown as detached whatever it last did; a call waiting for the human
-    /// outranks one that is working, because only the first needs the user.
+    /// outranks everything else, because only it needs the person. While every session is paused an
+    /// attached session says so, even with a call still finishing: no new action of its agent runs.
     private static func badge(for facts: SessionMenuFacts) -> SessionBadge {
         if facts.isDetached { return .detached }
         if facts.callsWaitingForHuman > 0 { return .needsYou }
+        if facts.isPaused { return .paused }
         return facts.callsWorking > 0 ? .driving : .idle
     }
 

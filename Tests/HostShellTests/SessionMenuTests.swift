@@ -69,6 +69,21 @@ struct SessionMenuRowTests {
         #expect(row(facts(working: 2, waiting: 1)).badge == .needsYou)
     }
 
+    @Test("while every session is paused an attached session says paused, over idle and driving; needs you and detached stay (ofs-ml8.13)")
+    func pausedBadge() {
+        var paused = facts()
+        paused.isPaused = true
+        #expect(row(paused).badge == .paused)
+        paused.callsWorking = 1
+        #expect(row(paused).badge == .paused, "a call still finishing does not hide the pause")
+        paused.callsWaitingForHuman = 1
+        #expect(row(paused).badge == .needsYou, "a session waiting for the person still says so")
+        var detached = facts(isDetached: true)
+        detached.isPaused = true
+        #expect(row(detached).badge == .detached)
+        #expect(row(facts()).badge == .idle, "not paused by default")
+    }
+
     @Test("a detached session says so and shows its keep-until, the time alone when it is today")
     func detached() {
         let today = now.addingTimeInterval(3 * 3600)
@@ -89,7 +104,7 @@ struct SessionMenuRowTests {
     @Test("every badge has its wording")
     func badgeWords() {
         #expect(SessionBadge.allCases.map(\.rawValue) == [
-            "driving", "idle", "suspended", "unloaded", "needs you", "waiting for approval", "opted out", "detached",
+            "driving", "idle", "suspended", "unloaded", "needs you", "waiting for approval", "opted out", "detached", "paused",
         ])
     }
 }

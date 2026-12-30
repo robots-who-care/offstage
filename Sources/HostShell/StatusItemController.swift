@@ -1,6 +1,7 @@
 import AppKit
 
-/// The menubar status item: the spotlight glyph, and a menu of the session list and the Settings… and Quit buttons.
+/// The menubar status item: the spotlight glyph, and a menu of the session list, Pause All Sessions and the Settings…
+/// and Quit buttons.
 ///
 /// The glyph shows one of the five `StatusIconState`s. The menu is a `StatusMenu`: the session list sits at the top,
 /// above the icon row, and is replaced whenever the rows change (`showSessions`). `presence()` says whether the icon
@@ -98,6 +99,18 @@ public final class StatusItemController {
     public var onQuit: (@MainActor () -> Void)? {
         get { statusMenu.onQuit }
         set { statusMenu.onQuit = newValue }
+    }
+
+    /// What choosing Pause All Sessions or Resume All Sessions does, with the state the item named (ofs-ml8.13; set by
+    /// `HostShell`).
+    public var onSetPaused: (@MainActor (Bool) -> Void)? {
+        get { statusMenu.onSetPaused }
+        set { statusMenu.onSetPaused = newValue }
+    }
+
+    /// Shows whether every session is paused on the menu's pause item.
+    public func showPaused(_ paused: Bool) {
+        statusMenu.showPaused(paused)
     }
 
     /// Whether the icon is in the menu bar, as far as the app can tell (`StatusItemPresence`).

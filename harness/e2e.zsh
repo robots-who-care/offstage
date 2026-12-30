@@ -32,6 +32,12 @@
 #   harness/e2e.zsh --suite credentials --provider 1password --json > harness/results/e2e/credentials-1password-<date>.json
 # which harness/check.zsh requires to be at most 7 days old from M4 (metric credentials_1password_run).
 #
+# The pause of every session (ofs-ml8.13) is stored in the app's settings.json, so at the start of every run the runner
+# turns it off through the dev hook `offstage-mcp --dev-pause off` and puts the app's answer in the report (pause_reset).
+# A build without dev hooks that is paused stops the run (exit 2) until the person chooses Resume All Sessions. The act
+# suite's pause-all-sessions case pauses every session of the app under test for a few seconds and turns the pause off
+# however it ends.
+#
 # --only runs just the named required cases; the rest of the suite is not run or reported. An id
 # that no selected suite requires is a usage error (exit 2), so a typo cannot pass vacuously.
 #
@@ -45,7 +51,8 @@
 #
 # Exit 0 only if every required case passed and no invariant was violated without attribution.
 # Exit 1 otherwise. Exit 2: usage, the bundle or probe could not be set up, the running app is
-# older than the bundle's executable (ofs-ueh), or the app would not switch to the --provider asked for.
+# older than the bundle's executable (ofs-ueh), the app would not switch to the --provider asked for, or the app stays
+# paused (ofs-ml8.13).
 #
 # Invariants, checked around every case (harness/e2e/invariants.py): Offstage never becomes
 # active, no Offstage window is on a display, and Offstage does not take the front. They are

@@ -163,6 +163,37 @@ struct SettingsStoreTests {
         #expect(settings.lastPane == nil)
     }
 
+    @Test("the pause of every session is off by default, written as allSessionsPaused (0600, versioned), read back by a new store, and kept with unknown keys (ofs-ml8.13)")
+    func pauseKey() throws {
+        let state = try settingsScratchState()
+        try state.write(Data(#"{"version": 1, "detachedKeepSeconds": 3600, "notifications": {"sound": false}}"#.utf8),
+                        named: SettingsStore.fileName)
+        let store = SettingsStore(stateDirectory: state)
+        #expect(!store.current.allSessionsPaused && !OffstageSettings().allSessionsPaused)
+        try store.update { $0.allSessionsPaused = true }
+        #expect(store.current.allSessionsPaused)
+        var status = stat()
+        #expect(stat(store.fileURL.path, &status) == 0 && status.st_mode & 0o777 == 0o600)
+        let written = try json(store.fileURL)
+        #expect(written["allSessionsPaused"] as? Bool == true)
+        #expect(written["version"] as? Int == 1)
+        #expect((written["notifications"] as? [String: Any])?["sound"] as? Bool == false, "a later version's key survives")
+        #expect(written["detachedKeepSeconds"] as? Int == 3_600)
+        #expect(SettingsStore(stateDirectory: state).current.allSessionsPaused, "a relaunch reads the pause back")
+        try store.update { $0.allSessionsPaused = false }
+        #expect(try json(store.fileURL)["allSessionsPaused"] as? Bool == false)
+        #expect(!SettingsStore(stateDirectory: state).current.allSessionsPaused)
+    }
+
+    @Test("a pause that is not a Boolean reads as off")
+    func pauseOddValue() throws {
+        let state = try settingsScratchState()
+        try state.write(Data(#"{"version": 1, "allSessionsPaused": 1}"#.utf8), named: SettingsStore.fileName)
+        #expect(!SettingsStore(stateDirectory: state).current.allSessionsPaused)
+        try state.write(Data(#"{"version": 1, "allSessionsPaused": "yes"}"#.utf8), named: SettingsStore.fileName)
+        #expect(!SettingsStore(stateDirectory: state).current.allSessionsPaused)
+    }
+
     @Test("a write that fails keeps the change in memory and throws")
     func failedWrite() throws {
         let store = SettingsStore(stateDirectory: StateDirectory(root: URL(fileURLWithPath: "/nonexistent-offstage-settings-test")))
@@ -179,7 +210,7 @@ struct SettingsMenuTests {
     @Test("the menu has no submenu, and Settings… with ⌘, sits before Quit, after a separator and the icon row")
     func menuItems() throws {
         let menu = StatusMenu()
-        #expect(menu.titles == ["No sessions", "-", StatusMenuActionRow.itemTitle, "Settings…", "Quit Offstage"])
+        #expect(menu.titles == ["No sessions", "-", "Pause All Sessions", "-", StatusMenuActionRow.itemTitle, "Settings…", "Quit Offstage"])
         #expect(!menu.menu.items.contains { $0.hasSubmenu })
         let settings = try #require(menu.menu.items.first { $0.title == "Settings…" })
         #expect(settings.keyEquivalent == "," && settings.keyEquivalentModifierMask == .command)
@@ -199,7 +230,7 @@ struct SettingsMenuTests {
         let index = try #require(menu.menu.items.firstIndex { $0.title == "Settings…" })
         menu.menu.performActionForItem(at: index)
         #expect(chosen == 1)
-        #expect(menu.titles == ["Checkout", "-", StatusMenuActionRow.itemTitle, "Settings…", "Quit Offstage"])
+        #expect(menu.titles == ["Checkout", "-", "Pause All Sessions", "-", StatusMenuActionRow.itemTitle, "Settings…", "Quit Offstage"])
     }
 
     @Test("the fallback window's entries are the new menu's: Settings… and Quit as buttons, no pull-down")
@@ -207,7 +238,7 @@ struct SettingsMenuTests {
         let menu = StatusMenu()
         let controller = FallbackMenuWindowController(menu: menu.menu) {}
         #expect(controller.shownEntries() == StatusMenuEntry.entries(of: menu.menu))
-        #expect(controller.actionButtons.map(\.title) == ["Settings…", "Quit Offstage"])
+        #expect(controller.actionButtons.map(\.title) == ["Pause All Sessions", "Settings…", "Quit Offstage"])
         #expect(!controller.shownEntries().contains { $0.kind == .submenu })
         #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)
     }

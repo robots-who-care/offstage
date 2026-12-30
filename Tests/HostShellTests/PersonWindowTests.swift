@@ -490,8 +490,8 @@ struct PersonWindowContentTests {
         let controller = FallbackMenuWindowController(menu: menu.menu) {}
         let expected = StatusMenuEntry.entries(of: menu.menu)
         #expect(controller.shownEntries() == expected)
-        #expect(expected.map(\.title) == ["Checkout bug", "docs · 1a2b3c · default", "", "Settings…", "Quit Offstage"],
-                "no name or version, and no control for the icon row (ofs-ml8.29)")
+        #expect(expected.map(\.title) == ["Checkout bug", "docs · 1a2b3c · default", "", "Pause All Sessions", "", "Settings…", "Quit Offstage"],
+                "no name or version, and no control for the icon row (ofs-ml8.29); Pause All Sessions in its own group (ofs-ml8.13)")
         #expect(expected.contains { $0.title == "Checkout bug" && $0.subtitle == "Cart · Shop" && $0.badge == "needs you" })
         #expect(!expected.contains { $0.kind == .submenu }, "the Capabilities submenu left the menu (ofs-ml8.19)")
         #expect(!expected.map(\.title).contains("Capabilities"))

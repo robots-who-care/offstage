@@ -55,6 +55,23 @@ public enum HelperCommands {
         AppStatusQuery.run(command: "dev-icon-state=\(state)")
     }
 
+    /// `--dev-pause on|off|status`: in a dev-signed app, pauses every session, resumes them, or only reads the pause, as the
+    /// status menu's Pause All Sessions and Resume All Sessions do (ofs-ml8.13): stored, logged and shown on the icon. The
+    /// e2e runner turns it off at the start of a run, and the act suite's pause case on and off. Prints the app's answer as
+    /// JSON (`PauseStatus`).
+    public static func pauseForTests(_ state: String) -> Int32 {
+        guard let command = pauseCommand(state: state) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-pause takes on, off or status\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-pause`, or nil for anything but `on`, `off` or `status`.
+    static func pauseCommand(state: String) -> String? {
+        ["on", "off", "status"].contains(state) ? "dev-pause=\(state)" : nil
+    }
+
     /// `--dev-force-activation`: asks a dev-signed app to count one activation without activating
     /// (the e2e runner's `OFFSTAGE_TEST_ACTIVATE=1` hook). Prints the app's answer as JSON.
     public static func forceActivationForTests() -> Int32 {

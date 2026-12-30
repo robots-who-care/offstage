@@ -93,6 +93,24 @@ struct DevCredentialProviderCommandTests {
     }
 }
 
+@Suite("offstage-mcp --dev-pause (ofs-ml8.13)")
+struct DevPauseCommandTests {
+    @Test("on, off and status each become the app's dev-pause command")
+    func buildsCommand() {
+        #expect(HelperCommands.pauseCommand(state: "on") == "dev-pause=on")
+        #expect(HelperCommands.pauseCommand(state: "off") == "dev-pause=off")
+        #expect(HelperCommands.pauseCommand(state: "status") == "dev-pause=status")
+    }
+
+    @Test("anything else builds nothing, and the command exits 64 without asking the app")
+    func refusesBadInput() {
+        for state in ["", "On", "true", "pause", "on=off", "status "] {
+            #expect(HelperCommands.pauseCommand(state: state) == nil, "\(state)")
+        }
+        #expect(HelperCommands.pauseForTests("resume") == 64)
+    }
+}
+
 @Suite("offstage-mcp --dev-store and --dev-end-session")
 struct DevSessionCommandTests {
     @Test("the wire commands carry the store (upper case) and this process's Claude session id")

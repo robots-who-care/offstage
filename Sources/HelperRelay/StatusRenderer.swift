@@ -30,7 +30,16 @@ public enum StatusRenderer {
         if let credentials = app.credentials {
             lines.append("Credentials: \(credentials.provider) \(credentials.state)" + (credentials.detail.map { " (\($0))" } ?? ""))
         }
+        if let pause = app.pause { lines.append(pauseLine(pause)) }
         return lines
+    }
+
+    /// Whether every session is paused (ofs-ml8.13) and how many calls the pause refused.
+    static func pauseLine(_ pause: PauseStatus) -> String {
+        let state = pause.paused
+            ? "every session paused from the menu bar icon, \(pause.refusedSincePaused) call(s) refused since"
+            : "off"
+        return "Pause: \(state); \(pause.refusedCalls) call(s) refused since launch"
     }
 
     private static func memoryLines(of app: AppStatus) -> [String] {

@@ -28,6 +28,9 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// registered in `RedactionSet.shared` before the caller gets it (ofs-57v.6, `AppCredentials`). Constructing them
     /// creates no client and reads nothing; the first credential call does (the tools come with ofs-57v.8 and .9).
     private let credentials: AppCredentials
+    /// The person's pause of every session (ofs-ml8.13): read by every tool call, changed from the status menu (and the
+    /// dev hook), kept in settings.json.
+    private let pause: AppPause
     private var quit = QuitState()
     private var terminateRequests = 0
     /// When NSWorkspace last announced a logout, restart or shutdown (`followPowerOff`).
@@ -79,13 +82,15 @@ final class AppController: NSObject, NSApplicationDelegate {
         self.credentials = appCredentials
         let credentials = appCredentials.selectable
         LaunchClock.mark("credentials made")
-        // The stored settings (ofs-ml8.19) are read lazily: nothing touches settings.json until a tool call, a detach or
-        // the Settings window needs it.
+        // The stored settings (ofs-ml8.19) are read lazily: nothing touches settings.json until a tool call, a detach,
+        // the Settings window or the pause's first read (the icon's first refresh as the shell starts, ofs-ml8.13) needs it.
         let stateDirectory = shell?.stateDirectory ?? .standard()
         let settings = shell?.settings ?? SettingsStore(stateDirectory: stateDirectory)
+        let pause = AppPause(settings: settings)
+        self.pause = pause
         // A new session name reaches the menu at once, not at the shell's next once-a-second refresh.
         LaunchClock.mark("settings ready")
-        let toolHost = ToolHost(engine: engine, stateDirectory: stateDirectory, settings: settings) { [weak shell] in
+        let toolHost = ToolHost(engine: engine, stateDirectory: stateDirectory, settings: settings, pause: pause.pause) { [weak shell] in
             Task { @MainActor in shell?.refreshStatusIcon() }
         }
         LaunchClock.mark("tool host made")
@@ -115,7 +120,8 @@ final class AppController: NSObject, NSApplicationDelegate {
                         HostLog.credentials.notice("credential provider: \(name, privacy: .public) selected through the dev hook (was \(previous, privacy: .public))")
                         return previous
                     },
-                    provider: appCredentials.provider))
+                    provider: appCredentials.provider),
+                pause: pause)
         })
         LaunchClock.mark("listener made")
     }
@@ -171,16 +177,23 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// the helpers' health, and the menu lists the sessions with their badges.
     private func followRegistryWithIcon() {
         let listener = serviceListener
+        let pause = pause
         shell?.setIconInputs {
             let activity = listener.activity()
             return StatusIconInputs(
                 sessionCount: activity.sessionCount, callsInFlight: activity.callsInFlight,
-                sessionsNeedingYou: activity.sessionsWaitingForHuman, deadHelperPIDs: activity.deadHelperPIDs)
+                sessionsNeedingYou: activity.sessionsWaitingForHuman, isPausedByUser: pause.pause.isPaused,
+                deadHelperPIDs: activity.deadHelperPIDs)
         }
         shell?.setSessionRows {
             let now = Date()
-            return listener.activity().sessions.map { SessionMenuRow(SessionMenuFacts($0), now: now) }
+            let paused = pause.pause.isPaused
+            return listener.activity().sessions.map { SessionMenuRow(SessionMenuFacts($0, isPaused: paused), now: now) }
         }
+        // The menu's Pause All Sessions and Resume All Sessions (ofs-ml8.13); the icon above shows the pause over every
+        // other state.
+        shell?.setPauseSwitch(HostShell.PauseSwitch(
+            isPaused: { pause.pause.isPaused }, setPaused: { pause.setPaused($0, from: .menu) }))
         // The person's Quit warns while a session has a helper attached (ofs-aua); it reads the sessions when asked.
         shell?.setQuitWarningSessions {
             listener.activity().sessions.map { QuitWarningSession(SessionMenuFacts($0)) }
@@ -501,13 +514,13 @@ final class AppController: NSObject, NSApplicationDelegate {
 }
 
 extension SessionMenuFacts {
-    /// The host's summary of a session, as the menu row wants it.
-    init(_ summary: HostSessionSummary) {
+    /// The host's summary of a session, as the menu row wants it, with whether every session is paused (ofs-ml8.13).
+    init(_ summary: HostSessionSummary, isPaused: Bool = false) {
         self.init(
             claudeSessionID: summary.claudeSessionID, sessionName: summary.sessionName, projectFolder: summary.projectFolder,
             profile: summary.profile,
             tabTitle: summary.tabTitle, isDetached: summary.isDetached, keepUntil: summary.keepUntil,
-            callsWorking: summary.callsWorking, callsWaitingForHuman: summary.callsWaitingForHuman)
+            callsWorking: summary.callsWorking, callsWaitingForHuman: summary.callsWaitingForHuman, isPaused: isPaused)
     }
 }
 

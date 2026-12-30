@@ -29,6 +29,24 @@ struct StatusIconStateTests {
         #expect(assessment.reasons == ["paused by you"])
     }
 
+    @Test("the person's pause shows the slashed state over every other state, with or without sessions, and leads the reasons (ofs-ml8.13)")
+    func pausedOverEverything() {
+        let inputs: [StatusIconInputs] = [
+            StatusIconInputs(isPausedByUser: true),
+            StatusIconInputs(sessionCount: 3, isPausedByUser: true),
+            StatusIconInputs(sessionCount: 3, callsInFlight: 2, isPausedByUser: true),
+            StatusIconInputs(sessionCount: 3, callsInFlight: 2, sessionsNeedingYou: 2, isPausedByUser: true),
+        ]
+        for input in inputs {
+            #expect(assess(input) == StatusIconAssessment(state: .pausedOrError, reasons: ["paused by you"]), "\(input)")
+        }
+        let withErrors = assess(StatusIconInputs(sessionCount: 1, isPausedByUser: true, deadHelperPIDs: [42]),
+                                problems: ["capability popups.menu-gate is unavailable"])
+        #expect(withErrors.state == .pausedOrError)
+        #expect(withErrors.reasons == ["paused by you", "capability popups.menu-gate is unavailable", "helper 42 is no longer running"])
+        #expect(assess(StatusIconInputs(sessionCount: 3, callsInFlight: 2, sessionsNeedingYou: 2)).state == .needsYou, "resumed, the others come back")
+    }
+
     @Test("a missing capability is an error even with no sessions, and a missing popup menu gate is one (ofs-b29)")
     func capabilityError() {
         let assessment = assess(StatusIconInputs(), problems: ["capability popups.menu-gate is unavailable"])

@@ -15,6 +15,8 @@ struct AppStatusBuilder {
     let version: String
     /// The credential provider's state, read by the caller off the main thread (ofs-57v.2).
     var credentials: CredentialStatus? = nil
+    /// The pause of every session and its refusal counts (ofs-ml8.13), read by the caller.
+    var pause: PauseStatus? = nil
 
     func build(includeWindows: Bool) -> AppStatus {
         let assessment = shell.iconAssessment()
@@ -27,7 +29,8 @@ struct AppStatusBuilder {
             launchMs: LaunchClock.launchMilliseconds,
             menuSessions: shell.shownSessionRows()?.map(Self.menuSessionStatus(from:)),
             credentials: credentials, iconDescription: shell.iconDescription(),
-            iconDescriptions: Dictionary(uniqueKeysWithValues: StatusIconState.allCases.map { ($0.rawValue, $0.accessibilityDescription) }))
+            iconDescriptions: Dictionary(uniqueKeysWithValues: StatusIconState.allCases.map { ($0.rawValue, $0.accessibilityDescription) }),
+            pause: pause)
     }
 
     // MARK: Pieces

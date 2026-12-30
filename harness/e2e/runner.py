@@ -235,8 +235,24 @@ def fail_case(result, name, detail):
 # MARK: Report
 
 
+def reset_pause(scenarios):
+    """Turns off the pause of every session (ofs-ml8.13) at the start of a run: the app stores it in settings.json, so a
+    pause left by an earlier, killed run, or set from the status menu, would refuse every action. Returns the app's answer
+    to `--dev-pause off` and a problem, empty unless the app stays paused (a build without dev hooks cannot be resumed by
+    the runner: the person chooses Resume All Sessions)."""
+    answer = scenarios.dev_pause("off")
+    if "error" not in answer:
+        return answer, "" if answer.get("paused") is False else f"--dev-pause off left the app paused: {answer}"
+    report = scenarios.status_report(windows=False) or {}
+    pause = (report.get("app") or {}).get("pause") or {}
+    if pause.get("paused") is True:
+        return answer, ("every session is paused in the app (Pause All Sessions) and the runner cannot resume it "
+                        f"({answer['error']}); choose Resume All Sessions in Offstage's menu, then run again")
+    return answer, ""
+
+
 def summarize(results, requested_suite, arguments, sound_reading=None, sound_failures=(), provider_switches=(),
-              provider_problem=""):
+              provider_problem="", pause_reset=None):
     ran = [r for r in results if r["status"] not in STATUSES_NOT_RUN]
     findings = [f for r in results for f in r["invariants"]]
     required_total = sum(1 for r in results if r["required"])
@@ -253,6 +269,8 @@ def summarize(results, requested_suite, arguments, sound_reading=None, sound_fai
             # Every switch of the app's credential provider and the app's answer (ofs-57v.3), and a failure to put 1password
             # back at the end, which fails the run: the app would otherwise stay on fixture data.
             "provider_switches": list(provider_switches), "provider_problem": provider_problem,
+            # The app's answer to the pause reset at the start of the run (ofs-ml8.13; `reset_pause`).
+            "pause_reset": pause_reset,
             # Read by the persistence suite's cookie-quit alone, which stubs those symbols in the app that writes the
             # cookie (harness/suites/persistence.py); named here so a red demonstration run is labelled.
             "spi_disable": os.environ.get("OFFSTAGE_SPI_DISABLE", ""),
@@ -283,6 +301,8 @@ def print_text(report, provider_line=""):
         print(f"cookie_quit_variants={report['cookie_quit_variants']}")
     if report.get("provider_problem"):
         print(f"provider: {report['provider_problem']}")
+    if (report.get("pause_reset") or {}).get("changed"):
+        print("pause: every session was paused at the start of the run; the runner resumed them (--dev-pause off)")
     print(report["summary"])
     if report.get("sound_requests") is not None:
         print(sound_requests.summary_line(report["sound_requests"]))
@@ -314,6 +334,7 @@ def main(argv):
     session = Session(scenarios, arguments, activates, plays_silent_sound)
     results = []
     provider_problem = ""
+    pause_reset = None
     try:
         problem = session.provider.start()
         if problem:
@@ -321,6 +342,10 @@ def main(argv):
             if arguments.provider == "fixture":
                 print("e2e.zsh: the fixture provider needs a dev-signed build of scripts/swiftpm.zsh build and scripts/bundle.zsh dev; "
                       "run a build without it with --provider 1password", file=sys.stderr)
+            return 2
+        pause_reset, problem = reset_pause(scenarios)
+        if problem:
+            print(f"e2e.zsh: {problem}", file=sys.stderr)
             return 2
         for name in names:
             required = set(required_ids(suites_dir, name))
@@ -335,7 +360,8 @@ def main(argv):
         shutil.rmtree(scenarios.SCRATCH, ignore_errors=True)
     sound_reading = sound_requests.collect(run_start, pids=session.app_pids)
     sound_failures = apply_sound_requests(results, sound_reading)
-    report = summarize(results, arguments.suite, arguments, sound_reading, sound_failures, session.provider.events, provider_problem)
+    report = summarize(results, arguments.suite, arguments, sound_reading, sound_failures, session.provider.events, provider_problem,
+                       pause_reset)
     if arguments.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:

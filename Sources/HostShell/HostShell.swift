@@ -35,6 +35,22 @@ public final class HostShell {
     private var passwordsSource: SettingsPasswordsSource?
     private var iconOverride: StatusIconState?
     private var iconTimer: DispatchSourceTimer?
+    /// The app's pause of every session (ofs-ml8.13), which lives in the tool layer; nil until the app sets it.
+    private var pauseSwitch: PauseSwitch?
+
+    /// How the shell reads and changes the pause of every session (ofs-ml8.13). The pause itself lives with the tool
+    /// calls, which the shell does not import; the app stores it and logs each change.
+    public struct PauseSwitch {
+        /// Whether every session is paused now.
+        public var isPaused: @MainActor () -> Bool
+        /// Pauses (true) or resumes (false) every session, as the person asked from the menu.
+        public var setPaused: @MainActor (Bool) -> Void
+
+        public init(isPaused: @escaping @MainActor () -> Bool, setPaused: @escaping @MainActor (Bool) -> Void) {
+            self.isPaused = isPaused
+            self.setPaused = setPaused
+        }
+    }
 
     /// How often the icon is re-derived from the registry.
     static let iconRefreshInterval: DispatchTimeInterval = .seconds(1)
@@ -86,6 +102,7 @@ public final class HostShell {
             log: { HostLog.host.notice("\($0, privacy: .public)") })
         statusItem?.onSettings = { [weak self] in self?.showSettings() }
         statusItem?.onQuit = { [weak self] in self?.requestQuit() }
+        statusItem?.onSetPaused = { [weak self] paused in self?.setAllSessionsPaused(paused) }
         startIconTimer()
         HostLog.host.info("host shell started, version \(self.version, privacy: .public)")
     }
@@ -127,6 +144,21 @@ public final class HostShell {
     /// logout, restart or shutdown, a SIGTERM, or another terminate request. That quit goes on as it would with no alert.
     public func closeQuitWarning(because reason: String) {
         personWindows?.closeQuitWarning(because: reason)
+    }
+
+    /// Tells the shell how to read and change the pause of every session (ofs-ml8.13): the menu's pause item follows it
+    /// once a second, with the icon, and at once after the person changes it.
+    public func setPauseSwitch(_ pause: PauseSwitch) {
+        pauseSwitch = pause
+        refreshStatusIcon()
+    }
+
+    /// The person's Pause All Sessions (true) or Resume All Sessions (false), from the status menu or the reopen fallback
+    /// window's copy of it. The icon and the menu show the result at once. Without a pause switch it does nothing.
+    public func setAllSessionsPaused(_ paused: Bool) {
+        guard let pauseSwitch else { return }
+        pauseSwitch.setPaused(paused)
+        refreshStatusIcon()
     }
 
     /// Tells the shell where the quit warning reads the sessions from, attached and detached (it counts the attached).
@@ -187,6 +219,7 @@ public final class HostShell {
     /// Derives the icon state and shows it.
     public func refreshStatusIcon() {
         statusItem?.show(iconAssessment().state)
+        statusItem?.showPaused(pauseSwitch?.isPaused() ?? false)
         statusItem?.showSessions(sessionRows())
         personWindows?.refresh()
     }

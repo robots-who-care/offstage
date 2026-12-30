@@ -211,6 +211,20 @@ def dev_credential_provider(name, binary=HELPER):
         return {"error": f"not JSON: {result.stdout[:200]!r}"}
 
 
+def dev_pause(state, binary=HELPER):
+    """Pauses (on) or resumes (off) every session as the status menu's Pause All Sessions and Resume All Sessions do, or only
+    reads the pause (status), in a dev-signed app, through `offstage-mcp --dev-pause` (ofs-ml8.13). The pause is stored in the
+    app's settings.json, so it outlives the app process. Returns the app's JSON answer (`paused`, `refused_calls`,
+    `refused_since_paused`, `refused_by_tool`, and `changed` for on and off), or {"error": ...}."""
+    result = subprocess.run([str(binary), "--dev-pause", state], capture_output=True, text=True, timeout=60)
+    if result.returncode != 0 or not result.stdout.strip():
+        return {"error": f"exit {result.returncode}: {result.stderr.strip()}"}
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return {"error": f"not JSON: {result.stdout[:200]!r}"}
+
+
 def status_report(windows=True, binary=HELPER):
     """`offstage-mcp status --json [--windows]` as a dict, or None when the app did not answer."""
     arguments = ["status", "--json"] + (["--windows"] if windows else [])

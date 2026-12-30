@@ -16,21 +16,29 @@ public protocol ToolRunning: Sendable {
 /// With a `gate`, every call is admitted first (a refused session's calls fail with the gate's
 /// words and no tool runs), and every reply, failures included, ends with the gate's pending
 /// notices as detail lines.
+///
+/// With a `pause` (ofs-ml8.13), a call `PauseClass` names an action is refused while the person has paused every
+/// session, before the gate or any tool runs, so nothing reaches a page: the reply is `SessionPause.refusal` and the
+/// gate's notices.
 public struct ContractToolHandler: ToolHandling {
-    // Internal, not private: the steps tool (`StepsToolHandler`) runs each step through a handler of the same three.
+    // Internal, not private: the steps tool (`StepsToolHandler`) runs each step through a handler of the same runner,
+    // contract and gate, and checks the pause itself between steps.
     let runner: any ToolRunning
     let contract: ResponseContract
     let gate: (any SessionCallGate)?
+    let pause: SessionPause?
 
-    public init(runner: any ToolRunning, contract: ResponseContract, gate: (any SessionCallGate)? = nil) {
+    public init(runner: any ToolRunning, contract: ResponseContract, gate: (any SessionCallGate)? = nil, pause: SessionPause? = nil) {
         self.runner = runner
         self.contract = contract
         self.gate = gate
+        self.pause = pause
     }
 
     public func handle(_ call: ToolCall) async throws -> CallTool.Result {
         var reply: ToolReply
         do {
+            if pause?.refuses(call) == true { throw SessionRefusal(message: SessionPause.refusal) }
             try await gate?.admit(call.caller)
             reply = try await runner.run(call)
         } catch let error as EngineError {
