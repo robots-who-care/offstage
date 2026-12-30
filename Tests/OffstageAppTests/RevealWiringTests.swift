@@ -5,6 +5,8 @@ import MCP
 import MCPHost
 import MCPTools
 import OffstageEngine
+import RelayWire
+import SPIGuard
 import Testing
 
 @testable import Offstage
@@ -220,7 +222,40 @@ struct RevealWiringTests {
         #expect(callers.count == 2, "\(callers)")
         #expect(callers.contains { $0.hasPrefix("AppController.swift:") && $0.contains("setRevealHandler") }, "\(callers)")
         #expect(callers.contains { $0.hasPrefix("RevealWiring.swift:") && $0.contains("engine.reveal(") }, "\(callers)")
+        // No host command reveals a session: no command's name mentions it, and the file calls none of the ways in (the
+        // engine's reveal and conceal, the coordinator's window, the app's reveal controller, the revealed edit). Reading
+        // the reveal counts for `app-status` (ofs-925) is allowed.
         let hostCommands = try String(contentsOf: sources.appending(path: "Offstage/AppHostCommands.swift"), encoding: .utf8)
-        #expect(!hostCommands.lowercased().contains("reveal"), "no host command reveals a session")
+        let commandNames = hostCommands.split(separator: "\n").filter { $0.contains("case ") && $0.contains("\"") }
+        #expect(commandNames.count > 10, "found \(commandNames.count) command lines")
+        #expect(!commandNames.contains { $0.lowercased().contains("reveal") }, "no host command is named for a reveal")
+        for entry in ["reveal(", "conceal(", "showReveal", "AppReveal", "performRevealedEdit", "setRevealHandler", "setRevealed"] {
+            #expect(!hostCommands.contains(entry), "AppHostCommands calls \(entry)")
+        }
+    }
+}
+
+/// The reveals in `app-status` (ofs-925): counts from the app's `SessionReveals` and the clipboard gate's loans, never a
+/// session id.
+@Suite("Reveal status")
+struct RevealStatusTests {
+    @Test("status counts the sessions shown and the calls their reveal refused, by tool, and carries the gate's paste counts")
+    func counts() {
+        let reveals = SessionReveals()
+        #expect(AppHostCommands.revealStatus(of: reveals).shown == 0)
+        reveals.set(true, claudeSession: "claude-a")
+        reveals.set(true, claudeSession: "claude-b")
+        let caller = CallerIdentity(claudeSessionID: "claude-a", projectDirectory: "/work", connectionID: 1)
+        #expect(reveals.refuses(ToolCall(tool: .click, arguments: ["ref": "e1"], caller: caller)))
+        #expect(!reveals.refuses(ToolCall(tool: .read, arguments: [:], caller: caller)), "a read is not refused or counted")
+        reveals.set(false, claudeSession: "claude-b")
+        let status = AppHostCommands.revealStatus(of: reveals)
+        #expect(status.shown == 1)
+        #expect(status.refusedCalls == 1)
+        #expect(status.refusedByTool == ["click": 1])
+        #expect(status.personPastes == PasteboardGate.loansMade)
+        #expect(status.refusedPasteCommands == PasteboardGate.refusedPasteCommandCount)
+        #expect(status.cutShortPastes == PasteboardGate.abandonedLoanCount)
+        #expect(!StatusJSON.string(from: status).contains("claude-"), "no session id")
     }
 }

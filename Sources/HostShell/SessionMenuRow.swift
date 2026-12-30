@@ -81,9 +81,13 @@ public struct SessionMenuRow: Sendable, Equatable {
     public let claudeSessionID: String?
     /// Whether choosing the row can show the session (ofs-ml8.3): it has a page. A row that cannot is dimmed.
     public let canReveal: Bool
+    /// Whether the person is looking at the session in a reveal window now (ofs-ml8.3), whatever the badge says: `status`
+    /// reports it (ofs-925).
+    public let isRevealed: Bool
 
     public init(title: String, subtitle: String?, badge: SessionBadge, toolTip: String? = nil, claudeSessionID: String? = nil,
-                canReveal: Bool = false) {
+                canReveal: Bool = false, isRevealed: Bool = false) {
+        self.isRevealed = isRevealed
         self.title = title
         self.subtitle = subtitle
         self.badge = badge
@@ -109,6 +113,7 @@ public struct SessionMenuRow: Sendable, Equatable {
         claudeSessionID = facts.claudeSessionID
         // A shown session can always be brought forward again, whatever its page does meanwhile.
         canReveal = facts.canReveal || facts.isRevealed
+        isRevealed = facts.isRevealed
         let keptUntil = facts.isDetached
             ? facts.keepUntil.map { "kept until " + Self.keepUntilText($0, now: now, locale: locale, timeZone: timeZone) }
             : nil

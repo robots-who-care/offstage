@@ -107,6 +107,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         shell?.setProfilesSource(SettingsProfilesWiring.source(
             selector: toolHost.profiles, sessionProfiles: { registry.knownProfiles() }, stateDirectory: stateDirectory))
         shell?.setPasswordsSource(SettingsPasswordsWiring.source(provider: onePassword, stateDirectory: stateDirectory))
+        let reveals = self.reveals
         serviceListener = ServiceListener(toolHost: toolHost, commands: shell.map { shell in
             let registry = toolHost.registry
             return AppHostCommands(
@@ -130,7 +131,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                         return previous
                     },
                     provider: appCredentials.provider),
-                pause: pause)
+                pause: pause, reveals: reveals)
         })
         LaunchClock.mark("listener made")
     }

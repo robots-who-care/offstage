@@ -3,6 +3,7 @@ import Credentials
 import Foundation
 import HostShell
 import MCPHost
+import MCPTools
 import OffstageEngine
 import RelayWire
 import SPIGuard
@@ -105,6 +106,8 @@ final class AppHostCommands: HostCommandAnswering {
     private let credentials: CredentialHooks
     /// The person's pause of every session (ofs-ml8.13), for `app-status` and `dev-pause`; nil in an app built without it.
     private let pause: AppPause?
+    /// The sessions the person has in a reveal window (ofs-ml8.3), for `app-status` (ofs-925); nil in an app built without it.
+    private let reveals: SessionReveals?
     /// One gate run at a time, for the life of the app.
     @MainActor private static let gate = DevGateHook()
 
@@ -117,8 +120,10 @@ final class AppHostCommands: HostCommandAnswering {
             DispatchQueue.main.sync { MainActor.assumeIsolated { SPIRegistry.disable(adding: names) } }
         },
         credentials: CredentialHooks = .unavailable,
-        pause: AppPause? = nil
+        pause: AppPause? = nil,
+        reveals: SessionReveals? = nil
     ) {
+        self.reveals = reveals
         self.pause = pause
         self.credentials = credentials
         self.shell = shell
@@ -169,13 +174,22 @@ final class AppHostCommands: HostCommandAnswering {
     private func appStatusJSON(includeWindows: Bool) -> String {
         let credentialStatus = credentials.status()
         let pauseStatus = pause?.status()
+        let revealStatus = reveals.map(Self.revealStatus(of:))
         let status = DispatchQueue.main.sync {
             MainActor.assumeIsolated {
-                AppStatusBuilder(shell: shell, version: version, credentials: credentialStatus, pause: pauseStatus)
+                AppStatusBuilder(shell: shell, version: version, credentials: credentialStatus, pause: pauseStatus, reveal: revealStatus)
                     .build(includeWindows: includeWindows)
             }
         }
         return StatusJSON.string(from: status)
+    }
+
+    /// The reveals as `status` reports them (ofs-925): counts from `SessionReveals` and the clipboard gate's loans.
+    static func revealStatus(of reveals: SessionReveals) -> RevealStatus {
+        let snapshot = reveals.snapshot
+        return RevealStatus(shown: snapshot.revealed.count, refusedCalls: snapshot.refusedCalls, refusedByTool: snapshot.refusedByTool,
+                            personPastes: PasteboardGate.loansMade, refusedPasteCommands: PasteboardGate.refusedPasteCommandCount,
+                            cutShortPastes: PasteboardGate.abandonedLoanCount)
     }
 
     /// Pauses or resumes every session as the status menu does (ofs-ml8.13), or reads the pause. The change is stored and

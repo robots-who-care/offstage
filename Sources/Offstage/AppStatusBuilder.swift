@@ -17,6 +17,8 @@ struct AppStatusBuilder {
     var credentials: CredentialStatus? = nil
     /// The pause of every session and its refusal counts (ofs-ml8.13), read by the caller.
     var pause: PauseStatus? = nil
+    /// The person's reveals: sessions shown, calls refused, pastes lent (ofs-925), read by the caller.
+    var reveal: RevealStatus? = nil
 
     func build(includeWindows: Bool) -> AppStatus {
         let assessment = shell.iconAssessment()
@@ -30,13 +32,14 @@ struct AppStatusBuilder {
             menuSessions: shell.shownSessionRows()?.map(Self.menuSessionStatus(from:)),
             credentials: credentials, iconDescription: shell.iconDescription(),
             iconDescriptions: Dictionary(uniqueKeysWithValues: StatusIconState.allCases.map { ($0.rawValue, $0.accessibilityDescription) }),
-            pause: pause)
+            pause: pause, reveal: reveal)
     }
 
     // MARK: Pieces
 
     private static func menuSessionStatus(from row: SessionMenuRow) -> MenuSessionStatus {
-        MenuSessionStatus(title: row.title, subtitle: row.subtitle, badge: row.badge.rawValue, toolTip: row.toolTip)
+        MenuSessionStatus(title: row.title, subtitle: row.subtitle, badge: row.badge.rawValue, toolTip: row.toolTip,
+                          shown: row.isRevealed ? true : nil)
     }
 
     /// The counters by their snake_case keys, so the report and `--counters` agree.

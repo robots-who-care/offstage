@@ -31,7 +31,17 @@ public enum StatusRenderer {
             lines.append("Credentials: \(credentials.provider) \(credentials.state)" + (credentials.detail.map { " (\($0))" } ?? ""))
         }
         if let pause = app.pause { lines.append(pauseLine(pause)) }
+        if let reveal = app.reveal { lines.append(revealLine(reveal)) }
         return lines
+    }
+
+    /// How many sessions the person has in a reveal window (ofs-925), what their reveals refused and what they lent.
+    static func revealLine(_ reveal: RevealStatus) -> String {
+        var line = "Reveal: \(reveal.shown) session(s) shown; \(reveal.refusedCalls) call(s) refused since launch; "
+            + "\(reveal.personPastes) paste(s) lent"
+        if reveal.cutShortPastes > 0 { line += ", \(reveal.cutShortPastes) cut short" }
+        if reveal.refusedPasteCommands > 0 { line += "; \(reveal.refusedPasteCommands) paste command(s) refused into other views" }
+        return line
     }
 
     /// Whether every session is paused (ofs-ml8.13) and how many calls the pause refused.

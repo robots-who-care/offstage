@@ -88,14 +88,18 @@ public struct AppStatus: Codable, Equatable, Sendable {
     /// Whether the person has paused every session, and the calls refused since (ofs-ml8.13). Nil from an app that
     /// predates it.
     public var pause: PauseStatus?
+    /// The sessions shown to the person in a reveal window and what their reveals refused or lent (ofs-ml8.3, ofs-ml8.14,
+    /// ofs-925). Nil from an app that predates it.
+    public var reveal: RevealStatus?
 
     public init(
         pid: Int, version: String, iconState: String, iconReasons: [String], counters: [String: Int],
         suppression: [String: Int], footprint: FootprintStatus, sharedProcesses: [ProcessStatus],
         windows: [WindowStatus]?, launchMs: Double? = nil, menuSessions: [MenuSessionStatus]? = nil,
         credentials: CredentialStatus? = nil, iconDescription: String? = nil, iconDescriptions: [String: String]? = nil,
-        pause: PauseStatus? = nil
+        pause: PauseStatus? = nil, reveal: RevealStatus? = nil
     ) {
+        self.reveal = reveal
         self.pause = pause
         self.iconDescription = iconDescription
         self.iconDescriptions = iconDescriptions
@@ -114,7 +118,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case pid, version, counters, suppression, footprint, windows, credentials, pause
+        case pid, version, counters, suppression, footprint, windows, credentials, pause, reveal
         case launchMs = "launch_ms"
         case iconState = "icon_state"
         case iconReasons = "icon_reasons"
@@ -155,6 +159,43 @@ public struct PauseStatus: Codable, Equatable, Sendable {
     }
 }
 
+/// The person's reveals as `status` reports them (ofs-925): how many sessions are shown in a reveal window now, the agent
+/// calls refused because their session was shown, and the person's pastes in a revealed page (ofs-ml8.14). Counts only:
+/// no session id, no call's arguments, nothing of a page or of the person's clipboard.
+public struct RevealStatus: Codable, Equatable, Sendable {
+    /// Sessions shown to the person in a reveal window now.
+    public var shown: Int
+    /// Action calls refused because their session was shown, since the app started.
+    public var refusedCalls: Int
+    /// `refusedCalls` by tool name.
+    public var refusedByTool: [String: Int]
+    /// The person's pastes in a revealed page that lent them their clipboard, since the app started.
+    public var personPastes: Int
+    /// Paste commands refused into a view the person was not using while their clipboard was lent; 0 in a correct run.
+    public var refusedPasteCommands: Int
+    /// Lent pastes a page's write cut short, so the paste pasted nothing.
+    public var cutShortPastes: Int
+
+    public init(shown: Int, refusedCalls: Int, refusedByTool: [String: Int], personPastes: Int = 0, refusedPasteCommands: Int = 0,
+                cutShortPastes: Int = 0) {
+        self.shown = shown
+        self.refusedCalls = refusedCalls
+        self.refusedByTool = refusedByTool
+        self.personPastes = personPastes
+        self.refusedPasteCommands = refusedPasteCommands
+        self.cutShortPastes = cutShortPastes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case shown
+        case refusedCalls = "refused_calls"
+        case refusedByTool = "refused_by_tool"
+        case personPastes = "person_pastes"
+        case refusedPasteCommands = "refused_paste_commands"
+        case cutShortPastes = "cut_short_pastes"
+    }
+}
+
 /// The credential provider as `status` reports it (ofs-57v.2).
 public struct CredentialStatus: Codable, Equatable, Sendable {
     /// The provider's name, such as `1password`.
@@ -178,16 +219,20 @@ public struct MenuSessionStatus: Codable, Equatable, Sendable {
     public var subtitle: String?
     public var badge: String
     public var toolTip: String?
+    /// True while the session is shown to the person in a reveal window (ofs-925), whatever its badge says; absent
+    /// otherwise and from an app that predates it.
+    public var shown: Bool?
 
-    public init(title: String, subtitle: String?, badge: String, toolTip: String?) {
+    public init(title: String, subtitle: String?, badge: String, toolTip: String?, shown: Bool? = nil) {
         self.title = title
         self.subtitle = subtitle
         self.badge = badge
         self.toolTip = toolTip
+        self.shown = shown
     }
 
     private enum CodingKeys: String, CodingKey {
-        case title, subtitle, badge
+        case title, subtitle, badge, shown
         case toolTip = "tool_tip"
     }
 }

@@ -102,6 +102,25 @@ struct StatusReportTests {
         #expect(!StatusRenderer.render(sampleReport()).contains("Pause:"))
     }
 
+    @Test("the reveals round-trip under snake_case keys, show in the listing, and are left out when absent (ofs-925)")
+    func reveal() throws {
+        var report = sampleReport()
+        report.app.reveal = RevealStatus(shown: 1, refusedCalls: 4, refusedByTool: ["click": 3, "fill": 1], personPastes: 2)
+        report.app.menuSessions = [MenuSessionStatus(title: "Docs research", subtitle: nil, badge: "shown", toolTip: nil, shown: true),
+                                   MenuSessionStatus(title: "notes", subtitle: nil, badge: "idle", toolTip: nil)]
+        let json = report.jsonString()
+        #expect(json.contains(#""reveal":{"cut_short_pastes":0,"person_pastes":2,"refused_by_tool":{"click":3,"fill":1},"refused_calls":4,"refused_paste_commands":0,"shown":1}"#),
+                "\(json)")
+        #expect(json.contains(#""shown":true"#), "the shown row says so")
+        #expect(json.components(separatedBy: #""shown":"#).count == 3, "only the shown row and the app-level count carry it")
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+        #expect(StatusRenderer.render(report).contains("Reveal: 1 session(s) shown; 4 call(s) refused since launch; 2 paste(s) lent"))
+        report.app.reveal = RevealStatus(shown: 0, refusedCalls: 4, refusedByTool: [:], personPastes: 2, refusedPasteCommands: 1, cutShortPastes: 1)
+        #expect(StatusRenderer.render(report).contains("Reveal: 0 session(s) shown; 4 call(s) refused since launch; 2 paste(s) lent, 1 cut short; 1 paste command(s) refused into other views"))
+        #expect(!sampleReport().jsonString().contains("reveal"), "an app that predates the reveal reports none")
+        #expect(!StatusRenderer.render(sampleReport()).contains("Reveal:"))
+    }
+
     @Test("the listing names the processes, footprints, state times and non-zero counters")
     func rendering() {
         let text = StatusRenderer.render(sampleReport())
