@@ -25,6 +25,9 @@ import OffstageEngine
 /// - **Pause.** While the person has paused every session (ofs-ml8.13, `SessionPause`) a steps call is refused whole, before
 ///   its plan is read. A pause that begins while a call runs lets the running step finish and stops the call before the next
 ///   one; the reply begins `paused:`, reports the steps that ran and lists the rest as not run.
+/// - **Reveal.** While the person looks at the caller's session in a window they opened (ofs-ml8.3, `SessionReveals`) a
+///   steps call is refused whole, before its plan is read. A reveal that begins while a call runs refuses each later action
+///   step as a call alone would be, so the call stops at the first one, as at any failed step; read steps still run.
 /// - **Secrets.** A fill step's secret fields are redacted from every step's reply, the spill files of later steps
 ///   included, not only from the fill's own (`ResponseContract.redactingAlso`): from what came from the page or the agent,
 ///   as the fill redacts its own, so a short secret leaves later steps' refs and timings alone (`CallSecretRedaction`,
@@ -71,6 +74,7 @@ public struct StepsToolHandler: ToolHandling {
         do {
             // While every session is paused (ofs-ml8.13) the call is refused whole, before its plan is read.
             if handler.pause?.refuses(call) == true { throw SessionRefusal(message: SessionPause.refusal) }
+            if handler.reveals?.refuses(call) == true { throw SessionRefusal(message: SessionReveals.refusal) }
             // The gate admits the steps call here and then each step, as a call alone, so a session refused while the call
             // runs starts no further step. Admitting one request several times is harmless: `admit` only checks
             // (`SessionCallGate`), and notices are taken once, by the reply they land in.
@@ -82,9 +86,11 @@ public struct StepsToolHandler: ToolHandling {
             return await refused(refusal.message, for: call)
         }
         // The steps handler checks the pause itself, between steps, so a step is never refused halfway as a failure of its own.
+        // A reveal is checked per step (ofs-ml8.3): an action step of a session the person is looking at is refused as a call
+        // alone would be, and the call stops there.
         let stepHandler = ContractToolHandler(
             runner: handler.runner, contract: handler.contract.redactingAlso(plan.secrets),
-            gate: handler.gate)
+            gate: handler.gate, reveals: handler.reveals)
         var report = StepsReport(planned: plan.steps.map(\.tool))
         let started = ContinuousClock.now
         for (index, step) in plan.steps.enumerated() {

@@ -29,7 +29,7 @@ extension WebKitSession {
             guard left > .zero else { throw .timedOut(operation: "taking the screenshot") }
             return left
         }
-        let first = try await whileUnblocked(tab) { () async throws(EngineError) -> ScreenshotPass in
+        let first = try await whileUnblocked(tab, observesOnly: true) { () async throws(EngineError) -> ScreenshotPass in
             let area = try await tab.screenshotArea(target, timeout: try remaining())
             return try await tab.screenshotPass(area, timeout: try remaining())
         }
@@ -61,7 +61,7 @@ extension WebKitSession {
                 let left = ContinuousClock.now.duration(to: deadline)
                 do throws(EngineError) {
                     guard left > .seconds(1) else { throw .timedOut(operation: "the screenshot while the page rendered") }
-                    live = try await whileUnblocked(tab) { () async throws(EngineError) -> ScreenshotPass in
+                    live = try await whileUnblocked(tab, observesOnly: true) { () async throws(EngineError) -> ScreenshotPass in
                         try await tab.screenshotPass(first.area, videoWait: videos > 0 ? Self.screenshotVideoWait : .zero, timeout: left)
                     }
                 } catch {

@@ -6,8 +6,11 @@ import SPIGuard
 ///
 /// The status item's window and its menu are chrome the user asked for, so windows at the status
 /// bar level or above are ignored. A window the person asked for (`HostCounters.attributePersonWindow(_:)`: the reopen
-/// fallback window, the first run, ofs-ml8.18) is counted apart, as attributed. Windows are polled, not observed,
-/// because the window server's answer is the ground truth the invisibility claim is about.
+/// fallback window, the first run, ofs-ml8.18; a session's reveal window, ofs-ml8.3) is counted apart, as attributed, and
+/// so are the windows AppKit shows for it while it is on a display (`WindowTally`): its child windows and sheets (a revealed
+/// page's date picker or suggestion list, the open panel of its file chooser), and, over a reveal window only, small windows
+/// over it (the text input windows a person's typing brings up: the input source indicator, the accent menu). Windows are
+/// polled, not observed, because the window server's answer is the ground truth the invisibility claim is about.
 ///
 /// The poll rate follows the need (ofs-o0a): every 100 ms while an attribution scope is open,
 /// when an agent action may be making windows, and once a second otherwise, which costs a few
@@ -83,7 +86,8 @@ final class WindowWatcher: CounterWatcher {
 
     private func poll() {
         lastPoll = Date()
-        tally.record(visible: OnScreenWindows.ownVisibleWindowNumbers(), personWindows: counters.personWindowNumbers())
+        tally.record(visible: OnScreenWindows.ownVisibleWindows(), personWindows: counters.personWindowNumbers(),
+                     riderAnchors: counters.riderAnchorNumbers())
         counters.setOwnWindowsOnDisplay(tally.unattributed.count)
         counters.setAttributedWindowsOnDisplay(tally.attributed.count)
     }
@@ -91,6 +95,11 @@ final class WindowWatcher: CounterWatcher {
 
 /// The distinct window numbers seen on a display, split into the person's windows and the rest.
 struct WindowTally: Equatable {
+    /// The largest window, in points each way, counted as the person's for lying over one of their reveal windows: the text
+    /// input windows AppKit shows over a field being typed in (the input source indicator and the accent menu measured
+    /// 66 × 22 and 82 × 50 over spike 10's revealed window). Anything larger is judged on its own.
+    static let riderLimit: CGFloat = 480
+
     /// Windows nobody asked to see: each one is a steal.
     private(set) var unattributed: Set<Int> = []
     /// Windows the person asked for. A number stays here once seen, so the window still counts as theirs while the
@@ -100,8 +109,24 @@ struct WindowTally: Equatable {
     /// Adds one poll: `visible`, the numbers on a display now, and `personWindows`, the numbers of the windows the
     /// person asked for that exist now. A number counted as unattributed before it was marked stays counted.
     mutating func record(visible: Set<Int>, personWindows: Set<Int>) {
-        attributed.formUnion(visible.intersection(personWindows))
-        unattributed.formUnion(visible.subtracting(attributed))
+        record(visible: Dictionary(uniqueKeysWithValues: visible.map { ($0, CGRect.null) }), personWindows: personWindows)
+    }
+
+    /// Adds one poll with each visible window's bounds (window server coordinates). `riderAnchors` are the numbers of the
+    /// person's reveal windows (`HostCounters.attributePersonWindow(_:acceptsRiders:)`): a window no larger than
+    /// `riderLimit` each way that overlaps one of them on a display now is counted as theirs too, since AppKit put it there
+    /// for the typing the person is doing in that window. Over any other window of theirs (Settings, the first run, the
+    /// fallback window) it is judged on its own. A number counted as unattributed before stays counted.
+    mutating func record(visible: [Int: CGRect], personWindows: Set<Int>, riderAnchors: Set<Int> = []) {
+        let people = visible.filter { personWindows.contains($0.key) }
+        let anchors = people.filter { riderAnchors.contains($0.key) }
+        let riders = visible.filter { number, bounds in
+            !personWindows.contains(number) && !bounds.isNull && bounds.width <= Self.riderLimit && bounds.height <= Self.riderLimit
+                && anchors.values.contains { $0.intersects(bounds) }
+        }
+        attributed.formUnion(people.keys)
+        attributed.formUnion(riders.keys)
+        unattributed.formUnion(Set(visible.keys).subtracting(attributed))
     }
 }
 
@@ -111,6 +136,7 @@ enum OnScreenWindows {
     private struct Entry {
         let number: Int
         let level: Int
+        let bounds: CGRect
         let isOnDisplay: Bool
         let isTransparent: Bool
     }
@@ -123,17 +149,27 @@ enum OnScreenWindows {
     /// The window numbers of this process's windows that are on a display, not transparent, and
     /// below the status bar level.
     static func ownVisibleWindowNumbers(provider: DisplayGeometry.Provider = .system) -> Set<Int> {
+        Set(ownVisibleWindows(provider: provider).keys)
+    }
+
+    /// The same windows with their bounds, in window server coordinates.
+    static func ownVisibleWindows(provider: DisplayGeometry.Provider = .system) -> [Int: CGRect] {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
-        return ownVisibleWindowNumbers(
-            in: windows, ownProcessID: ProcessInfo.processInfo.processIdentifier, displays: displayBounds(provider))
+        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [:] }
+        return ownVisibleWindows(in: windows, ownProcessID: ProcessInfo.processInfo.processIdentifier, displays: displayBounds(provider))
     }
 
     /// The same count over a given window list and display frames, so a test can model a display that is
     /// online but asleep without sleeping one.
     static func ownVisibleWindowNumbers(in windows: [[String: Any]], ownProcessID: Int32, displays: [CGRect]) -> Set<Int> {
-        Set(ownEntries(in: windows, ownProcessID: ownProcessID, displays: displays)
-            .filter { $0.level < statusBarLevel && $0.isOnDisplay && !$0.isTransparent }.map(\.number))
+        Set(ownVisibleWindows(in: windows, ownProcessID: ownProcessID, displays: displays).keys)
+    }
+
+    /// The visible windows with their bounds over a given window list and display frames.
+    static func ownVisibleWindows(in windows: [[String: Any]], ownProcessID: Int32, displays: [CGRect]) -> [Int: CGRect] {
+        Dictionary(ownEntries(in: windows, ownProcessID: ownProcessID, displays: displays)
+            .filter { $0.level < statusBarLevel && $0.isOnDisplay && !$0.isTransparent }.map { ($0.number, $0.bounds) },
+                   uniquingKeysWith: { first, _ in first })
     }
 
     private static func ownEntries(in windows: [[String: Any]], ownProcessID: Int32, displays: [CGRect]) -> [Entry] {
@@ -143,7 +179,7 @@ enum OnScreenWindows {
                   let boundsInfo = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsInfo) else { return nil }
             return Entry(
-                number: number, level: info[kCGWindowLayer as String] as? Int ?? 0,
+                number: number, level: info[kCGWindowLayer as String] as? Int ?? 0, bounds: bounds,
                 isOnDisplay: DisplayGeometry.isOnDisplay(bounds, displays: displays),
                 isTransparent: (info[kCGWindowAlpha as String] as? Double ?? 1) <= minimumVisibleAlpha)
         }

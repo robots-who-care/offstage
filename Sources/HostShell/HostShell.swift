@@ -4,7 +4,7 @@ import SPIGuard
 
 /// The app's shell: the private state folder, the status item, the invisibility counters, the stored settings and the
 /// windows a person asks for (the reopen fallback window and the first run, ofs-ml8.18; the Settings window, ofs-ml8.19;
-/// the quit warning, ofs-aua; all through `PersonWindowCoordinator`).
+/// the quit warning, ofs-aua; a session's reveal window, ofs-ml8.3; all through `PersonWindowCoordinator`).
 /// `AppController` owns one and calls `start()` at launch and `stop()` at quit; later modules
 /// reach the counters and the state folder through it.
 @MainActor
@@ -37,6 +37,8 @@ public final class HostShell {
     private var iconTimer: DispatchSourceTimer?
     /// The app's pause of every session (ofs-ml8.13), which lives in the tool layer; nil until the app sets it.
     private var pauseSwitch: PauseSwitch?
+    /// What choosing a session row does (ofs-ml8.3): the app's reveal; nil until the app sets it.
+    private var revealHandler: (@MainActor (String) -> Void)?
 
     /// How the shell reads and changes the pause of every session (ofs-ml8.13). The pause itself lives with the tool
     /// calls, which the shell does not import; the app stores it and logs each change.
@@ -99,8 +101,10 @@ public final class HostShell {
             settings: settingsSource(),
             quit: PersonWindowCoordinator.QuitAccess(
                 sessions: { [weak self] in self?.quitSessions() ?? [] }, terminate: { NSApp.terminate(nil) }),
+            revealFrames: RevealFrameMemory(stateDirectory: stateProblem == nil ? stateDirectory : nil),
             log: { HostLog.host.notice("\($0, privacy: .public)") })
         statusItem?.onSettings = { [weak self] in self?.showSettings() }
+        statusItem?.onRevealSession = revealHandler
         statusItem?.onQuit = { [weak self] in self?.requestQuit() }
         statusItem?.onSetPaused = { [weak self] paused in self?.setAllSessionsPaused(paused) }
         startIconTimer()
@@ -144,6 +148,34 @@ public final class HostShell {
     /// logout, restart or shutdown, a SIGTERM, or another terminate request. That quit goes on as it would with no alert.
     public func closeQuitWarning(because reason: String) {
         personWindows?.closeQuitWarning(because: reason)
+    }
+
+    // MARK: Reveal (ofs-ml8.3)
+
+    /// Tells the shell what choosing a session row in the status menu does: the app's reveal of that session, with its
+    /// Claude session id. Only the person's choice reaches it.
+    public func setRevealHandler(_ handler: @escaping @MainActor (String) -> Void) {
+        revealHandler = handler
+        statusItem?.onRevealSession = handler
+    }
+
+    /// Shows a session's page in its reveal window (`PersonWindowCoordinator.showReveal`), or brings the open one forward.
+    /// Before `start()` it does nothing.
+    public func showReveal(_ request: RevealRequest) {
+        personWindows?.showReveal(request)
+    }
+
+    /// Brings the session's open reveal window forward; false when it has none.
+    @discardableResult
+    public func bringRevealForward(_ claudeSessionID: String) -> Bool {
+        personWindows?.bringRevealForward(claudeSessionID) ?? false
+    }
+
+    /// Takes the session's reveal window down without its close handler (the app hid the session itself); false when it
+    /// has none.
+    @discardableResult
+    public func closeReveal(_ claudeSessionID: String) -> Bool {
+        personWindows?.closeReveal(claudeSessionID) ?? false
     }
 
     /// Tells the shell how to read and change the pause of every session (ofs-ml8.13): the menu's pause item follows it

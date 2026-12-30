@@ -83,8 +83,12 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         try await self.session(session).openTabFollowingHosting().id
     }
 
+    /// Refused (`humanActive`) while the session's pages are in the person's window (ofs-ml8.3): closing a tab is an action,
+    /// and the tab may be the one they are looking at.
     public func closeTab(_ tab: TabID) async throws(EngineError) {
-        try owner(of: tab).closeTab(tab)
+        let session = try owner(of: tab)
+        guard !session.isRevealed else { throw .humanActive }
+        session.closeTab(tab)
     }
 
     public func tabs(in session: SessionID) async throws(EngineError) -> [TabSummary] {
@@ -120,7 +124,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         let mark = session.fillLockMark(for: target)
         let outcome: Result<PageContent, EngineError>
         do {
-            outcome = .success(try await session.whileUnblocked(target, kind: .read) { () async throws(EngineError) in
+            outcome = .success(try await session.whileUnblocked(target, kind: .read, observesOnly: true) { () async throws(EngineError) in
                 try await target.read(as: mode, timeout: timeout)
             })
         } catch {
@@ -331,8 +335,12 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         try self.tab(tab).dialogs.openDialogs
     }
 
+    /// Refused (`humanActive`) while the session's pages are in the person's window (ofs-ml8.3), as every call that acts on
+    /// a page is.
     public func answerDialog(_ answer: DialogAnswer, in tab: TabID) async throws(EngineError) -> PageDialog {
-        guard let dialog = try self.tab(tab).dialogs.answer(answer) else {
+        let (session, page) = try lookup(tab)
+        guard !session.isRevealed else { throw .humanActive }
+        guard let dialog = page.dialogs.answer(answer) else {
             throw .invalidRequest("no confirm or prompt is open on tab \(tab)")
         }
         return dialog
@@ -399,7 +407,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         let (session, page) = try lookup(tab)
         let wait = page.settle.makeWait(request)
         if let dialog = session.blockingDialog(for: page) { return wait.outcome(endingWith: .heldDialog(dialog)) }
-        return try await session.whileUnblocked(page, ifDialogOpens: { dialog in
+        return try await session.whileUnblocked(page, observesOnly: true, ifDialogOpens: { dialog in
             wait.endTimerLease()
             return .success(wait.outcome(endingWith: .heldDialog(dialog)))
         }) {
@@ -417,7 +425,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         let wait = ConditionWait(tab: page, condition: condition, timeout: timeout)
         if let dialog = session.blockingDialog(for: page) { return wait.outcome(endingWith: .heldDialog(dialog)) }
         do {
-            return try await session.whileUnblocked(page, ifDialogOpens: { dialog in
+            return try await session.whileUnblocked(page, observesOnly: true, ifDialogOpens: { dialog in
                 wait.end(abortingSlices: false)
                 return .success(wait.outcome(endingWith: .heldDialog(dialog)))
             }) { () async throws(EngineError) in
@@ -434,7 +442,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     public func focusedElement(in tab: TabID) async throws(EngineError) -> FocusedElement? {
         let (session, page) = try lookup(tab)
         let webView = page.webView
-        return try await session.whileUnblocked(page, kind: .read) { () async throws(EngineError) -> FocusedElement? in
+        return try await session.whileUnblocked(page, kind: .read, observesOnly: true) { () async throws(EngineError) -> FocusedElement? in
             try await FocusedElementReader.read(in: webView)
         }
     }

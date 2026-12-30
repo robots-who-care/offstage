@@ -3,10 +3,11 @@ import AppKit
 /// The reopen fallback window (ofs-ml8.18): when a person opens Offstage again and its icon is not in the menu bar,
 /// this small window shows the status menu's items, with a note on bringing the icon back.
 ///
-/// It is built from the live status menu: one control per item that has a `StatusMenuEntry`, in order. Text items (the
-/// session rows, "No sessions") are labels, with a session's subtitle and badge; an item with an action (Settings… and
-/// Quit Offstage, the items hidden behind the menu's icon row) is a labelled button that sends the item's own action,
-/// with its key equivalent (⌘, and ⌘Q); an item with a submenu would be a pull-down button holding copies of the
+/// It is built from the live status menu: one control per item that has a `StatusMenuEntry`, in order. Text items
+/// ("No sessions", and the session rows while the app has set no reveal) are labels, with a session's subtitle and badge;
+/// an item with an action (Settings… and Quit Offstage, the items hidden behind the menu's icon row, and each session row
+/// once the app has set its reveal, ofs-ml8.3, dimmed while its session has no page) is a labelled button that sends the
+/// item's own action, with its key equivalent (⌘, and ⌘Q); an item with a submenu would be a pull-down button holding copies of the
 /// submenu's items (the status menu has none since ofs-ml8.19). The icon row itself, a view, gets no control of its own
 /// (ofs-ml8.29). `update(menu:)` follows the menu while the window is open. `shownEntries()` reads back what the
 /// controls show, so a test can compare the window with the menu without showing either. Building the window shows

@@ -31,6 +31,9 @@ public final class HostCounters {
     /// The windows the person asked for. Weak: a closed window drops out, and its number stays attributed in the
     /// window watcher's tally.
     private let personWindows = NSHashTable<NSWindow>.weakObjects()
+    /// The person's windows that small windows over them are attributed to (`WindowTally`): the reveal windows. Weak, as
+    /// `personWindows`.
+    private let riderAnchors = NSHashTable<NSWindow>.weakObjects()
 
     /// `now` is a seam for tests.
     public init(now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
@@ -89,9 +92,13 @@ public final class HostCounters {
     }
 
     /// Marks `window` as one the person asked for: the window watcher counts it under `attributed_windows_on_display`,
-    /// never `own_windows_on_display`. Call it before the window is first ordered in.
-    public func attributePersonWindow(_ window: NSWindow) {
+    /// never `own_windows_on_display`. Call it before the window is first ordered in. With `acceptsRiders` (a session's
+    /// reveal window, ofs-ml8.3, where the person types into a page), small windows that lie over it while it is on a
+    /// display are counted as theirs too: the text input windows AppKit shows for their typing (`WindowTally`). Over any
+    /// other window of theirs, such a window is judged on its own.
+    public func attributePersonWindow(_ window: NSWindow, acceptsRiders: Bool = false) {
         personWindows.add(window)
+        if acceptsRiders { riderAnchors.add(window) }
     }
 
     /// True when `window` was marked with `attributePersonWindow(_:)` and still exists.
@@ -99,9 +106,30 @@ public final class HostCounters {
         personWindows.contains(window)
     }
 
-    /// The window-server numbers of the person's windows that have one (a window gets it when first ordered in).
+    /// True when `window` was marked with `acceptsRiders` and still exists.
+    func isRiderAnchor(_ window: NSWindow) -> Bool {
+        riderAnchors.contains(window)
+    }
+
+    /// The window-server numbers of the person's windows marked `acceptsRiders` that have one.
+    func riderAnchorNumbers() -> Set<Int> {
+        Set(riderAnchors.allObjects.map(\.windowNumber).filter { $0 > 0 })
+    }
+
+    /// The window-server numbers of the person's windows that have one (a window gets it when first ordered in), with the
+    /// windows AppKit attached to them: child windows (a revealed page's date picker or suggestion list) and sheets (the open
+    /// panel of a revealed page's file chooser, ofs-ml8.3), and theirs in turn.
     func personWindowNumbers() -> Set<Int> {
-        Set(personWindows.allObjects.map(\.windowNumber).filter { $0 > 0 })
+        var numbers: Set<Int> = []
+        var pending = personWindows.allObjects
+        var seen: Set<ObjectIdentifier> = []
+        while let window = pending.popLast() {
+            guard seen.insert(ObjectIdentifier(window)).inserted else { continue }
+            if window.windowNumber > 0 { numbers.insert(window.windowNumber) }
+            pending += window.childWindows ?? []
+            if let sheet = window.attachedSheet { pending.append(sheet) }
+        }
+        return numbers
     }
 
     // MARK: Counting

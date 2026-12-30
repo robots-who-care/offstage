@@ -198,9 +198,12 @@ final class WebKitTab {
     /// settle wait or a script. The hosting switch is refused then.
     var hasPageCallRunning: Bool { surfaces.openPageCalls > 0 }
 
-    /// File choosers the page has open now. Offstage cancels each at once, so this is 0 between calls; it exists for the
-    /// seam a revealed session or uploads will add (`FileChooserPolicy`).
+    /// File choosers the page has open now: 0 between calls on a hidden page, which cancels each at once; an open panel the
+    /// person has not answered yet on a revealed one (ofs-ml8.3, `FileChooserPolicy`).
     var openFileChoosers: Int { uiDelegate.openFileChoosers }
+
+    /// Open panels shown to the person for this tab's revealed page (ofs-ml8.3).
+    var shownFileChoosers: Int { uiDelegate.shownFileChoosers }
 
     convenience init(id: TabID, dataStore: WKWebsiteDataStore, startsMuted: Bool, hosting: HostingMode,
                      lifecycle: (any TabLifecycleHandling)?, dialogHoldLimit: Duration = TabDialogs.defaultHoldLimit,

@@ -700,9 +700,9 @@ struct NativeSurfaceTests {
         await rig.stop()
     }
 
-    @Test("the file chooser policy cancels in v1 whether or not a person is looking (the seam for ofs-xqd.6 and ofs-ml8.3)")
+    @Test("the file chooser policy cancels a hidden page's chooser and shows the person a panel only for a revealed one (ofs-ml8.3)")
     func fileChooserPolicySeam() {
         #expect(FileChooserPolicy.decide(isRevealed: false) == .cancel)
-        #expect(FileChooserPolicy.decide(isRevealed: true) == .cancel)
+        #expect(FileChooserPolicy.decide(isRevealed: true) == .showPanel)
     }
 }

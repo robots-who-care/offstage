@@ -98,7 +98,7 @@ Sightings in this task: no window of ours was observed over a display. There was
 ## Limits and follow-ups
 
 - Hidden-but-open state: after a datalist fill or a page `showPicker()`, the suggestions or date picker is logically open (`:open` true) but never attached. A page can observe that. Keys sent to a field whose suggestion list is open (Enter, ArrowUp, ArrowDown) go to the unattached list; that was not measured.
-- `setRevealed` switches the page guard only in the main frame's current document. The reveal task (ofs-ml8.3) must re-apply it after each main-frame load and decide how to handle iframes.
+- `setRevealed` switches the page guard in the main frame's current document at once; while a view is revealed, a document-start script in the guard's world keeps the guard off in every later document and frame, and the reveal (ofs-ml8.3) switches frames already loaded through the reader's frame enumeration (best effort; docs/architecture.md, "Reveal and hide").
 - Not covered by measurement here:
   - context menus: no tool sends a right click;
   - form validation bubbles: an `NSPopover` anchored to the web view, which `PopoverGate` would claim, but no case was run;

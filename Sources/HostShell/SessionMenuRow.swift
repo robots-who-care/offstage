@@ -2,8 +2,8 @@ import Foundation
 
 /// What a session in the menubar list is doing, shown as the badge on its row.
 ///
-/// Only the badges the registry can tell today are produced: `driving`, `idle`, `needsYou`, `detached`
-/// and `paused` (ofs-ml8.13). `suspended` and `unloaded` need the engine's hosting state, `waitingForApproval`
+/// Only the badges the registry can tell today are produced: `driving`, `idle`, `needsYou`, `detached`,
+/// `paused` (ofs-ml8.13) and `shown` (ofs-ml8.3). `suspended` and `unloaded` need the engine's hosting state, `waitingForApproval`
 /// needs the 1Password approval (ofs-ml8.7) and `optedOut` needs the opt-out action (ofs-ml8.9);
 /// each later task supplies its own input and the row already knows its wording.
 public enum SessionBadge: String, CaseIterable, Sendable, Equatable {
@@ -17,6 +17,9 @@ public enum SessionBadge: String, CaseIterable, Sendable, Equatable {
     case detached
     /// The person paused every session from the status menu (ofs-ml8.13): the agent's actions are refused.
     case paused
+    /// The person is looking at the session in a window they opened from its row (ofs-ml8.3): the agent's actions on it are
+    /// refused until the window closes.
+    case shown
 }
 
 /// The facts of one session that the menu row is made from.
@@ -33,13 +36,19 @@ public struct SessionMenuFacts: Sendable, Equatable {
     public var callsWaitingForHuman: Int
     /// Whether the person has paused every session (ofs-ml8.13).
     public var isPaused: Bool
+    /// Whether the session has a page the person could be shown (ofs-ml8.3): its browser exists and has a tab.
+    public var canReveal: Bool
+    /// Whether the person is looking at the session in a window now (ofs-ml8.3).
+    public var isRevealed: Bool
 
     public init(
         claudeSessionID: String, sessionName: String? = nil, projectFolder: String, profile: String, tabTitle: String? = nil,
         isDetached: Bool = false, keepUntil: Date? = nil, callsWorking: Int = 0, callsWaitingForHuman: Int = 0,
-        isPaused: Bool = false
+        isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false
     ) {
         self.isPaused = isPaused
+        self.canReveal = canReveal
+        self.isRevealed = isRevealed
         self.claudeSessionID = claudeSessionID
         self.sessionName = sessionName
         self.projectFolder = projectFolder
@@ -53,7 +62,8 @@ public struct SessionMenuFacts: Sendable, Equatable {
 }
 
 /// One line of the menubar's session list: the label, the tab title (or what else is worth
-/// saying) beneath it, and the state badge.
+/// saying) beneath it, and the state badge. Choosing the row shows the session's page to the person (ofs-ml8.3), when it
+/// has one.
 public struct SessionMenuRow: Sendable, Equatable {
     /// How many characters of the Claude session id the label shows.
     public static let shortIDLength = 6
@@ -67,12 +77,19 @@ public struct SessionMenuRow: Sendable, Equatable {
     /// `project folder · 6-character session id · profile` for a named session, whose title no
     /// longer says them; nil for an unnamed one, whose title already does.
     public let toolTip: String?
+    /// The Claude session the row stands for, which choosing it shows; nil for a row made without one (tests).
+    public let claudeSessionID: String?
+    /// Whether choosing the row can show the session (ofs-ml8.3): it has a page. A row that cannot is dimmed.
+    public let canReveal: Bool
 
-    public init(title: String, subtitle: String?, badge: SessionBadge, toolTip: String? = nil) {
+    public init(title: String, subtitle: String?, badge: SessionBadge, toolTip: String? = nil, claudeSessionID: String? = nil,
+                canReveal: Bool = false) {
         self.title = title
         self.subtitle = subtitle
         self.badge = badge
         self.toolTip = toolTip
+        self.claudeSessionID = claudeSessionID
+        self.canReveal = canReveal
     }
 
     /// Builds the row for a session as of `now`. `locale` and `timeZone` only shape the keep-until text.
@@ -89,6 +106,9 @@ public struct SessionMenuRow: Sendable, Equatable {
             toolTip = nil
         }
         badge = Self.badge(for: facts)
+        claudeSessionID = facts.claudeSessionID
+        // A shown session can always be brought forward again, whatever its page does meanwhile.
+        canReveal = facts.canReveal || facts.isRevealed
         let keptUntil = facts.isDetached
             ? facts.keepUntil.map { "kept until " + Self.keepUntilText($0, now: now, locale: locale, timeZone: timeZone) }
             : nil
@@ -97,11 +117,13 @@ public struct SessionMenuRow: Sendable, Equatable {
     }
 
     /// A detached session is shown as detached whatever it last did; a call waiting for the human
-    /// outranks everything else, because only it needs the person. While every session is paused an
+    /// outranks everything else, because only it needs the person. A session the person is looking at says so next
+    /// (ofs-ml8.3): its agent's actions are refused while it is shown, paused or not. While every session is paused an
     /// attached session says so, even with a call still finishing: no new action of its agent runs.
     private static func badge(for facts: SessionMenuFacts) -> SessionBadge {
         if facts.isDetached { return .detached }
         if facts.callsWaitingForHuman > 0 { return .needsYou }
+        if facts.isRevealed { return .shown }
         if facts.isPaused { return .paused }
         return facts.callsWorking > 0 ? .driving : .idle
     }

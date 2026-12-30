@@ -22,10 +22,15 @@ import WebKit
 ///   leaves and the new one enters (`keepingOpen`), so the session keeps one window instead of closing it and making
 ///   another. Hidden tabs stay windowless: a view must have no window to be suspended.
 ///
-/// **The reveal seam (ofs-ml8.3).** `park()` is the one place that decides where the window is: the parked origin, alpha 0
-/// and click-through (through the guard). A reveal moves the window on screen there, through `ParkedWindowGuard.reveal()`
-/// and a frame on a display, and must mark every view of the window revealed (`NativePopupSuppression.setRevealed`), since
-/// a window holds more than one. Nothing in this type reveals anything.
+/// **The reveal (ofs-ml8.3; docs/architecture.md, "Reveal and hide").** The window itself never moves: it stays parked, alpha 0
+/// and click-through, and `park()` stays the one place that decides where it is. A reveal lends its content instead: the
+/// stage, with every live view of the session in it, leaves the parked window for a window the person sees (the shell's
+/// reveal panel), and every view on the stage is marked revealed (`NativePopupSuppression.setRevealed`), a view that enters
+/// it meanwhile (a popup the page opens) included. `conceal()` brings the stage back into the parked window and marks every
+/// view hidden again. Moving the stage is a reparent of the same views, as moving a view in or out of the window is: no
+/// navigation. The parked window keeps an empty view meanwhile, so it holds no web view and every check of host windows
+/// stays as it was. When the window closes while revealed (its last view left: the tab closed, the session unloaded, the app
+/// quit), the reveal ends with it and `onRevealEnded` tells whoever showed the stage.
 @MainActor
 final class SessionWindow {
     /// Far enough left and down to clear any realistic display arrangement.
@@ -44,6 +49,10 @@ final class SessionWindow {
     private(set) var windowsMade = 0
     /// Open holds (`keepingOpen`): while any is held, the window stays open with no view in it.
     private var holds = 0
+    /// True between `reveal()` and `conceal()` (or the window closing): the stage is lent to a window the person sees.
+    private(set) var isRevealed = false
+    /// Called once when a reveal ends without `conceal()`: the window closed with its last view while revealed.
+    var onRevealEnded: (@MainActor () -> Void)?
 
     /// The live views in the window, back to front.
     var views: [WKWebView] { stage?.subviews.compactMap { $0 as? WKWebView } ?? [] }
@@ -71,6 +80,8 @@ final class SessionWindow {
         webView.frame = stage.bounds
         webView.autoresizingMask = [.width, .height]
         stage.addSubview(webView)
+        // A view entering a stage the person sees (a popup the revealed page opened) is theirs too.
+        if isRevealed { NativePopupSuppression.setRevealed(true, for: webView) }
         // AppKit makes a text-input window the first time a page is hosted in a window (ofs-iz7).
         HostWindowPolicy.adoptStrayWindows()
     }
@@ -80,6 +91,8 @@ final class SessionWindow {
         guard holds(webView) else { return }
         let layout = outsideLayout.removeValue(forKey: ObjectIdentifier(webView))
         webView.removeFromSuperview()
+        // A view leaving a revealed stage goes back out of the person's sight.
+        if isRevealed { NativePopupSuppression.setRevealed(false, for: webView) }
         webView.autoresizingMask = layout?.mask ?? []
         webView.frame = CGRect(origin: .zero, size: layout?.size ?? webView.frame.size)
         if views.isEmpty, holds == 0 { closeWindow() }
@@ -111,6 +124,7 @@ final class SessionWindow {
         replacement.frame = stage.bounds
         replacement.autoresizingMask = [.width, .height]
         stage.addSubview(replacement, positioned: .above, relativeTo: old)
+        if isRevealed { NativePopupSuppression.setRevealed(true, for: replacement) }
         detach(old)
     }
 
@@ -145,6 +159,34 @@ final class SessionWindow {
         if window != nil { closeWindow() }
     }
 
+    // MARK: The reveal (ofs-ml8.3)
+
+    /// Lends the stage, with every live view of the session in it, to a window the person sees: the parked window keeps an
+    /// empty view of the same size, every view on the stage is marked revealed, and the caller makes the returned stage the
+    /// content of its window. Nil when the session has no window (no live page) or is revealed already. Nothing is ordered,
+    /// moved or made key here; the parked window stays where it is.
+    func reveal() -> Stage? {
+        guard let window, let stage, !isRevealed else { return nil }
+        isRevealed = true
+        window.contentView = NSView(frame: stage.frame)
+        for view in views { NativePopupSuppression.setRevealed(true, for: view) }
+        return stage
+    }
+
+    /// Brings the stage back into the parked window, at the parked window's size, and marks every view on it hidden again.
+    /// The window holding the stage meanwhile gets an empty view in its place. Does nothing when not revealed.
+    func conceal() {
+        guard isRevealed else { return }
+        isRevealed = false
+        guard let stage else { return }
+        for view in views { NativePopupSuppression.setRevealed(false, for: view) }
+        if let lender = stage.window, lender.contentView === stage { lender.contentView = NSView(frame: stage.frame) }
+        guard let window else { return }
+        let size = window.contentView?.frame.size ?? stage.frame.size
+        stage.frame = CGRect(origin: .zero, size: size)
+        window.contentView = stage
+    }
+
     // MARK: The window
 
     private func openWindow(size: CGSize) -> Stage {
@@ -166,8 +208,8 @@ final class SessionWindow {
 
     /// Where the window is: ordered in, to the back and never front (a window the server never lists reports its page
     /// hidden), then moved to the parked origin (ordering can constrain the frame back toward a display), alpha 0 and
-    /// click-through from here on, and kept there by the guard. The reveal seam (ofs-ml8.3): a reveal changes this, and
-    /// nothing else in the engine moves the window.
+    /// click-through from here on, and kept there by the guard. Nothing in the engine moves the window: a reveal (ofs-ml8.3)
+    /// lends the window's content to the person's window instead (`reveal()`).
     private func park(_ window: NSWindow) {
         window.orderBack(nil)
         window.setFrameOrigin(Self.parkedOrigin)
@@ -185,5 +227,12 @@ final class SessionWindow {
         self.window = nil
         stage = nil
         outsideLayout.removeAll()
+        // A window that closes while revealed ends the reveal: no page is left to show.
+        if isRevealed {
+            isRevealed = false
+            let ended = onRevealEnded
+            onRevealEnded = nil
+            ended?()
+        }
     }
 }

@@ -20,6 +20,10 @@ public protocol ToolRunning: Sendable {
 /// With a `pause` (ofs-ml8.13), a call `PauseClass` names an action is refused while the person has paused every
 /// session, before the gate or any tool runs, so nothing reaches a page: the reply is `SessionPause.refusal` and the
 /// gate's notices.
+///
+/// With `reveals` (ofs-ml8.3), such a call is refused the same way while the person is looking at the caller's session in a
+/// window they opened from the status menu, with `SessionReveals.refusal`, and checked again once the gate has admitted it,
+/// since the person may open the window while the call waits there; reads still run.
 public struct ContractToolHandler: ToolHandling {
     // Internal, not private: the steps tool (`StepsToolHandler`) runs each step through a handler of the same runner,
     // contract and gate, and checks the pause itself between steps.
@@ -27,19 +31,25 @@ public struct ContractToolHandler: ToolHandling {
     let contract: ResponseContract
     let gate: (any SessionCallGate)?
     let pause: SessionPause?
+    let reveals: SessionReveals?
 
-    public init(runner: any ToolRunning, contract: ResponseContract, gate: (any SessionCallGate)? = nil, pause: SessionPause? = nil) {
+    public init(runner: any ToolRunning, contract: ResponseContract, gate: (any SessionCallGate)? = nil, pause: SessionPause? = nil,
+                reveals: SessionReveals? = nil) {
         self.runner = runner
         self.contract = contract
         self.gate = gate
         self.pause = pause
+        self.reveals = reveals
     }
 
     public func handle(_ call: ToolCall) async throws -> CallTool.Result {
         var reply: ToolReply
         do {
             if pause?.refuses(call) == true { throw SessionRefusal(message: SessionPause.refusal) }
+            if reveals?.refuses(call) == true { throw SessionRefusal(message: SessionReveals.refusal) }
             try await gate?.admit(call.caller)
+            // The gate may have held the call while the person opened the session's window.
+            if reveals?.refuses(call) == true { throw SessionRefusal(message: SessionReveals.refusal) }
             reply = try await runner.run(call)
         } catch let error as EngineError {
             reply = .failure(EngineToolCall.message(for: error))

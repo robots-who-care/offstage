@@ -31,6 +31,13 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// The person's pause of every session (ofs-ml8.13): read by every tool call, changed from the status menu (and the
     /// dev hook), kept in settings.json.
     private let pause: AppPause
+    /// The sessions the person has open in a reveal window (ofs-ml8.3): read by every tool call, which refuses a revealed
+    /// session's actions; changed only by the person's reveal (`AppReveal`).
+    private let reveals = SessionReveals()
+    /// The session registry, which the reveal asks for a session's current tab.
+    private let registry: SessionRegistry
+    /// The person's reveal of a session from the status menu (ofs-ml8.3); nil without a shell.
+    private var reveal: AppReveal?
     private var quit = QuitState()
     private var terminateRequests = 0
     /// When NSWorkspace last announced a logout, restart or shutdown (`followPowerOff`).
@@ -90,11 +97,13 @@ final class AppController: NSObject, NSApplicationDelegate {
         self.pause = pause
         // A new session name reaches the menu at once, not at the shell's next once-a-second refresh.
         LaunchClock.mark("settings ready")
-        let toolHost = ToolHost(engine: engine, stateDirectory: stateDirectory, settings: settings, pause: pause.pause) { [weak shell] in
+        let toolHost = ToolHost(engine: engine, stateDirectory: stateDirectory, settings: settings, pause: pause.pause,
+                                reveals: reveals) { [weak shell] in
             Task { @MainActor in shell?.refreshStatusIcon() }
         }
         LaunchClock.mark("tool host made")
         let registry = toolHost.registry
+        self.registry = registry
         shell?.setProfilesSource(SettingsProfilesWiring.source(
             selector: toolHost.profiles, sessionProfiles: { registry.knownProfiles() }, stateDirectory: stateDirectory))
         shell?.setPasswordsSource(SettingsPasswordsWiring.source(provider: onePassword, stateDirectory: stateDirectory))
@@ -185,10 +194,27 @@ final class AppController: NSObject, NSApplicationDelegate {
                 sessionsNeedingYou: activity.sessionsWaitingForHuman, isPausedByUser: pause.pause.isPaused,
                 deadHelperPIDs: activity.deadHelperPIDs)
         }
+        // Choosing a session's row shows it to the person (ofs-ml8.3): the one way a session's pages reach a display.
+        if let shell {
+            let rowTitle: @MainActor (String) -> String = { claudeSessionID in
+                listener.activity().sessions.first { $0.claudeSessionID == claudeSessionID }
+                    .map { SessionMenuRow(SessionMenuFacts($0), now: Date()).title } ?? "Offstage"
+            }
+            let reveal = AppReveal(reveals: reveals, seams: AppReveal.product(engine: engine, registry: registry, shell: shell, title: rowTitle))
+            self.reveal = reveal
+            shell.setRevealHandler { claudeSessionID in Task { await reveal.show(claudeSessionID) } }
+        }
+        let reveal = reveal
+        let registry = registry
         shell?.setSessionRows {
             let now = Date()
             let paused = pause.pause.isPaused
-            return listener.activity().sessions.map { SessionMenuRow(SessionMenuFacts($0, isPaused: paused), now: now) }
+            return listener.activity().sessions.map { summary in
+                let id = summary.claudeSessionID
+                return SessionMenuRow(SessionMenuFacts(
+                    summary, isPaused: paused, canReveal: registry.revealTarget(ofClaudeSession: id) != nil,
+                    isRevealed: reveal?.isShown(id) ?? false), now: now)
+            }
         }
         // The menu's Pause All Sessions and Resume All Sessions (ofs-ml8.13); the icon above shows the pause over every
         // other state.
@@ -514,13 +540,15 @@ final class AppController: NSObject, NSApplicationDelegate {
 }
 
 extension SessionMenuFacts {
-    /// The host's summary of a session, as the menu row wants it, with whether every session is paused (ofs-ml8.13).
-    init(_ summary: HostSessionSummary, isPaused: Bool = false) {
+    /// The host's summary of a session, as the menu row wants it, with whether every session is paused (ofs-ml8.13), and
+    /// whether the person can show it and has it shown (ofs-ml8.3).
+    init(_ summary: HostSessionSummary, isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false) {
         self.init(
             claudeSessionID: summary.claudeSessionID, sessionName: summary.sessionName, projectFolder: summary.projectFolder,
             profile: summary.profile,
             tabTitle: summary.tabTitle, isDetached: summary.isDetached, keepUntil: summary.keepUntil,
-            callsWorking: summary.callsWorking, callsWaitingForHuman: summary.callsWaitingForHuman, isPaused: isPaused)
+            callsWorking: summary.callsWorking, callsWaitingForHuman: summary.callsWaitingForHuman, isPaused: isPaused,
+            canReveal: canReveal, isRevealed: isRevealed)
     }
 }
 

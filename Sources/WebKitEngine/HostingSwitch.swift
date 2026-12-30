@@ -163,6 +163,10 @@ extension WebKitSession {
     /// a hidden page whose view was live, which a switch to hidden only tries to replace, is not refused for a running call
     /// but keeps its view, and its report says why (as at session level). Returns one report per tab moved or checked, the
     /// target last.
+    ///
+    /// While the session is revealed to the person (ofs-ml8.3), a switch that would move a page in or out of their window
+    /// is refused (`invalidRequest`): every switch to live, and a switch to hidden that changes a live page. A hidden page
+    /// waiting for its replacement may still be replaced: it is not in the window.
     func switchHosting(_ mode: HostingMode, of tab: WebKitTab) async throws(EngineError) -> [HostingSwitchReport] {
         try await hostingSwitches.serialized { () async throws(EngineError) -> [HostingSwitchReport] in
             guard self.tab(tab.id) === tab else { throw .unknownTab(tab.id) }
@@ -171,6 +175,7 @@ extension WebKitSession {
             case .hidden: livePopups(openedFrom: tab)
             }
             let changing = others + (tab.hostingMode != mode ? [tab] : [])
+            if isRevealed, mode == .live || !changing.isEmpty { throw .invalidRequest(Self.revealedRefusal) }
             // Page calls wait for every page the switch moves or checks.
             let moving = changing + (Self.awaitsReplacement(tab, to: mode) ? [tab] : [])
             try refuseWhileCallsRun(changing)
@@ -206,7 +211,8 @@ extension WebKitSession {
     /// The session-level switch. `.hidden` returns every live tab to hidden, tries to replace every hidden tab whose view
     /// was live (so it can be suspended), and tabs opened later open hidden. `.live` makes `liveTab` (nil: the newest tab)
     /// live, the others leaving the session window in place, and each tab opened later becomes the live one
-    /// (`openTabFollowingHosting`).
+    /// (`openTabFollowingHosting`). Refused while the session is revealed to the person (ofs-ml8.3), except a switch to live
+    /// with no tab to move.
     func switchSessionHosting(_ mode: HostingMode, liveTab: TabID? = nil) async throws(EngineError) -> [HostingSwitchReport] {
         switch mode {
         case .live:
@@ -221,6 +227,7 @@ extension WebKitSession {
             return reports
         case .hidden:
             return try await hostingSwitches.serialized { () async throws(EngineError) -> [HostingSwitchReport] in
+                if isRevealed { throw .invalidRequest(Self.revealedRefusal) }
                 // Live tabs, and hidden tabs whose view was live (they left the session window in place, ofs-ml8.2). Only a
                 // live tab's running call refuses the switch; a hidden one with a call running keeps its view, and its
                 // report says why.
@@ -243,10 +250,15 @@ extension WebKitSession {
     /// A new tab, hosted as the session's switch asks: hidden, or, after a session-level switch to live, live, with the
     /// tab that was live (and its popups) leaving the session window first, in place and with no navigation (ofs-ml8.2).
     /// When one of those has a call running it cannot be moved, so the new tab opens hidden instead and the session keeps
-    /// its one live page.
+    /// its one live page. While the session is revealed to the person (ofs-ml8.3) it opens hidden too: the page they see
+    /// stays.
     func openTabFollowingHosting() async throws(EngineError) -> WebKitTab {
         guard opensTabsLive else { return try openTab(hosting: .hidden) }
         return try await hostingSwitches.serialized { () async throws(EngineError) -> WebKitTab in
+            guard !isRevealed else {
+                HostingSwitchLog.logger.notice("a new tab opens hidden: the session is shown to the person")
+                return try openTab(hosting: .hidden)
+            }
             let live = tabs.filter { $0.hostingMode == .live }
             guard !live.contains(where: \.hasPageCallRunning) else {
                 HostingSwitchLog.logger.notice("a new tab opens hidden: the session's live tab has a call running")
@@ -264,7 +276,7 @@ extension WebKitSession {
 
     /// The live tabs outside `tab`'s opener group: every live tab whose opener chain starts at another page. Those leave
     /// the session window when `tab` goes live; `tab`'s own live popups (and its opener, for a popup) stay with it.
-    private func liveTabs(outsideOpenerGroupOf tab: WebKitTab) -> [WebKitTab] {
+    func liveTabs(outsideOpenerGroupOf tab: WebKitTab) -> [WebKitTab] {
         let group = rootOpener(of: tab)
         return tabs.filter { $0 !== tab && $0.hostingMode == .live && rootOpener(of: $0) != group }
     }
@@ -273,10 +285,12 @@ extension WebKitSession {
 
     /// Shows `tab` in the session window: brings its view to the front of the window, behind which the session's other
     /// live views stay. No navigation, and no view moves in or out of the window. Refused (`invalidRequest`) for a tab
-    /// hosted hidden, which the window does not hold. Waits for a running switch.
+    /// hosted hidden, which the window does not hold, and while the session is revealed (ofs-ml8.3): what the person sees
+    /// changes only by their own hand. Waits for a running switch.
     func showTab(_ tab: WebKitTab) async throws(EngineError) {
         try await hostingSwitches.serialized { () async throws(EngineError) in
             guard self.tab(tab.id) === tab else { throw .unknownTab(tab.id) }
+            guard !isRevealed else { throw .invalidRequest(Self.revealedRefusal) }
             guard tab.hostingMode == .live else {
                 throw .invalidRequest("tab \(tab.id) is hosted hidden, so the session window does not hold it; switch it live first")
             }
@@ -334,7 +348,7 @@ extension WebKitSession {
 
     // MARK: Hidden to live
 
-    private func makeLive(_ tab: WebKitTab) async -> HostingSwitchReport {
+    func makeLive(_ tab: WebKitTab) async -> HostingSwitchReport {
         let started = ContinuousClock.now
         guard !tab.isClosed else {
             return HostingSwitchReport(tab: tab.id, from: .hidden, to: .hidden, method: .unchanged, reason: "the tab closed",

@@ -4,6 +4,9 @@ import AppKit
 /// separator, and one row of icon buttons for Settings… and Quit Offstage. It shows no app name or version; those live in
 /// Settings (docs/decisions.md, "No name or version in the status menu; About is a Settings pane").
 ///
+/// Choosing a session row shows that session's page to the person in a window (ofs-ml8.3; `onRevealSession`), or brings
+/// the window forward when it is already shown. A row whose session has no page yet is dimmed.
+///
 /// Pause All Sessions is one item whose title changes: it reads Resume All Sessions while every session is paused, and
 /// its VoiceOver label and tooltip follow the title. Choosing it asks for the state its title names (`onSetPaused`), so a
 /// title that has not caught up yet never turns into the opposite of what the person read.
@@ -48,6 +51,7 @@ public final class StatusMenu {
     private let quitAction = MenuClosureAction()
     private let pauseAction = MenuClosureAction()
     private var setPaused: (@MainActor (Bool) -> Void)?
+    private var revealSession: (@MainActor (String) -> Void)?
 
     public init() {
         menu = NSMenu(title: Self.title)
@@ -113,6 +117,18 @@ public final class StatusMenu {
         pauseItem.toolTip = showsPaused ? Self.resumeToolTip : Self.pauseToolTip
     }
 
+    /// What choosing a session row does (ofs-ml8.3): `HostShell` points it at the app's reveal, with the row's Claude session
+    /// id. Unset, the rows have no action. Setting it rebuilds the rows showing now, so they carry it at once.
+    public var onRevealSession: (@MainActor (String) -> Void)? {
+        get { revealSession }
+        set {
+            revealSession = newValue
+            let rows = sessionRows ?? []
+            sessionRows = nil
+            showSessions(rows)
+        }
+    }
+
     /// What choosing Settings… does: `HostShell` points it at `PersonWindowCoordinator.showSettings()`.
     public var onSettings: (@MainActor () -> Void)? {
         get { settingsAction.body }
@@ -136,7 +152,12 @@ public final class StatusMenu {
         guard rows != sessionRows else { return }
         sessionRows = rows
         for item in menu.items where item.tag == Self.sessionItemTag { menu.removeItem(item) }
-        for (offset, item) in SessionMenuItems.items(for: rows).enumerated() {
+        // The rows call through the menu, so a handler set later reaches rows built before it.
+        var choose: (@MainActor (String) -> Void)?
+        if revealSession != nil {
+            choose = { [weak self] claudeSessionID in self?.revealSession?(claudeSessionID) }
+        }
+        for (offset, item) in SessionMenuItems.items(for: rows, choose: choose).enumerated() {
             item.tag = Self.sessionItemTag
             menu.insertItem(item, at: Self.firstSessionIndex + offset)
         }

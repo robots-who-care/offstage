@@ -10,7 +10,9 @@ import AppKit
 ///
 /// While parked the window is also alpha 0 and click-through (ofs-8j0), so a window caught on a
 /// display in that gap is neither seen nor hit. The page still reports itself visible: the
-/// window server lists the window and occlusion detection is off. Only `reveal()` undoes this.
+/// window server lists the window and occlusion detection is off. Only `reveal()` undoes this; the product's reveal of a
+/// session (ofs-ml8.3) does not call it, since it lends the session window's content to the person's window and leaves the
+/// parked window where it is.
 @MainActor
 final class ParkedWindowGuard {
     /// How long after an event the guard checks again.

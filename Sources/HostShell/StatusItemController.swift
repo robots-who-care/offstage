@@ -108,6 +108,12 @@ public final class StatusItemController {
         set { statusMenu.onSetPaused = newValue }
     }
 
+    /// What choosing a session row does (ofs-ml8.3): show that session to the person.
+    public var onRevealSession: (@MainActor (String) -> Void)? {
+        get { statusMenu.onRevealSession }
+        set { statusMenu.onRevealSession = newValue }
+    }
+
     /// Shows whether every session is paused on the menu's pause item.
     public func showPaused(_ paused: Bool) {
         statusMenu.showPaused(paused)

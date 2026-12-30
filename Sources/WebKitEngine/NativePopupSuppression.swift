@@ -142,26 +142,77 @@ public enum NativePopupSuppression {
         return installAppSideGates()
     }
 
-    /// Lets native pickers through while the user is looking at the session, and stops them
-    /// again when it is hidden. The page guard is switched in the main frame's current document
-    /// only: frames and later documents keep it on, so the reveal task (ofs-ml8.3) must call
-    /// this again after each main-frame load.
+    /// Lets native pickers through while the person is looking at the session, and stops them again when it is hidden
+    /// (ofs-ml8.3). Three things follow the state:
+    ///
+    /// - the app-side gates: a revealed view leaves the hidden set, so its select menus, pickers, child windows and context
+    ///   menus are not claimed and reach the person;
+    /// - the page guard in the main frame's current document, switched at once;
+    /// - the page guard in every later document, every frame included: while any revealed view uses the view's user content
+    ///   controller (popups share their opener's), a document-start script in the guard's world turns the guard off as each
+    ///   document starts (`revealedGuardSource`). Frames already loaded when the state changes keep the guard as it was; the
+    ///   reveal switches them too (`PopupGuardFrames`), and the app-side gates stay the backstop for a frame that did not
+    ///   answer.
     ///
     /// It is also the reveal state the NSEvent route obeys: while any session is revealed, the injection scope
     /// (`SPIGuard.InjectionScope.injecting`) refuses, so no NSEvent injection can make a hidden window key and take
-    /// the person's key window (ofs-5uz.1).
+    /// the person's key window (ofs-5uz.1). And it is what a file chooser asks (`isRevealed(_:)`, `FileChooserPolicy`).
     public static func setRevealed(_ isRevealed: Bool, for webView: WKWebView) {
-        if isRevealed { hiddenWebViews.remove(webView) } else { hiddenWebViews.add(webView) }
+        if isRevealed {
+            hiddenWebViews.remove(webView)
+            revealedWebViews.add(webView)
+        } else {
+            revealedWebViews.remove(webView)
+            hiddenWebViews.add(webView)
+        }
         InjectionScope.setRevealed(isRevealed, for: webView)
+        setRevealedGuardScript(for: webView)
         let script = "globalThis.\(PopupGuardScript.stateName).enabled = \(!isRevealed);"
         webView.evaluateJavaScript(ScriptSourceTap.sent(script), in: nil, in: guardWorld) { _ in }
+    }
+
+    /// True while `webView` is revealed to the person (`setRevealed(true, for:)`), and false for every other view, one that
+    /// was never installed included, so nothing is shown to the person by default.
+    public static func isRevealed(_ webView: WKWebView) -> Bool {
+        revealedWebViews.contains(webView)
     }
 
     /// Drops `webView` from the hidden set and the reveal state: the hosting switch replaced it (ofs-3jg.3), so nothing
     /// may still route to it or count it. Its user content controller keeps the page guard, which the replacement shares.
     public static func forget(_ webView: WKWebView) {
         hiddenWebViews.remove(webView)
+        revealedWebViews.remove(webView)
         InjectionScope.setRevealed(false, for: webView)
+        setRevealedGuardScript(for: webView)
+    }
+
+    /// The document-start script that turns the page guard off in every frame of every later document, in the guard's
+    /// world, after the guard itself (user scripts at one injection time run in the order added, and the guard is added at
+    /// install).
+    static let revealedGuardSource = "if (globalThis.\(PopupGuardScript.stateName)) globalThis.\(PopupGuardScript.stateName).enabled = false;"
+
+    /// Whether `webView`'s user content controller holds the revealed guard script now.
+    static func hasRevealedGuardScript(_ webView: WKWebView) -> Bool {
+        webView.configuration.userContentController.userScripts.contains { $0.source == revealedGuardSource }
+    }
+
+    /// Adds the revealed guard script to `webView`'s user content controller while any revealed view uses that controller,
+    /// and takes it out once none does. Taking one script out means taking all out and adding the others back in their
+    /// order; documents already loaded keep what they were given.
+    private static func setRevealedGuardScript(for webView: WKWebView) {
+        let controller = webView.configuration.userContentController
+        let wanted = revealedWebViews.allObjects.contains { $0.configuration.userContentController === controller }
+        // Copied element by element now: the array WebKit returns is a view of the controller's own list, which
+        // `removeAllUserScripts` empties (measured: re-adding from it added nothing).
+        let scripts = controller.userScripts.map { $0 }
+        let present = scripts.contains { $0.source == revealedGuardSource }
+        if wanted, !present {
+            controller.addUserScript(WKUserScript(source: ScriptSourceTap.sent(revealedGuardSource), injectionTime: .atDocumentStart,
+                                                  forMainFrameOnly: false, in: guardWorld))
+        } else if !wanted, present {
+            controller.removeAllUserScripts()
+            for script in scripts where script.source != revealedGuardSource { controller.addUserScript(script) }
+        }
     }
 
     /// The `<select>` menu route, once `install(on:)` has run.
@@ -233,6 +284,8 @@ public enum NativePopupSuppression {
     // MARK: App-side gates
 
     private static let hiddenWebViews = NSHashTable<WKWebView>.weakObjects()
+    /// The views revealed to the person now (ofs-ml8.3).
+    private static let revealedWebViews = NSHashTable<WKWebView>.weakObjects()
     private static var trackingObserver: NSObjectProtocol?
     private static var trackingCancellations = 0
 

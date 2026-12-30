@@ -22,11 +22,30 @@ struct SessionMenuRowTests {
 
     private func facts(
         name: String? = nil, tabTitle: String? = "Checkout", isDetached: Bool = false, keepUntil: Date? = nil,
-        working: Int = 0, waiting: Int = 0
+        working: Int = 0, waiting: Int = 0, paused: Bool = false, canReveal: Bool = false, revealed: Bool = false
     ) -> SessionMenuFacts {
         SessionMenuFacts(
             claudeSessionID: "9f3c1a7e-0000-4000-8000-000000000000", sessionName: name, projectFolder: "shop", profile: "work",
-            tabTitle: tabTitle, isDetached: isDetached, keepUntil: keepUntil, callsWorking: working, callsWaitingForHuman: waiting)
+            tabTitle: tabTitle, isDetached: isDetached, keepUntil: keepUntil, callsWorking: working, callsWaitingForHuman: waiting,
+            isPaused: paused, canReveal: canReveal, isRevealed: revealed)
+    }
+
+    @Test("a shown session says shown over idle, driving and paused; needs you and detached stay (ofs-ml8.3)")
+    func shownBadge() {
+        #expect(row(facts(revealed: true)).badge == .shown)
+        #expect(row(facts(working: 1, revealed: true)).badge == .shown)
+        #expect(row(facts(paused: true, revealed: true)).badge == .shown)
+        #expect(row(facts(waiting: 1, revealed: true)).badge == .needsYou)
+        #expect(row(facts(isDetached: true, revealed: true)).badge == .detached)
+        #expect(row(facts(revealed: false)).badge == .idle)
+    }
+
+    @Test("a row carries its Claude session id, and can be chosen when the session has a page or is shown (ofs-ml8.3)")
+    func revealFacts() {
+        #expect(row(facts()).claudeSessionID == "9f3c1a7e-0000-4000-8000-000000000000")
+        #expect(row(facts()).canReveal == false)
+        #expect(row(facts(canReveal: true)).canReveal == true)
+        #expect(row(facts(canReveal: false, revealed: true)).canReveal == true, "a shown session can always be brought forward")
     }
 
     @Test("the label is project folder, six-character id and profile; the tab title sits beneath")
@@ -105,6 +124,7 @@ struct SessionMenuRowTests {
     func badgeWords() {
         #expect(SessionBadge.allCases.map(\.rawValue) == [
             "driving", "idle", "suspended", "unloaded", "needs you", "waiting for approval", "opted out", "detached", "paused",
+            "shown",
         ])
     }
 }
@@ -139,5 +159,39 @@ struct SessionMenuItemTests {
         let menu = menu(for: [])
         #expect(menu.items.map(\.title) == ["No sessions"])
         #expect(try #require(menu.items.first).isEnabled == false)
+    }
+
+    @Test("with a reveal handler each row is an action naming its session, dimmed while the session has no page (ofs-ml8.3)")
+    func rowsReveal() throws {
+        _ = NSApplication.shared
+        var chosen: [String] = []
+        let items = SessionMenuItems.items(for: [
+            SessionMenuRow(title: "Checkout bug", subtitle: "Cart", badge: .idle, claudeSessionID: "claude-a", canReveal: true),
+            SessionMenuRow(title: "notes · 0b2d44 · default", subtitle: nil, badge: .idle, claudeSessionID: "claude-b", canReveal: false),
+        ], choose: { chosen.append($0) })
+        #expect(items.map(\.isEnabled) == [true, false])
+        #expect(items.allSatisfy { $0.action != nil && $0.target != nil })
+        for item in items { _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item) }
+        #expect(chosen == ["claude-a", "claude-b"], "the item's own action names its session; the menu dims the second")
+        let entries = items.map(StatusMenuEntry.entry(for:))
+        #expect(entries.map(\.kind) == [.action, .action])
+        #expect(entries.map(\.isEnabled) == [true, false])
+    }
+
+    @Test("the status menu's rows send the reveal handler set at any time, with the chosen row's session (ofs-ml8.3)")
+    func statusMenuRevealHandler() throws {
+        _ = NSApplication.shared
+        let menu = StatusMenu()
+        menu.showSessions([SessionMenuRow(title: "Checkout bug", subtitle: nil, badge: .idle, claudeSessionID: "claude-a", canReveal: true)])
+        let before = try #require(menu.menu.items.first)
+        #expect(before.action == nil, "no handler yet: the row is text")
+        var chosen: [String] = []
+        menu.onRevealSession = { chosen.append($0) }
+        let row = try #require(menu.menu.items.first)
+        #expect(row.title == "Checkout bug" && row.isEnabled)
+        _ = NSApp.sendAction(try #require(row.action), to: row.target, from: row)
+        #expect(chosen == ["claude-a"])
+        menu.showSessions([SessionMenuRow(title: "Checkout bug", subtitle: nil, badge: .shown, claudeSessionID: "claude-a", canReveal: true)])
+        #expect(menu.menu.items.first?.badge?.stringValue == "shown")
     }
 }

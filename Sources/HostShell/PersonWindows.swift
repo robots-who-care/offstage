@@ -28,6 +28,9 @@ public protocol PersonWindowPresenting: AnyObject {
     func openStatusMenu(deadline: Duration, opened: @escaping @MainActor (Bool) -> Void, closed: @escaping @MainActor () -> Void)
     /// Activates the app and puts `window` in front of the person, centred.
     func present(_ window: NSWindow)
+    /// Activates the app and puts `window` in front of the person where its frame already says (a reveal window, placed
+    /// at the session's last frame, ofs-ml8.3).
+    func presentInPlace(_ window: NSWindow)
     /// Brings a window that is already open forward again.
     func bringForward(_ window: NSWindow)
     /// Gives activation back to the app the person was using, if Offstage is active.
@@ -36,10 +39,18 @@ public protocol PersonWindowPresenting: AnyObject {
     func schedule(after delay: Duration, _ body: @escaping @MainActor () -> Void)
 }
 
+extension PersonWindowPresenting {
+    /// Presents `window` as `present(_:)` does; a presenter that does not place windows itself needs nothing more.
+    public func presentInPlace(_ window: NSWindow) {
+        present(window)
+    }
+}
+
 /// Shows what a person asks to see and nothing else (ofs-ml8.18): the status menu or the fallback window on a reopen,
 /// the first run on the first launch a person started, the Settings window when the person chooses Settings… or
-/// presses ⌘, in one of these windows (ofs-ml8.19), and the quit warning when the person quits while Claude Code
-/// sessions are connected (ofs-aua).
+/// presses ⌘, in one of these windows (ofs-ml8.19), the quit warning when the person quits while Claude Code
+/// sessions are connected (ofs-aua), and a session's page in a reveal window when the person chooses its row in the status
+/// menu (ofs-ml8.3).
 ///
 /// **Attribution.** Each of these is person-initiated, so it may activate the app and come forward, and the counters
 /// must file it as attributed, never as a steal. The coordinator holds one person-initiated span
@@ -86,6 +97,12 @@ public final class PersonWindowCoordinator {
     private var firstRun: FirstRunWindowController?
     private var settings: SettingsWindowController?
     private var quitWarning: QuitWarningAlertController?
+    /// The open reveal windows, by Claude session id (ofs-ml8.3).
+    private var reveals: [String: RevealWindowController] = [:]
+    /// Where each session's reveal window was last.
+    private let revealFrames: RevealFrameMemory
+    /// The displays' visible frames, the main display first, for placing a reveal window.
+    private let screens: @MainActor () -> [NSRect]
     private var isFirstRunPending = false
     /// A person's launch that is not the first run: after the launch checks it is answered as a reopen.
     private var isLaunchReopenPending = false
@@ -118,8 +135,12 @@ public final class PersonWindowCoordinator {
     public init(
         counters: HostCounters, presenter: any PersonWindowPresenting, statusMenu: StatusMenuAccess,
         firstRunStore: FirstRunStore, iconRenderer: StatusIconRenderer?, settings: SettingsWindowSource? = nil,
-        quit: QuitAccess? = nil, log: @escaping @MainActor (String) -> Void = { _ in }
+        quit: QuitAccess? = nil, revealFrames: RevealFrameMemory? = nil,
+        screens: @escaping @MainActor () -> [NSRect] = { NSScreen.screens.map(\.visibleFrame) },
+        log: @escaping @MainActor (String) -> Void = { _ in }
     ) {
+        self.revealFrames = revealFrames ?? RevealFrameMemory(stateDirectory: nil)
+        self.screens = screens
         self.counters = counters
         self.presenter = presenter
         self.statusMenu = statusMenu
@@ -201,9 +222,11 @@ public final class PersonWindowCoordinator {
         return true
     }
 
-    /// Keeps the fallback window's items in step with the menu (the shell's once-a-second refresh).
+    /// Keeps the fallback window's items in step with the menu, and each reveal window's subtitle with the address of its
+    /// page (the shell's once-a-second refresh).
     public func refresh() {
         fallback?.update(menu: statusMenu.menu())
+        for reveal in reveals.values { reveal.refreshSubtitle() }
     }
 
     private func showFallbackWindow() {
@@ -253,6 +276,75 @@ public final class PersonWindowCoordinator {
         settings = nil
         retire(closing)
         log("settings: closed")
+        release()
+    }
+
+    // MARK: Reveal (ofs-ml8.3)
+
+    /// Shows a session's page in its reveal window, or brings the open one forward. Only a person gets here: the app calls
+    /// it when they choose the session's row in the status menu, after the engine has taken the page out of its parked
+    /// window. The window opens at the session's last frame (or the page's size, centred on the main display), is
+    /// attributed and holds the person-initiated span like the coordinator's other windows, and the presenter activates the
+    /// app and makes it key. Closing it (its close button or ⌘W) runs `request.onClose` first, then takes it down, remembers
+    /// its frame and, when nothing else of the person's is open, gives activation back.
+    public func showReveal(_ request: RevealRequest) {
+        let id = request.claudeSessionID
+        if let open = reveals[id] {
+            log("reveal: bringing the open window forward")
+            presenter.bringForward(open.panel)
+            return
+        }
+        let controller = RevealWindowController(request: request, frame: revealFrames.frame(for: id), screens: screens()) { [weak self] in
+            self?.revealCloseRequested(id)
+        }
+        reveals[id] = controller
+        log("reveal: showing a session (\(reveals.count) open)")
+        hold()
+        counters.attributePersonWindow(controller.panel, acceptsRiders: true)
+        controller.panel.onSettingsShortcut = { [weak self] in self?.showSettings() }
+        controller.panel.onQuitShortcut = { [weak self] in self?.requestQuit() }
+        presenter.presentInPlace(controller.panel)
+    }
+
+    /// Brings the session's open reveal window forward. Returns false when it has none.
+    @discardableResult
+    public func bringRevealForward(_ claudeSessionID: String) -> Bool {
+        guard let open = reveals[claudeSessionID] else { return false }
+        presenter.bringForward(open.panel)
+        return true
+    }
+
+    /// Takes the session's reveal window down without running its `onClose`: the app hid the session itself (the page went
+    /// away, the session ended, or a later hand-back). Its frame is remembered. Returns false when it has none.
+    @discardableResult
+    public func closeReveal(_ claudeSessionID: String) -> Bool {
+        guard reveals[claudeSessionID] != nil else { return false }
+        finishReveal(claudeSessionID)
+        return true
+    }
+
+    /// The Claude sessions with a reveal window open, sorted.
+    public var revealedSessions: [String] { reveals.keys.sorted() }
+
+    /// The session's reveal window, while it is open.
+    func revealPanel(for claudeSessionID: String) -> RevealPanel? { reveals[claudeSessionID]?.panel }
+
+    private func revealCloseRequested(_ claudeSessionID: String) {
+        guard let controller = reveals[claudeSessionID] else { return }
+        log("reveal: the person closed the window")
+        controller.endSheet()
+        controller.request.onClose()
+        finishReveal(claudeSessionID)
+    }
+
+    private func finishReveal(_ claudeSessionID: String) {
+        guard let controller = reveals.removeValue(forKey: claudeSessionID) else { return }
+        revealFrames.remember(controller.panel.frame, for: claudeSessionID)
+        controller.close()
+        retire(controller)
+        log("reveal: window closed (\(reveals.count) open)")
+        // With nothing else of the person's open, `release` gives activation back (`yieldActivation`): the seam handing
+        // focus to the app the person used before the reveal (ofs-ml8.15).
         release()
     }
 
@@ -480,6 +572,11 @@ final class AppKitPersonPresenter: PersonWindowPresenting {
     func present(_ window: NSWindow) {
         NSApp.activate()
         window.center()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func presentInPlace(_ window: NSWindow) {
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
 

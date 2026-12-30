@@ -404,14 +404,22 @@ final class WebKitSession: TabLifecycleHandling {
     /// for Offstage's own pure reads. A read counts as pure only if its operation returned a value before the call ended;
     /// one that threw, or that a dialog cut off before it returned, ends as a `.mayAct` call (its operation may go on
     /// sending scripts once the dialog is answered).
+    ///
+    /// `observesOnly` marks a call that only reads or watches the page (a read, a wait, a screenshot): it runs while the
+    /// session's pages are in the person's window (ofs-ml8.3). Every other call is refused then with `humanActive`, before
+    /// anything reaches the page and after the hosting switch or reveal it waited for, so a call that arrived while a reveal
+    /// was moving its page never acts in the person's window.
     func whileUnblocked<Value: Sendable>(
         _ tab: WebKitTab,
         kind: ClipboardCapture.CallKind = .mayAct,
+        observesOnly: Bool = false,
         ifDialogOpens resolve: @escaping @MainActor (PageDialog) -> Result<Value, EngineError> = { .failure(.blockedByDialog($0)) },
         _ operation: @escaping @MainActor () async throws(EngineError) -> Value
     ) async throws(EngineError) -> Value {
         // A hosting switch moving this tab finishes first (ofs-3jg.3); the call then runs on the tab's view as it is.
         if await hostingSwitches.waitUntilSettled(tab.id), self.tab(tab.id) !== tab { throw .unknownTab(tab.id) }
+        // Checked after the wait, with nothing awaited before the call is counted as running, which a reveal waits for.
+        if isRevealed, !observesOnly { throw .humanActive }
         if let dialog = blockingDialog(for: tab) { throw .blockedByDialog(dialog) }
         try requireClipboardGate()
         // A network process that ended since leaves the store unobserved until it is observed again (ofs-9q7).

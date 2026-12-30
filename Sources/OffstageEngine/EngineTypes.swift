@@ -526,6 +526,10 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
     /// the document that replaced it, which it does only for a script the call says is safe to run twice (`evaluate`'s
     /// `repeatable`, ofs-5uz.4), so no result came back. What the script did in either document stays done.
     case scriptKeptNavigating
+    /// The session's pages are in a window the person opened to use them (ofs-ml8.3), so a call that would act on a page
+    /// (input, a navigation, a script, a dialog answer, closing a tab) was refused before anything reached it. Calls that
+    /// only read or watch a page still run.
+    case humanActive
 
     public var description: String {
         switch self {
@@ -585,6 +589,7 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
         case .scriptKeptNavigating:
             "the page kept navigating: it loaded another document while the script ran, and again while it ran a second time in "
                 + "the new one, so no result came back; what the script did in each document stays done"
+        case .humanActive: "human active: the person is using this session in a window they opened from Offstage's menu bar icon"
         }
     }
 
@@ -913,9 +918,11 @@ public enum SecretActionFailure: String, Sendable, CaseIterable {
     }
 
     /// The error a secret-carrying action fails with for `error`: one already reduced to a category stays as it is, and so
-    /// does text entry's per-key refusal (`TextEntryRules.perKeyRefusal`: Offstage's words only, no text, ofs-vhe.11);
-    /// anything else becomes `actionFailed` with its category's message.
+    /// do text entry's per-key refusal (`TextEntryRules.perKeyRefusal`: Offstage's words only, no text, ofs-vhe.11) and the
+    /// refusal for a session the person is using (`humanActive`, which carries no text and was refused before anything was
+    /// typed); anything else becomes `actionFailed` with its category's message.
     public static func reduced(_ error: EngineError) -> EngineError {
+        if case .humanActive = error { return error }
         if case .actionFailed(let message) = error, allCases.contains(where: { $0.message == message }) { return error }
         if case .invalidRequest(let message) = error, message.hasPrefix(TextEntryRules.perKeyUnsupported) { return error }
         return .actionFailed(message(for: error))
@@ -925,7 +932,7 @@ public enum SecretActionFailure: String, Sendable, CaseIterable {
         switch error {
         case .timedOut, .pageKeptNavigating, .scriptKeptNavigating: .timedOut
         case .capabilityUnavailable: .unavailable
-        case .invalidRequest: .invalidRequest
+        case .invalidRequest, .humanActive: .invalidRequest
         case .unknownTab, .unknownSession, .staleRef, .targetNotFound: .targetNotFound
         case .ambiguousTarget: .ambiguousTarget
         case .actionFailed, .scriptFailed, .scriptException, .navigationFailed, .httpStatus, .downloadBlocked, .optionMismatch: .rejected

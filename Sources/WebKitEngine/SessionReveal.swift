@@ -1,0 +1,185 @@
+import AppKit
+import OffstageEngine
+import WebKit
+
+/// A session's live pages lent to a window the person sees (ofs-ml8.3; docs/architecture.md, "Reveal and hide"): what
+/// `WebKitEngine.reveal(_:onEnd:)` returns to the app, which makes `content` the content of its reveal window.
+public struct RevealedSession {
+    public let session: SessionID
+    /// The tab shown: the page in front of `content`.
+    public let tab: TabID
+    /// The view holding the session's live pages (the session window's stage), to be the content of the person's window.
+    public let content: NSView
+    /// The size the pages had in the session's parked window: the content size a first reveal starts from.
+    public let contentSize: CGSize
+    /// The address of the page in front now, for the window's subtitle.
+    public let address: @MainActor () -> URL?
+    /// What the hosting switch did to bring the tab live; nil when it was live already.
+    public let hostingReport: HostingSwitchReport?
+}
+
+/// The page guard in the frames already loaded below a revealed page's main frame (ofs-ml8.3). `setRevealed` switches the
+/// main frame's guard and the revealed guard script switches every later document; a frame that was loaded already (a
+/// payment form's iframe on a checkout page) is reached here, through the frames the reader enumerates. Best effort and
+/// bounded: a frame that does not answer keeps its guard as it was, and the app-side gates decide for it (they let a
+/// revealed view's pickers through and claim a hidden one's).
+@MainActor
+enum PopupGuardFrames {
+    /// How long the enumeration may take.
+    static let budget: Duration = .seconds(1)
+
+    /// Sets the guard in every subframe of `webView` that answers within `budget` to `enabled`. Returns how many frames
+    /// were sent the change and how many were left out.
+    ///
+    /// The change is sent only if the view's reveal state still asks for it once the frames are known (guard off for a
+    /// view marked revealed, on for one that is not), with nothing awaited between that check and the sending: a hide
+    /// followed at once by another reveal, or the reverse, has its own pass, and a pass that finishes late sends nothing
+    /// instead of undoing it.
+    @discardableResult
+    static func set(enabled: Bool, in webView: WKWebView, budget: Duration = budget) async -> (sent: Int, omitted: Int) {
+        guard webView.url != nil,
+              let list = try? await ReaderFrames(webView: webView).enumerate(timeout: budget) else { return (0, 0) }
+        guard NativePopupSuppression.isRevealed(webView) != enabled else { return (0, list.omitted) }
+        let script = "if (globalThis.\(PopupGuardScript.stateName)) globalThis.\(PopupGuardScript.stateName).enabled = \(enabled);"
+        var sent = 0
+        for frame in list.frames {
+            guard let info = frame.info else { continue }
+            webView.evaluateJavaScript(ScriptSourceTap.sent(script), in: info, in: NativePopupSuppression.guardWorld) { _ in }
+            sent += 1
+        }
+        return (sent, list.omitted)
+    }
+}
+
+extension WebKitSession {
+    /// How long a reveal waits for the calls running in the pages it would move: a call that started before the reveal ends
+    /// in the page it began in, never in the person's window. Actions are refused from the reveal on: by the app before they
+    /// reach the engine (`SessionReveals`), and here, for a call that reached the engine first, where it reaches a page
+    /// (`whileUnblocked` refuses it with `humanActive` once the reveal it waited for has ended). `WebKitEngine.reveal`
+    /// defaults to the same.
+    static let revealCallWait: Duration = .seconds(15)
+
+    /// Why a hosting change that would move a page in or out of the revealed window is refused (ofs-ml8.3).
+    static let revealedRefusal = "the person is using this session in a window they opened from Offstage's menu bar icon, "
+        + "so its live pages stay where they are until they close it"
+
+    /// Whether the session's pages are lent to a window the person sees.
+    var isRevealed: Bool { sessionWindow.isRevealed }
+
+    /// Lends `tab`'s page, with its live popups, to a window the person sees (ofs-ml8.3), and returns it. A hidden tab
+    /// switches to live first, in place (the same view, its scroll kept; the switch replaces the view only if the page will
+    /// not render in place, as any switch to live does), and any other live page of the session leaves the session window
+    /// in place; a live tab comes to the front of its window. Then the session window's stage, with every live view in it,
+    /// leaves the parked window (`SessionWindow.reveal()`), every view on it is marked revealed, and the page guard is
+    /// switched off in the frames already loaded (`PopupGuardFrames`). Nothing here orders, moves or keys a window: the
+    /// caller puts the stage in its window. `onEnd` runs once if the reveal ends without `conceal()`: the session window
+    /// closed with its last view (the tab closed, the session unloaded, the app quit).
+    ///
+    /// Waits, up to `callWait`, for the calls running in the pages it moves, while new calls into them wait for it; once it
+    /// has lent the pages, those of the waiting calls that would act on a page are refused (`humanActive`) and the reads
+    /// run. Refused (`invalidRequest`) when the session is revealed already, when a call is still running at the deadline,
+    /// or when the tab could not be brought live.
+    func reveal(_ tab: WebKitTab, callWait: Duration = revealCallWait,
+                onEnd: @escaping @MainActor () -> Void) async throws(EngineError) -> RevealedSession {
+        try await hostingSwitches.serialized { () async throws(EngineError) -> RevealedSession in
+            guard self.tab(tab.id) === tab, !tab.isClosed else { throw .unknownTab(tab.id) }
+            guard !isRevealed else { throw .invalidRequest("the session is shown in a window already") }
+            let others = liveTabs(outsideOpenerGroupOf: tab)
+            let moving = others + liveTabsInOpenerGroup(of: tab) + (tab.hostingMode == .hidden ? [tab] : [])
+            hostingSwitches.startMoving(moving.map(\.id))
+            defer {
+                hostingSwitches.finishMoving(moving.map(\.id))
+                noteHostingState()
+            }
+            let deadline = ContinuousClock.now + callWait
+            while let busy = moving.first(where: \.hasPageCallRunning) {
+                guard ContinuousClock.now < deadline else {
+                    throw .invalidRequest("tab \(busy.id) still has a call running after \(callWait); try again when it ends")
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            var report: HostingSwitchReport?
+            if tab.hostingMode == .hidden {
+                try await sessionWindow.keepingOpen { () async throws(EngineError) in
+                    for other in others { Self.logSwitch(leaveSessionWindow(other), trigger: "a reveal") }
+                    report = await makeLive(tab)
+                }
+                if let report { Self.logSwitch(report, trigger: "a reveal") }
+            }
+            guard !tab.isClosed, tab.hostingMode == .live, sessionWindow.holds(tab.webView) else {
+                throw .invalidRequest("the page could not be brought live to show it: \(report?.reason ?? "it is not in the session window")")
+            }
+            tab.showInSessionWindow()
+            let size = sessionWindow.window?.contentView?.frame.size ?? tab.webView.frame.size
+            let scroll = tab.webView.url == nil ? nil : await tab.scrollPosition(timeout: Self.scrollReadBeforeAttachTimeout)
+            guard let stage = sessionWindow.reveal() else {
+                throw .invalidRequest("the session has no live page to show")
+            }
+            sessionWindow.onRevealEnded = onEnd
+            HostingSwitchLog.logger.notice("reveal: tab \(tab.id.rawValue, privacy: .public) is shown to the person")
+            for view in stage.subviews.compactMap({ $0 as? WKWebView }) { await PopupGuardFrames.set(enabled: false, in: view) }
+            // The stage moves as a whole, a reparent of the same views; the position is checked once and applied once if
+            // it moved, never held, so the person's own scrolling is not fought.
+            if let scroll, scroll != .zero, let now = await tab.scrollPosition(timeout: .milliseconds(300)),
+               abs(now.x - scroll.x) > 1 || abs(now.y - scroll.y) > 1 {
+                _ = await tab.restoreScroll(to: scroll, hold: .zero, limit: .milliseconds(300))
+            }
+            let webView = tab.webView
+            return RevealedSession(session: id, tab: tab.id, content: stage, contentSize: size,
+                                   address: { [weak webView] in webView?.url }, hostingReport: report)
+        }
+    }
+
+    /// Takes the session's pages back from the person's window into the parked session window, and marks every view hidden
+    /// again: the page guard comes back in the main frame and every later document at once, and in frames already loaded
+    /// shortly after (`PopupGuardFrames`, best effort; the app-side gates claim a hidden view's pickers meanwhile; a pass
+    /// still enumerating when the person reveals the session again sends nothing). The tabs
+    /// stay live, with the same views and their page state: a person closing the window is never refused, and no page is
+    /// reloaded. Returns false when the session was not revealed.
+    @discardableResult
+    func conceal() -> Bool {
+        guard isRevealed else { return false }
+        sessionWindow.onRevealEnded = nil
+        sessionWindow.conceal()
+        HostingSwitchLog.logger.notice("reveal: the session's pages are back in their parked window")
+        for view in sessionWindow.views {
+            Task { @MainActor [weak view] in
+                guard let view else { return }
+                await PopupGuardFrames.set(enabled: true, in: view)
+            }
+        }
+        return true
+    }
+
+    /// The live tabs in `tab`'s opener group other than `tab`: they stay in the session window with it, and move with the
+    /// stage.
+    private func liveTabsInOpenerGroup(of tab: WebKitTab) -> [WebKitTab] {
+        let group = rootOpener(of: tab)
+        return tabs.filter { $0 !== tab && $0.hostingMode == .live && rootOpener(of: $0) == group }
+    }
+}
+
+// MARK: The engine's reveal (ofs-ml8.3)
+
+extension WebKitEngine {
+    /// Lends `tab`'s session to a window the person sees and returns its pages (`WebKitSession.reveal`). Only the app's
+    /// reveal calls it, when the person chooses the session in the status menu: no tool and no host command reaches it.
+    /// `onEnd` runs once if the reveal ends without `conceal(_:)` (the session window closed with its last view).
+    public func reveal(_ tab: TabID, callWait: Duration = .seconds(15),
+                       onEnd: @escaping @MainActor () -> Void) async throws(EngineError) -> RevealedSession {
+        let (session, page) = try lookup(tab)
+        return try await session.reveal(page, callWait: callWait, onEnd: onEnd)
+    }
+
+    /// Takes the session's pages back from the person's window into their parked window (`WebKitSession.conceal`). The
+    /// tabs stay live with their page state. Returns false when the session is unknown or was not revealed.
+    @discardableResult
+    public func conceal(_ session: SessionID) -> Bool {
+        (try? self.session(session))?.conceal() ?? false
+    }
+
+    /// Whether the session's pages are in a window the person sees.
+    public func isRevealed(_ session: SessionID) -> Bool {
+        (try? self.session(session))?.isRevealed ?? false
+    }
+}

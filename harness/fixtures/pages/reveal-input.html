@@ -1,0 +1,68 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select,textarea{display:block;margin:6px 0;font-size:16px;min-width:320px}button,input,select{height:34px}textarea{height:70px}output{display:block;margin:2px 0 12px;color:#333;font:14px ui-monospace,monospace;white-space:pre-wrap}iframe{width:360px;height:60px;border:1px solid #888}#tall{height:3000px;background:repeating-linear-gradient(#fff 0 100px,#cde 100px 200px)}</style><title>Fixture reveal input</title></head><body>
+<!-- ofs-ml8.3: what a person does in a revealed session, read back by harness/manual.zsh reveal-input and the reveal tests.
+     The page mirrors what it saw into data- attributes on <html>, so an isolated world can read it:
+     data-count (counter clicks), data-paste (the last paste: clipboard text, input type, trusted, field value),
+     data-ime (the last composition: committed text, compositionend data, events seen, trusted),
+     data-file (the chosen file: name, size, type), data-choice and data-date (the native pickers' values). -->
+<h1>Reveal input fixture</h1>
+<button id="counter" type="button" aria-label="Count">Count: 0</button>
+<label for="paste">Paste here</label>
+<textarea id="paste" aria-label="Paste here" placeholder="Paste here with Command-V or the context menu"></textarea>
+<output id="pasteOut">no paste yet</output>
+<label for="ime">Type with an input method here</label>
+<input id="ime" aria-label="Input method field" placeholder="Japanese input: type nihon, then Return">
+<output id="imeOut">no composition yet</output>
+<label for="file">Choose a file</label>
+<input id="file" type="file" aria-label="Choose a file">
+<output id="fileOut">no file chosen</output>
+<label for="choice">A menu</label>
+<select id="choice" aria-label="A menu"><option value="">Pick one</option><option value="alpha">Alpha</option><option value="beta">Beta</option></select>
+<label for="date">A date</label>
+<input id="date" type="date" aria-label="A date">
+<output id="pickerOut">no picker used yet</output>
+<label>A menu in a frame</label>
+<iframe id="frame" title="Frame with a menu" srcdoc="<select id=frameChoice aria-label='Frame menu'><option>One</option><option>Two</option></select><script>document.getElementById('frameChoice').addEventListener('change',e=>{parent.document.documentElement.dataset.frameChoice=e.target.value})</script>"></iframe>
+<div id="tall"></div>
+<p id="bottom">bottom of the page</p>
+<script>
+const root = document.documentElement;
+const state = { count: 0, paste: null, ime: { events: 0, committed: '', last: '', trusted: null }, file: null };
+window.revealState = state;
+const show = (id, value) => { document.getElementById(id).textContent = typeof value === 'string' ? value : JSON.stringify(value); };
+counter.addEventListener('click', event => {
+  state.count += 1; counter.textContent = `Count: ${state.count}`; root.dataset.count = String(state.count);
+  root.dataset.lastCountTrusted = String(event.isTrusted);
+});
+paste.addEventListener('paste', event => {
+  state.paste = { clipboard: event.clipboardData ? event.clipboardData.getData('text/plain') : null, trusted: event.isTrusted };
+});
+paste.addEventListener('input', event => {
+  if (event.inputType !== 'insertFromPaste' || !state.paste) return;
+  const record = { ...state.paste, inputType: event.inputType, value: paste.value, equal: paste.value.includes(state.paste.clipboard ?? '\u0000') };
+  root.dataset.paste = JSON.stringify(record); show('pasteOut', record);
+});
+for (const type of ['compositionstart', 'compositionupdate', 'compositionend']) {
+  ime.addEventListener(type, event => {
+    state.ime.events += 1; state.ime.trusted = event.isTrusted;
+    if (type === 'compositionend') state.ime.last = event.data;
+    state.ime.committed = ime.value;
+    root.dataset.ime = JSON.stringify(state.ime); show('imeOut', state.ime);
+  });
+}
+ime.addEventListener('input', () => {
+  state.ime.committed = ime.value; root.dataset.ime = JSON.stringify(state.ime); show('imeOut', state.ime);
+});
+file.addEventListener('change', () => {
+  const chosen = file.files[0];
+  state.file = chosen ? { name: chosen.name, size: chosen.size, type: chosen.type } : null;
+  root.dataset.file = JSON.stringify(state.file); show('fileOut', state.file ?? 'no file chosen');
+});
+const pickers = () => {
+  root.dataset.choice = choice.value; root.dataset.date = date.value;
+  show('pickerOut', { choice: choice.value, date: date.value });
+};
+choice.addEventListener('change', pickers);
+date.addEventListener('change', pickers);
+root.dataset.count = '0';
+</script>
+</body></html>
