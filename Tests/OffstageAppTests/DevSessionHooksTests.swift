@@ -20,7 +20,7 @@ struct DevSessionHooksTests {
 
     private struct HookFailure: Error, CustomStringConvertible { var description: String }
 
-    private func commands(hooksAreEnabled: Bool, routed: Routed, failure: String? = nil) -> AppHostCommands {
+    private func commands(hooksAreEnabled: Bool, routed: Routed, failure: String? = nil, forgotten: UUID? = nil) -> AppHostCommands {
         AppHostCommands(
             shell: HostShell(stateDirectory: StateDirectory(root: URL(fileURLWithPath: "/nonexistent-offstage-test")), version: "test"),
             version: "test", hooksAreEnabled: { hooksAreEnabled },
@@ -32,6 +32,11 @@ struct DevSessionHooksTests {
                 endSession: { session in
                     routed.record("end \(session)")
                     if let failure { throw HookFailure(description: failure) }
+                },
+                forgetProfileStore: { session in
+                    routed.record("forget \(session)")
+                    if let failure { throw HookFailure(description: failure) }
+                    return forgotten
                 }))
     }
 
@@ -64,6 +69,22 @@ struct DevSessionHooksTests {
         }
         #expect(target.answer(command: "dev-end-session=")?.contains("needs a claude session id") == true)
         #expect(routed.all.isEmpty)
+    }
+
+    @Test("dev-forget-profile-store routes the id and answers the forgotten store, or forgot false; refused without dev hooks (ofs-5mq.2)")
+    func forgetProfileStore() throws {
+        let routed = Routed()
+        let forgotten = try #require(UUID(uuidString: store))
+        #expect(commands(hooksAreEnabled: true, routed: routed, forgotten: forgotten).answer(command: "dev-forget-profile-store=claude-1")
+            == "{\"forgot\":true,\"store\":\"\(store)\"}")
+        #expect(commands(hooksAreEnabled: true, routed: routed).answer(command: "dev-forget-profile-store=claude-2") == #"{"forgot":false}"#)
+        #expect(commands(hooksAreEnabled: true, routed: routed).answer(command: "dev-forget-profile-store=")?
+            .contains("needs a claude session id") == true)
+        #expect(commands(hooksAreEnabled: false, routed: routed).answer(command: "dev-forget-profile-store=claude-3")
+            == #"{"error":"dev hooks are disabled in this build"}"#)
+        #expect(commands(hooksAreEnabled: true, routed: routed, failure: "no Offstage session for Claude session x")
+            .answer(command: "dev-forget-profile-store=x") == #"{"error":"no Offstage session for Claude session x"}"#)
+        #expect(routed.all == ["forget claude-1", "forget claude-2", "forget x"])
     }
 
     @Test("a registry refusal comes back as an error with the reason")

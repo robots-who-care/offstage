@@ -505,6 +505,12 @@ public struct SessionStatus: Codable, Equatable, Sendable {
     public var profileSource: String?
     /// Why no profile was chosen, in the words the session's tool calls fail with; nil when one was.
     public var profileProblem: String?
+    /// Whether the session's browser keeps logins on disk (ofs-5mq.2): true on its profile's persistent store, false on a
+    /// non-persistent one (a test harness's session, or a store map Offstage could not use); nil before it has a browser.
+    public var savedLogins: Bool?
+    /// When a detached session will be ended (its detach time plus the keep time, or a later extension), as an ISO 8601
+    /// date; nil while attached. A session shown in a window is ended after it is hidden, once this has passed.
+    public var endsAt: Date?
     /// Calls served per tool name.
     public var toolCalls: [String: Int]
     public var toolCallsTotal: Int
@@ -524,8 +530,11 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         profile: String?, toolCalls: [String: Int], toolCallsByMode: [String: [String: Int]] = [:],
         toolCallsInSteps: [String: Int]? = nil,
         tabs: [Tab], browser: Browser?, browserProblem: String?, sessionName: String? = nil,
-        profileSource: String? = nil, profileProblem: String? = nil
+        profileSource: String? = nil, profileProblem: String? = nil, savedLogins: Bool? = nil,
+        endsAt: Date? = nil
     ) {
+        self.endsAt = endsAt
+        self.savedLogins = savedLogins
         self.toolCallsInSteps = toolCallsInSteps
         self.profileSource = profileSource
         self.profileProblem = profileProblem
@@ -558,6 +567,8 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         case browserProblem = "browser_problem"
         case profileSource = "profile_source"
         case profileProblem = "profile_problem"
+        case savedLogins = "saved_logins"
+        case endsAt = "ends_at"
     }
 }
 

@@ -24,6 +24,7 @@ import WebKitEngine
 /// | `dev-hosting=<live\|hidden>:<claude session id>` | `{"hosting":"live","switches":[...]}` after the hosting switch (ofs-3jg.3): live moves the session's current tab live, hidden every tab hidden; `switches` holds each tab's `HostingSwitchReport` (dev builds only) |
 /// | `dev-store=<store uuid>:<claude session id>` | `{"store":"<uuid>"}`: the session's browser, once created, uses that persistent store (dev builds only; ofs-1t4.22) |
 /// | `dev-end-session=<claude session id>` | `{"ended":true}` after the session was ended as `close` will end it: hard unload, record forgotten (dev builds only) |
+/// | `dev-forget-profile-store=<claude session id>` | `{"forgot":true,"store":"<uuid>"}` after the session was ended as `dev-end-session` ends it and its profile's entry was removed from `profile-stores.json`, so the profile's next browser gets a new, empty store; `{"forgot":false}` when the profile had no entry. The store stays on disk until the caller deletes it after a quit (dev builds only; ofs-5mq.2, the e2e case that makes a profile's store on purpose) |
 /// | `dev-input-route=<json>` | `{"session":"<claude session id>","route":"auto\|spi\|nsevent\|script","missing":["sym"]}` pins the session's input route; answers `{"route":"nsevent","missing":[...],"applied":"now"}` or `"at browser creation"` (dev builds only; ofs-5uz.3) |
 /// | `dev-spi-disable=<name>[,<name>...]` | `{"entries":[...],"unusable":["persistence.cookie-flush",...]}`: adds the names to this process's SPI disable list, as `OFFSTAGE_SPI_DISABLE` would at launch, until the app quits; `entries` is the list now in effect, `unusable` every `SPIFeature` raw value not usable afterward. A name that matches no header symbol is an error and changes nothing (dev builds only; the e2e harness's cookie-quit stub) |
 /// | `dev-force-activation` | `{"posted":true}` after posting the did-become-active notification once |
@@ -45,6 +46,7 @@ final class AppHostCommands: HostCommandAnswering {
     private static let hostingPrefix = "dev-hosting="
     private static let storePrefix = "dev-store="
     private static let endSessionPrefix = "dev-end-session="
+    private static let forgetProfileStorePrefix = "dev-forget-profile-store="
     private static let quitReasonPrefix = "dev-quit-reason="
     private static let inputRoutePrefix = "dev-input-route="
     private static let spiDisablePrefix = "dev-spi-disable="
@@ -67,6 +69,9 @@ final class AppHostCommands: HostCommandAnswering {
         /// creation).
         var pinInputRoute: @Sendable (_ pin: InputRoutePin, _ claudeSessionID: String) async throws -> Bool =
             { _, _ in throw HostingSwitchError.unavailable }
+        /// Ends a Claude session and removes its profile's entry from the store map (ofs-5mq.2); returns the identifier
+        /// the entry had, or nil when it had none.
+        var forgetProfileStore: @Sendable (_ claudeSessionID: String) async throws -> UUID? = { _ in throw HostingSwitchError.unavailable }
 
         static let unavailable = SessionHooks(
             useStore: { _, _ in throw HostingSwitchError.unavailable },
@@ -150,6 +155,8 @@ final class AppHostCommands: HostCommandAnswering {
         case _ where command.hasPrefix(Self.hostingPrefix): setHosting(String(command.dropFirst(Self.hostingPrefix.count)))
         case _ where command.hasPrefix(Self.storePrefix): useStore(String(command.dropFirst(Self.storePrefix.count)))
         case _ where command.hasPrefix(Self.endSessionPrefix): endSession(String(command.dropFirst(Self.endSessionPrefix.count)))
+        case _ where command.hasPrefix(Self.forgetProfileStorePrefix):
+            forgetProfileStore(String(command.dropFirst(Self.forgetProfileStorePrefix.count)))
         case _ where command.hasPrefix(Self.spiDisablePrefix): disableSPI(String(command.dropFirst(Self.spiDisablePrefix.count)))
         case _ where command.hasPrefix(Self.inputRoutePrefix): pinInputRoute(String(command.dropFirst(Self.inputRoutePrefix.count)))
         case _ where command.hasPrefix(Self.credentialProviderPrefix):
@@ -404,6 +411,23 @@ final class AppHostCommands: HostCommandAnswering {
             try await endSession(claudeSessionID)
             return Self.encode(["ended": true])
         }
+    }
+
+    /// The identifier goes back in the answer, never to the log, so the e2e case can delete the store after its quit.
+    private func forgetProfileStore(_ claudeSessionID: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        guard !claudeSessionID.isEmpty else { return Self.encode(["error": "dev-forget-profile-store needs a claude session id"]) }
+        let forget = sessionHooks.forgetProfileStore
+        return waitForHook("forgetting the profile's store") {
+            let store = try await forget(claudeSessionID)
+            return Self.encode(ForgottenStore(forgot: store != nil, store: store?.uuidString))
+        }
+    }
+
+    /// The answer to `dev-forget-profile-store`; `store` is left out when there was none.
+    private struct ForgottenStore: Encodable {
+        let forgot: Bool
+        let store: String?
     }
 
     /// `argument` is `{"session": "<claude session id>", "route": "auto|spi|nsevent|script", "missing": ["<symbol>", ...]}`

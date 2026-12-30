@@ -122,9 +122,10 @@ extension WebKitEngine {
         var sessions: Set<SessionID> = []
     }
 
-    /// How a store is named in a failure line, as the async flush names it.
+    /// How a store is named in a failure line, as the async flush names it: by the session that uses it, never by the
+    /// store's identifier, which stands for a profile and goes to the quit's log line (ofs-5mq.2).
     private static func storeName(of session: WebKitSession) -> String {
-        "store \(session.dataStore.identifier?.uuidString ?? session.id.rawValue)"
+        "the store of session \(session.id.rawValue)"
     }
 
     /// Asks the session's network process to write its cookie jar now, if the store is persistent,

@@ -32,6 +32,9 @@ private final class FileProfiles {
     var sessions: [SettingsProfiles.Profile] = []
     var chosenFolder: String?
     var saveError: (any Error)?
+    /// Each profile's saved logins' store, by store key, as the app's store map holds them (ofs-5mq.2).
+    var savedStores: [String: UUID] = [:]
+    var storeError: (any Error)?
 
     init(state: StateDirectory) {
         self.state = state
@@ -90,6 +93,11 @@ private final class FileProfiles {
             },
             nameRule: "the rule",
             storeKey: { "name:" + $0 },
+            savedStore: { self.savedStores[$0] },
+            setSavedStores: { changes in
+                if let error = self.storeError { throw error }
+                for (key, store) in changes { self.savedStores[key] = store }
+            },
             chooseFolder: { _, chosen in chosen(self.chosenFolder) })
     }
 }
@@ -303,6 +311,37 @@ struct SettingsProfilesEditingTests {
         try rig.press("Z", [.command, .shift])
         #expect(try rig.files.folders() == ["/work/acme": "acme", "/srv/My Site": "my-site"])
         rig.expectNothingShown()
+    }
+
+    @Test("a folder whose last name another folder's profile uses gets a unique suggestion (site-2, site-3), by + and by a drop; typing the shared name still shares")
+    func uniqueSuggestedNames() throws {
+        let rig = try EditingRig(folders: ["/work/site": "site"])
+        rig.files.chosenFolder = "/srv/Site"
+        rig.pane.addFolder()
+        #expect(try rig.files.folders() == ["/work/site": "site", "/srv/Site": "site-2"])
+        rig.files.chosenFolder = "/home/site"
+        rig.pane.addFolder()
+        #expect(try rig.files.folders()?["/home/site"] == "site-3")
+        // Several in one drop take distinct names among themselves too.
+        #expect(rig.pane.add(folders: ["/a/shop", "/b/shop", "/c/SHOP"]) == 3)
+        #expect(try rig.files.folders()?.filter { $0.key.hasSuffix("shop") || $0.key.hasSuffix("SHOP") }.values.sorted()
+                == ["shop", "shop-2", "shop-3"])
+        // Typing the same name on purpose maps the folder to the shared profile.
+        rig.pane.rename(folder: "/srv/Site", to: "site")
+        #expect(try rig.files.folders()?["/srv/Site"] == "site")
+        #expect(rig.undo.undoActionName == "Change Profile")
+        rig.expectNothingShown()
+    }
+
+    @Test("the unique name keeps the name rule's length and falls back to profile")
+    func uniqueNameRule() {
+        let rule: (String) -> String? = { $0.count <= 64 ? $0 : nil }
+        #expect(ProfilesSettingsPane.uniqueName("site", avoiding: [], validate: rule) == "site")
+        #expect(ProfilesSettingsPane.uniqueName("site", avoiding: ["site", "site-2"], validate: rule) == "site-3")
+        let long = String(repeating: "a", count: 64)
+        let name = ProfilesSettingsPane.uniqueName(long, avoiding: [long], validate: rule)
+        #expect(name.count == 64 && name.hasSuffix("-2"))
+        #expect(ProfilesSettingsPane.uniqueName("x", avoiding: ["profile"], validate: { _ in nil }) == "profile-2")
     }
 
     @Test("Turn Off Evaluate undoes to no entry in settings.json; Turn On Evaluate undoes back to off; each redoes")
@@ -531,6 +570,115 @@ struct SettingsProfilesEditingTests {
         #expect(usedNew.undo.undoActionName == "Change Profile", "a session's --profile work is a profile already")
         #expect(try usedNew.fileSwitches() == [:])
         #expect(usedNew.pane.notice.stringValue.contains("were not carried over"))
+    }
+
+    // MARK: Rename keeps the saved logins (ofs-5mq.2)
+
+    @Test("renaming a folder's profile carries its saved logins' store to the new name; undo brings it back, redo moves it again")
+    func renameCarriesSavedLogins() throws {
+        let logins = UUID()
+        let rig = try EditingRig(folders: ["~/Projects/site": "site"])
+        rig.files.savedStores = ["name:site": logins]
+        rig.pane.rename(row: 0, to: "work")
+        #expect(try rig.files.folders() == ["~/Projects/site": "work"])
+        #expect(rig.files.savedStores == ["name:work": logins], "the logins went with the name, and the old name has none")
+        #expect(rig.undo.undoActionName == "Rename Profile")
+        #expect(rig.pane.notice.isHidden, "nothing to say: the logins carried over")
+
+        try rig.focusTable()
+        try rig.press("z")
+        #expect(try rig.files.folders() == ["~/Projects/site": "site"])
+        #expect(rig.files.savedStores == ["name:site": logins])
+        try rig.press("Z", [.command, .shift])
+        #expect(rig.files.savedStores == ["name:work": logins])
+        rig.expectNothingShown()
+    }
+
+    @Test("a running session of the folder itself does not hold the logins back: the renamed profile keeps them")
+    func renameWithFolderSessionOnOldName() throws {
+        let logins = UUID()
+        let rig = try EditingRig(folders: ["/one": "site"],
+                                 sessions: [.init(storeKey: "name:site", name: "site", detail: "", isUsedBySession: true)])
+        rig.files.savedStores = ["name:site": logins]
+        rig.pane.rename(row: 0, to: "solo")
+        #expect(rig.undo.undoActionName == "Rename Profile")
+        #expect(rig.files.savedStores == ["name:solo": logins], "a renamed profile keeps its logins")
+        try rig.focusTable()
+        try rig.press("z")
+        #expect(rig.files.savedStores == ["name:site": logins])
+    }
+
+    @Test("a session that asked for the old name by name keeps the logins with it, the new name starts with none, and the pane says so")
+    func renameWithNamedSessionOnOldName() throws {
+        let logins = UUID()
+        let rig = try EditingRig(folders: ["/one": "site"],
+                                 sessions: [.init(storeKey: "name:site", name: "site", detail: "", isUsedBySession: true, isNamedBySession: true)])
+        rig.files.savedStores = ["name:site": logins]
+        rig.pane.rename(row: 0, to: "solo")
+        #expect(rig.undo.undoActionName == "Rename Profile")
+        #expect(rig.files.savedStores == ["name:site": logins], "two profiles never share one store")
+        #expect(rig.pane.notice.stringValue == "/one now uses the new profile solo, which starts with no saved logins: "
+            + "the logins saved as site stay with it, since a running session asked for site.")
+    }
+
+    @Test("while another folder still uses the old name, its logins stay with it, the new name starts with none, and the pane says so")
+    func renameLeavesSharedLogins() throws {
+        let logins = UUID()
+        let rig = try EditingRig(folders: ["/one": "site", "/two": "site"])
+        rig.files.savedStores = ["name:site": logins]
+        rig.pane.rename(row: 0, to: "solo")
+        #expect(try rig.files.folders() == ["/one": "solo", "/two": "site"])
+        #expect(rig.undo.undoActionName == "Rename Profile")
+        #expect(rig.files.savedStores == ["name:site": logins], "two profiles never share one store")
+        #expect(rig.pane.notice.stringValue == "/one now uses the new profile solo, which starts with no saved logins: "
+            + "the logins saved as site stay with it, since another folder still uses site.")
+    }
+
+    @Test("a name with saved logins of its own is a profile already: Change Profile uses its logins, and the old name keeps its own")
+    func renameOntoNameWithLogins() throws {
+        let site = UUID(), work = UUID()
+        let rig = try EditingRig(folders: ["/a": "site"])
+        rig.files.savedStores = ["name:site": site, "name:work": work]
+        rig.pane.rename(row: 0, to: "work")
+        #expect(rig.undo.undoActionName == "Change Profile")
+        #expect(try rig.files.folders() == ["/a": "work"])
+        #expect(rig.files.savedStores == ["name:site": site, "name:work": work], "no store moved")
+        #expect(rig.pane.notice.stringValue == "/a now uses the profile work and its saved logins; the logins saved as site stay with site.")
+        try rig.focusTable()
+        try rig.press("z")
+        #expect(try rig.files.folders() == ["/a": "site"])
+        #expect(rig.files.savedStores == ["name:site": site, "name:work": work])
+    }
+
+    @Test("undo is refused, changing nothing, when the new name's logins changed since the rename")
+    func undoRefusedWhenLoginsChanged() throws {
+        let logins = UUID()
+        let rig = try EditingRig(folders: ["/a": "site"])
+        rig.files.savedStores = ["name:site": logins]
+        rig.pane.rename(row: 0, to: "work")
+        rig.files.savedStores["name:work"] = UUID()
+        let changed = rig.files.savedStores
+        try rig.focusTable()
+        try rig.press("z")
+        #expect(rig.pane.problem.stringValue == "Offstage couldn't undo Rename Profile: the saved logins of work have changed. Nothing was changed.")
+        #expect(try rig.files.folders() == ["/a": "work"])
+        #expect(rig.files.savedStores == changed)
+    }
+
+    @Test("when the logins cannot be moved, the map is put back and nothing changes, and no undo step is left")
+    func storeWriteFailure() throws {
+        let logins = UUID()
+        let rig = try EditingRig(folders: ["/a": "site"],
+                                 switches: ["name:site": ProfileToolSettings(name: "site", allowsEvaluate: false)])
+        rig.files.savedStores = ["name:site": logins]
+        rig.files.storeError = DiskFull()
+        rig.pane.rename(row: 0, to: "work")
+        #expect(try rig.files.folders() == ["/a": "site"], "the map was written back")
+        #expect(rig.files.savedStores == ["name:site": logins])
+        #expect(try rig.fileSwitches() == ["name:site": false], "the switches were not touched")
+        #expect(rig.pane.problem.stringValue == "Offstage couldn't move the saved logins (disk full). Nothing was changed.")
+        #expect(!rig.undo.canUndo)
+        rig.expectNothingShown()
     }
 
     // MARK: Drops (ofs-ml8.27)

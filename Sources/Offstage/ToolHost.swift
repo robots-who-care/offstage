@@ -17,6 +17,10 @@ struct ToolHost {
     /// Chooses each session's profile, from the state folder's profile map among others; the Settings window's Profiles
     /// pane lists and edits the map through it.
     let profiles: ProfileSelector
+    /// Each profile's saved logins: its persistent store's identifier, in the state folder's `profile-stores.json`
+    /// (ofs-5mq.2). The registry reads it when a browser is created; the Profiles pane moves an entry when it renames a
+    /// profile.
+    let stores: ProfileStoreMap
     /// Deletes spilled output: the registry calls it when a session ends for good or a connection ends, and the app adds
     /// its launch age-out to the shell's state folder check.
     let spillPruner: StateSpillPruner
@@ -24,7 +28,8 @@ struct ToolHost {
     /// - Parameters:
     ///   - engine: The browser engine; `WebKitEngine` in the app.
     ///   - stateDirectory: Where oversized tool output is spilled (`spill/<session>/`, deleted when its session ends for
-    ///     good), and where the profile map lives (`profiles.json`, ofs-5mq.1).
+    ///     good), where the profile map lives (`profiles.json`, ofs-5mq.1), and where each profile's store identifier is
+    ///     kept (`profile-stores.json`, ofs-5mq.2; created by the first browser that needs it, 0600).
     ///   - settings: The Settings window's stored settings (ofs-ml8.19): the per-profile tool switches, read on every call,
     ///     and the keep time for detached sessions, read at each detach. A change applies without a restart.
     ///   - pause: The person's pause of every session (ofs-ml8.13): while it is on, every action call is refused before it
@@ -41,12 +46,15 @@ struct ToolHost {
         // Each session's profile is chosen when its helper attaches: --profile, OFFSTAGE_PROFILE, the state folder's
         // profile map, else the project folder's own.
         let profiles = ProfileSelector(mapFile: stateDirectory.root.appending(path: ProfileSelector.mapFileName))
+        // Each profile's browsers share its one persistent store (ofs-5mq.2), found through this map.
+        let stores = Self.storeMap(in: stateDirectory)
         let spillPruner = StateSpillPruner(state: stateDirectory, log: { HostLog.host.info("\($0, privacy: .public)") })
-        let registry = Self.makeRegistry(engine: engine, profiles: profiles, settings: settings, spill: spillPruner,
+        let registry = Self.makeRegistry(engine: engine, profiles: profiles, settings: settings, stores: stores, spill: spillPruner,
                                          sessionNamed: sessionNamed)
         let contract = ResponseContract(spillStore: StateSpillStore(state: stateDirectory))
         self.registry = registry
         self.profiles = profiles
+        self.stores = stores
         self.spillPruner = spillPruner
         // The steps tool (ofs-5uz.10) runs each step through the handler every other call goes to.
         handler = StepsToolHandler(around: ContractToolHandler(runner: ToolRouter.standard(engine: engine, tabs: registry),
@@ -59,11 +67,19 @@ struct ToolHost {
     /// good. A function of its own so a test can build it over a stand-in engine and a scratch store, and so `init`
     /// cannot drift from what the test checks.
     static func makeRegistry(
-        engine: any BrowserEngine, profiles: ProfileSelector, settings: SettingsStore, spill: (any SpillPruning)? = nil,
-        sessionNamed: @escaping @Sendable () -> Void
+        engine: any BrowserEngine, profiles: ProfileSelector, settings: SettingsStore, stores: ProfileStoreMap? = nil,
+        spill: (any SpillPruning)? = nil, sessionNamed: @escaping @Sendable () -> Void
     ) -> SessionRegistry {
         SessionRegistry(
             engine: engine, policies: StoredProfilePolicies(settings: settings), profiles: profiles,
+            storage: ProfileStorage(stores: stores),
             detachedRetention: { settings.detachedKeepSeconds }, spill: spill, sessionNamed: sessionNamed)
+    }
+
+    /// The state folder's store map, written as every state file is (0600, renamed into place).
+    static func storeMap(in stateDirectory: StateDirectory) -> ProfileStoreMap {
+        ProfileStoreMap(file: stateDirectory.root.appending(path: ProfileStoreMap.fileName)) { data in
+            try stateDirectory.write(data, named: ProfileStoreMap.fileName)
+        }
     }
 }

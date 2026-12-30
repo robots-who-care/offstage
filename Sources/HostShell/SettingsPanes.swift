@@ -42,12 +42,16 @@ public enum SettingsProfiles {
         /// Whether a session uses it now, attached or detached. A rename leaves such a profile's switches where they are,
         /// since the session keeps the profile it attached with (ofs-m15).
         public var isUsedBySession: Bool
+        /// Whether a session uses it by name, with `--profile` or `OFFSTAGE_PROFILE`, not through the map. A rename leaves
+        /// such a profile's saved logins with it, since that session asked for the name, not for the folder.
+        public var isNamedBySession: Bool
 
-        public init(storeKey: String, name: String, detail: String, isUsedBySession: Bool = false) {
+        public init(storeKey: String, name: String, detail: String, isUsedBySession: Bool = false, isNamedBySession: Bool = false) {
             self.storeKey = storeKey
             self.name = name
             self.detail = detail
             self.isUsedBySession = isUsedBySession
+            self.isNamedBySession = isNamedBySession
         }
     }
 }
@@ -69,6 +73,12 @@ public struct SettingsProfilesSource {
     /// The identity (`storeKey`) of the profile a valid name (as `validateName` gives it) names: what its tool switches
     /// are stored under, so a rename can carry them (ofs-m15).
     public var storeKey: @MainActor (_ name: String) -> String
+    /// The identifier of the store that holds a profile's saved logins, by its `storeKey`; nil when it has none yet
+    /// (ofs-5mq.2). The pane never shows it; it only moves it.
+    public var savedStore: @MainActor (_ storeKey: String) -> UUID?
+    /// Gives each profile, by its `storeKey`, the saved logins' store, or none for nil, in one write: a rename carries
+    /// the logins to the new name this way, and its undo brings them back. Throws when the change cannot be saved.
+    public var setSavedStores: @MainActor (_ stores: [String: UUID?]) throws -> Void
     /// Lets the person choose a folder (the app's is an open panel as a sheet on `window`), then calls back with its
     /// path, or nil when they cancel.
     public var chooseFolder: @MainActor (_ window: NSWindow, _ chosen: @escaping @MainActor (String?) -> Void) -> Void
@@ -79,6 +89,8 @@ public struct SettingsProfilesSource {
         profiles: @escaping @MainActor () -> [SettingsProfiles.Profile],
         validateName: @escaping @MainActor (String) -> String?, nameRule: String,
         storeKey: @escaping @MainActor (String) -> String,
+        savedStore: @escaping @MainActor (String) -> UUID? = { _ in nil },
+        setSavedStores: @escaping @MainActor ([String: UUID?]) throws -> Void = { _ in },
         chooseFolder: @escaping @MainActor (NSWindow, @escaping @MainActor (String?) -> Void) -> Void = SettingsProfilesSource.openPanel
     ) {
         self.map = map
@@ -87,6 +99,8 @@ public struct SettingsProfilesSource {
         self.validateName = validateName
         self.nameRule = nameRule
         self.storeKey = storeKey
+        self.savedStore = savedStore
+        self.setSavedStores = setSavedStores
         self.chooseFolder = chooseFolder
     }
 

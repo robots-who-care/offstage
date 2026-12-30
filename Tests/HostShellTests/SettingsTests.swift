@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Synchronization
 import Testing
 
 @testable import HostShell
@@ -47,6 +48,20 @@ struct SettingsStoreTests {
         #expect(DetachedKeep.allCases.map(\.title) == ["1 hour", "8 hours", "24 hours", "3 days", "1 week"])
         #expect(DetachedKeep.allCases.map(\.seconds) == [3_600, 28_800, 86_400, 259_200, 604_800])
         #expect(DetachedKeep.standard == .oneDay)
+    }
+
+    @Test("the keep time's observers run when an update changes the keep time, not for other changes or the same value")
+    func keepObservers() throws {
+        let store = SettingsStore(stateDirectory: try settingsScratchState())
+        let calls = Mutex(0)
+        store.onDetachedKeepChange { calls.withLock { $0 += 1 } }
+        try store.update { $0.detachedKeep = .oneHour }
+        #expect(calls.withLock { $0 } == 1)
+        try store.update { $0.detachedKeep = .oneHour }
+        try store.update { $0.warnsBeforeQuitting = false }
+        #expect(calls.withLock { $0 } == 1)
+        try store.update { $0.detachedKeep = .oneWeek }
+        #expect(calls.withLock { $0 } == 2)
     }
 
     @Test("a change applies at once and is written to settings.json (0600, versioned); a new store reads it back")

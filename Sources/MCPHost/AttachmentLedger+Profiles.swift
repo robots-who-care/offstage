@@ -35,6 +35,12 @@ extension AttachmentLedger {
         state.withLock { $0.profileByConnection[connectionID] }
     }
 
+    /// Queues one of Offstage's own lines for the session's next reply (a browser that cannot keep its profile's saved
+    /// logins, ofs-5mq.2). Nothing happens when the session is gone.
+    func addNotice(_ notice: String, for claudeSessionID: String) {
+        state.withLock { $0.sessions[claudeSessionID]?.notices.append(notice) }
+    }
+
     /// Takes the session's pending notices, so each is said once.
     func takeNotices(for claudeSessionID: String) -> [String] {
         state.withLock { state in

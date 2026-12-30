@@ -48,8 +48,10 @@ final class WebKitSession: TabLifecycleHandling {
     /// store, and when the engine's change flush is off.
     private(set) var cookieChanges: CookieChangeFlush?
 
-    /// `redactor` is the engine's: the clipboard capture runs it over a write's whole text before cutting it.
-    init(id: SessionID, options: SessionOptions, dialogHoldLimit: Duration = TabDialogs.defaultHoldLimit,
+    /// `dataStore` is the engine's (`WebKitEngine.dataStore(for:)`): a fresh non-persistent store, or the one object the
+    /// engine keeps for a persistent identifier and shares with every session on it. `redactor` is the engine's: the
+    /// clipboard capture runs it over a write's whole text before cutting it.
+    init(id: SessionID, dataStore: WKWebsiteDataStore, dialogHoldLimit: Duration = TabDialogs.defaultHoldLimit,
          inputRouter: InputRouter = .standard, actionabilityCap: Duration = ActionabilityLoop.defaultCap,
          clipboardGate: @escaping @MainActor () -> PasteboardGate.Status = { ClipboardCapture.shared.ensureInstalled() },
          domPasteGate: @escaping WebViewFactory.DOMPasteGateStatus = { DOMPasteRefusal.ensureInstalled() },
@@ -65,10 +67,7 @@ final class WebKitSession: TabLifecycleHandling {
         self.clipboardGate = clipboardGate
         self.domPasteGate = domPasteGate
         clipboard = ClipboardCapture.shared.register(label: id.rawValue, redactingWith: redactor)
-        switch options.storage {
-        case .ephemeral: dataStore = .nonPersistent()
-        case .persistent(let profile): dataStore = WKWebsiteDataStore(forIdentifier: profile)
-        }
+        self.dataStore = dataStore
         if let schedule = cookieChangeFlush, dataStore.isPersistent {
             cookieChanges = CookieChangeFlush(dataStore: dataStore, schedule: schedule, isUsable: isCookieFlushUsable) { [weak self] askedAt in
                 self?.noteCookieFlush(askedAt: askedAt)

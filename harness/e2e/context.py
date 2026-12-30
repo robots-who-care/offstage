@@ -30,13 +30,16 @@ class Context:
         # What the case measured, by name, for its result (`record`).
         self.measurements = {}
 
-    def helper(self, handshake=True, session=None):
+    def helper(self, handshake=True, session=None, persistent=False, arguments=()):
         """A new relay helper, as Claude Code starts one. It gets its own session id unless `session`
         names one, which is how a case plays Claude Code reconnecting to the same session. With a
         forced route, the session's input route is pinned right after the handshake (the app's dev hook
         `dev-input-route`, ofs-5uz.3): its actions take that route alone, with no fallthrough; for
-        nsevent the interaction SPI is treated as missing too, so nothing can reach the SPI route."""
-        helper = self.scenarios.Helper(session=session)
+        nsevent the interaction SPI is treated as missing too, so nothing can reach the SPI route.
+
+        Its session keeps no logins (OFFSTAGE_TEST_EPHEMERAL=1, ofs-5mq.2) unless `persistent`, for a case that tests
+        saved logins on purpose and removes the profile's store itself. `arguments` are the relay's own (`--profile`)."""
+        helper = self.scenarios.Helper(session=session, persistent=persistent, arguments=arguments)
         self._helpers.append(helper)
         if handshake:
             self.expect(helper.handshake() is not None, "initialize was not answered")

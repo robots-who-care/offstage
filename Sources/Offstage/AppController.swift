@@ -37,6 +37,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     private let reveals = SessionReveals()
     /// The session registry, which the reveal asks for a session's current tab.
     private let registry: SessionRegistry
+    /// Ends detached sessions when their keep time runs out; made for the app's own launch only.
+    private var sweeper: DetachedSessionSweeper?
     /// The person's reveal of a session from the status menu (ofs-ml8.3); nil without a shell.
     private var reveal: AppReveal?
     private var quit = QuitState()
@@ -111,9 +113,19 @@ final class AppController: NSObject, NSApplicationDelegate {
         let spillPruner = toolHost.spillPruner
         if options == .app {
             shell?.addStateMaintenance { spillPruner.ageOut(activeKeys: { registry.activeSpillKeys() }) }
+            // Detached sessions end when their keep time runs out: every minute, and at once when the General pane's keep
+            // time changes. A session the person has open in a reveal window waits until it is hidden. A report run knows
+            // no sessions of a running app and ends nothing.
+            let reveals = self.reveals
+            let sweeper = DetachedSessionSweeper(
+                registry: registry, isShown: { reveals.isRevealed($0) }, log: { HostLog.host.info("\($0, privacy: .public)") })
+            settings.onDetachedKeepChange { Task { await sweeper.keepTimeChanged() } }
+            sweeper.start()
+            self.sweeper = sweeper
         }
         shell?.setProfilesSource(SettingsProfilesWiring.source(
-            selector: toolHost.profiles, sessionProfiles: { registry.knownProfiles() }, stateDirectory: stateDirectory))
+            selector: toolHost.profiles, sessionProfiles: { registry.knownProfiles() }, stateDirectory: stateDirectory,
+            stores: toolHost.stores))
         shell?.setPasswordsSource(SettingsPasswordsWiring.source(provider: onePassword, stateDirectory: stateDirectory))
         let reveals = self.reveals
         serviceListener = ServiceListener(toolHost: toolHost, commands: shell.map { shell in
@@ -124,7 +136,8 @@ final class AppController: NSObject, NSApplicationDelegate {
                 sessionHooks: AppHostCommands.SessionHooks(
                     useStore: { store, claudeSessionID in try await registry.useDevStore(store, forClaudeSession: claudeSessionID) },
                     endSession: { claudeSessionID in try await registry.endKnownSession(claudeSessionID) },
-                    pinInputRoute: { pin, claudeSessionID in try await registry.pinDevInputRoute(pin, forClaudeSession: claudeSessionID) }),
+                    pinInputRoute: { pin, claudeSessionID in try await registry.pinDevInputRoute(pin, forClaudeSession: claudeSessionID) },
+                    forgetProfileStore: { claudeSessionID in try await registry.forgetProfileStore(ofClaudeSession: claudeSessionID) }),
                 credentials: AppHostCommands.CredentialHooks(
                     status: {
                         let provider = credentials.selected

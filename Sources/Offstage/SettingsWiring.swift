@@ -35,14 +35,17 @@ struct StoredProfilePolicies: ProfilePolicyProviding {
 
 /// The app's side of the Profiles pane: the profile map through the tool host's `ProfileSelector` (listed, and rewritten
 /// with `StateDirectory.write` keeping the file's other keys), the profiles the registry's sessions use, the name rule,
-/// and a named profile's identity, so a rename can carry the profile's switches (ofs-m15).
+/// a named profile's identity, so a rename can carry the profile's switches (ofs-m15), and the store map, so it carries
+/// the profile's saved logins too (ofs-5mq.2).
 @MainActor
 enum SettingsProfilesWiring {
     static let mapPath = "~/Library/Application Support/Offstage/profiles.json"
 
-    /// `sessionProfiles` gives the profiles the sessions use now (the registry's `knownProfiles()`).
+    /// `sessionProfiles` gives the profiles the sessions use now (the registry's `knownProfiles()`); `stores` is the tool
+    /// host's store map, nil in a run without one.
     static func source(
-        selector: ProfileSelector, sessionProfiles: @escaping @MainActor () -> [ResolvedProfile], stateDirectory: StateDirectory
+        selector: ProfileSelector, sessionProfiles: @escaping @MainActor () -> [ResolvedProfile], stateDirectory: StateDirectory,
+        stores: ProfileStoreMap? = nil
     ) -> SettingsProfilesSource {
         SettingsProfilesSource(
             map: { map(selector.mapListing()) },
@@ -53,7 +56,9 @@ enum SettingsProfilesWiring {
             profiles: { profiles(listing: selector.mapListing(), sessions: sessionProfiles()) },
             validateName: { ProfileName($0)?.value },
             nameRule: ProfileName.rule,
-            storeKey: { ProfileIdentity.named($0).storeKey })
+            storeKey: { ProfileIdentity.named($0).storeKey },
+            savedStore: { stores?.existingStoreID(for: $0) },
+            setSavedStores: { changes in try stores?.update(changes) })
     }
 
     static func map(_ listing: ProfileMapListing?) -> SettingsProfiles.Map {
@@ -79,7 +84,8 @@ enum SettingsProfilesWiring {
         }
         let used = sessions.map { profile in
             SettingsProfiles.Profile(
-                storeKey: profile.identity.storeKey, name: profile.name, detail: detail(of: profile), isUsedBySession: true)
+                storeKey: profile.identity.storeKey, name: profile.name, detail: detail(of: profile), isUsedBySession: true,
+                isNamedBySession: profile.source == .flag || profile.source == .env)
         }
         return named + used
     }

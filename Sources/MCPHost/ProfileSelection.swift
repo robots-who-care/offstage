@@ -102,17 +102,23 @@ public struct ProfileRequest: Codable, Equatable, Sendable {
     public var environment: String?
     public var projectDirectory: String?
     public var currentDirectory: String
+    /// True when the helper's environment had `OFFSTAGE_TEST_EPHEMERAL=1`: a test harness's session, whose browser keeps
+    /// no logins on disk whatever its profile (`ProfileStorage`, ofs-5mq.2). Nil otherwise. It does not choose the
+    /// profile; it travels with the choice, so a session a hook moves the helper to keeps it too.
+    public var testEphemeral: Bool?
 
-    public init(flag: String?, environment: String?, projectDirectory: String?, currentDirectory: String) {
+    public init(flag: String?, environment: String?, projectDirectory: String?, currentDirectory: String, testEphemeral: Bool? = nil) {
         self.flag = flag
         self.environment = environment
         self.projectDirectory = projectDirectory
         self.currentDirectory = currentDirectory
+        self.testEphemeral = testEphemeral
     }
 
     public init(_ hello: HelperHello) {
         self.init(flag: hello.profileFlag, environment: hello.profileEnvironment,
-                  projectDirectory: hello.claudeProjectDirectory, currentDirectory: hello.currentDirectory)
+                  projectDirectory: hello.claudeProjectDirectory, currentDirectory: hello.currentDirectory,
+                  testEphemeral: hello.testEphemeral == "1" ? true : nil)
     }
 
     /// The folder the map and folder steps look at: `CLAUDE_PROJECT_DIR` (resolved against the working folder if it

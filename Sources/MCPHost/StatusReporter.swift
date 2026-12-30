@@ -49,7 +49,9 @@ struct StatusReporter: Sendable {
             },
             browser: browser, browserProblem: problem, sessionName: record.sessionName,
             profileSource: record.profileChoice?.resolution.source.rawValue,
-            profileProblem: record.profileChoice?.resolution.problem?.message)
+            profileProblem: record.profileChoice?.resolution.problem?.message,
+            savedLogins: record.engineSessionID == nil ? nil : record.isPersistent,
+            endsAt: record.state == .detached ? record.keepUntil : nil)
     }
 
     private func browser(of record: AttachmentLedger.SessionRecord) async -> (SessionStatus.Browser?, String?) {

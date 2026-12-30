@@ -25,6 +25,8 @@
 //        offstage-mcp --dev-quit-reason <reason>  test hook: the app sends itself a logout/restart/shutdown quit event (dev-signed apps only)
 //        offstage-mcp --dev-store <uuid>       test hook: this CLAUDE_CODE_SESSION_ID's browser uses that persistent store (dev-signed apps only)
 //        offstage-mcp --dev-end-session        test hook: end this CLAUDE_CODE_SESSION_ID with a hard unload (dev-signed apps only)
+//        offstage-mcp --dev-forget-profile-store  test hook: end this CLAUDE_CODE_SESSION_ID and remove its profile's saved-logins
+//                                              entry, printing the store to delete after a quit (dev-signed apps only; ofs-5mq.2)
 //        offstage-mcp --dev-input-route <auto|spi|nsevent|script> [--missing sym,...]  test hook: pin this
 //                                              CLAUDE_CODE_SESSION_ID's input route (dev-signed apps only; ofs-5uz.3)
 //        offstage-mcp --dev-opbridge-self-test test hook: the 1Password SDK core's self-test inside the app, which
@@ -89,6 +91,9 @@ func printUsage() -> Never {
                                                 restart or shutdown (restart, shutdown, ...), or none; then :parameter, :run-loop (dev builds only)
            offstage-mcp --dev-store <uuid>      give the browser of $CLAUDE_CODE_SESSION_ID that persistent store (dev builds only)
            offstage-mcp --dev-end-session       end $CLAUDE_CODE_SESSION_ID with a hard unload, as close will (dev builds only)
+           offstage-mcp --dev-forget-profile-store
+                                                end $CLAUDE_CODE_SESSION_ID and remove its profile's saved-logins entry;
+                                                prints the store to delete after a quit (dev builds only)
            offstage-mcp --dev-input-route <auto|spi|nsevent|script> [--missing <symbol>[,<symbol>...]]
                                                 pin the input route of $CLAUDE_CODE_SESSION_ID, with those private symbols
                                                 treated as missing; auto clears it (dev builds only)
@@ -150,6 +155,8 @@ case _ where arguments.count == 2 && arguments[0] == "--dev-store":
     exit(HelperCommands.storeForTests(arguments[1]))
 case ["--dev-end-session"]:
     exit(HelperCommands.endSessionForTests())
+case ["--dev-forget-profile-store"]:
+    exit(HelperCommands.forgetProfileStoreForTests())
 case ["--dev-opbridge-self-test"]:
     exit(HelperCommands.opbridgeSelfTestForTests())
 case _ where arguments.count == 2 && arguments[0] == "--dev-credential-provider":

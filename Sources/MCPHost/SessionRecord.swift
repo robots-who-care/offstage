@@ -44,7 +44,8 @@ extension AttachmentLedger {
         /// The name of the profile the session uses, chosen when its helper attached (ofs-5mq.1); nil when Offstage
         /// refused to choose one (`profileChoice` says why). Mirrors `profileChoice` for the readers.
         var profile: String?
-        /// Whether the engine session keeps cookies on disk. False until profile stores persist.
+        /// Whether the engine session keeps cookies on disk: on its profile's persistent store (ofs-5mq.2) or a dev store.
+        /// False before it has a browser, and for a non-persistent one.
         var isPersistent: Bool
         /// The engine's session, created on first use and nil before.
         var engineSessionID: SessionID?
@@ -53,6 +54,9 @@ extension AttachmentLedger {
         /// A detached session is ended after this moment. Set on detach; the agent (on the user's
         /// request) or the menubar can move it later, never earlier.
         var keepUntil: Date?
+        /// The latest date a keep was extended to on request (`extendKeep`). `keepUntil` is never earlier, and a changed keep
+        /// time (`reapplyRetention`) recomputes it from the detach time but never goes below this.
+        var extendedUntil: Date? = nil
         /// The tab calls act on when they name none: the one last opened or selected through the
         /// tools. A popup a page opens never takes it over; the agent selects the popup. While more
         /// than one open tab was opened by the agent, a call that names no tab is refused instead

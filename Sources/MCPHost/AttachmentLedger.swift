@@ -130,9 +130,9 @@ final class AttachmentLedger: Sendable {
             record.state = .detached
             let detachedAt = now()
             record.lastDetachedAt = detachedAt
-            // An extension the user asked for survives a later detach; it is never shortened. The settings store's
-            // lock is a leaf: it is never held while taking this one.
-            record.keepUntil = max(record.keepUntil ?? .distantPast, detachedAt.addingTimeInterval(detachedRetention()))
+            // An extension the person asked for survives a later detach. The settings store's lock is a leaf: it is never
+            // held while taking this one.
+            record.keepUntil = max(record.extendedUntil ?? .distantPast, detachedAt.addingTimeInterval(detachedRetention()))
         }
         state.sessions[sessionID] = record
     }

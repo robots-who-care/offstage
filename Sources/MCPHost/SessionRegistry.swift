@@ -34,7 +34,8 @@ public enum SessionRegistryError: Error, Equatable, CustomStringConvertible, Sen
 ///   ledger's `ProfileSelector`) and recorded then; the browser is created on that profile. A
 ///   reattach with another profile closes a browser on the old one (`retireBrowser`).
 /// - The engine session is created on the first call that needs it, not at hello, so a connection
-///   that only lists tools never builds a browser.
+///   that only lists tools never builds a browser. Its storage is the profile's (`ProfileStorage`): with the app's
+///   store map, the profile's one persistent store, which the engine keeps open for every session on it (ofs-5mq.2).
 /// - Everything goes through `BrowserEngine`; nothing here touches WebKit or the disk. A session that
 ///   ends for good has its spill folder deleted through the `SpillPruning` seam (`end`, and
 ///   `connectionEnded` for a connection's own folder), so the files are removed by the tool layer's
@@ -71,8 +72,10 @@ public actor SessionRegistry {
     /// How long a detached session is kept when nobody says otherwise: 24 h.
     public static let defaultDetachedRetention: TimeInterval = AttachmentLedger.defaultDetachedRetention
 
-    /// A registry with non-persistent stores. `profiles` chooses each session's profile when its helper attaches (the
-    /// app passes a `ProfileSelector` with the state folder's `profiles.json`; the default has no map). `sessionNamed` is
+    /// A registry over `engine`. `profiles` chooses each session's profile when its helper attaches (the app passes a
+    /// `ProfileSelector` with the state folder's `profiles.json`; the default has no map). `storage` gives each profile's
+    /// browsers their store (the app passes one with the state folder's `profile-stores.json`, so logins persist per
+    /// profile; the default keeps every browser non-persistent, as tests need). `sessionNamed` is
     /// called whenever a session gets a new name (see the property). `policies` says what each profile allows, read on
     /// every call; every profile allows everything by default. `detachedRetention` is how long a detached session is
     /// kept, read at each detach (24 h by default; the app reads the Settings window's keep time, ofs-ml8.19). `spill`
@@ -80,11 +83,12 @@ public actor SessionRegistry {
     /// (`connectionEnded`); without one, nothing is deleted.
     public init(engine: any BrowserEngine, policies: any ProfilePolicyProviding = StandardProfilePolicies(),
                 profiles: any SessionProfileResolving = ProfileSelector(),
+                storage: ProfileStorage = ProfileStorage(),
                 detachedRetention: @escaping @Sendable () -> TimeInterval = { SessionRegistry.defaultDetachedRetention },
                 spill: (any SpillPruning)? = nil,
                 sessionNamed: @escaping @Sendable () -> Void = {}) {
         self.init(engine: engine, ledger: AttachmentLedger(profiles: profiles, detachedRetention: detachedRetention),
-                  policies: policies, spill: spill, sessionNamed: sessionNamed)
+                  storage: storage, policies: policies, spill: spill, sessionNamed: sessionNamed)
     }
 
     init(
@@ -203,8 +207,9 @@ public actor SessionRegistry {
     }
 
     /// Closes a browser whose session attached again with another profile (`AttachmentLedger.ProfileSwitch`). The
-    /// record has already dropped it, so the next call opens a new browser on the new profile; the old one's store is
-    /// never served again.
+    /// record has already dropped it, so the next call opens a new browser on the new profile; this session never uses
+    /// the old profile's store again. Only this session's browser is unloaded: the engine keeps the old profile's store
+    /// open for its other sessions and later ones (ofs-5mq.2).
     func retireBrowser(_ closed: AttachmentLedger.ProfileSwitch) async {
         try? await engine.unload(closed.engineSession, depth: .terminateProcesses)
     }
@@ -222,7 +227,8 @@ public actor SessionRegistry {
     }
 
     /// Ends one session: unloads its engine session, forgets it and deletes its spill folder. A
-    /// later hello with the same id starts fresh (this is what `/clear` and the `close` tool use).
+    /// later hello with the same id starts fresh (this is what `/clear` and the `close` tool use). The profile's store
+    /// stays open in the engine, so the profile's other sessions, and the next one, keep its logins (ofs-5mq.2).
     ///
     /// Every path that forgets a session record comes through here (the `close` tool, expiry,
     /// `endKnownSession`), so this is where a session's spilled files go: once the record is gone no
@@ -262,13 +268,46 @@ public actor SessionRegistry {
         spill.removeSessionFolder(forKey: key, activeKeys: ledger.spillKeys())
     }
 
-    /// Ends every detached session whose keep-until has passed and returns their ids. The idle and
-    /// close tasks call it on their own schedule; the registry starts no timer of its own.
+    /// What one pass over the detached sessions did (counts only, for the log).
+    public struct ExpirySweep: Equatable, Sendable {
+        /// The sessions ended, by Claude session id.
+        public var ended: [String]
+        /// Expired sessions left alone because the person has them open in a window.
+        public var skippedShown: Int
+        /// Detached sessions still kept after the pass.
+        public var kept: Int
+    }
+
+    /// Ends every detached session whose keep-until has passed and returns their ids. The registry starts no timer of its
+    /// own; the app calls `sweepExpiredSessions` every minute.
     @discardableResult
     public func endExpiredSessions() async -> [String] {
-        let expired = ledger.expiredSessionIDs(at: now())
-        for claudeSessionID in expired { await end(claudeSessionID: claudeSessionID) }
-        return expired
+        await sweepExpiredSessions().ended
+    }
+
+    /// Ends each detached session whose keep time has passed, through `end` (so its browser is unloaded and its spill folder
+    /// pruned), except a session `isShown` says the person has open in a window: that one is left until it is hidden, and
+    /// the next pass ends it. A session that reattached since the list was made is left alone.
+    public func sweepExpiredSessions(isShown: @Sendable (String) -> Bool = { _ in false }) async -> ExpirySweep {
+        var ended: [String] = []
+        var skipped = 0
+        for claudeSessionID in ledger.expiredSessionIDs(at: now()) {
+            if isShown(claudeSessionID) {
+                skipped += 1
+                continue
+            }
+            guard ledger.expiredSessionIDs(at: now()).contains(claudeSessionID) else { continue }
+            await end(claudeSessionID: claudeSessionID)
+            ended.append(claudeSessionID)
+        }
+        return ExpirySweep(ended: ended, skippedShown: skipped, kept: ledger.snapshot().sessions.filter { $0.state == .detached }.count)
+    }
+
+    /// The keep time changed: every detached session takes the new one from its detach time, then the expired ones end
+    /// (`sweepExpiredSessions`). Returns the sweep and how many sessions' end dates changed.
+    public func keepTimeChanged(isShown: @Sendable (String) -> Bool = { _ in false }) async -> (sweep: ExpirySweep, changed: Int) {
+        let changed = ledger.reapplyRetention()
+        return (await sweepExpiredSessions(isShown: isShown), changed)
     }
 
     // MARK: Dev hooks
@@ -316,6 +355,28 @@ public actor SessionRegistry {
         await end(claudeSessionID: claudeSessionID)
     }
 
+    /// Ends a session the ledger knows as `endKnownSession` does, then removes its profile's entry from the store map,
+    /// so the profile's next browser gets a new, empty store. Returns the identifier the entry had, or nil when it had
+    /// none. The store stays on disk, and open in the engine, until the app quits; the caller deletes it then. The dev
+    /// hook behind `offstage-mcp --dev-forget-profile-store`, for an end-to-end run that made a profile's store on purpose
+    /// and must leave nothing behind (ofs-5mq.2).
+    public func forgetProfileStore(ofClaudeSession claudeSessionID: String) async throws(SessionRegistryError) -> UUID? {
+        guard let record = ledger.record(for: claudeSessionID) else { throw .unknownSession(claudeSessionID) }
+        guard let profile = record.profileChoice?.resolution.profile else {
+            if let problem = record.profileChoice?.resolution.problem { throw .profileRefused(problem) }
+            throw .unknownSession(claudeSessionID)
+        }
+        await end(claudeSessionID: claudeSessionID)
+        let key = profile.identity.storeKey
+        guard let stores = storage.stores, let saved = stores.existingStoreID(for: key) else { return nil }
+        do {
+            try stores.update([key: nil])
+        } catch {
+            throw .engine(.invalidRequest(String(describing: error)))
+        }
+        return saved
+    }
+
     // MARK: Creation
 
     func requireSessionID(of caller: CallerIdentity) throws(SessionRegistryError) -> String {
@@ -325,8 +386,14 @@ public actor SessionRegistry {
     }
 
     private func startCreation(on profile: ResolvedProfile, claudeSessionID: String) -> Task<SessionID, any Error> {
-        let options = devStores[claudeSessionID].map { SessionOptions(storage: .persistent(profile: $0)) }
-            ?? storage.options(for: profile)
+        let options: SessionOptions
+        if let devStore = devStores[claudeSessionID] {
+            options = SessionOptions(storage: .persistent(profile: devStore))
+        } else {
+            let choice = storage.choice(for: profile, request: ledger.record(for: claudeSessionID)?.profileChoice?.request)
+            options = choice.options
+            if let notice = choice.notice { ledger.addNotice(notice, for: claudeSessionID) }
+        }
         let task = Task {
             try await createAndRecord(options, profile: profile, claudeSessionID: claudeSessionID)
         }

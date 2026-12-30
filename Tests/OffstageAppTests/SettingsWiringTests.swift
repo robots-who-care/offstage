@@ -179,6 +179,84 @@ struct SettingsWiringTests {
         #expect(source.storeKey("work") == ProfileIdentity.named("work").storeKey && source.storeKey("work") == work.identity.storeKey,
                 "a named profile's switches are found by the identity the policy provider reads (ofs-m15)")
     }
+
+    @Test("the source reads and moves saved logins in the tool host's store map, which the registry reads for the next browser (ofs-5mq.2)")
+    func sourceMovesSavedLogins() async throws {
+        let state = try scratchState()
+        let selector = ProfileSelector(mapFile: state.root.appending(path: ProfileSelector.mapFileName), homeDirectory: "/private/var/empty/someone")
+        let stores = ToolHost.storeMap(in: state)
+        let site = try stores.storeID(for: ProfileIdentity.named("site").storeKey)
+        let source = SettingsProfilesWiring.source(selector: selector, sessionProfiles: { [] }, stateDirectory: state, stores: stores)
+        #expect(source.savedStore(source.storeKey("site")) == site)
+        #expect(source.savedStore(source.storeKey("work")) == nil)
+        try source.setSavedStores([source.storeKey("work"): site, source.storeKey("site"): nil])
+        #expect(ToolHost.storeMap(in: state).existingStoreID(for: ProfileIdentity.named("work").storeKey) == site)
+        #expect(ToolHost.storeMap(in: state).existingStoreID(for: ProfileIdentity.named("site").storeKey) == nil)
+        var status = stat()
+        #expect(stat(state.root.appending(path: ProfileStoreMap.fileName).path, &status) == 0 && status.st_mode & 0o777 == 0o600)
+
+        let without = SettingsProfilesWiring.source(selector: selector, sessionProfiles: { [] }, stateDirectory: state)
+        #expect(without.savedStore(source.storeKey("work")) == nil, "a run without a store map shows no saved logins")
+        try without.setSavedStores([source.storeKey("other"): UUID()])
+        #expect(ToolHost.storeMap(in: state).existingStoreID(for: ProfileIdentity.named("other").storeKey) == nil)
+    }
+}
+
+/// The store map of the registry `ToolHost` builds (ofs-5mq.2): in the tool host's state folder, read for each browser.
+@MainActor
+@Suite("The tool host's saved logins (ofs-5mq.2)")
+struct ToolHostStoreWiringTests {
+    @Test("the registry ToolHost builds gives a session on a profile that profile's store from profile-stores.json in its state folder")
+    func registryUsesStoreMap() async throws {
+        let state = try scratchState()
+        let engine = OptionsRecorder()
+        let toolHost = ToolHost(engine: engine, stateDirectory: state, settings: SettingsStore(stateDirectory: state))
+        let hello = HelperHello(
+            claudeSessionID: "claude-store", claudeProjectDirectory: "/work/p", currentDirectory: "/work/p", parentProcessID: 4000,
+            helperProcessID: 5000, isReconnect: false, profileFlag: "work", profileEnvironment: nil)
+        let attachment = toolHost.registry.ledger.attach(hello)
+        let caller = CallerIdentity(claudeSessionID: "claude-store", projectDirectory: "/work/p", connectionID: attachment.connectionID)
+        _ = try await toolHost.registry.engineSession(for: caller)
+        let saved = try #require(toolHost.stores.existingStoreID(for: ProfileIdentity.named("work").storeKey))
+        #expect(await engine.options == [SessionOptions(storage: .persistent(profile: saved))])
+        #expect(FileManager.default.fileExists(atPath: state.root.appending(path: ProfileStoreMap.fileName).path))
+    }
+}
+
+/// An engine that records the options of the sessions it is asked to create, and does nothing else.
+private actor OptionsRecorder: BrowserEngine, SessionAudioControl, SessionHostingControl {
+    private(set) var options: [SessionOptions] = []
+    private func unused() -> EngineError { .capabilityUnavailable("the recorder has no browser") }
+    func setAudioMuted(_ isMuted: Bool, for session: SessionID) async throws(EngineError) { throw unused() }
+    func isAudioMuted(of session: SessionID) async throws(EngineError) -> Bool { throw unused() }
+    func silenceDiagnostics(of session: SessionID) async throws(EngineError) -> SilenceDiagnostics { throw unused() }
+    func setHostingMode(_ mode: HostingMode, for session: SessionID) async throws(EngineError) { throw unused() }
+    func hostingMode(of session: SessionID) async throws(EngineError) -> HostingMode { throw unused() }
+    func createSession(_ options: SessionOptions) async throws(EngineError) -> SessionID {
+        self.options.append(options)
+        return SessionID(UUID().uuidString)
+    }
+    func openTab(in session: SessionID) async throws(EngineError) -> TabID { throw unused() }
+    func closeTab(_ tab: TabID) async throws(EngineError) { throw unused() }
+    func tabs(in session: SessionID) async throws(EngineError) -> [TabSummary] { [] }
+    func navigate(_ tab: TabID, to target: NavigationTarget, timeout: Duration) async throws(EngineError) -> NavigationOutcome { throw unused() }
+    func read(_ tab: TabID, as mode: ReadMode, timeout: Duration) async throws(EngineError) -> OffstageEngine.PageContent { throw unused() }
+    func perform(_ action: PageAction, in tab: TabID, timeout: Duration) async throws(EngineError) -> ActionOutcome { throw unused() }
+    func evaluate(_ script: String, arguments: [String: ScriptValue], world: ScriptWorld, in tab: TabID,
+                  timeout: Duration) async throws(EngineError) -> ScriptValue { throw unused() }
+    func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock? { nil }
+    func screenshot(_ target: ScreenshotTarget, in tab: TabID, timeout: Duration) async throws(EngineError) -> Screenshot { throw unused() }
+    func exportState(of session: SessionID) async throws(EngineError) -> SessionState { throw unused() }
+    func importState(_ state: SessionState, into session: SessionID, timeout: Duration) async throws(EngineError) { throw unused() }
+    func unload(_ session: SessionID, depth: UnloadDepth) async throws(EngineError) {}
+    func flushPersistentState(timeout: Duration) async -> PersistentStateFlush {
+        PersistentStateFlush(method: .nothingToWrite, stores: 0, elapsed: .zero)
+    }
+    func events(for session: SessionID) async throws(EngineError) -> AsyncStream<EngineEvent> { AsyncStream { $0.finish() } }
+    func takePageNotices(in session: SessionID) async throws(EngineError) -> PageNotices { throw unused() }
+    func answeringDialogs<Value: Sendable>(
+        _ preAnswer: DialogPreAnswer, in tab: TabID, during body: @Sendable () async throws(EngineError) -> Value
+    ) async throws(EngineError) -> Value { try await body() }
 }
 
 /// The spill folders of the registry `ToolHost` builds (ofs-3jg.22): its pruner works in the tool host's state folder.

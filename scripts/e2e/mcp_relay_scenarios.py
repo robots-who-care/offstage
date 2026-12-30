@@ -47,28 +47,43 @@ def check(scenario, name, passed, detail=""):
     print(json.dumps({"scenario": scenario, "check": name, "pass": bool(passed), "detail": detail}), flush=True)
 
 
-def clean_environment(session, project):
+# Set to 1 in every helper's environment unless a case asks for saved logins: the app then gives the session's browser a
+# store that keeps nothing, whatever its profile, so an end-to-end run never leaves a profile's persistent store or an
+# entry in the app's profile-stores.json (ofs-5mq.2). `--dev-store` still gives a session the store a case made.
+TEST_EPHEMERAL = "OFFSTAGE_TEST_EPHEMERAL"
+
+
+def clean_environment(session, project, persistent=False):
+    """The helper's environment: the runner's, without Claude's variables, OFFSTAGE_PROFILE or OFFSTAGE_TEST_EPHEMERAL, with
+    the session and project set, and with OFFSTAGE_TEST_EPHEMERAL=1 unless `persistent` (a case that tests saved logins
+    on purpose, and removes the store it made)."""
     # OFFSTAGE_PROFILE never leaks in from the runner's own environment; a scenario sets it on purpose.
-    environment = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "MCP_")) and k != "OFFSTAGE_PROFILE"}
+    environment = {k: v for k, v in os.environ.items()
+                   if not k.startswith(("CLAUDE", "MCP_")) and k not in ("OFFSTAGE_PROFILE", TEST_EPHEMERAL)}
     environment["CLAUDE_CODE_SESSION_ID"] = session
     environment["CLAUDE_PROJECT_DIR"] = str(project)
+    if not persistent:
+        environment[TEST_EPHEMERAL] = "1"
     return environment
 
 
 class Helper:
     """The relay helper as Claude Code runs it, driven over its stdio. `arguments` are the relay's own
     (`--profile <name>`), `environment` adds variables (`OFFSTAGE_PROFILE`), and `project` replaces the
-    default project folder (the scratch folder named after the session, which also holds the logs).
+    default project folder (the scratch folder named after the session, which also holds the logs). Its session keeps no
+    logins (OFFSTAGE_TEST_EPHEMERAL=1) unless `persistent`, which gives it its profile's saved logins as a person's session
+    gets them: a case that asks for it removes the profile's store when it ends (`dev_forget_profile_store`).
 
     Requests may come from several threads at once, as subagents share their parent's connection: each takes the
     next id and writes its line under one lock, and waits for the response with its own id."""
 
-    def __init__(self, binary=HELPER, session=None, trace=False, arguments=(), environment=None, project=None):
+    def __init__(self, binary=HELPER, session=None, trace=False, arguments=(), environment=None, project=None,
+                 persistent=False):
         self.session = session or f"e2e-{uuid.uuid4().hex[:12]}"
         logs = SCRATCH / self.session
         logs.mkdir(parents=True, exist_ok=True)
         self.project = Path(project) if project else logs
-        environment_ = clean_environment(self.session, self.project)
+        environment_ = clean_environment(self.session, self.project, persistent=persistent)
         environment_.update(environment or {})
         self.trace_path = logs / f"trace-{uuid.uuid4().hex[:6]}.jsonl"
         self.log_path = logs / f"helper-{uuid.uuid4().hex[:6]}.jsonl"
@@ -619,6 +634,16 @@ def dev_session_hook(session, *arguments):
     if result.returncode != 0 or not result.stdout.strip():
         return {"error": f"exit {result.returncode}: {result.stderr.strip()}"}
     return json.loads(result.stdout)
+
+
+def dev_forget_profile_store(session):
+    """Runs `offstage-mcp --dev-forget-profile-store` for `session`: the app ends the session and removes its profile's
+    entry from profile-stores.json (ofs-5mq.2). Returns the store's identifier, for `delete_store` once the app has quit,
+    None when the profile had no entry, or {"error": ...} as the app answered. Never print the identifier."""
+    answer = dev_session_hook(session, "--dev-forget-profile-store")
+    if "error" in answer:
+        return answer
+    return answer.get("store") if answer.get("forgot") else None
 
 
 def helper_events(helper):

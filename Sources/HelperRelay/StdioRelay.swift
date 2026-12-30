@@ -202,6 +202,24 @@ public enum HelperCommands {
         return "dev-end-session=\(sessionID)"
     }
 
+    /// `--dev-forget-profile-store`: in a dev-signed app, ends the session named by this process's
+    /// `CLAUDE_CODE_SESSION_ID` and removes its profile's entry from the app's store map, so an end-to-end run that made a
+    /// profile's store on purpose leaves no entry behind (ofs-5mq.2). Prints the app's answer as JSON, with the store's
+    /// identifier for the caller to delete after a quit.
+    public static func forgetProfileStoreForTests(environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
+        guard let command = forgetProfileStoreCommand(sessionID: environment["CLAUDE_CODE_SESSION_ID"]) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-forget-profile-store needs CLAUDE_CODE_SESSION_ID in the environment\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-forget-profile-store`, or nil when there is no session id.
+    static func forgetProfileStoreCommand(sessionID: String?) -> String? {
+        guard let sessionID, !sessionID.isEmpty else { return nil }
+        return "dev-forget-profile-store=\(sessionID)"
+    }
+
     /// `--dev-quit`: asks a dev-signed app to quit as the menubar's Quit item does, so a test can
     /// exercise the helpers' stand-down without AppleScript (ofs-gck). Prints the app's answer.
     public static func quitForTests() -> Int32 {

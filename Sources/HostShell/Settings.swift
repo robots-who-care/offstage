@@ -133,6 +133,7 @@ public final class SettingsStore: Sendable {
 
     private let loaded = Mutex<Loaded?>(nil)
     private let writeLock = Mutex<Void>(())
+    private let keepObservers = Mutex<[@Sendable () -> Void]>([])
 
     public init(stateDirectory: StateDirectory) {
         self.stateDirectory = stateDirectory
@@ -161,18 +162,26 @@ public final class SettingsStore: Sendable {
     /// The keep time in force now, in seconds. Read at each detach.
     public var detachedKeepSeconds: TimeInterval { current.detachedKeep.seconds }
 
+    /// Calls `observer` after each `update` that changes the keep time, as soon as the change is in memory (a failed write
+    /// does not hold it back). It runs on the updating thread and must only schedule work.
+    public func onDetachedKeepChange(_ observer: @escaping @Sendable () -> Void) {
+        keepObservers.withLock { $0.append(observer) }
+    }
+
     /// Changes the settings in memory, then writes the file. The change applies at once, even when the write throws.
     /// `change` runs under the store's lock, so it must not read the store itself.
     public func update(_ change: (inout OffstageSettings) -> Void) throws {
         // One writer at a time from the in-memory change to the file, so two updates cannot land out of order and leave
         // the older file over the newer. `loaded` stays a leaf lock: readers never wait for a write.
         try writeLock.withLock { _ in
-            let (settings, raw): (OffstageSettings, Data?) = loaded.withLock { state in
+            let (settings, raw, keepChanged): (OffstageSettings, Data?, Bool) = loaded.withLock { state in
                 var current = Self.ensure(&state, from: fileURL)
+                let before = current.settings.detachedKeep
                 change(&current.settings)
                 state = current
-                return (current.settings, current.raw)
+                return (current.settings, current.raw, current.settings.detachedKeep != before)
             }
+            if keepChanged { for observer in keepObservers.withLock({ $0 }) { observer() } }
             let data = try Self.encode(settings, over: raw)
             try stateDirectory.write(data, named: Self.fileName)
             loaded.withLock { state in

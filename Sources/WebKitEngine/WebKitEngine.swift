@@ -69,9 +69,34 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
 
     // MARK: Sessions and tabs
 
+    /// The persistent stores the engine has opened, one object per identifier, each kept for the engine's whole life (the
+    /// app's): every session on that identifier gets this same object, and no unload, at either depth, lets it go. A
+    /// store object that is released takes its session-only cookies with it (spike 7, tier 3), and a profile's sessions
+    /// share one live jar (ofs-5mq.2), so closing one session must not close the store under the others.
+    private var persistentStores: [UUID: WKWebsiteDataStore] = [:]
+
+    /// The store a new session on `storage` uses: a fresh non-persistent store, or the one kept object for a persistent
+    /// identifier, opened on first use.
+    func dataStore(for storage: SessionOptions.Storage) -> WKWebsiteDataStore {
+        switch storage {
+        case .ephemeral:
+            return .nonPersistent()
+        case .persistent(let identifier):
+            if let kept = persistentStores[identifier] { return kept }
+            let store = WKWebsiteDataStore(forIdentifier: identifier)
+            persistentStores[identifier] = store
+            return store
+        }
+    }
+
+    /// The kept store object for a persistent identifier, or nil before a session opened it. For tests.
+    func keptStore(for identifier: UUID) -> WKWebsiteDataStore? {
+        persistentStores[identifier]
+    }
+
     public func createSession(_ options: SessionOptions) async throws(EngineError) -> SessionID {
         let id = SessionID(UUID().uuidString.lowercased())
-        sessions[id] = WebKitSession(id: id, options: options, dialogHoldLimit: dialogHoldLimit, inputRouter: inputRouter,
+        sessions[id] = WebKitSession(id: id, dataStore: dataStore(for: options.storage), dialogHoldLimit: dialogHoldLimit, inputRouter: inputRouter,
                                      actionabilityCap: actionabilityCap, clipboardGate: clipboardGate, domPasteGate: domPasteGate,
                                      abandonedCallGrace: abandonedCallGrace, cookieChangeFlush: cookieChangeFlush,
                                      isCookieFlushUsable: { [weak self] in self?.isCookieFlushUsable() ?? false }, redactor: redactor)

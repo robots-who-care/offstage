@@ -85,8 +85,29 @@ extension AttachmentLedger {
         state.withLock { state in
             guard var record = state.sessions[claudeSessionID] else { return nil }
             record.keepUntil = max(record.keepUntil ?? .distantPast, date)
+            record.extendedUntil = max(record.extendedUntil ?? .distantPast, date)
             state.sessions[claudeSessionID] = record
             return record.keepUntil
+        }
+    }
+
+    /// Gives every detached session the keep time in force now: its detach time plus the keep time, or the latest extension
+    /// when that is later. The Settings window's keep time changed, and a session already detached follows it, shorter or
+    /// longer. Returns how many sessions' dates changed.
+    @discardableResult
+    func reapplyRetention() -> Int {
+        state.withLock { state in
+            let retention = detachedRetention()
+            var changed = 0
+            for (id, var record) in state.sessions where record.state == .detached {
+                guard let detachedAt = record.lastDetachedAt else { continue }
+                let keepUntil = max(record.extendedUntil ?? .distantPast, detachedAt.addingTimeInterval(retention))
+                guard keepUntil != record.keepUntil else { continue }
+                record.keepUntil = keepUntil
+                state.sessions[id] = record
+                changed += 1
+            }
+            return changed
         }
     }
 
@@ -121,7 +142,7 @@ extension AttachmentLedger {
         }
     }
 
-    /// Detached sessions whose `keepUntil` has passed.
+    /// Detached sessions whose `keepUntil` has passed, oldest first.
     func expiredSessionIDs(at moment: Date) -> [String] {
         state.withLock { state in
             state.sessions.values

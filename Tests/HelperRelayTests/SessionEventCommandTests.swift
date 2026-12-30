@@ -146,6 +146,14 @@ struct DevSessionCommandTests {
         #expect(HelperCommands.storeForTests("0b7c2e4a-5d6f-4a1b-9c3d-2e1f0a9b8c7d", environment: [:]) == 64)
         #expect(HelperCommands.endSessionForTests(environment: [:]) == 64)
     }
+
+    @Test("--dev-forget-profile-store carries this process's Claude session id, and exits 64 without one (ofs-5mq.2)")
+    func forgetProfileStore() {
+        #expect(HelperCommands.forgetProfileStoreCommand(sessionID: "abc-123") == "dev-forget-profile-store=abc-123")
+        #expect(HelperCommands.forgetProfileStoreCommand(sessionID: "") == nil)
+        #expect(HelperCommands.forgetProfileStoreCommand(sessionID: nil) == nil)
+        #expect(HelperCommands.forgetProfileStoreForTests(environment: [:]) == 64)
+    }
 }
 
 @Suite("offstage-mcp --dev-spi-disable")

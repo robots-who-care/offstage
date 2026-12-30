@@ -11,6 +11,9 @@ import Foundation
 /// argument and `OFFSTAGE_PROFILE`. The app decides the profile from them, its profile map and the
 /// project folder, in one place (`MCPHost.ProfileSelector`). Both are optional on the wire, so a
 /// hello from an older helper still decodes; they are left out when the helper had none.
+///
+/// `OFFSTAGE_TEST_EPHEMERAL` (ofs-5mq.2) is passed the same way: the test harnesses set it to `1` so their sessions keep no
+/// logins on disk, and the app decides what it means.
 public struct HelperHello: Codable, Equatable, Sendable {
     public var claudeSessionID: String?
     public var claudeProjectDirectory: String?
@@ -28,6 +31,8 @@ public struct HelperHello: Codable, Equatable, Sendable {
     public var profileFlag: String?
     /// `OFFSTAGE_PROFILE` from the helper's environment; nil when unset.
     public var profileEnvironment: String?
+    /// `OFFSTAGE_TEST_EPHEMERAL` from the helper's environment, unchecked; nil when unset.
+    public var testEphemeral: String?
 
     public init(
         claudeSessionID: String?,
@@ -37,7 +42,8 @@ public struct HelperHello: Codable, Equatable, Sendable {
         helperProcessID: Int,
         isReconnect: Bool = false,
         profileFlag: String? = nil,
-        profileEnvironment: String? = nil
+        profileEnvironment: String? = nil,
+        testEphemeral: String? = nil
     ) {
         self.claudeSessionID = claudeSessionID
         self.claudeProjectDirectory = claudeProjectDirectory
@@ -47,6 +53,7 @@ public struct HelperHello: Codable, Equatable, Sendable {
         self.isReconnect = isReconnect
         self.profileFlag = profileFlag
         self.profileEnvironment = profileEnvironment
+        self.testEphemeral = testEphemeral
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -58,10 +65,15 @@ public struct HelperHello: Codable, Equatable, Sendable {
         case isReconnect = "reconnect"
         case profileFlag = "profile_flag"
         case profileEnvironment = "OFFSTAGE_PROFILE"
+        case testEphemeral = "OFFSTAGE_TEST_EPHEMERAL"
     }
 
     /// The environment variable the profile can come from.
     public static let profileEnvironmentVariable = "OFFSTAGE_PROFILE"
+
+    /// The environment variable the test harnesses set to `1`, so that the sessions of their helpers keep no logins on
+    /// disk (ofs-5mq.2).
+    public static let testEphemeralVariable = "OFFSTAGE_TEST_EPHEMERAL"
 
     /// Reads the hello for the running process from its environment. `profileFlag` is the
     /// `--profile` value from the helper's arguments, if any.
@@ -78,7 +90,8 @@ public struct HelperHello: Codable, Equatable, Sendable {
             helperProcessID: Int(getpid()),
             isReconnect: isReconnect,
             profileFlag: profileFlag,
-            profileEnvironment: environment[profileEnvironmentVariable]
+            profileEnvironment: environment[profileEnvironmentVariable],
+            testEphemeral: environment[testEphemeralVariable]
         )
     }
 }
