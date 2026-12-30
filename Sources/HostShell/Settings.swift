@@ -40,9 +40,9 @@ public struct ProfileToolSettings: Sendable, Equatable {
     }
 }
 
-/// A pane of the Settings window, in toolbar order.
+/// A pane of the Settings window, in toolbar order. About comes last (ofs-ml8.22).
 public enum SettingsPane: String, CaseIterable, Sendable, Equatable {
-    case general, profiles, advanced
+    case general, profiles, advanced, about
 
     /// The toolbar label and the window title while the pane shows.
     public var title: String {
@@ -50,6 +50,7 @@ public enum SettingsPane: String, CaseIterable, Sendable, Equatable {
         case .general: "General"
         case .profiles: "Profiles"
         case .advanced: "Advanced"
+        case .about: "About"
         }
     }
 
@@ -59,6 +60,7 @@ public enum SettingsPane: String, CaseIterable, Sendable, Equatable {
         case .general: "gearshape"
         case .profiles: "person.2"
         case .advanced: "gearshape.2"
+        case .about: "info.circle"
         }
     }
 }

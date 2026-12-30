@@ -390,7 +390,7 @@ struct SettingsWindowTests {
         rig.expectNothingShown()
     }
 
-    @Test("a standard Settings window: toolbar of three panes, title following the pane, minimize and zoom dimmed")
+    @Test("a standard Settings window: toolbar of four panes (About last, ofs-ml8.22), title following the pane, minimize and zoom dimmed")
     func standardWindow() throws {
         let rig = try SettingsRig()
         let controller = rig.window()
@@ -400,10 +400,10 @@ struct SettingsWindowTests {
         #expect(window.toolbarStyle == .preference)
         #expect(window.toolbar === controller.toolbar)
         let identifiers = controller.toolbarDefaultItemIdentifiers(controller.toolbar)
-        #expect(identifiers.map(\.rawValue) == ["general", "profiles", "advanced"])
+        #expect(identifiers.map(\.rawValue) == ["general", "profiles", "advanced", "about"])
         #expect(controller.toolbarSelectableItemIdentifiers(controller.toolbar) == identifiers)
         let items = identifiers.compactMap { controller.toolbar(controller.toolbar, itemForItemIdentifier: $0, willBeInsertedIntoToolbar: true) }
-        #expect(items.map(\.label) == ["General", "Profiles", "Advanced"])
+        #expect(items.map(\.label) == ["General", "Profiles", "Advanced", "About"])
         #expect(items.allSatisfy { $0.image != nil && $0.action == #selector(SettingsWindowController.paneChosen(_:)) })
         #expect(controller.pane == .general && window.title == "General")
         #expect(controller.toolbar.selectedItemIdentifier?.rawValue == "general")

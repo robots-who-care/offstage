@@ -1,7 +1,8 @@
 import AppKit
 
 /// What the Settings window reads and changes (ofs-ml8.19): the stored settings, the app's side of the Profiles pane and
-/// of the General pane's Passwords group (ofs-o8t), and the capability rows the Advanced pane shows.
+/// of the General pane's Passwords group (ofs-o8t), the capability rows the Advanced pane shows, and what the About pane
+/// reads from the bundle (ofs-ml8.22).
 public struct SettingsWindowSource {
     public var store: SettingsStore
     /// Nil in runs with no tool host; the Profiles pane then says profiles are not available.
@@ -9,18 +10,22 @@ public struct SettingsWindowSource {
     /// Nil in runs without the app's credential provider; the Passwords group then says passwords are not available.
     public var passwords: SettingsPasswordsSource?
     public var capabilityRows: @MainActor () -> [CapabilityMenuRow]
+    /// Read when a Settings window is built, never at launch: the app's own bundle by default.
+    public var about: @MainActor () -> SettingsAboutSource
 
     public init(store: SettingsStore, profiles: SettingsProfilesSource?, passwords: SettingsPasswordsSource? = nil,
-                capabilityRows: @escaping @MainActor () -> [CapabilityMenuRow]) {
+                capabilityRows: @escaping @MainActor () -> [CapabilityMenuRow],
+                about: @escaping @MainActor () -> SettingsAboutSource = { SettingsAboutSource(bundle: .main) }) {
         self.store = store
         self.profiles = profiles
         self.passwords = passwords
         self.capabilityRows = capabilityRows
+        self.about = about
     }
 }
 
 /// The standard macOS Settings window (docs/macos-design.md, "Settings window"; ofs-ml8.19): a toolbar of panes (General,
-/// Profiles, Advanced), the title following the pane, minimize and zoom dimmed (titled and closable only), the last pane
+/// Profiles, Advanced, and About last, ofs-ml8.22), the title following the pane, minimize and zoom dimmed (titled and closable only), the last pane
 /// restored, standard controls only. Each change is stored at once and applies without a restart.
 ///
 /// A person opens it, from Settings… in the status menu or with ⌘, in a window of Offstage's
@@ -35,6 +40,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     let general: GeneralSettingsPane
     let profiles: ProfilesSettingsPane
     let advanced: AdvancedSettingsPane
+    let about: AboutSettingsPane
     private(set) var pane: SettingsPane = .general
     private let store: SettingsStore
     private let log: @MainActor (String) -> Void
@@ -48,6 +54,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         general = GeneralSettingsPane(store: source.store, passwords: source.passwords, log: log)
         profiles = ProfilesSettingsPane(store: source.store, source: source.profiles, log: log)
         advanced = AdvancedSettingsPane(rows: source.capabilityRows)
+        about = AboutSettingsPane(source: source.about())
         super.init()
         window.delegate = self
         window.toolbarStyle = .preference
@@ -60,6 +67,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         profiles.window = window
         general.passwords.onLayoutChange = { [weak self] in
             guard let self, self.pane == .general else { return }
+            self.fitWindow()
+        }
+        about.onLayoutChange = { [weak self] in
+            guard let self, self.pane == .about else { return }
             self.fitWindow()
         }
         show(source.store.current.lastPane ?? .general, remember: false)
@@ -87,8 +98,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         }
     }
 
-    /// Fits the window to the shown pane's content, keeping its top edge where it is (a pane shown, or the Passwords
-    /// group's rows added or removed).
+    /// Fits the window to the shown pane's content, keeping its top edge where it is (a pane shown, the Passwords
+    /// group's rows added or removed, or one of the About pane's disclosures opened or closed).
     func fitWindow() {
         guard let view = window.contentView else { return }
         let top = window.frame.maxY
@@ -103,6 +114,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         case .general: general
         case .profiles: profiles
         case .advanced: advanced
+        case .about: about
         }
     }
 

@@ -22,6 +22,8 @@
 #   Contents/Resources/Acknowledgements.txt                ISC notices, the public suffix list's MPL-2.0 notice, dependency licenses
 #                                                          and the 1Password bridge's Go notices
 #   Contents/Resources/AppIcon.icns                        the app icon (assets/appicon, made by scripts/make-appicon.zsh)
+#   Contents/Resources/AppIconBeamOff.png                  the app icon with its beam off, for Settings' About pane (same script)
+#   Contents/Resources/LICENSE.txt                         Offstage's own licence (LICENSE), which the About pane names and shows
 #   Contents/Resources/MenubarSpotlight.svg                the status item glyph (Lucide spotlight)
 #   Contents/Resources/MenubarSpotlightFilled.svg          the filled glyph for the acting and needs-you states
 #   Contents/Resources/helper-signature.json               the helper's identifier and cdhash
@@ -213,8 +215,12 @@ done
 # The name is StatusGlyph.resourceName in Sources/HostShell; the app loads the file as a template image.
 cp $root/assets/menubar/lucide-spotlight.svg $contents/Resources/MenubarSpotlight.svg
 cp $root/assets/menubar/lucide-extended-spotlight-filled.svg $contents/Resources/MenubarSpotlightFilled.svg
-# CFBundleIconFile names it; notifications, Login Items, About and Settings show it (ofs-ml8.20).
+# CFBundleIconFile names it; notifications, Login Items and Settings' About pane show it (ofs-ml8.20).
 cp $root/assets/appicon/AppIcon.icns $contents/Resources/AppIcon.icns
+# The About pane (ofs-ml8.22): the icon with its beam off (AboutResources.beamOffIconName in Sources/HostShell), and the
+# licence the pane names and shows (AboutResources.licenseName).
+cp $root/assets/appicon/AppIconBeamOff.png $contents/Resources/AppIconBeamOff.png
+cp $root/LICENSE $contents/Resources/LICENSE.txt
 
 write_info_plist
 write_launch_agent_plist
