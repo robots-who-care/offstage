@@ -3,7 +3,7 @@ import Foundation
 import HostShell
 import OnePasswordCredentials
 
-/// The app's side of the General pane's Passwords group (ofs-o8t): the 1Password accounts in `credentials.json`, read and
+/// The app's side of the General pane's 1Password group (ofs-o8t): the 1Password accounts in `credentials.json`, read and
 /// written with `OnePasswordAccounts` (written through `StateDirectory.write`: atomic, 0600, every key it does not set
 /// kept), each account's live state from the provider, and Check through the provider. HostShell imports neither
 /// credential module, so the pane gets closures.

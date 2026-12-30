@@ -230,11 +230,19 @@ final class AboutSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSou
     let versionLabel = NSTextField(labelWithString: "")
     let stageLabel = NSTextField(labelWithString: AboutSettingsPane.stageLine)
     let licenseLabel = NSTextField(wrappingLabelWithString: "")
-    let licenseButton = NSButton(title: AboutSettingsPane.licenseTextTitle, target: nil, action: nil)
+    /// The disclosure triangles, each with its title in the label beside it (a triangle alone says nothing about what it
+    /// opens), as Finder's Get Info sections do.
+    let licenseButton = NSButton(title: "", target: nil, action: nil)
+    let licenseTitleLabel = NSTextField(labelWithString: AboutSettingsPane.licenseTextTitle)
     let licenseScroll: NSScrollView
     let licenseTextView: NSTextView
-    let creditsTable = SettingsLayout.table(columns: [(Column.software, "Software", 300), (Column.license, "License", 240)])
-    let noticesButton = NSButton(title: AboutSettingsPane.noticesTitle, target: nil, action: nil)
+    /// The License column starts at the content width and gives way to fill what the Software column leaves of the
+    /// visible width (`creditsScroll(_:)`).
+    let creditsTable = SettingsLayout.table(columns: [
+        (Column.software, "Software", AboutSettingsPane.softwareColumnWidth), (Column.license, "License", SettingsLayout.contentWidth),
+    ])
+    let noticesButton = NSButton(title: "", target: nil, action: nil)
+    let noticesTitleLabel = NSTextField(labelWithString: AboutSettingsPane.noticesTitle)
     let noticesScroll: NSScrollView
     let noticesTextView: NSTextView
     let credits = AboutCredits.all
@@ -283,13 +291,13 @@ final class AboutSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSou
         licenseLabel.stringValue = Self.licenseLine(licenseName)
         licenseLabel.preferredMaxLayoutWidth = SettingsLayout.contentWidth
         licenseLabel.font = .preferredFont(forTextStyle: .body)
-        let licenseGroup = Self.disclosureGroup(licenseButton, licenseScroll)
-        let creditsScroll = SettingsLayout.scrolled(creditsTable, height: 150)
+        let licenseGroup = Self.disclosureGroup(licenseButton, licenseTitleLabel, licenseScroll)
+        let creditsScroll = Self.creditsScroll(creditsTable)
         view = SettingsLayout.stack([
             top,
             PersonWindowLayout.heading(Self.licenseHeading), licenseLabel, licenseGroup,
             PersonWindowLayout.heading(Self.creditsHeading), SettingsLayout.note(Self.creditsNote), creditsScroll,
-            Self.disclosureGroup(noticesButton, noticesScroll),
+            Self.disclosureGroup(noticesButton, noticesTitleLabel, noticesScroll),
         ])
         super.init()
         if let stack = view as? NSStackView {
@@ -310,14 +318,21 @@ final class AboutSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSou
         Self.setAccessibility(of: iconButton, label: Self.iconLabel, value: Self.beamOnValue)
         iconButton.setAccessibilityHelp(Self.iconHelp)
 
-        for (button, scroll) in [(licenseButton, licenseScroll), (noticesButton, noticesScroll)] {
-            button.bezelStyle = .pushDisclosure
+        for (button, label, scroll) in [(licenseButton, licenseTitleLabel, licenseScroll), (noticesButton, noticesTitleLabel, noticesScroll)] {
+            button.bezelStyle = .disclosure
             button.setButtonType(.pushOnPushOff)
+            button.title = ""
             button.state = .off
             button.target = self
             button.action = #selector(disclosureToggled(_:))
-            // A disclosure button's cell gives VoiceOver no title of its own, so the title is its label.
-            Self.setAccessibility(of: button, label: button.title)
+            // The triangle has no title of its own for VoiceOver, so the label's text is its label; the label beside it is
+            // left out of VoiceOver's order, so the title is not read twice. A click on the label works the triangle.
+            SettingsAccessibility.set(label.stringValue, for: button)
+            label.font = .preferredFont(forTextStyle: .body)
+            label.textColor = .labelColor
+            label.setAccessibilityElement(false)
+            label.cell?.setAccessibilityElement(false)
+            label.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(disclosureTitleClicked(_:))))
             scroll.isHidden = true
         }
 
@@ -383,6 +398,13 @@ final class AboutSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSou
         onLayoutChange?()
     }
 
+    /// A click on a disclosure's title does what a click on its triangle does.
+    @objc func disclosureTitleClicked(_ sender: NSClickGestureRecognizer) {
+        let button = sender.view === licenseTitleLabel ? licenseButton : noticesButton
+        button.state = button.state == .on ? .off : .on
+        disclosureToggled(button)
+    }
+
     /// Opens or closes the license text, as its disclosure button would.
     func showLicenseText(_ shown: Bool) {
         licenseButton.state = shown ? .on : .off
@@ -414,8 +436,7 @@ final class AboutSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSou
     /// or value set on the control alone does not reach it (nor does the picture's own description give way), so the
     /// cell gets them too.
     private static func setAccessibility(of control: NSControl, label: String, value: String? = nil) {
-        control.setAccessibilityLabel(label)
-        control.cell?.setAccessibilityLabel(label)
+        SettingsAccessibility.set(label, for: control)
         guard let value else { return }
         control.setAccessibilityValue(value)
         control.cell?.setAccessibilityValue(value)
@@ -436,13 +457,58 @@ final class AboutSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSou
         }
     }
 
-    /// A disclosure button with the text it opens under it; the text takes no room while it is closed.
-    private static func disclosureGroup(_ button: NSButton, _ scroll: NSScrollView) -> NSStackView {
-        let group = NSStackView(views: [button, scroll])
+    /// A disclosure triangle with its title beside it and the text it opens under them; the text takes no room while it
+    /// is closed.
+    private static func disclosureGroup(_ button: NSButton, _ title: NSTextField, _ scroll: NSScrollView) -> NSStackView {
+        let header = NSStackView(views: [button, title])
+        header.orientation = .horizontal
+        header.alignment = .centerY
+        header.spacing = 4
+        let group = NSStackView(views: [header, scroll])
         group.orientation = .vertical
         group.alignment = .leading
         group.spacing = 8
         return group
+    }
+
+    /// How many credits the table shows before it scrolls.
+    static let creditsVisibleRows = 10
+
+    /// The Software column's width: room for the longest name ("Go standard library and runtime") with some to spare,
+    /// and leaves the License column room for the longest license ("Apache License 2.0 and MIT License").
+    static let softwareColumnWidth: CGFloat = 240
+
+    /// The credits table in its scroll view, `creditsVisibleRows` rows tall. The scroller stays visible (legacy style) so
+    /// the list plainly scrolls to the rest of the credits. The table has the full-width style: the inset style keeps a
+    /// strip after the last column, which beside the legacy scroller's corner reads as an empty column in the header.
+    /// The table is as wide as what the scroll view shows of it (the content width less the border and the scroller),
+    /// and the License column takes whatever the Software column leaves, so no license is cut off; the table keeps it
+    /// filling that width when it is resized.
+    static func creditsScroll(_ table: NSTableView) -> NSScrollView {
+        table.style = .fullWidth
+        let height = creditsHeight(table: table)
+        let scroll = SettingsLayout.scrolled(table, height: height)
+        scroll.scrollerStyle = .legacy
+        scroll.autohidesScrollers = false
+        let visible = NSScrollView.contentSize(
+            forFrameSize: NSSize(width: SettingsLayout.contentWidth, height: height),
+            horizontalScrollerClass: nil, verticalScrollerClass: NSScroller.self, borderType: scroll.borderType,
+            controlSize: .regular, scrollerStyle: scroll.scrollerStyle)
+        table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        table.tableColumns.last?.resizingMask = [.autoresizingMask, .userResizingMask]
+        table.frame.size.width = visible.width
+        table.sizeLastColumnToFit()
+        return scroll
+    }
+
+    /// The scroll view's height that shows the header and exactly `creditsVisibleRows` whole rows inside its border (the
+    /// full-width style puts no padding above the first row).
+    static func creditsHeight(table: NSTableView) -> CGFloat {
+        let header = table.headerView?.frame.height ?? 0
+        let rows = CGFloat(creditsVisibleRows) * (table.rowHeight + table.intercellSpacing.height)
+        return NSScrollView.frameSize(
+            forContentSize: NSSize(width: SettingsLayout.contentWidth, height: ceil(header + rows)), horizontalScrollerClass: nil,
+            verticalScrollerClass: NSScroller.self, borderType: .bezelBorder, controlSize: .regular, scrollerStyle: .legacy).height
     }
 
     /// A read-only, selectable text view in a bordered scroll view of the content width and `height`.

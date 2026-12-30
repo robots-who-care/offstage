@@ -480,7 +480,7 @@ struct QuitWarningSettingTests {
         let store = SettingsStore(stateDirectory: try quitScratchState())
         let pane = GeneralSettingsPane(store: store) { _ in }
         #expect(pane.shownWarnsBeforeQuitting, "on by default")
-        #expect(pane.quitWarningSwitch.accessibilityLabel() == "Warn before quitting while sessions are connected")
+        #expect(pane.quitWarningSwitch.accessibilityLabel() == "Ask before quitting")
         #expect(pane.quitWarningSwitch.accessibilityLabel() == GeneralSettingsPane.quitWarningLabel)
         #expect(pane.quitWarningSwitch.accessibilityHelp() == GeneralSettingsPane.quitWarningNote)
         pane.quitWarningSwitch.state = .off

@@ -1,6 +1,6 @@
 import AppKit
 
-/// What the Passwords group of the General pane shows and changes (ofs-o8t). The app supplies it
+/// What the 1Password group of the General pane shows and changes (ofs-o8t). The app supplies it
 /// (`SettingsPasswordsSource`): the accounts live in `credentials.json`, read, written and checked through the password
 /// manager's provider, which the shell does not import.
 public enum SettingsPasswords {
@@ -72,7 +72,7 @@ public enum SettingsPasswords {
     }
 }
 
-/// The app's side of the Passwords group. Every closure runs on the main actor, when the pane shows or the person changes
+/// The app's side of the 1Password group. Every closure runs on the main actor, when the pane shows or the person changes
 /// something; `check` is the only one that may ask the password manager (the person clicked Check), and nothing here
 /// shows a window.
 public struct SettingsPasswordsSource {
@@ -108,86 +108,163 @@ public struct SettingsPasswordsSource {
     }
 }
 
-/// One account's row in the Passwords group: the account field, the short-name field, Check and Remove on one line,
-/// then the account's state line and, after a Check, what it found.
+/// One account's row in the 1Password group's table: the account field, the short-name field, and the status (the
+/// account's state line and, after a Check, what it found), each in the cell view of its column. The views live as long
+/// as the row, so the state lines change in place and a field being edited keeps its focus.
 @MainActor
 final class PasswordsAccountRow {
-    static let accountWidth: CGFloat = 250
-    static let labelWidth: CGFloat = 130
+    /// The space between a cell's contents and the top and bottom of its row.
+    static let cellInset: CGFloat = 4
+    /// The space between a cell's contents and the sides of its column.
+    static let cellPadding: CGFloat = 2
+    static let statusSpacing: CGFloat = 2
 
-    let view: NSStackView
     let accountField = NSTextField(string: "")
     let labelField = NSTextField(string: "")
-    let checkButton = NSButton(title: "Check", target: nil, action: nil)
-    let removeButton = NSButton(title: "Remove", target: nil, action: nil)
-    let stateLabel = SettingsLayout.note("")
-    let checkLabel = SettingsLayout.note("")
+    let stateLabel = PasswordsAccountRow.statusLabel()
+    let checkLabel = PasswordsAccountRow.statusLabel()
+    /// The cell views the table shows for this row, one per column.
+    let accountCell: NSTableCellView
+    let labelCell: NSTableCellView
+    let statusCell: NSTableCellView
 
     init(position: Int, account: SettingsPasswords.Account) {
         accountField.stringValue = account.account
         accountField.placeholderString = "Account name or ID"
-        accountField.widthAnchor.constraint(equalToConstant: Self.accountWidth).isActive = true
-        accountField.cell?.sendsActionOnEndEditing = true
-        accountField.lineBreakMode = .byTruncatingTail
         labelField.stringValue = account.label
         labelField.placeholderString = "Optional"
-        labelField.widthAnchor.constraint(equalToConstant: Self.labelWidth).isActive = true
-        labelField.cell?.sendsActionOnEndEditing = true
-        checkButton.bezelStyle = .push
-        removeButton.bezelStyle = .push
-        for control in [accountField, labelField, checkButton, removeButton] as [NSControl] { control.tag = position - 1 }
+        for field in [accountField, labelField] {
+            field.isBordered = false
+            field.drawsBackground = false
+            field.lineBreakMode = .byTruncatingTail
+            field.cell?.sendsActionOnEndEditing = true
+            field.tag = position - 1
+        }
         checkLabel.isHidden = true
+        checkLabel.textColor = .secondaryLabelColor
         accountField.setAccessibilityLabel("Account \(position), its name or ID as 1Password shows it")
         labelField.setAccessibilityLabel("Short name for account \(position)")
-        checkButton.setAccessibilityLabel("Check account \(position)")
-        checkButton.toolTip = "Ask 1Password for this account's logins now (it may ask you to approve Offstage)"
-        removeButton.setAccessibilityLabel("Remove account \(position)")
-        removeButton.toolTip = "Take this account off the list"
         stateLabel.setAccessibilityLabel("State of account \(position)")
         checkLabel.setAccessibilityLabel("Check result for account \(position)")
-        let line = NSStackView(views: [accountField, labelField, checkButton, removeButton])
-        line.orientation = .horizontal
-        line.alignment = .firstBaseline
-        line.spacing = 8
-        view = NSStackView(views: [line, stateLabel, checkLabel])
-        view.orientation = .vertical
-        view.alignment = .leading
-        view.spacing = 4
+        let status = NSStackView(views: [stateLabel, checkLabel])
+        status.orientation = .vertical
+        status.alignment = .leading
+        status.spacing = Self.statusSpacing
+        accountCell = Self.cell(accountField)
+        labelCell = Self.cell(labelField)
+        statusCell = Self.cell(status)
+    }
+
+    /// The row's height with the status cell `statusWidth` wide: the taller of a field and the status lines (they wrap
+    /// at that width less the padding), with the cell inset above and below.
+    func measureHeight(statusWidth: CGFloat) -> CGFloat {
+        let width = max(20, statusWidth - 2 * Self.cellPadding)
+        var status = Self.textHeight(stateLabel, width: width)
+        if !checkLabel.isHidden { status += Self.statusSpacing + Self.textHeight(checkLabel, width: width) }
+        return ceil(max(accountField.intrinsicContentSize.height, status)) + 2 * Self.cellInset
+    }
+
+    /// A status line: the small system font, wrapping within its column.
+    private static func statusLabel() -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: "")
+        field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        return field
+    }
+
+    /// The height of `field`'s text wrapped at `width`; the field wraps at that width from now on.
+    private static func textHeight(_ field: NSTextField, width: CGFloat) -> CGFloat {
+        field.preferredMaxLayoutWidth = width
+        return field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10_000)).height ?? 0
+    }
+
+    /// A cell view holding `content` at the top of the row, the column's width less the padding.
+    private static func cell(_ content: NSView) -> NSTableCellView {
+        let cell = NSTableCellView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: cellPadding),
+            content.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -cellPadding),
+            content.topAnchor.constraint(equalTo: cell.topAnchor, constant: cellInset),
+        ])
+        if let field = content as? NSTextField { cell.textField = field }
+        return cell
     }
 }
 
-/// The Passwords group of the General pane (ofs-o8t): the 1Password accounts Offstage fills from, one row each with
-/// its live state and a Check button, Add Account below, and guidance on naming each account.
+/// The 1Password group of the General pane (ofs-o8t): the 1Password accounts Offstage fills from, in a table (account,
+/// short name, status), with + and − below it and Check for the selected account. One gray line says the accounts are
+/// searched together; the setup steps are behind the group's help button.
 ///
 /// - The accounts are `credentials.json`'s list, read through the source. A change is written as soon as a field ends
 ///   editing (Return, Tab or leaving it) and applies to the next call, with no restart.
-/// - Add Account opens one new row; it is written once its account field holds a name that keeps the rules. An
-///   account already listed, an empty one or one with stray white space is refused with the reason, and nothing is
-///   written.
-/// - Check is the person's own first call for a saved account; while it runs the row says 1Password may ask for
-///   approval, and afterward it shows the count it found or why it failed.
+/// - + opens one new row, selected and focused; it is written once its account field holds a name that keeps the rules.
+///   An account already listed, an empty one or one with stray white space is refused with the reason, and nothing is
+///   written. − takes the selected account off the list (on the new row it only closes it).
+/// - Check is the person's own first call for the selected saved account; while it runs the row says 1Password may ask
+///   for approval, and afterward it shows the count it found or why it failed. One Check per account at a time.
 /// - A file the pane cannot keep is never overwritten: the group shows why and offers no change.
 /// - Log lines name accounts by position, never by name.
 @MainActor
-final class PasswordsSettingsGroup: NSObject {
-    static let heading = "Passwords"
+final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    static let heading = "1Password"
+    /// What the help button explains, for its accessibility label.
+    static let helpTopic = "1Password accounts"
     /// Where 1Password shows each account's name. One phrase, so the guidance is corrected in one place.
     static let whereNamesShow = "at the top of the sidebar in the 1Password app"
-    static let guidance = "Offstage fills sign-ins from every 1Password account listed here, searched together. Type each "
-        + "account's name as 1Password shows it \(whereNamesShow), or the account's ID, and press Return. Then click Check: "
-        + "1Password asks you to approve Offstage, once for each account. The short name (for example personal or work) is "
-        + "what an agent's sign-in choices show for the account; left empty, they show the name you typed."
+    /// The group's one gray line.
+    static let note = "Accounts are searched together."
+    static let helpHeading = "Adding a 1Password account"
+    /// The setup steps, behind the help button.
+    static let helpParagraphs = [
+        "1. Click +, type the account's name as 1Password shows it \(whereNamesShow), or the account's ID, and press Return.",
+        "2. With the account selected, click Check. 1Password asks you to approve Offstage, once for each account.",
+        "The short name (for example personal or work) is what an agent's sign-in choices show for the account; left "
+            + "empty, they show the name you typed.",
+    ]
+    static var helpText: String { helpParagraphs.joined(separator: "\n") }
     static let accountColumn = "Account name or ID"
     static let labelColumn = "Short name"
-    static let noAccounts = "No account yet: click Add Account."
+    static let statusColumn = "Status"
+    static let noAccounts = "No account yet: click + to add one."
     static let draftState = SettingsPasswords.State(kind: .notSetUp, detail: "type the account's name or ID, then press Return")
     static let checkingText = "Checking… If 1Password asks, approve Offstage there."
     static let unavailableText = "Passwords are not available in this run."
+    static let accountWidth: CGFloat = 170
+    static let labelWidth: CGFloat = 100
+    /// The most rows the table shows before it scrolls.
+    static let visibleRows = 5
+    /// The table's height with no row: room for the empty note.
+    static let emptyRowsHeight: CGFloat = 26
 
+    enum Column {
+        static let account = "account"
+        static let label = "label"
+        static let status = "status"
+    }
+
+    /// The segments of the + and − control.
+    enum Segment {
+        static let add = 0
+        static let remove = 1
+    }
+
+    static let addLabel = "Add a 1Password account"
+
+    /// The group box, its header and help button, and the one row holding the table.
+    let group: SettingsGroup
     let view: NSStackView
-    let rowsStack = NSStackView()
-    let addButton = NSButton(title: "Add Account", target: nil, action: nil)
-    let noAccountsLabel = SettingsLayout.note(PasswordsSettingsGroup.noAccounts)
+    let help: SettingsHelpButton
+    let table: NSTableView
+    let tableScroll: NSScrollView
+    /// The table with the empty note over it.
+    let tableArea = NSView()
+    /// + and − at the leading end, Check at the trailing end.
+    let buttonsStrip = NSStackView()
+    /// + and −, as the Profiles pane has them under its folders.
+    let addRemove = NSSegmentedControl()
+    let checkButton = NSButton(title: "Check", target: nil, action: nil)
+    let noAccountsLabel = NSTextField(labelWithString: PasswordsSettingsGroup.noAccounts)
     let problem = SettingsLayout.problemLabel()
     /// The rows shown now: one per saved account, then the new row while there is one.
     private(set) var rows: [PasswordsAccountRow] = []
@@ -202,37 +279,94 @@ final class PasswordsSettingsGroup: NSObject {
     private(set) var checkOutcomes: [String: SettingsPasswords.CheckOutcome] = [:]
     /// The task of the last Check started, so a test can wait for it.
     private(set) var lastCheck: Task<Void, Never>?
-    /// Called when the group's height may have changed (rows added or removed), so the window can fit it.
+    /// Called when the group's height may have changed (rows added or removed, a status line grown), so the window can
+    /// fit it.
     var onLayoutChange: (@MainActor () -> Void)?
 
     private let source: SettingsPasswordsSource?
     private let log: @MainActor (String) -> Void
+    private let tableHeight: NSLayoutConstraint
+    private var rowHeights: [CGFloat] = []
+    private var hasBuiltRows = false
     private var stateTimer: Timer?
 
     init(source: SettingsPasswordsSource?, log: @escaping @MainActor (String) -> Void) {
         self.source = source
         self.log = log
-        let heading = PersonWindowLayout.heading(Self.heading)
-        let accountHeader = SettingsLayout.label(Self.accountColumn)
-        accountHeader.widthAnchor.constraint(equalToConstant: PasswordsAccountRow.accountWidth).isActive = true
-        let labelHeader = SettingsLayout.label(Self.labelColumn)
-        labelHeader.widthAnchor.constraint(equalToConstant: PasswordsAccountRow.labelWidth).isActive = true
-        let header = NSStackView(views: [accountHeader, labelHeader])
-        header.orientation = .horizontal
-        header.spacing = 8
-        rowsStack.orientation = .vertical
-        rowsStack.alignment = .leading
-        rowsStack.spacing = 10
-        addButton.bezelStyle = .push
-        addButton.setAccessibilityLabel("Add a 1Password account")
-        view = NSStackView(views: [heading, SettingsLayout.note(Self.guidance), header, rowsStack, noAccountsLabel, addButton, problem])
-        view.orientation = .vertical
-        view.alignment = .leading
-        view.spacing = 8
+        let width = SettingsGroup.contentWidth()
+        table = SettingsLayout.table(columns: [
+            (Column.account, Self.accountColumn, Self.accountWidth),
+            (Column.label, Self.labelColumn, Self.labelWidth),
+            (Column.status, Self.statusColumn, width - Self.accountWidth - Self.labelWidth - 16),
+        ])
+        tableScroll = NSScrollView()
+        tableScroll.documentView = table
+        tableScroll.hasVerticalScroller = true
+        tableScroll.autohidesScrollers = true
+        tableScroll.borderType = .bezelBorder
+        // Tiled once at its width now, so the status column has its final width before any row is measured: the rows'
+        // heights follow how the status lines wrap in it.
+        tableScroll.frame = NSRect(x: 0, y: 0, width: width, height: 200)
+        tableScroll.tile()
+        table.sizeLastColumnToFit()
+        tableScroll.translatesAutoresizingMaskIntoConstraints = false
+        tableHeight = tableScroll.heightAnchor.constraint(equalToConstant: Self.emptyRowsHeight)
+        tableArea.translatesAutoresizingMaskIntoConstraints = false
+        tableArea.addSubview(tableScroll)
+        noAccountsLabel.textColor = .secondaryLabelColor
+        noAccountsLabel.translatesAutoresizingMaskIntoConstraints = false
+        tableArea.addSubview(noAccountsLabel)
+        NSLayoutConstraint.activate([
+            tableArea.widthAnchor.constraint(equalToConstant: width),
+            tableScroll.leadingAnchor.constraint(equalTo: tableArea.leadingAnchor),
+            tableScroll.trailingAnchor.constraint(equalTo: tableArea.trailingAnchor),
+            tableScroll.topAnchor.constraint(equalTo: tableArea.topAnchor),
+            tableScroll.bottomAnchor.constraint(equalTo: tableArea.bottomAnchor),
+            tableHeight,
+            noAccountsLabel.centerXAnchor.constraint(equalTo: tableArea.centerXAnchor),
+            noAccountsLabel.centerYAnchor.constraint(equalTo: tableArea.centerYAnchor,
+                                                     constant: (table.headerView?.frame.height ?? 0) / 2),
+        ])
+
+        checkButton.bezelStyle = .push
+        SettingsAccessibility.set("Check the selected account", for: checkButton)
+        checkButton.toolTip = "Ask 1Password for the selected account's logins now (it may ask you to approve Offstage)"
+        addRemove.segmentCount = 2
+        addRemove.trackingMode = .momentary
+        addRemove.segmentStyle = .smallSquare
+        // VoiceOver reads each segment by its picture's description, and its tooltip as help.
+        addRemove.setImage(Self.segmentImage(NSImage.addTemplateName, label: Self.addLabel), forSegment: Segment.add)
+        addRemove.setImage(Self.segmentImage(NSImage.removeTemplateName, label: "Remove the selected account"), forSegment: Segment.remove)
+        addRemove.setToolTip("Add an account", forSegment: Segment.add)
+        addRemove.setToolTip("Take the selected account off the list", forSegment: Segment.remove)
+        SettingsAccessibility.set("Add or remove a 1Password account", for: addRemove)
+        buttonsStrip.orientation = .horizontal
+        buttonsStrip.alignment = .centerY
+        buttonsStrip.distribution = .gravityAreas
+        buttonsStrip.addView(addRemove, in: .leading)
+        buttonsStrip.addView(checkButton, in: .trailing)
+        buttonsStrip.translatesAutoresizingMaskIntoConstraints = false
+        buttonsStrip.widthAnchor.constraint(equalToConstant: width).isActive = true
+        problem.preferredMaxLayoutWidth = width
+
+        let content = NSStackView(views: [tableArea, buttonsStrip, problem])
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 6
+        content.setCustomSpacing(4, after: tableArea)
+        help = SettingsHelpButton(topic: Self.helpTopic, heading: Self.helpHeading, paragraphs: Self.helpParagraphs)
+        group = SettingsGroup(title: Self.heading, help: help, rows: [SettingsRow(content: content, note: Self.note)])
+        view = group.view
         super.init()
-        header.isHidden = source == nil
-        addButton.target = self
-        addButton.action = #selector(addAccountClicked(_:))
+        table.setAccessibilityLabel("1Password accounts")
+        table.dataSource = self
+        table.delegate = self
+        tableArea.isHidden = source == nil
+        buttonsStrip.isHidden = source == nil
+        addRemove.target = self
+        addRemove.action = #selector(addOrRemove(_:))
+        checkButton.target = self
+        checkButton.action = #selector(checkClicked(_:))
         refresh()
         // The state lines follow the accounts while the window is on screen (an agent's call can make one ready).
         stateTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
@@ -252,7 +386,9 @@ final class PasswordsSettingsGroup: NSObject {
         guard let source else {
             SettingsLayout.show(Self.unavailableText, in: problem)
             problem.textColor = .secondaryLabelColor
-            addButton.isEnabled = false
+            addRemove.setEnabled(false, forSegment: Segment.add)
+            addRemove.setEnabled(false, forSegment: Segment.remove)
+            checkButton.isEnabled = false
             noAccountsLabel.isHidden = true
             return
         }
@@ -267,8 +403,12 @@ final class PasswordsSettingsGroup: NSObject {
         updateStates()
     }
 
-    private func rebuildRows() {
-        for row in rows { rowsStack.removeArrangedSubview(row.view); row.view.removeFromSuperview() }
+    /// Makes the rows again from the saved accounts and the new row, then selects `selection` (nil keeps the selected
+    /// row where it is; the first build selects the first account, so Check is ready for it).
+    private func rebuildRows(selecting selection: Int? = nil) {
+        var selected = selection ?? table.selectedRow
+        if !hasBuiltRows, selection == nil, selected < 0 { selected = 0 }
+        hasBuiltRows = true
         let shown = saved + (draft.map { [$0] } ?? [])
         rows = shown.enumerated().map { index, account in
             let row = PasswordsAccountRow(position: index + 1, account: account)
@@ -276,14 +416,16 @@ final class PasswordsSettingsGroup: NSObject {
             row.accountField.action = #selector(accountEdited(_:))
             row.labelField.target = self
             row.labelField.action = #selector(labelEdited(_:))
-            row.checkButton.target = self
-            row.checkButton.action = #selector(checkClicked(_:))
-            row.removeButton.target = self
-            row.removeButton.action = #selector(removeClicked(_:))
-            rowsStack.addArrangedSubview(row.view)
             return row
         }
-        onLayoutChange?()
+        rowHeights = []
+        table.reloadData()
+        if rows.indices.contains(selected) {
+            table.selectRowIndexes([selected], byExtendingSelection: false)
+        } else {
+            table.deselectAll(nil)
+        }
+        updateRowHeights(force: true)
     }
 
     /// The state lines, the Check lines and which controls are enabled, from what is known now.
@@ -303,15 +445,51 @@ final class PasswordsSettingsGroup: NSObject {
             }
             row.accountField.isEditable = editable
             row.labelField.isEditable = editable
-            row.checkButton.isEnabled = editable && account.map { !checking.contains($0) } ?? false
-            row.removeButton.isEnabled = editable
+        }
+        let selected = table.selectedRow
+        let selectedAccount = saved.indices.contains(selected) ? saved[selected].account : nil
+        checkButton.isEnabled = editable && selectedAccount.map { !checking.contains($0) } ?? false
+        addRemove.setEnabled(editable && rows.indices.contains(selected), forSegment: Segment.remove)
+        // VoiceOver names the account Check and − act on, by position, as each row's own labels do.
+        let position = rows.indices.contains(selected) ? selected + 1 : nil
+        SettingsAccessibility.set(position.map { "Check account \($0)" } ?? "Check the selected account", for: checkButton)
+        let removeLabel = position.map { "Remove account \($0)" } ?? "Remove the selected account"
+        if addRemove.image(forSegment: Segment.remove)?.accessibilityDescription != removeLabel {
+            addRemove.setImage(Self.segmentImage(NSImage.removeTemplateName, label: removeLabel), forSegment: Segment.remove)
         }
         noAccountsLabel.isHidden = !rows.isEmpty || !editable
-        addButton.isEnabled = editable && draft == nil
+        addRemove.setEnabled(editable && draft == nil, forSegment: Segment.add)
         if let lockedReason {
             SettingsLayout.show("\(lockedReason). Offstage won't change the file; fix or remove it, and the accounts show "
                 + "here again.", in: problem)
         }
+        updateRowHeights()
+    }
+
+    /// Measures the rows again and, when a height changed, tells the table and fits the table's height to its rows (up
+    /// to `visibleRows`; more scroll), then asks the window to fit.
+    private func updateRowHeights(force: Bool = false) {
+        // A status cell is as wide as its column; a point to spare, so a line never wraps where the measure said it
+        // would not.
+        let statusWidth = (table.tableColumns.last?.width ?? 200) - 1
+        let heights = rows.map { $0.measureHeight(statusWidth: statusWidth) }
+        guard force || heights != rowHeights else { return }
+        rowHeights = heights
+        if !rows.isEmpty { table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count)) }
+        // The table's own height for its rows, with the padding its style puts above and below them; past
+        // `visibleRows` the rest scroll.
+        var rowsHeight = rows.isEmpty ? Self.emptyRowsHeight : table.intrinsicContentSize.height
+        if rows.count > Self.visibleRows {
+            rowsHeight -= table.rect(ofRow: rows.count - 1).maxY - table.rect(ofRow: Self.visibleRows - 1).maxY
+        }
+        let contentHeight = (table.headerView?.frame.height ?? 0) + rowsHeight
+        let frame = NSScrollView.frameSize(
+            forContentSize: NSSize(width: SettingsGroup.contentWidth(), height: contentHeight), horizontalScrollerClass: nil,
+            verticalScrollerClass: nil, borderType: tableScroll.borderType, controlSize: .regular, scrollerStyle: .overlay)
+        let height = ceil(frame.height)
+        guard tableHeight.constant != height else { return }
+        tableHeight.constant = height
+        onLayoutChange?()
     }
 
     /// What the Check line says about an outcome: counts only.
@@ -326,17 +504,22 @@ final class PasswordsSettingsGroup: NSObject {
 
     // MARK: Changes
 
-    @objc func addAccountClicked(_ sender: Any?) {
-        addAccount()
+    /// + or −.
+    @objc func addOrRemove(_ sender: NSSegmentedControl) {
+        if sender.selectedSegment == Segment.add { addAccount() } else { remove(row: table.selectedRow) }
     }
 
-    /// Opens the new row (one at a time), focused when the window is on screen.
+    /// Opens the new row (one at a time), selected, and focused when the window is on screen.
     func addAccount() {
         guard source != nil, lockedReason == nil, draft == nil else { return }
         draft = SettingsPasswords.Account(account: "")
-        rebuildRows()
+        let index = saved.count
+        rebuildRows(selecting: index)
         updateStates()
-        if let field = rows.last?.accountField, let window = field.window { window.makeFirstResponder(field) }
+        guard let window = table.window, rows.indices.contains(index) else { return }
+        table.scrollRowToVisible(index)
+        _ = table.view(atColumn: 0, row: index, makeIfNecessary: true)
+        window.makeFirstResponder(rows[index].accountField)
     }
 
     /// Return or leaving an account field. The save rebuilds the rows, so it runs on the next turn of the main queue,
@@ -355,12 +538,9 @@ final class PasswordsSettingsGroup: NSObject {
         }
     }
 
-    @objc func checkClicked(_ sender: NSButton) {
-        check(row: sender.tag)
-    }
-
-    @objc func removeClicked(_ sender: NSButton) {
-        remove(row: sender.tag)
+    /// Check, for the selected account.
+    @objc func checkClicked(_ sender: Any?) {
+        check(row: table.selectedRow)
     }
 
     /// The account typed into row `row`: written when it keeps the rules and is not listed already; otherwise the
@@ -416,19 +596,20 @@ final class PasswordsSettingsGroup: NSObject {
         refresh()
     }
 
-    /// Takes row `row` off the list (the new row is only closed).
+    /// Takes row `row` off the list (the new row is only closed). Nothing is selected afterward, so a second − does not
+    /// take another account by accident.
     func remove(row: Int) {
         guard lockedReason == nil, rows.indices.contains(row) else { return }
         guard row < saved.count else {
             draft = nil
-            rebuildRows()
+            rebuildRows(selecting: -1)
             updateStates()
             return
         }
         var accounts = saved
         let removed = accounts.remove(at: row)
         checkOutcomes[removed.account] = nil
-        save(accounts, what: "the list without account \(row + 1)")
+        if save(accounts, what: "the list without account \(row + 1)") { table.deselectAll(nil) }
         refresh()
     }
 
@@ -473,5 +654,44 @@ final class PasswordsSettingsGroup: NSObject {
             log("settings: cannot save the 1Password accounts (\(what)): \(error)")
             return false
         }
+    }
+
+    // MARK: Table
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard rows.indices.contains(row) else { return nil }
+        switch tableColumn?.identifier.rawValue {
+        case Column.account?: return rows[row].accountCell
+        case Column.label?: return rows[row].labelCell
+        case Column.status?: return rows[row].statusCell
+        default: return nil
+        }
+    }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        rowHeights.indices.contains(row) ? rowHeights[row] : tableView.rowHeight
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        updateStates()
+    }
+
+    /// A column can change width during the window's own layout, so the rows are measured again (and the window
+    /// refitted) on the next turn of the main queue, not inside that layout.
+    func tableViewColumnDidResize(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.updateRowHeights() }
+        }
+    }
+
+    // MARK: Building
+
+    /// A copy of a standard template image (+ or −) described as `label`, which VoiceOver reads for its segment.
+    private static func segmentImage(_ name: NSImage.Name, label: String) -> NSImage? {
+        let image = NSImage(named: name)?.copy() as? NSImage
+        image?.accessibilityDescription = label
+        return image
     }
 }

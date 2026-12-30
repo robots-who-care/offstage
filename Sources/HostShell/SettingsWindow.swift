@@ -1,13 +1,13 @@
 import AppKit
 
 /// What the Settings window reads and changes (ofs-ml8.19): the stored settings, the app's side of the Profiles pane and
-/// of the General pane's Passwords group (ofs-o8t), the capability rows the Advanced pane shows, and what the About pane
+/// of the General pane's 1Password group (ofs-o8t), the capability rows the Advanced pane shows, and what the About pane
 /// reads from the bundle (ofs-ml8.22).
 public struct SettingsWindowSource {
     public var store: SettingsStore
     /// Nil in runs with no tool host; the Profiles pane then says profiles are not available.
     public var profiles: SettingsProfilesSource?
-    /// Nil in runs without the app's credential provider; the Passwords group then says passwords are not available.
+    /// Nil in runs without the app's credential provider; the 1Password group then says passwords are not available.
     public var passwords: SettingsPasswordsSource?
     public var capabilityRows: @MainActor () -> [CapabilityMenuRow]
     /// Read when a Settings window is built, never at launch: the app's own bundle by default.
@@ -90,6 +90,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     /// Shows `pane`: selects its toolbar item, titles the window after it, reads its contents again, fits the window to
     /// it (keeping the top edge where it is) and stores it as the pane to restore.
     func show(_ pane: SettingsPane, remember: Bool = true) {
+        if pane != self.pane { content(self.pane).closeHelp() }
         self.pane = pane
         toolbar.selectedItemIdentifier = Self.itemIdentifier(pane)
         window.title = pane.title
@@ -109,7 +110,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         }
     }
 
-    /// Fits the window to the shown pane's content, keeping its top edge where it is (a pane shown, the Passwords
+    /// Fits the window to the shown pane's content, keeping its top edge where it is (a pane shown, the 1Password
     /// group's rows added or removed, or one of the About pane's disclosures opened or closed).
     func fitWindow() {
         guard let view = window.contentView else { return }
@@ -137,6 +138,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     // MARK: Window
 
     func windowWillClose(_ notification: Notification) {
+        content(pane).closeHelp()
         undoManager.removeAllActions()
         onClose()
     }

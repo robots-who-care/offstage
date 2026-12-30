@@ -72,22 +72,27 @@ struct SettingsPasswordsTests {
         PasswordsSettingsGroup(source: stand.source) { log.all.append($0) }
     }
 
-    @Test("a heading, guidance on where 1Password shows each account's name and that the ID works too, and a row per account")
+    @Test("a heading, help on where 1Password shows each account's name and that the ID works too, and a row per account")
     func rows() {
         let stand = StandInPasswords()
         stand.accounts.rows = [.init(account: "acct-one", label: "personal", fileIndex: 0), .init(account: "acct-two", fileIndex: 1)]
         stand.states["acct-one"] = SettingsPasswords.State(kind: .ready)
         let group = group(stand)
-        #expect(PasswordsSettingsGroup.heading == "Passwords")
-        #expect(PasswordsSettingsGroup.guidance.contains(PasswordsSettingsGroup.whereNamesShow))
-        #expect(PasswordsSettingsGroup.guidance.contains("or the account's ID"))
-        #expect(PasswordsSettingsGroup.guidance.contains("Check"))
+        #expect(PasswordsSettingsGroup.heading == "1Password")
+        #expect(PasswordsSettingsGroup.helpText.contains(PasswordsSettingsGroup.whereNamesShow))
+        #expect(PasswordsSettingsGroup.helpText.contains("or the account's ID"))
+        #expect(PasswordsSettingsGroup.helpText.contains("Check"))
         #expect(group.rows.count == 2)
         #expect(group.rows.map(\.accountField.stringValue) == ["acct-one", "acct-two"])
         #expect(group.rows.map(\.labelField.stringValue) == ["personal", ""])
         #expect(group.rows.map(\.stateLabel.stringValue) == ["Ready", "Needs approval: no approval yet"])
-        #expect(group.rows.allSatisfy { $0.checkButton.isEnabled && $0.checkLabel.isHidden })
-        #expect(group.noAccountsLabel.isHidden && group.addButton.isEnabled)
+        #expect(group.rows.allSatisfy { $0.checkLabel.isHidden })
+        // Check acts on the selected account: it is ready for each saved one.
+        for index in group.rows.indices {
+            group.table.selectRowIndexes([index], byExtendingSelection: false)
+            #expect(group.checkButton.isEnabled && group.canRemove, "row \(index + 1)")
+        }
+        #expect(group.noAccountsLabel.isHidden && group.canAdd)
     }
 
     @Test("the state words: not set up, needs approval, ready, locked, unavailable, each with its detail")
@@ -99,7 +104,7 @@ struct SettingsPasswordsTests {
         #expect(SettingsPasswords.State(kind: .unavailable, detail: "1Password is not installed").line == "Unavailable: 1Password is not installed")
     }
 
-    @Test("with no account: the empty note; Add Account opens one new row, not set up, and is dimmed until it is written")
+    @Test("with no account: the empty note; + opens one new row, not set up, and is dimmed until it is written")
     func addAccount() {
         let stand = StandInPasswords()
         let group = group(stand)
@@ -107,8 +112,9 @@ struct SettingsPasswordsTests {
         group.addAccount()
         #expect(group.rows.count == 1 && group.draft != nil)
         #expect(group.rows[0].stateLabel.stringValue == "Not set up: type the account's name or ID, then press Return")
-        #expect(!group.rows[0].checkButton.isEnabled, "nothing to check before the account is written")
-        #expect(!group.addButton.isEnabled)
+        #expect(group.table.selectedRow == 0, "the new row is selected")
+        #expect(!group.checkButton.isEnabled, "nothing to check before the account is written")
+        #expect(!group.canAdd)
         group.addAccount()
         #expect(group.rows.count == 1, "one new row at a time")
         #expect(stand.saved.isEmpty, "an empty row is not written")
@@ -119,7 +125,7 @@ struct SettingsPasswordsTests {
         #expect(stand.saved == [[.init(account: "acct-one", label: "personal")]])
         #expect(group.draft == nil && group.rows.count == 1)
         #expect(group.rows[0].stateLabel.stringValue == "Needs approval: no approval yet", "the state line follows the account")
-        #expect(group.rows[0].checkButton.isEnabled && group.addButton.isEnabled)
+        #expect(group.table.selectedRow == 0 && group.checkButton.isEnabled && group.canAdd)
     }
 
     @Test("an account that breaks a rule, or is listed already, is refused with the reason and nothing is written")
@@ -180,15 +186,18 @@ struct SettingsPasswordsTests {
         let group = group(stand, log: log)
         group.check(row: 1)
         #expect(group.rows[1].checkLabel.stringValue == PasswordsSettingsGroup.checkingText && !group.rows[1].checkLabel.isHidden)
-        #expect(!group.rows[1].checkButton.isEnabled, "one Check at a time per account")
-        #expect(group.rows[0].checkButton.isEnabled)
+        group.table.selectRowIndexes([1], byExtendingSelection: false)
+        #expect(!group.checkButton.isEnabled, "one Check at a time per account")
+        group.table.selectRowIndexes([0], byExtendingSelection: false)
+        #expect(group.checkButton.isEnabled)
         for _ in 0..<1000 where stand.pending == nil { await Task.yield() }
         #expect(stand.checks == ["acct-two"])
         stand.release()
         await group.lastCheck?.value
         #expect(group.rows[1].checkLabel.stringValue == "Checked: 1Password answered and lists 3 logins in this account.")
         #expect(group.rows[1].stateLabel.stringValue == "Ready")
-        #expect(group.rows[1].checkButton.isEnabled)
+        group.table.selectRowIndexes([1], byExtendingSelection: false)
+        #expect(group.checkButton.isEnabled)
         stand.holdChecks = false
         stand.outcome = .failed("approve Offstage in 1Password")
         group.check(row: 0)
@@ -205,14 +214,14 @@ struct SettingsPasswordsTests {
         let stand = StandInPasswords()
         stand.accounts = SettingsPasswords.Accounts(rows: [], lockedReason: "credentials.json can't be used: it is not valid JSON")
         let group = group(stand)
-        #expect(!group.addButton.isEnabled && group.noAccountsLabel.isHidden)
+        #expect(!group.canAdd && group.noAccountsLabel.isHidden)
         #expect(group.problem.stringValue == "credentials.json can't be used: it is not valid JSON. Offstage won't change the file; "
             + "fix or remove it, and the accounts show here again.")
         group.addAccount()
         #expect(group.rows.isEmpty && stand.saved.isEmpty)
         stand.accounts = SettingsPasswords.Accounts(rows: [.init(account: "acct-one", fileIndex: 0)])
         group.refresh()
-        #expect(group.rows.count == 1 && group.addButton.isEnabled && group.problem.isHidden)
+        #expect(group.rows.count == 1 && group.canAdd && group.problem.isHidden)
     }
 
     @Test("a save that fails says so and leaves the rows as the file has them")
@@ -232,19 +241,23 @@ struct SettingsPasswordsTests {
         stand.accounts.rows = [.init(account: "acct-one", fileIndex: 0), .init(account: "acct-two", fileIndex: 1)]
         let group = group(stand)
         let row = group.rows[1]
+        group.table.selectRowIndexes([1], byExtendingSelection: false)
         #expect(row.accountField.accessibilityLabel() == "Account 2, its name or ID as 1Password shows it")
         #expect(row.labelField.accessibilityLabel() == "Short name for account 2")
         #expect(row.stateLabel.accessibilityLabel() == "State of account 2")
         #expect(row.checkLabel.accessibilityLabel() == "Check result for account 2")
-        #expect(row.checkButton.accessibilityLabel() == "Check account 2")
-        #expect(row.removeButton.accessibilityLabel() == "Remove account 2")
-        #expect(group.addButton.accessibilityLabel() == "Add a 1Password account")
+        #expect(group.checkButton.accessibilityLabel() == "Check account 2")
+        #expect(group.spokenLabel(ofSegment: PasswordsSettingsGroup.Segment.remove) == "Remove account 2")
+        #expect(group.checkButton.cell?.accessibilityLabel() == "Check account 2", "on the cell VoiceOver meets too")
+        #expect(group.spokenLabel(ofSegment: PasswordsSettingsGroup.Segment.add) == "Add a 1Password account")
         // VoiceOver reads a state line's label, then its text.
         #expect(row.stateLabel.accessibilityValue() as? String == "Needs approval: no approval yet")
-        for row in group.rows {
-            for element in [row.accountField, row.labelField, row.stateLabel, row.checkLabel, row.checkButton, row.removeButton] as [NSView] {
+        for (index, row) in group.rows.enumerated() {
+            group.table.selectRowIndexes([index], byExtendingSelection: false)
+            for element in [row.accountField, row.labelField, row.stateLabel, row.checkLabel, group.checkButton] as [NSView] {
                 #expect(element.accessibilityLabel()?.isEmpty == false)
             }
+            #expect(group.spokenLabel(ofSegment: PasswordsSettingsGroup.Segment.remove) == "Remove account \(index + 1)")
         }
     }
 
@@ -252,7 +265,7 @@ struct SettingsPasswordsTests {
     func noSource() {
         let group = PasswordsSettingsGroup(source: nil) { _ in }
         #expect(group.problem.stringValue == PasswordsSettingsGroup.unavailableText && !group.problem.isHidden)
-        #expect(!group.addButton.isEnabled)
+        #expect(!group.canAdd && !group.canRemove && !group.checkButton.isEnabled)
         group.addAccount()
         #expect(group.rows.isEmpty)
     }
@@ -268,7 +281,7 @@ struct SettingsPasswordsTests {
         let window = controller.window
         let pane = controller.general
         #expect(pane.passwords.rows.count == 1)
-        #expect(pane.view.subviews.contains { $0 === pane.passwords.view })
+        #expect(pane.passwords.view.isDescendant(of: pane.view))
         let before = window.frame
         pane.passwords.addAccount()
         let after = window.frame

@@ -159,14 +159,14 @@ enum SettingsLayout {
         field.isHidden = text == nil
     }
 
-    /// A bordered table in a scroll view of `height`, the content width.
-    static func scrolled(_ table: NSTableView, height: CGFloat) -> NSScrollView {
+    /// A bordered table in a scroll view of `height` and `width` (the content width unless a group's content is narrower).
+    static func scrolled(_ table: NSTableView, height: CGFloat, width: CGFloat = contentWidth) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+        scroll.widthAnchor.constraint(equalToConstant: width).isActive = true
         scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
         return scroll
     }
@@ -200,21 +200,52 @@ protocol SettingsPaneContent: AnyObject {
     var view: NSView { get }
     /// Reads what the pane shows again (each time it is shown, and when the window becomes key).
     func refresh()
+    /// Closes any help popover the pane shows (another pane is chosen, or the window closes).
+    func closeHelp()
+}
+
+extension SettingsPaneContent {
+    func closeHelp() {}
 }
 
 // MARK: General
 
-/// The General pane: how long a session is kept after Claude Code detaches, whether Quit warns while sessions are
-/// connected (ofs-aua), and the Passwords group (the 1Password accounts Offstage fills from, ofs-o8t).
+/// The General pane, in two groups of rows: Sessions (how long a session is kept after Claude Code detaches, and whether
+/// Quit asks first while sessions are connected, ofs-aua) and 1Password (the accounts Offstage fills from, ofs-o8t). Each
+/// setting has one short gray line at most; the longer guidance (what the keep time does, what quitting closes, the
+/// 1Password setup steps) is behind a help button on the setting's row or the group's header.
 @MainActor
 final class GeneralSettingsPane: SettingsPaneContent {
-    static let keepLabel = "Keep detached sessions for:"
-    static let keepNote = "When Claude Code exits or disconnects, its Offstage session stays open this long, so the agent "
-        + "finds its tabs again if the session resumes. A change applies to sessions that detach from now on."
-    static let quitWarningLabel = "Warn before quitting while sessions are connected"
-    static let quitWarningNote = "Quitting Offstage closes the pages of every connected Claude Code session and stops any "
-        + "calls they are making; Offstage starts again on an agent's next browser call. When this is on, Quit asks first. "
-        + "Logging out, restarting and shutting down never ask."
+    static let sessionsHeading = "Sessions"
+    static let keepTitle = "Keep detached sessions"
+    static let keepNote = "How long tabs stay open after Claude Code disconnects."
+    /// What VoiceOver calls the pop-up; it reads the chosen time after it ("Keep detached sessions for, 24 hours").
+    static let keepAccessibilityLabel = "Keep detached sessions for"
+    static let keepHelpTopic = "keeping detached sessions"
+    static let keepHelpHeading = "Keeping detached sessions"
+    /// The keep time's longer guidance, behind its row's help button. A change reaches the sessions detached already
+    /// (`SessionRegistry.keepTimeChanged`), so the help says so.
+    static let keepHelpParagraphs = [
+        "After Claude Code exits or disconnects, Offstage keeps its session open for the time chosen here, so the agent "
+            + "finds its tabs again if the session resumes. Then the session ends and its tabs close.",
+        "A change applies at once, to sessions already detached as well: each is kept for the new time, counted from when "
+            + "it detached.",
+    ]
+    /// The switch's title, which VoiceOver reads as its label too.
+    static let quitWarningLabel = "Ask before quitting"
+    static let quitWarningNote = "Only when sessions are connected."
+    static let quitWarningHelpTopic = "asking before quitting"
+    static let quitWarningHelpHeading = "Asking before quitting"
+    /// What quitting does and when Quit asks, behind the switch's help button.
+    static let quitWarningHelpParagraphs = [
+        "Quitting Offstage closes the pages of every connected Claude Code session and stops any calls they are making. "
+            + "Offstage starts again on an agent's next browser call.",
+        "When this is on, Quit asks first while a session is connected; sessions kept after Claude Code disconnected don't "
+            + "count. \"Don't ask again\" in that alert turns this off.",
+        "Logging out, restarting and shutting down never ask.",
+    ]
+    /// The space between the groups.
+    static let groupSpacing: CGFloat = 20
 
     /// What the pane says while settings.json cannot be used. The tools a profile can switch off are refused meanwhile,
     /// for every profile (ofs-dc5), so it says that too.
@@ -227,6 +258,9 @@ final class GeneralSettingsPane: SettingsPaneContent {
     let keepPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     let quitWarningSwitch = NSSwitch()
     let problem = SettingsLayout.problemLabel()
+    let sessions: SettingsGroup
+    let keepRow: SettingsRow
+    let quitWarningRow: SettingsRow
     let passwords: PasswordsSettingsGroup
     private let store: SettingsStore
     private let log: @MainActor (String) -> Void
@@ -236,33 +270,36 @@ final class GeneralSettingsPane: SettingsPaneContent {
         self.log = log
         self.passwords = PasswordsSettingsGroup(source: passwords, log: log)
         keepPopUp.addItems(withTitles: DetachedKeep.allCases.map(\.title))
-        keepPopUp.setAccessibilityLabel("Keep detached sessions for")
-        let label = NSTextField(labelWithString: Self.keepLabel)
-        let row = NSStackView(views: [label, keepPopUp])
-        row.orientation = .horizontal
-        row.alignment = .firstBaseline
-        row.spacing = 8
-        let quitWarningLabel = NSTextField(labelWithString: Self.quitWarningLabel)
-        let quitWarningRow = NSStackView(views: [quitWarningLabel, quitWarningSwitch])
-        quitWarningRow.orientation = .horizontal
-        quitWarningRow.alignment = .centerY
-        quitWarningRow.spacing = 8
-        let keepNote = SettingsLayout.note(Self.keepNote)
-        view = SettingsLayout.stack([row, keepNote, quitWarningRow, SettingsLayout.note(Self.quitWarningNote), problem,
-                                     self.passwords.view])
+        keepRow = SettingsRow(
+            title: Self.keepTitle, control: keepPopUp, note: Self.keepNote,
+            help: SettingsHelpButton(topic: Self.keepHelpTopic, heading: Self.keepHelpHeading, paragraphs: Self.keepHelpParagraphs))
+        quitWarningRow = SettingsRow(
+            title: Self.quitWarningLabel, control: quitWarningSwitch, note: Self.quitWarningNote,
+            help: SettingsHelpButton(
+                topic: Self.quitWarningHelpTopic, heading: Self.quitWarningHelpHeading, paragraphs: Self.quitWarningHelpParagraphs))
+        sessions = SettingsGroup(title: Self.sessionsHeading, rows: [keepRow, quitWarningRow])
+        view = SettingsLayout.stack([sessions.view, problem, self.passwords.view])
         if let stack = view as? NSStackView {
-            stack.setCustomSpacing(18, after: keepNote)
-            stack.setCustomSpacing(22, after: problem)
+            stack.spacing = Self.groupSpacing
+            stack.setCustomSpacing(10, after: sessions.view)
         }
         keepPopUp.target = self
         keepPopUp.action = #selector(keepChosen(_:))
-        // VoiceOver reads the switch by the row's words, and the note as its help; the label beside it is its title.
+        // VoiceOver reads each control by its row's words and the note as its help; the title beside it is its title.
+        SettingsAccessibility.set(Self.keepAccessibilityLabel, help: Self.keepNote, for: keepPopUp)
         quitWarningSwitch.setAccessibilityLabel(Self.quitWarningLabel)
         quitWarningSwitch.setAccessibilityHelp(Self.quitWarningNote)
-        quitWarningSwitch.setAccessibilityTitleUIElement(quitWarningLabel)
+        if let title = quitWarningRow.titleLabel { quitWarningSwitch.setAccessibilityTitleUIElement(title) }
         quitWarningSwitch.target = self
         quitWarningSwitch.action = #selector(quitWarningSwitched(_:))
         refresh()
+    }
+
+    /// The pane's groups, top to bottom.
+    var groups: [SettingsGroup] { [sessions, passwords.group] }
+
+    func closeHelp() {
+        for button in groups.flatMap(\.helpButtons) { button.closeHelp() }
     }
 
     func refresh() {
@@ -316,13 +353,26 @@ final class GeneralSettingsPane: SettingsPaneContent {
 final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate,
     NSMenuItemValidation {
     static let foldersHeading = "Folders"
-    static let foldersNote = "Claude Code sessions in a listed folder, or in a folder inside it, use its profile, with its "
-        + "own logins. Every other folder gets a profile of its own. A session started with --profile or OFFSTAGE_PROFILE "
-        + "uses that profile instead. A change applies to sessions that start or reconnect from now on. You can also drag "
-        + "folders from the Finder into the list."
+    /// The Folders group's one gray line.
+    static let foldersNote = "Sessions in a listed folder use its profile."
+    static let foldersHelpTopic = "folders and profiles"
+    static let foldersHelpHeading = "How folders choose a profile"
+    /// The longer guidance, behind the group's help button.
+    static let foldersHelpParagraphs = [
+        "Claude Code sessions in a listed folder, or in a folder inside it, use its profile, with its own logins. Every "
+            + "other folder gets a profile of its own.",
+        "A session started with --profile or OFFSTAGE_PROFILE uses that profile instead. A change applies to sessions "
+            + "that start or reconnect from now on.",
+        "You can also drag folders from the Finder into the list.",
+    ]
     static let toolsHeading = "Tools"
-    static let toolsNote = "What the agent may do in each profile's sessions. Evaluate runs the agent's own JavaScript in "
-        + "a page. A change applies to the next call."
+    /// The Tools group's one gray line.
+    static let toolsNote = "What the agent may do in each profile's sessions."
+    static let toolsHelpTopic = "tool switches"
+    static let toolsHelpHeading = "Tool switches"
+    static let toolsHelpParagraphs = [
+        "Evaluate lets the agent run its own JavaScript in a page of the profile. A change applies to the next call.",
+    ]
     static let noProblems = "No problems in the map."
     static let noProfiles = "A profile appears here once a session uses it or the map names it."
     static let unusedDetail = "Has switches set; no session uses it now"
@@ -335,8 +385,10 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
     }
 
     let view: NSView
-    let mapTable = SettingsLayout.table(columns: [(Column.folder, "Folder", 360), (Column.profile, "Profile", 180)])
-    let toolsTable = SettingsLayout.table(columns: [(Column.name, "Profile", 380), (Column.evaluate, "Evaluate", 120)])
+    let mapTable = SettingsLayout.table(columns: [(Column.folder, "Folder", 320), (Column.profile, "Profile", 194)])
+    let toolsTable = SettingsLayout.table(columns: [(Column.name, "Profile", 394), (Column.evaluate, "Evaluate", 120)])
+    let foldersGroup: SettingsGroup
+    let toolsGroup: SettingsGroup
     let addRemove = NSSegmentedControl()
     /// What the last change did that the tables alone do not show: folders a drop or + found listed already, or a
     /// renamed folder's switches that did not carry over. Hidden while there is nothing to say.
@@ -365,18 +417,30 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
         self.store = store
         self.source = source
         self.log = log
-        let foldersHeading = PersonWindowLayout.heading(Self.foldersHeading)
-        let toolsHeading = PersonWindowLayout.heading(Self.toolsHeading)
-        let mapScroll = SettingsLayout.scrolled(mapTable, height: 130)
-        let toolsScroll = SettingsLayout.scrolled(toolsTable, height: 130)
-        view = SettingsLayout.stack([
-            foldersHeading, SettingsLayout.note(Self.foldersNote), mapScroll, addRemove, notice, problemsLabel,
-            toolsHeading, SettingsLayout.note(Self.toolsNote), toolsScroll, noProfilesLabel, problem,
-        ])
+        // The tables fill the group's content width, so the boxes' rows line up with the other panes'.
+        let tableWidth = SettingsGroup.contentWidth()
+        let mapScroll = SettingsLayout.scrolled(mapTable, height: 130, width: tableWidth)
+        let toolsScroll = SettingsLayout.scrolled(toolsTable, height: 130, width: tableWidth)
+        for label in [notice, problemsLabel, noProfilesLabel] { label.preferredMaxLayoutWidth = tableWidth }
+        let mapContent = NSStackView(views: [mapScroll, addRemove])
+        mapContent.orientation = .vertical
+        mapContent.alignment = .leading
+        mapContent.spacing = 4
+        // Each group's one gray line sits directly under the table and its buttons; what changes with the table (the
+        // last change's notice, the map's problems, the empty list's words) follows it.
+        foldersGroup = SettingsGroup(
+            title: Self.foldersHeading,
+            help: SettingsHelpButton(topic: Self.foldersHelpTopic, heading: Self.foldersHelpHeading, paragraphs: Self.foldersHelpParagraphs),
+            rows: [SettingsRow(content: mapContent, note: Self.foldersNote, status: [notice, problemsLabel])])
+        toolsGroup = SettingsGroup(
+            title: Self.toolsHeading,
+            help: SettingsHelpButton(topic: Self.toolsHelpTopic, heading: Self.toolsHelpHeading, paragraphs: Self.toolsHelpParagraphs),
+            rows: [SettingsRow(content: toolsScroll, note: Self.toolsNote, status: [noProfilesLabel])])
+        view = SettingsLayout.stack([foldersGroup.view, toolsGroup.view, problem])
         super.init()
         if let stack = view as? NSStackView {
-            stack.setCustomSpacing(4, after: mapScroll)
-            stack.setCustomSpacing(18, after: problemsLabel)
+            stack.spacing = GeneralSettingsPane.groupSpacing
+            stack.setCustomSpacing(10, after: toolsGroup.view)
         }
         notice.textColor = .labelColor
         notice.isHidden = true
@@ -400,10 +464,14 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
         addRemove.setImage(NSImage(named: NSImage.removeTemplateName), forSegment: 1)
         addRemove.setToolTip("Add a folder", forSegment: 0)
         addRemove.setToolTip("Remove the selected folder", forSegment: 1)
-        addRemove.setAccessibilityLabel("Add or remove a folder")
+        SettingsAccessibility.set("Add or remove a folder", for: addRemove)
         addRemove.target = self
         addRemove.action = #selector(addOrRemove(_:))
         refresh()
+    }
+
+    func closeHelp() {
+        for button in (foldersGroup.helpButtons + toolsGroup.helpButtons) { button.closeHelp() }
     }
 
     func refresh() {
@@ -607,7 +675,7 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
             let box = NSButton(checkboxWithTitle: "", target: self, action: #selector(evaluateToggled(_:)))
             box.state = store.current.allowsEvaluate(storeKey: profile.storeKey) ? .on : .off
             box.tag = row
-            box.setAccessibilityLabel("Allow evaluate for profile \(profile.name)")
+            SettingsAccessibility.set("Allow evaluate for profile \(profile.name)", for: box)
             return box
         default:
             return nil
@@ -622,32 +690,53 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
 // MARK: Advanced
 
 /// The Advanced pane: what the status menu's Capabilities submenu showed until ofs-ml8.19. The launch's check of the
-/// features built on private WebKit interfaces: a heading with the usable count, then one row per feature, its state in
-/// words and its summary (and reasons, when unavailable) in the tooltip.
+/// features built on private WebKit interfaces: a heading with the usable count and its one gray line, then a group with
+/// one row per feature (its name on the left, its state in words beside a symbol on the right). A feature's summary is
+/// its tooltip; one that is unavailable also has a help button with the summary and the reasons. A long list scrolls
+/// inside the pane's fixed height.
 @MainActor
-final class AdvancedSettingsPane: NSObject, SettingsPaneContent, NSTableViewDataSource, NSTableViewDelegate {
+final class AdvancedSettingsPane: NSObject, SettingsPaneContent {
     static let checking = "Checking capabilities…"
-
-    enum Column {
-        static let feature = "feature"
-        static let state = "state"
-    }
+    /// The most the feature list shows before it scrolls, in points.
+    static let listHeight: CGFloat = 340
 
     let view: NSView
     let heading = PersonWindowLayout.heading(AdvancedSettingsPane.checking)
     let headingNote = SettingsLayout.note("")
-    let table = SettingsLayout.table(columns: [(Column.feature, "Feature", 380), (Column.state, "State", 160)])
-    /// The feature rows the table shows now (every row but the heading).
+    /// The group of feature rows, nil while there are none; rebuilt only when the features change.
+    private(set) var featureGroup: SettingsGroup?
+    /// The scroll view the group sits in (zero height while there are no features).
+    let listScroll = NSScrollView()
+    private let listHolder = FlippedView()
+    private var listHeight: NSLayoutConstraint!
+    /// The height the list has now, for tests.
+    var listHeightForTest: CGFloat { listHeight.constant }
+    /// The feature rows the group shows now (every row but the heading).
     private(set) var featureRows: [CapabilityMenuRow] = []
     private let rows: @MainActor () -> [CapabilityMenuRow]
 
     init(rows: @escaping @MainActor () -> [CapabilityMenuRow]) {
         self.rows = rows
-        view = SettingsLayout.stack([heading, headingNote, SettingsLayout.scrolled(table, height: 300)])
+        listScroll.drawsBackground = false
+        listScroll.hasVerticalScroller = true
+        listScroll.autohidesScrollers = true
+        listScroll.borderType = .noBorder
+        listScroll.translatesAutoresizingMaskIntoConstraints = false
+        listScroll.widthAnchor.constraint(equalToConstant: SettingsLayout.contentWidth).isActive = true
+        listHeight = listScroll.heightAnchor.constraint(equalToConstant: 0)
+        listHeight.isActive = true
+        listScroll.isHidden = true
+        listHolder.translatesAutoresizingMaskIntoConstraints = false
+        listScroll.documentView = listHolder
+        let clip = listScroll.contentView
+        NSLayoutConstraint.activate([
+            listHolder.topAnchor.constraint(equalTo: clip.topAnchor),
+            listHolder.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            listHolder.widthAnchor.constraint(equalTo: clip.widthAnchor),
+        ])
+        view = SettingsLayout.stack([heading, headingNote, listScroll])
         super.init()
-        table.setAccessibilityLabel("Capabilities")
-        table.dataSource = self
-        table.delegate = self
+        (view as? NSStackView)?.setCustomSpacing(4, after: heading)
         refresh()
     }
 
@@ -656,8 +745,32 @@ final class AdvancedSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
         heading.stringValue = all.first?.title ?? Self.checking
         headingNote.stringValue = all.first?.detail ?? ""
         headingNote.isHidden = all.isEmpty
-        featureRows = Array(all.dropFirst())
-        table.reloadData()
+        let features = Array(all.dropFirst())
+        guard features != featureRows || (featureGroup == nil) != features.isEmpty else { return }
+        closeHelp()
+        featureRows = features
+        for old in listHolder.subviews { old.removeFromSuperview() }
+        guard !features.isEmpty else {
+            featureGroup = nil
+            listHeight.constant = 0
+            listScroll.isHidden = true
+            return
+        }
+        let group = SettingsGroup(title: nil, rows: features.map(Self.row))
+        featureGroup = group
+        group.view.translatesAutoresizingMaskIntoConstraints = false
+        listHolder.addSubview(group.view)
+        NSLayoutConstraint.activate([
+            group.view.topAnchor.constraint(equalTo: listHolder.topAnchor),
+            group.view.leadingAnchor.constraint(equalTo: listHolder.leadingAnchor),
+            group.view.bottomAnchor.constraint(equalTo: listHolder.bottomAnchor),
+        ])
+        listScroll.isHidden = false
+        listHeight.constant = min(Self.listHeight, group.view.fittingSize.height)
+    }
+
+    func closeHelp() {
+        for button in featureGroup?.helpButtons ?? [] { button.closeHelp() }
     }
 
     static func stateWords(_ mark: CapabilityMenuRow.Mark) -> String {
@@ -676,27 +789,31 @@ final class AdvancedSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
         }
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { featureRows.count }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let feature = featureRows[row]
-        switch tableColumn?.identifier.rawValue {
-        case Column.feature?:
-            return SettingsLayout.label(feature.title, toolTip: feature.detail)
-        case Column.state?:
-            let words = Self.stateWords(feature.mark)
-            let image = NSImageView(image: NSImage(systemSymbolName: Self.symbol(feature.mark), accessibilityDescription: nil) ?? NSImage())
-            image.setAccessibilityElement(false)
-            let label = SettingsLayout.label(words, toolTip: feature.detail)
-            let cell = NSStackView(views: [image, label])
-            cell.orientation = .horizontal
-            cell.spacing = 4
-            cell.setAccessibilityElement(true)
-            cell.setAccessibilityRole(.staticText)
-            cell.setAccessibilityLabel(words)
-            return cell
-        default:
-            return nil
-        }
+    /// The row for one feature: its name, and its state in words beside a symbol. The summary (and reasons) is the
+    /// tooltip of both; an unavailable feature also has a help button that shows it.
+    static func row(_ feature: CapabilityMenuRow) -> SettingsRow {
+        let words = stateWords(feature.mark)
+        let image = NSImageView(image: NSImage(systemSymbolName: symbol(feature.mark), accessibilityDescription: nil) ?? NSImage())
+        image.setAccessibilityElement(false)
+        let label = SettingsLayout.label(words, toolTip: feature.detail)
+        let state = NSStackView(views: [image, label])
+        state.orientation = .horizontal
+        state.spacing = 4
+        state.toolTip = feature.detail
+        state.setAccessibilityElement(true)
+        state.setAccessibilityRole(.staticText)
+        state.setAccessibilityLabel(words)
+        let help = feature.mark == .unavailable
+            ? SettingsHelpButton(topic: feature.title, heading: feature.title,
+                                 paragraphs: feature.detail.split(separator: "\n").map(String.init))
+            : nil
+        let row = SettingsRow(title: feature.title, control: state, help: help)
+        row.titleLabel?.toolTip = feature.detail
+        return row
     }
+}
+
+/// A view whose origin is at the top left, so a scroll view's document starts at its top.
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
 }

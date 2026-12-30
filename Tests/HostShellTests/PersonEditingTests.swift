@@ -116,9 +116,12 @@ private struct SettingsFields {
 
     var window: PersonWindow { controller.window }
 
-    /// The Passwords group's account field, being edited.
+    /// The 1Password group's account field, being edited.
     func accountField() throws -> NSTextField {
         controller.show(.general, remember: false)
+        let table = controller.general.passwords.table
+        let column = table.column(withIdentifier: NSUserInterfaceItemIdentifier(PasswordsSettingsGroup.Column.account))
+        _ = table.view(atColumn: column, row: 0, makeIfNecessary: true)
         let field = try #require(controller.general.passwords.rows.first?.accountField)
         try #require(window.makeFirstResponder(field))
         return field

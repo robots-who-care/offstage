@@ -422,7 +422,7 @@ struct SettingsAboutTests {
         let pane = controller.about
         let window = controller.window
         #expect(pane.licenseScroll.isHidden && pane.noticesScroll.isHidden)
-        #expect(pane.licenseButton.bezelStyle == .pushDisclosure && pane.noticesButton.bezelStyle == .pushDisclosure)
+        #expect(pane.licenseButton.bezelStyle == .disclosure && pane.noticesButton.bezelStyle == .disclosure)
         #expect(pane.licenseButton.cell?.accessibilityLabel() == "License Text")
         #expect(pane.noticesButton.cell?.accessibilityLabel() == "License Texts and Notices")
         #expect(pane.licenseButton.cell?.accessibilityRole() == .disclosureTriangle)
@@ -446,6 +446,76 @@ struct SettingsAboutTests {
         #expect(pane.licenseScroll.isHidden && pane.noticesScroll.isHidden)
         #expect(window.frame.height == closed)
         #expect(!window.isVisible && window.windowNumber <= 0)
+    }
+
+    @Test("each disclosure shows its title as visible text beside the triangle, and a click on the title works the triangle")
+    func disclosureTitles() throws {
+        let pane = AboutSettingsPane(source: SettingsAboutSource(bundle: try standInBundle()))
+        let content = pane.view
+        let host = NSView(frame: NSRect(origin: .zero, size: content.fittingSize))
+        host.addSubview(content)
+        host.layoutSubtreeIfNeeded()
+        for (button, label, title) in [(pane.licenseButton, pane.licenseTitleLabel, "License Text"),
+                                       (pane.noticesButton, pane.noticesTitleLabel, "License Texts and Notices")] {
+            #expect(label.stringValue == title)
+            #expect(label.isDescendant(of: content) && !label.isHidden && label.frame.width > 0 && label.frame.height > 0,
+                    "\(title) is laid out and visible")
+            #expect(label.textColor == .labelColor && label.font != nil)
+            #expect(button.title.isEmpty && button.bezelStyle == .disclosure, "the triangle carries no text of its own")
+            #expect(label.frame.minX >= button.frame.maxX - 0.5, "the title sits beside the triangle, after it")
+            #expect(label.superview === button.superview, "in the same row")
+            // VoiceOver reads the title once: the triangle's cell carries it and the label is out of the order.
+            #expect(button.cell?.accessibilityLabel() == title && !label.isAccessibilityElement() && label.cell?.isAccessibilityElement() == false)
+        }
+        // The title is a click target too.
+        #expect(pane.licenseTitleLabel.gestureRecognizers.contains { $0 is NSClickGestureRecognizer })
+        #expect(pane.noticesTitleLabel.gestureRecognizers.contains { $0 is NSClickGestureRecognizer })
+        pane.disclosureTitleClicked(try #require(pane.licenseTitleLabel.gestureRecognizers.first as? NSClickGestureRecognizer))
+        #expect(pane.licenseButton.state == .on && !pane.licenseScroll.isHidden && pane.noticesScroll.isHidden)
+        pane.disclosureTitleClicked(try #require(pane.licenseTitleLabel.gestureRecognizers.first as? NSClickGestureRecognizer))
+        #expect(pane.licenseButton.state == .off && pane.licenseScroll.isHidden)
+    }
+
+    @Test("the credits table shows ten rows at once with a scroller that stays visible, and scrolls to the rest")
+    func creditsListScrolls() throws {
+        let pane = AboutSettingsPane(source: SettingsAboutSource(bundle: try standInBundle()))
+        let scroll = try #require(pane.creditsTable.enclosingScrollView)
+        let host = NSView(frame: NSRect(origin: .zero, size: pane.view.fittingSize))
+        host.addSubview(pane.view)
+        host.layoutSubtreeIfNeeded()
+        let visible = scroll.contentView.bounds.height / (pane.creditsTable.rowHeight + pane.creditsTable.intercellSpacing.height)
+        #expect(AboutSettingsPane.creditsVisibleRows == 10 && visible >= 9.5, "at least ten rows' worth of height: \(visible)")
+        // Exactly ten whole rows under the header: the tenth ends at the bottom of what the scroll view shows.
+        let tenth = pane.creditsTable.rect(ofRow: AboutSettingsPane.creditsVisibleRows - 1)
+        #expect(abs(scroll.contentView.bounds.maxY - tenth.maxY) < 0.5, "shown to \(scroll.contentView.bounds.maxY), tenth row ends at \(tenth.maxY)")
+        #expect(AboutCredits.all.count > AboutSettingsPane.creditsVisibleRows, "so the scroller is needed")
+        #expect(scroll.hasVerticalScroller && !scroll.autohidesScrollers && scroll.scrollerStyle == .legacy)
+    }
+
+    @Test("every name and license shows whole: the License column fills what the Software column leaves, and nothing follows it")
+    func creditsColumnsFit() throws {
+        let pane = AboutSettingsPane(source: SettingsAboutSource())
+        let table = pane.creditsTable
+        let scroll = try #require(table.enclosingScrollView)
+        let host = NSView(frame: NSRect(origin: .zero, size: pane.view.fittingSize))
+        host.addSubview(pane.view)
+        host.layoutSubtreeIfNeeded()
+        #expect(table.style == .fullWidth)
+        #expect(table.tableColumns[0].width == AboutSettingsPane.softwareColumnWidth)
+        // The table is as wide as what the scroll view shows beside its legacy scroller: nothing scrolls sideways.
+        let shown = scroll.contentView.bounds.width
+        #expect(shown < SettingsLayout.contentWidth - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) + 0.5)
+        #expect(abs(table.frame.width - shown) < 0.5, "table \(table.frame.width), shown \(shown)")
+        // The last column runs to the table's trailing edge, so the header has no empty space (or divider) after it.
+        let license = table.rect(ofColumn: 1)
+        #expect(abs(license.maxX - table.bounds.width) < 0.5, "License ends at \(license.maxX) of \(table.bounds.width)")
+        for row in 0..<pane.numberOfRows(in: table) {
+            for column in 0..<2 {
+                let field = try #require(pane.tableView(table, viewFor: table.tableColumns[column], row: row) as? NSTextField)
+                let room = table.frameOfCell(atColumn: column, row: row).width
+                #expect(field.intrinsicContentSize.width <= room, "\"\(field.stringValue)\" needs \(field.intrinsicContentSize.width), has \(room)")
+            }
+        }
     }
 
     @Test("nothing in the status menu or the fallback window names the app's version or offers About; no standard About panel")

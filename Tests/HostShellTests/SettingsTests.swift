@@ -616,20 +616,25 @@ struct SettingsWindowTests {
         let pane = controller.advanced
         #expect(pane.heading.stringValue == "2 of 3 features usable")
         #expect(pane.featureRows == Array(sampleCapabilities.dropFirst()))
-        #expect(pane.table.numberOfRows == 3)
-        let titles = (0..<3).compactMap { (pane.tableView(pane.table, viewFor: pane.table.tableColumns[0], row: $0) as? NSTextField)?.stringValue }
-        #expect(titles == ["input.click", "input.hover", "reader.extract (unavailable)"])
-        let states = (0..<3).compactMap { pane.tableView(pane.table, viewFor: pane.table.tableColumns[1], row: $0)?.accessibilityLabel() }
+        let group = try #require(pane.featureGroup)
+        #expect(group.rows.count == 3 && group.title == nil)
+        #expect(group.rows.compactMap(\.title) == ["input.click", "input.hover", "reader.extract (unavailable)"])
+        let states = group.rows.map { $0.control.accessibilityLabel() }
         #expect(states == ["Available", "Not checked", "Unavailable"])
-        let tip = (pane.tableView(pane.table, viewFor: pane.table.tableColumns[0], row: 2) as? NSTextField)?.toolTip
-        #expect(tip == "missing\nreason", "the reasons are in the tooltip, as in the submenu")
+        #expect(group.rows.allSatisfy { $0.noteLabel == nil }, "no gray line: the summary is the tooltip")
+        #expect(group.rows[2].titleLabel?.toolTip == "missing\nreason", "the reasons are in the tooltip, as in the submenu")
+        #expect(group.rows[2].control.toolTip == "missing\nreason")
+        #expect(group.helpButtons.count == 1 && group.rows[2].help != nil, "only the unavailable feature has help")
+        group.rows[2].help?.presentHelp = { _, _ in }
+        group.rows[2].help?.showHelp(nil)
+        #expect(group.rows[2].help?.helpController?.texts == ["reader.extract (unavailable)", "missing", "reason"])
     }
 
     @Test("Advanced: before the launch checks finish it says they are running")
     func advancedChecking() throws {
         let pane = AdvancedSettingsPane(rows: { [] })
         #expect(pane.heading.stringValue == AdvancedSettingsPane.checking)
-        #expect(pane.table.numberOfRows == 0)
+        #expect(pane.featureGroup == nil && pane.listScroll.isHidden)
     }
 
     @Test("the shell's settings live in its own state folder")
