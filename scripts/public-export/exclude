@@ -3,7 +3,7 @@
 # One entry per line: a folder with a trailing slash (everything under it), or a zsh pattern matched against the
 # whole repository-relative path, where * also matches across slashes.
 #
-# Raw results of harness runs (docs/decisions.md, "Source repo"); the scripts recreate the folder when they run.
+# Raw results of harness runs; the scripts recreate the folder when they run.
 harness/results/
 # Third-party pages recorded from the live web (BBC and others; bead ofs-0ry.15). harness/corpus/record.zsh
 # records them again; the tests that replay them are skipped without them.
@@ -12,7 +12,7 @@ harness/corpus/data/
 scripts/public-export/private-patterns.txt
 # The name and email public commits are made under (scripts/public-sync.zsh); both are private literals.
 scripts/public-export/identity
-# Planning and process material (user decision 2026-12-27): milestone exit checklists, manual and dogfooding runs,
+# Planning and process material: milestone exit checklists, manual and dogfooding runs,
 # and the bead and roadmap tooling. scripts/check-public-tree.zsh fails on these paths too.
 harness/exit/
 harness/exit.zsh

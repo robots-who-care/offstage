@@ -27,7 +27,7 @@ import WebKit
 /// process's output, the server's log, the results and the unified log.
 ///
 /// The trust exceptions live only in this file: the product keeps WebKit's default server-trust handling
-/// (docs/decisions.md; `HTTPAuthenticationPolicy`). Stores are `WKWebsiteDataStore.nonPersistent()` and
+/// (`HTTPAuthenticationPolicy`). Stores are `WKWebsiteDataStore.nonPersistent()` and
 /// `URLSessionConfiguration.ephemeral` with its own cookie storage and no credential storage or cache.
 @MainActor
 @Suite("Network checks (spike 7, ofs-1t4.18)", .serialized,

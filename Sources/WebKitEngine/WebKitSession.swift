@@ -392,7 +392,7 @@ final class WebKitSession: TabLifecycleHandling {
     }
 
     /// Runs a call that needs `tab`'s page, so that it never waits on a page a dialog pauses
-    /// (docs/decisions.md, coordinator default "never hang"). A call made while such a dialog is
+    /// (the rule is "never hang"). A call made while such a dialog is
     /// held fails at once with `blockedByDialog`. A call in flight when one is held ends at once with
     /// `ifDialogOpens(dialog)`, by default the same error, and `operation` is canceled: its sleeps
     /// and polls end early, but a WebKit callback it waits on still runs until WebKit answers it or

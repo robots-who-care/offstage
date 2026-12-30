@@ -1,9 +1,9 @@
 import Foundation
 
-/// Bar items 3 to 5 (coverage, names, roles) on reachable lines, matched by element: the user's ruling of 2026-12-24
-/// ("Reader bar: items 3 to 5 judged on reachable lines, matched by element", ofs-vhe.30), which amends the reader
-/// decision of 2026-12-23, as amended the same day ("Reader bar: BBC's consent banner is cleared there too, and the
-/// census hit test sees into shadow roots", ofs-vhe.6 and ofs-vhe.33).
+/// Bar items 3 to 5 (coverage, names, roles) on reachable lines, matched by element: the change of 2026-12-24
+/// (items 3 to 5 judged on reachable lines, matched by element, ofs-vhe.30), which amends the reader bar of 2026-12-23,
+/// as amended the same day (BBC's consent banner cleared there too, and the census hit test seeing into shadow roots,
+/// ofs-vhe.6 and ofs-vhe.33).
 ///
 /// - **Reachable.** A Playwright interactive line is left out of the three items when Playwright itself finds it
 ///   unrendered (its element's `checkVisibility({visibilityProperty: true})` is false, read in the identity pass) or

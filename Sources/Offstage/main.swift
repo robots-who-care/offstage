@@ -20,10 +20,10 @@ if case .agent(let command) = options {
 LaunchClock.mark("options read")
 
 MainActor.assumeIsolated {
-    // Hidden sessions must never beep (docs/decisions.md); install before any view exists.
+    // Hidden sessions must never beep; install before any view exists.
     AppKitPatches.suppressAlertBeeps()
     LaunchClock.mark("beeps suppressed")
-    // No active-app override (ofs-5uz.27, docs/decisions.md 2026-12-26): the scoped one ofs-5uz.1 installed on an
+    // No active-app override (ofs-5uz.27): the scoped one ofs-5uz.1 installed on an
     // NSApplication subclass here was inert, and the NSEvent route needs none (ofs-5uz.3).
     let application = NSApplication.shared
     LaunchClock.mark("shared application")

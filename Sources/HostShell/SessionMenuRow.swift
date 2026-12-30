@@ -68,8 +68,8 @@ public struct SessionMenuRow: Sendable, Equatable {
     /// How many characters of the Claude session id the label shows.
     public static let shortIDLength = 6
 
-    /// The session's name when the agent gave it one (docs/decisions.md, "Session names"), else
-    /// `project folder · 6-character session id · profile` (docs/decisions.md, host plumbing).
+    /// The session's name when the agent gave it one, else
+    /// `project folder · 6-character session id · profile`.
     public let title: String
     /// The tab title; for a detached session also when it is kept until. Nil when there is nothing to say.
     public let subtitle: String?

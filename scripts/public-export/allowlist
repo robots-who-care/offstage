@@ -1,12 +1,11 @@
-# What goes into the public tree (docs/decisions.md, "Source repo: public under robots-who-care, MIT, a filtered
-# public tree"). Read by scripts/public-export.zsh and scripts/public-sync.zsh (through selection.zsh, next to this
-# file). One repository-relative path per line: a file, or a folder written with a trailing slash (everything under
+# What goes into the public tree (a filtered tree, MIT, under robots-who-care). Read by scripts/public-export.zsh and
+# scripts/public-sync.zsh (through selection.zsh, next to this file). One repository-relative path per line: a file, or a folder written with a trailing slash (everything under
 # it). Nothing else is published: research/, spikes/, CLAUDE.md, AGENTS.md and .claude/ stay out because they are not
 # listed here. Subpaths of a listed folder that must stay out are in `exclude`, next to this file.
 #
 # docs/ is listed file by file: the public repository holds code, tests and how the code works, and the planning and
-# process documents (roadmap, decision log, research and evaluation notes) stay in the development repository (user
-# decision 2026-12-27). scripts/check-public-tree.zsh fails on any other file under docs/.
+# process documents (roadmap, decision log, research and evaluation notes) stay in the development repository.
+# scripts/check-public-tree.zsh fails on any other file under docs/.
 .gitignore
 LICENSE
 README.md

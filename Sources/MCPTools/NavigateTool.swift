@@ -12,9 +12,8 @@ import OffstageEngine
 /// that had not settled at the cap is still a success, with a line that says why. The call takes up
 /// to its load timeout (`timeoutMs`, default 30 s) plus `SettleAfterAction.longestWait`.
 ///
-/// `session_name` names the caller's browser session in the menubar (docs/decisions.md, "Session
-/// names"). It is applied before the page loads, so the menu shows it while a slow page is still
-/// loading, and its outcome ends the reply whatever the navigation did: a name already in use is
+/// `session_name` names the caller's browser session in the menubar. It is applied before the page loads, so the menu shows it while a slow page
+/// is still loading, and its outcome ends the reply whatever the navigation did: a name already in use is
 /// refused but the page still loads, and the reply asks the agent to choose another.
 public struct NavigateTool: ToolRunning {
     /// How long a navigation's load may take when the call gives no `timeoutMs`. The settle after it

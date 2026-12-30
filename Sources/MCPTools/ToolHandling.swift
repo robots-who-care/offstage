@@ -7,7 +7,7 @@ import MCP
 public struct CallerIdentity: Equatable, Sendable {
     /// `CLAUDE_CODE_SESSION_ID` from the helper's hello, nil when the helper ran outside Claude Code.
     public var claudeSessionID: String?
-    /// `CLAUDE_PROJECT_DIR` from the hello: the session's root (docs/decisions.md, host plumbing).
+    /// `CLAUDE_PROJECT_DIR` from the hello: the session's root.
     public var projectDirectory: String?
     /// The app's own number for the connection, unique for the life of the app.
     public var connectionID: Int

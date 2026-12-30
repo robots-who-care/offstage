@@ -9,7 +9,7 @@
           "kind": "remove-overlay",
           "harnesses": ["refs", "reader-bar"],
           "what": "Sourcepoint cookie-consent message: a div fixed over the whole viewport (z-index 2147483647, inset 0) holding the cross-origin consent iframe",
-          "why": "docs/decisions.md 2026-12-24, \"Ref-click oracle: BBC's consent overlay is cleared before sampling\" (ofs-vhe.31) and \"Reader bar: BBC's consent banner is cleared there too, and the census hit test sees into shadow roots\" (ofs-vhe.6). The same two changes Sourcepoint's own hide makes (its container away; its scroll-lock class sp-message-open off <html>, which this recording's message never sets, so it is a guard), without answering the message",
+          "why": "The ref-click oracle (ofs-vhe.31) and the reader bar (ofs-vhe.6) clear BBC's consent overlay before sampling. The same two changes Sourcepoint's own hide makes (its container away; its scroll-lock class sp-message-open off <html>, which this recording's message never sets, so it is a guard), without answering the message",
           "overlay": "[id^=\"sp_message_container_\"]",
           "parts": ["iframe[id^=\"sp_message_iframe_\"]"],
           "scrollLock": { "element": "html", "class": "sp-message-open" },

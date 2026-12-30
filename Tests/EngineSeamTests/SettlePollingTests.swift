@@ -19,7 +19,7 @@ struct SettlePollingTests {
                       requestChurn: churn ? RequestChurn(finished: finished, longest: longest) : nil)
     }
 
-    @Test("the thresholds are the coordinator's defaults: at least 3 finished requests, none lasting 2 s")
+    @Test("the thresholds are provisional defaults: at least 3 finished requests, none lasting 2 s")
     func thresholds() {
         #expect(SettlePolling.minimumFinishedRequests == 3)
         #expect(SettlePolling.longestPoll == .seconds(2))

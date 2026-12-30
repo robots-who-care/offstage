@@ -10,7 +10,7 @@ import WebKit
 @testable import MCPHost
 @_spi(Check) @testable import WebKitEngine
 
-/// The rule for subagents' tabs (docs/decisions.md, "Subagent tabs"; ofs-5uz.28) end to end in hidden product tabs: the
+/// The rule for subagents' tabs (ofs-5uz.28) end to end in hidden product tabs: the
 /// real session registry over the real engine, the tools through the router and the response contract, pages on a
 /// loopback fixture server. With two tabs the agent opened, a click that names no tab is refused and no page sees it;
 /// clicks that name their tab land only there, also when two callers click at once; a popup does not count; closing back

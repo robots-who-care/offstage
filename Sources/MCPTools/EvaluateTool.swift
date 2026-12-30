@@ -7,7 +7,7 @@ import OffstageEngine
 ///
 /// - **World.** `isolated` (the default, as the frozen schema says) is a world of the agent's own, apart from the
 ///   page's scripts and from Offstage's own (`ScriptWorld`); `page` is the page's world, with its globals.
-/// - **Guards** (docs/decisions.md, "Agent policies"): a profile whose evaluate switch is off refuses the call before
+/// - **Guards**: a profile whose evaluate switch is off refuses the call before
 ///   anything else (`ProfilePolicyResolving.requireEvaluateAllowed`, `ProfilePolicyRefusal`); the engine refuses it
 ///   while a fill lock is held (`EngineError.fillLocked`), in either world.
 /// - **Reply.** Offstage's outcome line (the world, and the result's type and size), then the tab's URL and title and
@@ -21,7 +21,7 @@ import OffstageEngine
 ///   waits there.
 /// - **Timeout.** `timeout`, 30 s: the frozen schema has no `timeoutMs`. Long enough for scripts that await the
 ///   network through the session's login; a page whose script hangs costs at most that per call.
-/// - **Repeatable** (ofs-5uz.4; docs/decisions.md, 2026-12-29, "evaluate retries when the agent opts in").
+/// - **Repeatable** (ofs-5uz.4).
 ///   `repeatable: true` says the script is safe to run twice: when the page loads another document while it runs and the
 ///   call gets no answer, the engine runs it once more in the new document within the same timeout, and the reply says so
 ///   first among its details (`ranAgainLine`); a page that loads yet another during the second run fails the call as one

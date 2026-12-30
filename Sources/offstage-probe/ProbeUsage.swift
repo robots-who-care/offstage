@@ -59,7 +59,7 @@ enum ProbeUsage {
           SETTLE OPTIONS: --quiet-ms 500 --cap-ms 10000 --signals navigation,network,dom
                           --long-request-ms N (open requests older than N stop holding it back)
                           --keep-throttling (leave hidden-page timer throttling on while waiting)
-            Defaults are the decided ones (ofs-1t4.5). The reply's settle/sleep records (signals met and
+            Defaults are the measured ones (ofs-1t4.5). The reply's settle/sleep records (signals met and
             skipped, timings, in-flight count changes, open request kinds; no URLs) go to actions.jsonl.
         """
 }

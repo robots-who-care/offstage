@@ -145,7 +145,7 @@ extension SessionProfileResolving {
     }
 }
 
-/// The precedence (docs/decisions.md, "Persistence model"; bead ofs-5mq.1):
+/// The precedence (bead ofs-5mq.1):
 ///
 /// 1. `offstage-mcp --profile <name>`;
 /// 2. `OFFSTAGE_PROFILE`;

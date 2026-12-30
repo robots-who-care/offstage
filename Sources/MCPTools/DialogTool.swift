@@ -1,7 +1,7 @@
 import Foundation
 import OffstageEngine
 
-/// The `dialog` tool (ofs-vhe.27; docs/decisions.md, "v1 tool surface: dialog added"): answers the
+/// The `dialog` tool (ofs-vhe.27): answers the
 /// confirm or prompt held on a tab (page policies, ofs-vhe.17) and reports what the page did next.
 ///
 /// It answers the tab's oldest held dialog, then settles like every action (`SettleAfterAction`,

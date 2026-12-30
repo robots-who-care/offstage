@@ -16,8 +16,7 @@ import WebKit
 /// every display, alpha 0, never key).
 ///
 /// Everything here is a read. Nothing replaces `hasFocus`, `visibilityState`, `hidden` or the focus events in any world:
-/// faking page focus is stealth, which is on the never list (docs/decisions.md, "Agent policies: dialogs, evaluate and
-/// focus"). `noPageWorldOverride` scans Sources/ for such an override.
+/// faking page focus is stealth, which is on the never list. `noPageWorldOverride` scans Sources/ for such an override.
 ///
 /// Safety, as in `NSEventInputTests`: a sentinel samples this process's on-screen windows every 10 ms and exits the process
 /// at the first sighting; a tripwire exits it at the first `didBecomeActive`, `didBecomeKey` or `didBecomeMain`; after each

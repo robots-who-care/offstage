@@ -4,11 +4,11 @@ import OffstageEngine
 /// after its action, so a read right after the reply sees what the action led to with no wait call. It holds the one
 /// request the tools send (`request`) and the one way its outcome reads in a reply (`line(for:)`, `ToolReply.withSettle`).
 ///
-/// - **The request** is the decided one (ofs-1t4.5; docs/decisions.md, 2026-12-28): the main frame done loading, no
+/// - **The request** is the measured one (ofs-1t4.5): the main frame done loading, no
 ///   counted request in flight and the DOM quiet, all together for 500 ms, capped at 10 s. When the engine cannot count
 ///   requests (the resource-load observer is missing or disabled) it skips the network signal and names why in
 ///   `SettleOutcome.skipped`, and the wait runs on the page's load and DOM quiet: the decided fallback, said on the line.
-/// - **Polling pages** (ofs-5uz.29; docs/decisions.md, 2026-12-28, "Settle on polling pages"). A wait that reaches the cap
+/// - **Polling pages** (ofs-5uz.29). A wait that reaches the cap
 ///   only because the page kept making short requests makes the engine remember that the tab's document polls; its line
 ///   says so. Later waits on that document set the request count aside and run on the page's load and DOM quiet, and
 ///   their lines say why. The request stays the same; the engine holds the memory and ends it with the document.
@@ -18,7 +18,7 @@ import OffstageEngine
 ///   answer it, comes from the page notices.
 /// - **No page text.** The line is built from times, counts, signal names and WebKit's request kinds (`document`, `xhr`,
 ///   `fetch`, ...), never a URL or anything the page wrote, so it needs nothing in the untrusted block.
-/// - **Hosting is untouched.** Hidden while driven, live on demand (docs/decisions.md, "When a page goes live"). A settle
+/// - **Hosting is untouched.** Hidden while driven, live on demand. A settle
 ///   that waits on an animation is one of that decision's on-demand triggers, but a later task: settling never makes a
 ///   page live here.
 /// - **Timing.** The wait runs at least one quiet window and at most the cap plus one last DOM read
@@ -28,7 +28,7 @@ public enum SettleAfterAction {
     public static let request = SettleRequest.decided
 
     /// The longest a settle can take: the cap, plus the 1 s the engine gives its last DOM read even at the cap
-    /// (`SettleWait.minimumReadTime`, kept at 1 s by the coordinator with ofs-1t4.5).
+    /// (`SettleWait.minimumReadTime`, kept at 1 s with ofs-1t4.5).
     public static let longestWait: Duration = request.cap + .seconds(1)
 
     /// Waits on `tab` with `request`. A tab already gone reads as closed during the wait, and a dialog that blocks the

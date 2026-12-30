@@ -6,8 +6,7 @@
 #
 # Both outputs are committed, so bundling needs no image tools; run this only after changing the SVG.
 # Needs rsvg-convert (Homebrew librsvg) and iconutil (macOS). Apple's layered Icon Composer format
-# needs Xcode's actool, which the Command Line Tools lack, so v1 ships a plain .icns
-# (docs/decisions.md, "App icon: the Spotlight").
+# needs Xcode's actool, which the Command Line Tools lack, so v1 ships a plain .icns.
 #
 # The beam-off picture is the same source with the light switched off: the elements whose id starts with "beam-"
 # (the pool on the floor, the cone and the glow around the lens) are removed, and the lens (id "lens") is filled with

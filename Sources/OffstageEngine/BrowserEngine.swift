@@ -5,8 +5,8 @@ import Foundation
 /// Every session and tab operation goes through this protocol: creating sessions and tabs,
 /// navigating, reading, acting, evaluating script, exporting and importing state, and
 /// unloading. The MCP tools and history depend on this module only, never on WebKit, which
-/// keeps the hybrid fallback (another engine behind the same protocol) open
-/// (docs/decisions.md, "Direction"). `WebKitEngine` is the only conformer.
+/// keeps the hybrid fallback (another engine behind the same protocol) open.
+/// `WebKitEngine` is the only conformer.
 ///
 /// Every call that touches a page takes a timeout: a hidden or suspended page can leave an
 /// engine callback pending forever. Errors are always `EngineError`.

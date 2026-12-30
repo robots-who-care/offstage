@@ -1,7 +1,7 @@
 import Testing
 @testable import offstage_reader_bar
 
-/// Bar items 3 to 5 on reachable lines, matched by element (`BarReachable`, the ruling of 2026-12-24 on ofs-vhe.30, with
+/// Bar items 3 to 5 on reachable lines, matched by element (`BarReachable`, the change of 2026-12-24 on ofs-vhe.30, with
 /// its follow-ups on ofs-vhe.6 and ofs-vhe.33: no exception on any page): which Playwright lines are left out, how lines
 /// pair, and the three ratios. Pure: no web view.
 @Suite("Reader bar: items 3-5 on reachable lines")

@@ -25,7 +25,7 @@ struct SettleAfterActionTests {
 
     // MARK: The request
 
-    @Test("the request is the decided one (ofs-1t4.5): navigation, network and DOM, 500 ms of quiet, a 10 s cap, no long-request limit")
+    @Test("the request is the measured one (ofs-1t4.5): navigation, network and DOM, 500 ms of quiet, a 10 s cap, no long-request limit")
     func decidedRequest() {
         let request = SettleAfterAction.request
         #expect(request == SettleRequest.decided)

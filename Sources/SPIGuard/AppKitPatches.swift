@@ -8,7 +8,7 @@ import Synchronization
 @MainActor
 public enum AppKitPatches {
     /// Silences the system alert beep for the whole process. Hidden sessions must never make a
-    /// sound (docs/decisions.md, "Background sessions make no sound"). `NSBeep` is a C function
+    /// sound. `NSBeep` is a C function
     /// that cannot be replaced, so each AppKit path that calls it is replaced instead:
     ///
     /// - `-[NSResponder noResponderFor:]`, where a key event that nothing handles ends;

@@ -1,5 +1,5 @@
 /// A tab-scoped call that named no tab while its session has more than one open tab the agent opened
-/// (docs/decisions.md, "Subagent tabs"; ofs-5uz.28).
+/// (ofs-5uz.28).
 ///
 /// Subagents share their parent's connection and browser session, and Offstage cannot tell them apart, so
 /// the current tab may be the one another agent just opened or selected. Such a call is refused before

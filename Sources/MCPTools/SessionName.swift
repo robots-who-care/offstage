@@ -2,7 +2,7 @@ import Foundation
 import OffstageEngine
 
 /// The name an agent gives its browser session with `navigate`'s `session_name`, made safe for the
-/// menubar row it becomes (docs/decisions.md, "Session names").
+/// menubar row it becomes.
 ///
 /// Sanitizing keeps only what a person sees, so a name cannot reorder or hide the text around it
 /// in the menu, look blank, or look like another name. In order:

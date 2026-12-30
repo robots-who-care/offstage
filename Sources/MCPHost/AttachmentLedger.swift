@@ -51,7 +51,7 @@ final class AttachmentLedger: Sendable {
     /// Fired after a helper attaches or detaches and after a session moves or ends, with no lock held (ofs-ml8.1).
     let changes = ActivityChangeSignal()
     let now: @Sendable () -> Date
-    /// How long a detached session is kept unless someone extends it (docs/decisions.md, host plumbing; the General pane
+    /// How long a detached session is kept unless someone extends it (the General pane
     /// of Settings, ofs-ml8.19). Read at each detach, so a changed setting applies to the sessions that detach after it.
     let detachedRetention: @Sendable () -> TimeInterval
     /// Chooses each hello's profile (ofs-5mq.1). The product's reads the profile map in the state folder.

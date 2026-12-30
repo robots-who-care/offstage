@@ -3,8 +3,8 @@
 // as a possible writer for only 1 s after it. It must stay free of DOM mutation, focus, scroll and event dispatch; a
 // change that adds any of them must make the read count as ClipboardCapture.CallKind.mayAct (see ReadWindowTests).
 //
-// The user's ruling (docs/decisions.md, "Markdown read mode: a DOM converter in v1"): Markdown is built from the DOM in
-// Offstage's private content world, never taken from WebKit's text extraction, whose Markdown failed the bar. One call
+// Markdown is built from the DOM in Offstage's private content world, never taken from WebKit's text extraction,
+// whose Markdown failed the reader bar. One call
 // converts one frame (`convert(base)`); FrameTextReader enumerates the frames as text mode does and labels each frame's
 // section the same way.
 //

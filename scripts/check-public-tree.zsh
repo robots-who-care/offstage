@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Checks a public tree, the output of scripts/public-export.zsh, for anything that must stay private
-# (docs/decisions.md, "Source repo: public under robots-who-care, MIT, a filtered public tree"; bead ofs-7cz.2).
+# (the public repository is a filtered tree under robots-who-care, MIT; bead ofs-7cz.2).
 #
 # Usage: scripts/check-public-tree.zsh [--patterns <file>] <dir>
 #
@@ -10,8 +10,8 @@
 #                    CLAUDE.md, AGENTS.md, .claude/, .beads/, the private patterns or identity file
 #                    (scripts/public-export/), or a __pycache__ folder
 #   planning-path    (also: a prose file .md/.txt/.rst/.org/.adoc/.rtf not named in public_prose; parts starting
-#                    brainstorm, ideas, todo, milestone, exit-)  planning and process material (user decision 2026-12-27: code, tests and how the code works
-#                    only): a file under docs/ other than docs/architecture.md; a path with a part (case ignored)
+#                    brainstorm, ideas, todo, milestone, exit-)  planning and process material (the public tree holds code, tests and how the code
+#                    works only): a file under docs/ other than docs/architecture.md; a path with a part (case ignored)
 #                    starting with roadmap, decisions, pending-decisions, feasibility, progress-log, plan-line or
 #                    feature-priorities, containing -sitting or dogfood, or named research or .beads; or
 #                    harness/exit/, harness/exit.zsh, harness/manual.zsh, scripts/bead_id.zsh, scripts/progress.py,
@@ -21,6 +21,12 @@
 #                    subdomain of one) or at a reserved name: .test, .example, .invalid, .localhost
 #   private-ipv4     an IPv4 address in 10/8, 172.16/12, 192.168/16, 100.64/10 or 169.254/16 (loopback is fine)
 #   private-literal  a literal from the private patterns file, case-insensitive, in a file or a file path
+#   planning-citation  a text file that cites the decision log (the file name decisions.md) or speaks of the user's
+#                    rulings, choices or decisions in the planning sense ("the user's ruling", "the user chose", "frozen
+#                    by the user", "user pick", "the decided one", "the coordinator's default", ...): the log is never
+#                    published, so such a citation dangles and points at planning material. State the rule or the
+#                    measured reason in place instead. The user in the ordinary sense (the person at the Mac) is fine.
+#                    This script, its self-test and the export's own allowlist and exclude files are exempt by path.
 #   large-file       a file over 50 MB
 #   link-dangling    a symbolic link whose target does not exist in the tree
 #   planning-path-link  a symbolic link whose target is a planning path
@@ -222,6 +228,20 @@ scan() {
     fi
   done
 }
+
+# Planning citations (case-insensitive, whole words). The decision log's file name in any citation; the user's
+# rulings, choices and decisions with the user as the subject of a planning verb or noun; and the coordinator's
+# defaults. "The user" as the person at the Mac (quit by the user, chrome the user asked for) matches none of these.
+citation_regex='\bdecisions\.md\b|\bthe user.?s (ruling|rulings|decision|decisions|choice|choices|pick|picks|call|final)\b|\bthe user (chose|ruled|decided|picked|removed|froze|extended|rejected|approved|overruled)\b|\b(frozen|chosen|decided|picked|ruled|approved) by the user\b|\buser (pick|picks|decision|decisions|ruling|rulings|interview|interviews)\b|\bthe decided ones?\b|\bcoordinator.?s (default|defaults|note|revised)\b'
+citation_exempt=(scripts/check-public-tree.zsh scripts/check-public-tree-selftest.zsh
+                 scripts/public-export/allowlist scripts/public-export/exclude)
+for entry in "${(@f)$("${rg_files[@]}" --ignore-case -e $citation_regex -- . 2>/dev/null)}"; do
+  [[ -n $entry ]] || continue
+  file=${${entry%%$'\0'*}#./}
+  (( ${citation_exempt[(Ie)$file]} )) && continue
+  rest=${entry#*$'\0'}
+  report "$(masked $file):${rest%%:*}" planning-citation
+done
 
 scan home-path -e $home_regex
 scan email -e $email_regex

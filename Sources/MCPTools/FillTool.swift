@@ -24,9 +24,9 @@ import OffstageEngine
 /// - **Stop at the first failure.** A field that fails (a target that matches no element or several, an element that did
 ///   not become actionable, a refusal, a secret the field did not keep) ends the call: the fields after it are reported as
 ///   not attempted, and nothing is submitted. A form half-filled past a failure, then submitted, is worse than one the
-///   agent finishes knowingly. An ordinary value the field shows differently (a mask, a formatter) is not a failure
-///   (docs/decisions.md, "Text entry"): the call goes on, and the field's lines say so. A confirm or prompt a field raises
-///   pauses the page: the call stops there too.
+///   agent finishes knowingly. An ordinary value the field shows differently (a mask, a formatter) is not a failure:
+///   the call goes on, and the field's lines say so. A confirm or prompt a field raises pauses the page: the call
+///   stops there too.
 /// - **Submit.** With `submit`, once every field went in, Enter is pressed (`PageAction.press`, trusted on the SPI route)
 ///   in the last field the call filled that is a single-line `<input>` (`TextEntryReport.FieldKind.input`): the form's
 ///   implicit submission, as a person's Enter. Never in a select (it would open its native menu), a text area or

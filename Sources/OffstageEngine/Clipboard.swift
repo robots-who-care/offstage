@@ -74,8 +74,8 @@ public struct ClipboardWrite: Sendable, Equatable {
 
 /// What a session does with its pages' clipboard writes (ofs-vhe.32, ofs-ml8.14; docs/architecture.md, "Clipboard").
 public enum ClipboardPolicy: String, Sendable, Equatable, CaseIterable {
-    /// Writes stay on Offstage's private pasteboard and go to the agent as page content (docs/decisions.md, the clipboard
-    /// ruling). Every hidden session's policy, and every session's outside a reveal.
+    /// Writes stay on Offstage's private pasteboard and go to the agent as page content (never to the system clipboard).
+    /// Every hidden session's policy, and every session's outside a reveal.
     case captureForAgent
     /// The session is shown to the person in a reveal window, so its writes are the person's, as in any browser: a write
     /// attributed to this session alone goes to the system clipboard (the person's copy or cut, a page's copy button

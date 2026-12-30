@@ -126,6 +126,26 @@ for p in docs/notes.md docs/guides/setup.md \
   variant planning; mkdir -p $REPLY/${p:h}; print x > $REPLY/$p
   expect "planning $p" 1 planning-path $REPLY
 done
+# Planning citations: the decision log's file name and the planning phrases fail in any text file; the user in the
+# ordinary sense, and the export's own list files, pass.
+for phrase in "see docs/decisions.md, 2026-12-23" "Adding a case needs an entry in decisions.md" "the user's ruling of 2026-12-26" \
+              "The user's choice was option A" "the user chose the cap" "the 15 frozen by the user" "The user removed it" \
+              "the user ruled on it" "a user pick" "the user decided" "the decided one" "The Coordinator's default stays" \
+              "chosen by the user on 2026-12-23"; do
+  variant citation; print -r -- "// $phrase" > $REPLY/Sources/note.swift
+  expect "citation: $phrase" 1 planning-citation $REPLY
+done
+variant citation-md; print -r -- "Rules from DECISIONS.MD apply." > $REPLY/README.md
+expect "citation in another case" 1 planning-citation $REPLY
+variant citation-ordinary
+print -r -- "// Offstage was quit by the user. The chrome the user asked for. The user's screen. The person decided to stop; the users of the decision log." > $REPLY/Sources/note.swift
+print -r -- "// A window coordinator's presenter orders it in. PersonWindowCoordinator default." >> $REPLY/Sources/note.swift
+expect "the user in the ordinary sense passes" 0 "" $REPLY
+variant citation-lists; mkdir -p $REPLY/scripts/public-export
+print -r -- "# Raw results (docs/decisions.md, the user's ruling)" > $REPLY/scripts/public-export/exclude
+print -r -- "# docs/decisions.md" > $REPLY/scripts/public-export/allowlist
+expect "the export's allowlist and exclude files are exempt" 0 "" $REPLY
+
 variant prose-listed; print x > $REPLY/harness/bench.md
 expect "a listed prose file passes" 0 "" $REPLY
 variant link-planning; mkdir -p $REPLY/harness $REPLY/scripts; print x > $REPLY/harness/exit.zsh; ln -s ../harness/exit.zsh $REPLY/scripts/lnk

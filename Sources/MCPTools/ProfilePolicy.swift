@@ -1,7 +1,7 @@
 import OffstageEngine
 
-/// A tool the person can switch off per profile: the Profiles pane's checkboxes (docs/decisions.md, "Agent policies":
-/// evaluate is on by default, with a per-profile off switch). The set of switched tools is this enum: every gate on one
+/// A tool the person can switch off per profile: the Profiles pane's checkboxes (evaluate is on by default,
+/// with a per-profile off switch). The set of switched tools is this enum: every gate on one
 /// goes through `ProfilePolicyResolving.requireAllowed(_:for:)`, so a new case is refused while the stored switches cannot
 /// be read (ofs-dc5) with no other change.
 public enum ProfileToolSwitch: String, CaseIterable, Sendable {
@@ -22,8 +22,7 @@ public enum ProfileToolSwitch: String, CaseIterable, Sendable {
     }
 }
 
-/// What a profile lets the agent do (docs/decisions.md, "Agent policies: dialogs, evaluate and focus": evaluate is on
-/// by default, with a per-profile off switch).
+/// What a profile lets the agent do: evaluate is on by default, with a per-profile off switch.
 ///
 /// The seam (ofs-5uz.7): the host owns where policies come from (`MCPHost.ProfilePolicyProviding`) and resolves the
 /// caller's profile (`ProfilePolicyResolving`, which the session registry implements); tools only read the answer.
@@ -41,8 +40,8 @@ public struct ProfilePolicy: Sendable, Equatable {
     /// Where the person switches a tool back on for this profile, in words the agent can pass on to them
     /// ("Offstage Settings, Profiles, work"). A refusal says it.
     public var settingsPlace: String
-    /// Set while the stored switches cannot be read (docs/decisions.md, "An unreadable settings.json refuses the
-    /// switchable tools", ofs-dc5): every switched tool is then refused, whatever its switch says, since a switch the
+    /// Set while the stored switches cannot be read (ofs-dc5): every switched tool is then refused, whatever its
+    /// switch says, since a switch the
     /// person turned off can't be told from one left on.
     public var unreadableSettings: UnreadableSettings?
 

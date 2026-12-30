@@ -1,8 +1,7 @@
 import Foundation
 
 // The settle signals (ofs-vhe.14) and the wait built on them. The wait takes its signals, quiet window and cap as
-// parameters; the defaults are the decided ones (ofs-1t4.5; docs/decisions.md, 2026-12-28, "Settle: navigation, no
-// requests in flight and DOM quiet, for 500 ms, capped at 10 s"), which every action tool sends after its action
+// parameters; the defaults are the measured ones (ofs-1t4.5), which every action tool sends after its action
 // (MCPTools' `SettleAfterAction`, ofs-vhe.15; docs/architecture.md, "Settle signals" and "Settle after action"). A tab
 // remembers a document that polls and settles it without the request count (`SettlePolling.swift`, ofs-5uz.29).
 
@@ -22,7 +21,7 @@ public enum SettleSignal: String, Sendable, Hashable, CaseIterable, Codable, Com
 }
 
 /// What a settle wait waits for, and for how long. `decided` holds the defaults: the composition, quiet window and
-/// cap the user chose from spike 3's measurement (ofs-1t4.5, after ofs-1t4.4; docs/decisions.md, 2026-12-28).
+/// cap chosen from spike 3's measurement (ofs-1t4.5, after ofs-1t4.4).
 public struct SettleRequest: Sendable, Equatable {
     /// The signals to wait on. A requested signal the engine cannot observe is skipped, with its reason in
     /// `SettleOutcome.skipped`, and the wait runs on the others.
@@ -34,9 +33,9 @@ public struct SettleRequest: Sendable, Equatable {
     public var cap: Duration
     /// When set, a counted request open longer than this stops holding the wait back (it is reported as
     /// `isLong`). Nil (the default): an open request always counts, so a long poll, or a request the page
-    /// aborted (WebKit reports no end for those), runs the wait to the cap. Kept as a coordinator default when
+    /// aborted (WebKit reports no end for those), runs the wait to the cap. Kept as a provisional default when
     /// ofs-1t4.5 was decided (no capped wait in spike 3 was held by one long request); revisit if the v1 history
-    /// shows waits capped by long polls or event streams (docs/decisions.md, 2026-12-28).
+    /// shows waits capped by long polls or event streams.
     public var longRequestLimit: Duration?
     /// Turn off hidden-page DOM timer throttling while the wait runs, and restore it after. In a hidden
     /// view WebKit runs page timers about once a second, so without this a page that changes its DOM every
@@ -47,7 +46,7 @@ public struct SettleRequest: Sendable, Equatable {
     /// already quiet settles at once; with a zero cap this is a snapshot of the signals (the probe's
     /// fixed-sleep comparison).
     public var countsQuietBeforeStart: Bool
-    /// Use and feed the tab's polling memory (ofs-5uz.29; docs/decisions.md, 2026-12-28, "Settle on polling pages"). A
+    /// Use and feed the tab's polling memory (ofs-5uz.29). A
     /// wait for all three signals that reaches the cap only because the page kept making short requests
     /// (`SettlePolling.pagePolls`) marks the tab's document as polling, and says so in `SettleOutcome.polling`. While the
     /// mark holds, such a wait sets the network signal aside and runs on navigation and DOM quiet, still capped. The mark
@@ -67,14 +66,14 @@ public struct SettleRequest: Sendable, Equatable {
         self.remembersPolling = remembersPolling
     }
 
-    /// Decided (ofs-1t4.5; docs/decisions.md, 2026-12-28): 500 ms of quiet. Longer windows (1 s, 2 s) were rejected
+    /// Decided (ofs-1t4.5): 500 ms of quiet. Longer windows (1 s, 2 s) were rejected
     /// because every action would wait at least that long; the cost is that content a page timer adds later than the
     /// window, with no request or DOM change before it, is not waited for (docs/architecture.md, "Settle signals").
     public static let decidedQuietWindow: Duration = .milliseconds(500)
     /// Decided (ofs-1t4.5): 10 s. The slowest real wait that settled in spike 3 took about 8 s; a 5 s cap would have
     /// called it not settled, and 15 s would cost every polling page 15 s.
     public static let decidedCap: Duration = .seconds(10)
-    /// The decided request (ofs-1t4.5; docs/decisions.md, 2026-12-28): navigation finished, no counted request in flight
+    /// The decided request (ofs-1t4.5): navigation finished, no counted request in flight
     /// and the DOM quiet, all together for 500 ms, capped at 10 s, with no long-request limit and hidden-page timers
     /// unthrottled while it runs. An engine that cannot count requests skips the network signal and names why in
     /// `SettleOutcome.skipped`, so the wait runs on the page's load and DOM quiet: the decided fallback. On a document

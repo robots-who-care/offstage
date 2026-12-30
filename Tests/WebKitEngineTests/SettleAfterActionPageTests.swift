@@ -171,7 +171,7 @@ struct SettleAfterActionPageTests {
     // MARK: A click-like action (the click tool, ofs-vhe.18, runs the same step: ClickToolPageTests)
 
     /// `delayed.html` inserts `#late` from a page timer the click starts, with no request and no DOM change before it.
-    /// The coordinator's revised acceptance (2026-12-28): a 300 ms timer is seen by a read right after the action with no
+    /// The revised acceptance (2026-12-28): a 300 ms timer is seen by a read right after the action with no
     /// wait call; at 1.5 s the settle ends first and only a condition wait finds it.
     @Test("a click then the shared settle on delayed.html: the 300 ms timer's content is there at once; the 1.5 s one is not (the known limit)",
           .runLimit(.minutes(2)))

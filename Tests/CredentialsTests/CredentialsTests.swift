@@ -119,7 +119,7 @@ struct CredentialsTests {
 
     // MARK: Errors and states
 
-    @Test("errors read as their instructions, and the locked text is the decided one")
+    @Test("errors read as their instructions, and the locked text is the measured one")
     func errorTexts() throws {
         #expect(CredentialError.locked.description == "the Mac is locked; try again after unlocking")
         #expect(CredentialError.approvalRequired("approve the app in the manager").description == "approve the app in the manager")

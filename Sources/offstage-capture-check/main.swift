@@ -1,5 +1,5 @@
 // offstage-capture-check: can another process capture a hidden Offstage page? M1 exit criterion 3
-// (docs/decisions.md 2026-12-22, "Invisibility check"; harness/exit/manual/mission-control-m1.txt).
+// (harness/exit/manual/mission-control-m1.txt).
 // Run it while scripts/hold-live.zsh holds a live session open on harness/fixtures/pages/marker.html,
 // a page of one marker color. It passes only when:
 //   (b) a capture of each Offstage window by id fails with -3811 (the error measured for parked

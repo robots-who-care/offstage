@@ -1,5 +1,5 @@
-"""Markdown fidelity for harness/tokens.zsh --fidelity (ofs-5uz.5): the bar of docs/decisions.md ("Markdown read mode:
-a DOM converter in v1") computed from the tools' replies, as Tests/WebKitEngineTests/MarkdownReadTests.swift
+"""Markdown fidelity for harness/tokens.zsh --fidelity (ofs-5uz.5): the Markdown reader bar
+computed from the tools' replies, as Tests/WebKitEngineTests/MarkdownReadTests.swift
 (`MarkdownFidelity`) computes it from the engine.
 
 The reference is what the reader spike defined (Sources/offstage-reader-spike/Scripts.swift, `domFacts`): the h1-h3
@@ -22,7 +22,7 @@ rendered. tokens.py fetches it with the evaluate tool in the tab that was just r
                   link syntax: no Markdown with every rendered target can be smaller
 
 The bar: headings and rendered links at least 95%, and the Markdown without its link targets at most 1.3x text mode
-(the user's ruling of 2026-12-26, docs/decisions.md; ofs-5uz.5). The size with targets and its lower bound are recorded,
+(the change of 2026-12-26; ofs-5uz.5). The size with targets and its lower bound are recorded,
 not judged.
 
     python3 -B -I harness/tokens_fidelity.py --self-test

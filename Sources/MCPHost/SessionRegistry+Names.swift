@@ -1,7 +1,7 @@
 import MCPTools
 import OffstageEngine
 
-/// Session names (docs/decisions.md, "Session names"): the agent names its browser session with
+/// Session names: the agent names its browser session with
 /// `navigate`'s `session_name`, and the menubar row shows the name.
 ///
 /// The name lives in the session's ledger record, so the menu, `status --json` and the `tabs`

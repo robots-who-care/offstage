@@ -32,7 +32,7 @@ let package = Package(
                description: "Dev builds only: compile the fixture credential provider (harness/fixtures/creds.json) into the app."),
     ],
     dependencies: [
-        // Exactly 1.0.0, as spike 5b ran it (docs/decisions.md, host plumbing). Package.resolved
+        // Exactly 1.0.0, as spike 5b ran it. Package.resolved
         // pins every transitive dependency.
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "1.0.0"),
         // The MCP Transport protocol is written against swift-log's Logger. Same version as the SDK's pin.
@@ -90,7 +90,7 @@ let package = Package(
             dependencies: ["OffstageEngine", "WebKitEngine", "SPIGuard", "CorpusPreparation"]
         ),
 
-        /// The reader bar of docs/decisions.md measured on the production read (ofs-vhe.6, harness/reader-bar.zsh):
+        /// The reader bar, measured on the production read (ofs-vhe.6, harness/reader-bar.zsh):
         /// opens hidden tabs of the real WebKitEngine, compares the engine's snapshot read with Playwright's AI
         /// snapshot of the same document and judges the six bar items. Dev only, never bundled.
         .executableTarget(

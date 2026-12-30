@@ -1,9 +1,8 @@
 /// Every name Offstage registers with macOS, derived from one bundle id.
 ///
 /// This is the one place these names are defined; docs/architecture.md lists them, and
-/// `offstage-mcp --identifiers` prints them for scripts. The bundle id is the user's final choice
-/// (docs/decisions.md, "Bundle id: io.github.robots-who-care.Offstage, switched now"); changing it
-/// here changes every derived name.
+/// `offstage-mcp --identifiers` prints them for scripts. The bundle id is final;
+/// changing it here changes every derived name.
 public enum OffstageIdentity {
     /// The app's bundle id and code-signing identifier.
     public static let bundleIdentifier = "io.github.robots-who-care.Offstage"

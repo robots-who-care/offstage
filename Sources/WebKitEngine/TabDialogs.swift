@@ -23,7 +23,7 @@ extension TabPolicyReporting {
     func pageResumed() {}
 }
 
-/// One tab's JavaScript dialogs (ofs-vhe.17; docs/decisions.md, "Agent policies").
+/// One tab's JavaScript dialogs (ofs-vhe.17).
 ///
 /// An alert is accepted the moment it opens and reported. A confirm or prompt is answered at once
 /// when the innermost pre-answer scope covers its kind; otherwise WebKit's completion handler is

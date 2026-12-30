@@ -18,9 +18,8 @@ public protocol InjectionSpanObserver: AnyObject {
 /// only inside this scope, so NSEvents could reach an inactive app's window (spike 1, the MiniBrowser trick).
 /// **Measured on macOS 27.3, that answer had no effect:** AppKit asks the method once per process, at launch, and
 /// keeps the answer (1 original answer, 0 yes over the gate's injection spans), so an override takes effect only by
-/// answering yes then, which makes it app-global. The user removed the inert override (docs/decisions.md, 2026-12-26,
-/// ofs-5uz.2; ofs-5uz.27): no override is installed, and an app-wide one is only a last resort with the user's
-/// consent.
+/// answering yes then, which makes it app-global. The inert override was removed (ofs-5uz.2; ofs-5uz.27): no override is installed, and an app-wide one is only a
+/// last resort with the person's consent.
 ///
 /// What stays is the scope. `injecting(_:)` is meant only around `sendEvent` of Offstage's own NSEvents to Offstage's
 /// own windows (with the `makeFirstResponder` that must precede a key), and is what the counters' `.injection`

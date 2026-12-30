@@ -14,7 +14,7 @@ import OffstageEngine
 /// - **Settle.** After the click the tab settles like every action (`SettleAfterAction`, ofs-vhe.15), so a read right
 ///   after the reply sees what the click led to. The click and the settle run inside one load watch
 ///   (`watchingNextLoad`), so the reply can say the click loaded a new page, or that the load failed.
-/// - **Dialogs** (docs/decisions.md, 2026-12-23, "Agent policies"): confirms and prompts are held by default, and a click
+/// - **Dialogs**: confirms and prompts are held by default, and a click
 ///   that opens one comes back at once with the page paused (`ActionOutcome.openedDialog`); the agent answers with the
 ///   dialog tool. `acceptDialogs` answers confirms in advance: the click and its settle run inside
 ///   `answeringDialogs(.acceptDialogs)`, so a confirm raised in reaction to the click, also from a timer during the

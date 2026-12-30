@@ -1,9 +1,8 @@
 import MCP
 
-/// The 16 tools of v1: the 15 frozen by the user on 2026-12-17 (docs/decisions.md, "v1 tool
-/// surface"), plus `dialog`, added by the user on 2026-12-23 ("v1 tool surface: dialog added").
+/// The 16 tools of v1: the 15 fixed for v1 on 2026-12-17, plus `dialog`, added on 2026-12-23.
 ///
-/// Adding a case needs its own entry in decisions.md. `tools/list` is generated from this enum,
+/// Adding a case is a deliberate change to the v1 surface. `tools/list` is generated from this enum,
 /// so the surface the agent sees cannot drift from it.
 public enum V1Tool: String, CaseIterable, Sendable {
     case navigate

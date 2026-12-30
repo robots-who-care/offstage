@@ -1,6 +1,6 @@
 # Menubar icon
 
-Chosen by the user on 2026-12-17: the **stage spotlight**. "Calling a session into the spotlight" is exactly what clicking the menubar item does. It was picked from a real-size comparison of nine candidates (a private page, not in this repository).
+The **stage spotlight** (chosen 2026-12-17). "Calling a session into the spotlight" is exactly what clicking the menubar item does. It was picked from a real-size comparison of nine candidates (a private page, not in this repository).
 
 ## Files
 

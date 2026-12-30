@@ -1,4 +1,4 @@
-/// What the menubar icon shows (docs/decisions.md, "Menubar icon: the stage spotlight").
+/// What the menubar icon shows.
 public enum StatusIconState: String, CaseIterable, Sendable, Codable {
     /// No session exists: dimmed outline.
     case noSessions = "no_sessions"

@@ -4,13 +4,13 @@ import MCPHost
 import MCPTools
 import RelayWire
 
-/// What each profile allows, from the Settings window's stored switches (ofs-ml8.19; docs/decisions.md, "Settings v1").
+/// What each profile allows, from the Settings window's stored switches (ofs-ml8.19).
 /// The session registry asks on every call that a profile can switch off, and the store answers from memory, so a switch
 /// the person changes applies to the next call. Switches are keyed by the profile's identity, never its name.
 ///
 /// While settings.json cannot be used (the store's `problem`: unreadable, not a JSON object, or another `version`), the
 /// policy carries the problem, so every tool in `ProfileToolSwitch` is refused for every profile, naming it and the
-/// General pane (docs/decisions.md, "An unreadable settings.json refuses the switchable tools", ofs-dc5). The store reads
+/// General pane (ofs-dc5). The store reads
 /// the file again at each use meanwhile, so a fixed or removed file applies at the next call; a missing one is the
 /// first run, and the defaults apply.
 struct StoredProfilePolicies: ProfilePolicyProviding {

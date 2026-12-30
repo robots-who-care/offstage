@@ -19,7 +19,7 @@ final class SettleSignals {
     private(set) var loadingEndedAt: ContinuousClock.Instant = .now
     private(set) var isClosed = false
     let changes = ChangeSignal()
-    /// The polling memory (ofs-5uz.29; docs/decisions.md, 2026-12-28, "Settle on polling pages"): a wait that remembers
+    /// The polling memory (ofs-5uz.29): a wait that remembers
     /// polling reached the cap only because the current document kept making short requests (`SettlePolling.pagePolls`).
     /// While it holds, such waits set the request count aside. It ends with the document: a main-frame commit (a
     /// navigation, a reload, back or forward, a page-cache restore), a process end and the hosting switch's new view each
@@ -121,11 +121,11 @@ final class SettleSignals {
 final class SettleWait {
     /// The longest the wait goes without reading the DOM. A hidden page is suspended a few seconds after its last
     /// activity (spikes/idle-transition: 3.9 to 4.7 s), and a suspended page cannot handle a response, so a read
-    /// at least this often keeps it running. Kept at 1 s by the coordinator when ofs-1t4.5 decided the window and cap
-    /// (docs/decisions.md, 2026-12-28): not part of the user's decision, and open to change with the v1 history.
+    /// at least this often keeps it running. Kept at 1 s when ofs-1t4.5 fixed the window and cap:
+    /// not part of that measurement, and open to change with the v1 history.
     static let maximumReadGap: Duration = .seconds(1)
-    /// The least time a DOM read is given, even at the cap, so the cap can be overrun by up to this much. Kept at 1 s by
-    /// the coordinator with `maximumReadGap` (ofs-1t4.5).
+    /// The least time a DOM read is given, even at the cap, so the cap can be overrun by up to this much. Kept at 1 s
+    /// with `maximumReadGap` (ofs-1t4.5).
     static let minimumReadTime: Duration = .seconds(1)
     static let maximumOpenRequests = 20
     static let maximumNetworkChanges = 100

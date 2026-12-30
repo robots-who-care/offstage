@@ -3,8 +3,7 @@ import Foundation
 import OnePasswordBridge
 import Synchronization
 
-/// The 1Password credential provider (ofs-57v.2): DesktopAuth through the SDK compiled into the app (docs/decisions.md
-/// 2026-12-26, ofs-1t4.11). The only module that names 1Password or the SDK's types, besides the bridge itself.
+/// The 1Password credential provider (ofs-57v.2): DesktopAuth through the SDK compiled into the app (ofs-1t4.11). The only module that names 1Password or the SDK's types, besides the bridge itself.
 ///
 /// - **Every listed account** (ofs-o8t): `credentials.json` lists the person's accounts in order
 ///   (`OnePasswordAccounts`; Settings writes it, General > Passwords). The provider holds one `SharedClient` per listed

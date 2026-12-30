@@ -13,11 +13,11 @@ build/
 # Harness: pinned Playwright install and benchmark results
 harness/playwright/node_modules/
 
-# Beads stay out of git (user decision 2026-12-17). The Dolt database and its
+# Beads stay out of git. The Dolt database and its
 # JSONL export live only on disk; the backup still copies them.
 .beads/
 
-# Personal test data never goes into git (user decision 2026-12-17): raw traces
+# Personal test data never goes into git: raw traces
 # of real Claude Code sessions (session ids, home paths, environment names).
 # READMEs summarize them. Put any future real-account or real-session capture
 # under a results/private/ folder.

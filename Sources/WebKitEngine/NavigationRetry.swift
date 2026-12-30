@@ -126,7 +126,7 @@ extension WebKitTab {
     /// of what is left until `deadline`, so the second attempt keeps the other half. The page settles as after an action
     /// (`SettleRequest.decided`: the main frame done loading, which also waits out a load not yet committed, no counted
     /// request in flight and the DOM quiet, together for 500 ms), with the cap cut to that half and the tab's polling memory
-    /// neither used nor fed (a wait shorter than the decided one is no measure of polling). Then the reader script answers in
+    /// neither used nor fed (a wait shorter than the measured one is no measure of polling). Then the reader script answers in
     /// the new document's main frame (`offstageReader.documentId`, within the same half), and installs itself first if the document-start user
     /// script missed it. Neither step fails the read: a page still on the move shows in the second attempt.
     func awaitNewDocument(until deadline: ContinuousClock.Instant) async {

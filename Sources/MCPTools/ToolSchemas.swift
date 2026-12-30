@@ -81,8 +81,7 @@ enum ToolSchemas {
     /// The click tool (ofs-vhe.18): the target, `acceptDialogs` and `tab`. No `timeoutMs`: the click gets
     /// `ClickTool.timeout`, then the settle every action gets (`SettleAfterAction`).
     private static let click = object(targetProperties.merging([
-        // Confirms only (`DialogPreAnswer.acceptDialogs`): a prompt needs text, so it stays held. Held is the default
-        // (docs/decisions.md, 2026-12-23, "Agent policies").
+        // Confirms only (`DialogPreAnswer.acceptDialogs`): a prompt needs text, so it stays held. Held is the default.
         "acceptDialogs": boolean("Accept confirms the click opens. Without it they are held until answered with the dialog tool."),
         "tab": tab,
     ]) { _, new in new })

@@ -1,5 +1,4 @@
-/// How a session's pages are hosted while an agent drives them (docs/decisions.md, "Memory
-/// metric, baselines and default hosting", and "When a page goes live: hidden while driven, live on demand").
+/// How a session's pages are hosted while an agent drives them: hidden while driven, live on demand.
 public enum HostingMode: String, Sendable, Equatable, Codable {
     /// The default: no window, WebKit's `.suspend` scheduling policy. Spike 1 showed every
     /// input route works this way, and it costs about half of a live page.

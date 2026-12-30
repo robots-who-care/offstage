@@ -6,7 +6,7 @@ import WebKit
 /// One tab: a windowless WKWebView and its delegates.
 ///
 /// Pages are hidden by default and run under `.suspend`; spike 1 showed every input route
-/// works there (docs/decisions.md, "default hosting"). `WebViewFactory` builds the web view and
+/// works there. `WebViewFactory` builds the web view and
 /// `TabHost` moves it between hidden and live hosting.
 ///
 /// The web view can change: a live page goes back to hidden in a fresh view (the hosting switch, ofs-3jg.3,

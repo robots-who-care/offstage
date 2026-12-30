@@ -3,11 +3,10 @@
 // as a possible writer for only 1 s after it. It must stay free of DOM mutation, focus, scroll and event dispatch; a
 // change that adds any of them must make the read count as ClipboardCapture.CallKind.mayAct (see ReadWindowTests).
 //
-// WebKit's text extraction is Offstage's reader (docs/decisions.md, "Reader: WebKit text extraction..."). It is private
+// WebKit's text extraction is Offstage's reader. It is private
 // API, and it changed between macOS 27.0 and 27.3. When it is unusable (the capability record lacks it) or answers with
 // JSON the reader cannot read, the read falls back to this script: a walk of the DOM in one frame, in Offstage's private
-// content world, that gives the same kind of lines the renderer gives for the extraction. Never Playwright (the user's
-// ruling): the names, roles and refs are the first-party reader script's own (offstage-reader.js), so a ref from this
+// content world, that gives the same kind of lines the renderer gives for the extraction. Never Playwright: the names, roles and refs are the first-party reader script's own (offstage-reader.js), so a ref from this
 // read resolves, hit-tests and guards exactly as an orphan's script ref does.
 //
 // It runs only in the agent world, next to the reader script, whose helpers it uses (roleOf, nameOf, refFor, isDisabled,

@@ -7,7 +7,7 @@ import Synchronization
 import Testing
 @testable import MCPHost
 
-/// Session names (ofs-ml8.16; docs/decisions.md, "Session names").
+/// Session names (ofs-ml8.16).
 @Suite("Session names: sanitizing")
 struct SessionNameSanitizingTests {
     private func sanitized(_ raw: String) -> String? { SessionName(sanitizing: raw)?.text }

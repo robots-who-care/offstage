@@ -1,7 +1,7 @@
 import AppKit
 
 /// The row of icon buttons at the bottom of the status menu (ofs-ml8.29): a gear for Settings… and a circled ✕ for Quit
-/// Offstage, at the trailing edge, as other menu bar utilities place them (docs/decisions.md, "Icon row").
+/// Offstage, at the trailing edge, as other menu bar utilities place them.
 ///
 /// It is the view of one menu item. Each button sends the action of a hidden item of the same menu, the item that also
 /// carries the key equivalent, so a click, the shortcut and the fallback window's button all do the same thing. A click

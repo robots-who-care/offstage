@@ -1,6 +1,6 @@
 #!/bin/zsh
 # The reader bar on the production read (ofs-vhe.6): does the read the agent gets meet the bar the
-# confirming bake-off set (docs/decisions.md, 2026-12-23, "Reader: WebKit text extraction")?
+# confirming bake-off set?
 #
 #   harness/reader-bar.zsh [--pages "bbc github ..."] [--census all|none|id,id] [--out <file>] [--clip-on]
 #                          [--previous <result file>|none]
@@ -32,20 +32,19 @@
 #      the frame check, and "the element or inside it" follows the event path across shadow
 #      boundaries (assigned slot, parent, a root's host); the hover's verdict uses the same relation.
 #      Closed roots stay opaque: hits that stop at a host with a closed root are counted per reader
-#      (closedRootStops), as are the passes of the hit test before the ruling (hitTestOkDocument).
+#      (closedRootStops), as are the passes of the hit test before that change (hitTestOkDocument).
 #   3. >= 97% coverage of Playwright's reachable named interactive lines
 #   4. >= 95% of matched names equal or contained
 #   5. >= 99% of matched roles agree
 #   6. fixture: every ARIA widget has a ref and its role (ElementInternals-only widgets exempt)
-# Items 3 to 5 are judged on reachable lines, matched by element (docs/decisions.md 2026-12-24,
-# ofs-vhe.30): Playwright lines that Playwright itself finds unrendered (checkVisibility) or that fail
-# its own hit test in the census are left out, on every page (no exception: BBC's banner is cleared
+# Items 3 to 5 are judged on reachable lines, matched by element (ofs-vhe.30): Playwright lines that Playwright itself finds
+# unrendered (checkVisibility) or that fail its own hit test in the census are left out, on every page (no exception: BBC's banner is cleared
 # first), and each remaining line is paired with the production line on its element (the identity
 # cross-check), never by name or URL. Only when the census did not run on a page (--census) are just
 # the unrendered lines left out. Per page the JSON's "reachable" block and a table line give how many
 # lines were left out and why. For information, never gated: "previousRun" and a table line give the
 # previous run's items 2-5 and left-out counts (--previous, default the run at 638d8c7,
-# harness/results/reader-bar/20261224T202733Z.json, before these rulings, or none when this checkout has
+# harness/results/reader-bar/20261224T202733Z.json, before these changes, or none when this checkout has
 # no such file, as in the public tree; none to skip), and
 # "nameRule" and a lower-case table line the name rule's numbers (name matching with a URL fallback,
 # over every line).

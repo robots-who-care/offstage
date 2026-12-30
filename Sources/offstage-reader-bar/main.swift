@@ -1,9 +1,9 @@
-// offstage-reader-bar: the reader bar of docs/decisions.md (2026-12-23, "Reader: WebKit text extraction") measured on
+// offstage-reader-bar: the reader bar (2026-12-23) measured on
 // the production read (ofs-vhe.6). For each page it opens a hidden tab of the real WebKitEngine, reads it through the
 // engine's snapshot read (what the read tool's snapshot mode returns) and through Playwright's AI snapshot (the
 // vendored bundle, harness/vendor/playwright, in a private content world of the same view), and judges the six bar
 // items the confirming bake-off judged (spikes/06-reader/native/confirm), with its rules except items 3 to 5, which are
-// judged on reachable lines matched by element (the user's ruling of 2026-12-24, ofs-vhe.30; BarReachable.swift), and
+// judged on reachable lines matched by element (the change of 2026-12-24, ofs-vhe.30; BarReachable.swift), and
 // with the census hit test shadow-aware (ofs-vhe.33). A page's declared preparation steps (harness/corpus/pages.json,
 // those naming "reader-bar": BBC's consent banner, ofs-vhe.6) are applied after its load, before either reader reads
 // (CorpusPreparation, shared with offstage-refs). BarRun.swift describes the method.
@@ -232,7 +232,7 @@ enum BarMain {
         var report: [String: Any] = [
             "tool": "offstage-reader-bar", "bead": "ofs-vhe.6", "git_sha": arguments.gitSHA, "timestamp": arguments.timestamp,
             "macos_build": macOSBuild(), "bar": BarRun.barDescription, "pages": rows, "complete": complete,
-            "judgment": "items 3-5 on reachable lines matched by element (docs/decisions.md 2026-12-24, ofs-vhe.30), on every page, with BBC's "
+            "judgment": "items 3-5 on reachable lines matched by element (ofs-vhe.30), on every page, with BBC's "
                 + "consent banner cleared before either reader reads (ofs-vhe.6) and the census hit test shadow-aware (ofs-vhe.33): each page's "
                 + "reachable block; nameRule per page is the name-based rule over every line and previousRun the previous run's items 2-5, "
                 + "both for information, never gated",

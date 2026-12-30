@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Publishes this repository's public tree to github.com/robots-who-care/offstage, and is the only way to publish it
-# (user decision 2026-12-27: standing approval to commit and push the public repository, provided guardrails keep only
-# what it needs, with nothing personal and nothing about planning; bead ofs-7cz.18).
+# (guardrails keep only what the public repository needs, with nothing personal and nothing about planning; bead
+# ofs-7cz.18).
 #
 # Usage: scripts/public-sync.zsh <clone> -m <message> [--push] [--accept-new <file>] [--from-worktree]
 #

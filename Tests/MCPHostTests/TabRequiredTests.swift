@@ -5,7 +5,7 @@ import OffstageEngine
 import Testing
 @testable import MCPHost
 
-/// The rule for subagents' tabs (docs/decisions.md, "Subagent tabs"; ofs-5uz.28) at the registry: while a session has
+/// The rule for subagents' tabs (ofs-5uz.28) at the registry: while a session has
 /// more than one open tab the agent opened, a call that names no tab is refused, listing the session's tabs. Popups a
 /// page opened do not count, and closing back to one agent tab lifts the rule.
 @Suite("Several agent tabs: the registry refuses a call that names no tab")

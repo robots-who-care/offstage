@@ -1,7 +1,6 @@
 import Foundation
 
-// The polling memory (ofs-5uz.29; docs/decisions.md, 2026-12-28, "Settle on polling pages", which amends the settle
-// entry of ofs-1t4.5). When a tab's settle reaches the cap only because the page kept making short requests, the tab
+// The polling memory (ofs-5uz.29, which amends the settle rule of ofs-1t4.5). When a tab's settle reaches the cap only because the page kept making short requests, the tab
 // remembers that its document polls, and later settles there run on navigation and DOM quiet, with the request count set
 // aside. The memory ends with the document. docs/architecture.md, "Settle signals", has the design.
 
@@ -15,14 +14,14 @@ public enum SettlePolling: String, Sendable, Equatable {
     case setAside
 
     /// At least this many counted requests must have finished during the capped wait, on the page's current document, so a
-    /// page that sent two or three requests once is not taken for one that polls. Coordinator's default with ofs-5uz.29
+    /// page that sent two or three requests once is not taken for one that polls. Provisional default with ofs-5uz.29
     /// (the bead's "several requests completed during the wait"): a page polling every 200 ms finishes about 50 in 10 s.
     public static let minimumFinishedRequests = 3
 
     /// A counted request that lasted this long or longer during the capped wait, or was open that long at its end, is a slow
-    /// request, not a poll: the page's data may still be loading, so the full rule stays. Coordinator's default with
+    /// request, not a poll: the page's data may still be loading, so the full rule stays. Provisional default with
     /// ofs-5uz.29. It also keeps long polls out: a long poll is one long request at a time, which the settle decision leaves
-    /// to the full rule until the v1 history says otherwise (docs/decisions.md, "Settle", "Kept as provisional").
+    /// to the full rule until the v1 history says otherwise.
     public static let longestPoll: Duration = .seconds(2)
 
     /// Whether `outcome` shows a page that polls: the wait reached the cap with the network signal the only one unmet

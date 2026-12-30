@@ -14,7 +14,7 @@ import OffstageEngine
 ///   the SPI route, takes no modifier keys and has no spelling for those four keys: it would type their letters, ofs-pn5;
 ///   `KeyPress.keyPressSpellings` has the measured table), and it needs the tab hosted live, in its parked host window.
 ///   One of them on a hidden-hosted tab is refused before anything is sent, saying so and what to use instead. The tool
-///   never switches hosting itself (docs/decisions.md, "When a page goes live").
+///   never switches hosting itself.
 /// - **The script route cannot press.** Synthetic key events type nothing, move no focus and submit no form, so a press
 ///   with no trusted route left (`capabilityUnavailable` with `noInputRoute`) is refused with that reason, pointing to fill
 ///   for text and click for buttons. A session pinned to the script route (the dev hook) gets the same refusal for a chord.

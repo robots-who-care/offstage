@@ -6,7 +6,7 @@ import WebKit
 @_spi(Check) import WebKitEngine
 
 /// The comparison, per page: load the page in a hidden tab, apply the page's declared preparation steps (harness/corpus/
-/// pages.json, those naming `reader-bar`: BBC's consent banner, decision of 2026-12-24 on ofs-vhe.6; `PagePreparation`,
+/// pages.json, those naming `reader-bar`: BBC's consent banner, 2026-12-24, ofs-vhe.6; `PagePreparation`,
 /// shared with offstage-refs), take Playwright's AI snapshot and the production snapshot read of the same document, then
 /// judge the bar items the confirming bake-off judged, with its rules:
 ///
@@ -18,13 +18,13 @@ import WebKit
 ///    the engine's trusted hover at that point (`perform(.hover(.point))`) read back by a recorder in the element's
 ///    frame. Playwright: the aria-ref's element, its own first box (the bake-off's `playwright` route), the same hit
 ///    test and hover. The item passes when every production hover whose hit test passed landed and the production
-///    hit-test pass rate is at least Playwright's. The hit test is shadow-aware (ruling of 2026-12-24, ofs-vhe.33;
+///    hit-test pass rate is at least Playwright's. The hit test is shadow-aware (change of 2026-12-24, ofs-vhe.33;
 ///    `BarScripts.helpers`): it descends through open shadow roots from the document's hit, never into a closed one, and
 ///    "the element or inside it" follows the event path across shadow boundaries; the hover's verdict uses the same
-///    relation. Each tally also counts the hit test before the ruling (`hitTestOkDocument`) and the hits that stopped at
+///    relation. Each tally also counts the hit test before that change (`hitTestOkDocument`) and the hits that stopped at
 ///    a host with a closed root (`closedRootStops`).
 /// 3-5. Coverage, names, roles, thresholds 97%, 95%, 99%: on reachable lines, matched by element (`BarReachable`; the
-///    user's ruling of 2026-12-24, ofs-vhe.30, with its follow-ups on ofs-vhe.6 and ofs-vhe.33). Playwright lines that
+///    change of 2026-12-24, ofs-vhe.30, with its follow-ups on ofs-vhe.6 and ofs-vhe.33). Playwright lines that
 ///    Playwright itself finds unrendered or that fail its own (shadow-aware) hit test in the census are left out, on
 ///    every page (no exception since BBC's banner is cleared first), and each remaining line's production line is the
 ///    one on its element, by the identity cross-check (marks the production side writes from Offstage's world). The
@@ -262,7 +262,7 @@ final class BarRun {
         }
         saveRaw(id, "misses.txt", misses.joined(separator: "\n") + "\n")
 
-        // 3-5 on reachable lines, matched by element (the ruling of 2026-12-24, ofs-vhe.30), on every page: the hit test
+        // 3-5 on reachable lines, matched by element (the change of 2026-12-24, ofs-vhe.30), on every page: the hit test
         // is applied wherever the census ran (ofs-vhe.6: BBC's banner is cleared first, so it has no exception).
         let note: String? = census ? nil : "census not run on this page: only unrendered lines left out"
         let lines = pwInteractive.map { line in
@@ -653,7 +653,7 @@ final class BarRun {
         var noPoint: [String: Int] = [:]
         var notLandedByRole: [String: Int] = [:]
         var hitTags: [String: Int] = [:]
-        /// The hit test before the ruling (the document's own hit, a DOM descendant), for information; the shadow-aware
+        /// The hit test before that change (the document's own hit, a DOM descendant), for information; the shadow-aware
         /// test's passes that one fails (`gained`) and its failures that one passes (`lost`); hit tests that went into at
         /// least one open root; hits that stopped at a host with a closed root, and those of them that failed.
         var hitTestOkDocument = 0, shadowGained = 0, shadowLost = 0, descended = 0
@@ -661,7 +661,7 @@ final class BarRun {
         /// Playwright's side only: possible closed hosts Offstage's world looked at, and whether that look failed.
         var possibleClosedHosts: Int?
         var closedHostCheckFailed = false
-        /// Hovers that landed by the DOM-descendant rule before the ruling, for information.
+        /// Hovers that landed by the DOM-descendant rule before that change, for information.
         var hoverLandedByContains = 0
 
         mutating func record(_ prep: [String: Any]) {
@@ -709,7 +709,7 @@ final class BarRun {
     // MARK: Output
 
     static func table(_ rows: [[String: Any]]) -> String {
-        var lines = ["reader bar on the production read (docs/decisions.md 2026-12-23): items 1-5 on the corpus pages, 6 on the fixture;",
+        var lines = ["reader bar on the production read: items 1-5 on the corpus pages, 6 on the fixture;",
                      "items 3-5 on reachable lines matched by element (2026-12-24, ofs-vhe.30), on every page (BBC's banner cleared first, ofs-vhe.6);",
                      "census hit test shadow-aware (ofs-vhe.33); PASS/MISS judged, n/a not assessable, lower case reported for information only",
                      "page        1 hidden   2 census (prod vs pw hit-test passes; landed)        3 coverage        4 names          5 roles          6 fixture"]
@@ -771,7 +771,7 @@ final class BarRun {
                                  + "center on \(check["center"] ?? "nothing")")
                 }
             }
-            // The previous run (information, never gated): items 2-5 as the run before these rulings judged them.
+            // The previous run (information, never gated): items 2-5 as the run before these changes judged them.
             if let previous = row["previousRun"] as? [String: Any] { lines.append("            " + BarPrevious.line(previous)) }
             // The name rule (information, never gated): the synthesis's name-based matching over every Playwright line.
             let pNamed = compare["named"] as? Int ?? 0, pMatched = compare["matchedNamed"] as? Int ?? 0

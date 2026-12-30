@@ -1,6 +1,5 @@
-/// The credential-provider interface (docs/decisions.md 2026-12-17, "Credentials scope, with room for other password
-/// managers"; ofs-57v.2). The tools (`sign_in`, `fill_totp`) and the fill lock talk only to this protocol, and this
-/// module names no password manager: each provider is its own module (the password manager's, and the fixture provider
+/// The credential-provider interface (ofs-57v.2). The tools (`sign_in`, `fill_totp`) and the fill lock talk only to
+/// this protocol, and this module names no password manager: each provider is its own module (the password manager's, and the fixture provider
 /// that dev builds alone compile in, ofs-57v.3), so another password manager is a new module with no change to the tools.
 /// `SelectableCredentialProvider` lets a build that carries more than one switch between them. scripts/check-boundaries.zsh
 /// keeps password managers' names out of this module.
@@ -104,7 +103,7 @@ public enum CredentialError: Error, Equatable, Sendable, CustomStringConvertible
     /// Anything else, in the provider's words.
     case failed(String)
 
-    /// The text of `locked` (docs/decisions.md 2026-12-26, ofs-1t4.11).
+    /// The text of `locked` (ofs-1t4.11).
     public static let lockedMessage = "the Mac is locked; try again after unlocking"
 
     /// The case's name, for logs and counts that must not carry the text: `not_configured`, `locked`,

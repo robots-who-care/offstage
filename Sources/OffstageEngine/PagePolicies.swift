@@ -1,6 +1,6 @@
 import Foundation
 
-// Page policies (ofs-vhe.17; docs/decisions.md, "Agent policies: dialogs, evaluate and focus"):
+// Page policies (ofs-vhe.17):
 // JavaScript dialogs, the answer to them, the permissions pages are refused, and what the next tool
 // reply says about all of it. docs/architecture.md, "Page policies", has the state machine.
 
@@ -13,8 +13,7 @@ public struct PageDialog: Sendable, Equatable, Identifiable {
         case alert, confirm, prompt
     }
 
-    /// How long an unanswered confirm or prompt is held before it is dismissed (docs/decisions.md,
-    /// 2026-12-23, coordinator default).
+    /// How long an unanswered confirm or prompt is held before it is dismissed (10 minutes).
     public static let holdLimit: Duration = .seconds(600)
 
     /// Unique within its session, increasing in the order the session's dialogs open. Ids count
@@ -75,7 +74,7 @@ public struct DialogPreAnswer: Sendable, Equatable {
         self.prompt = prompt
     }
 
-    /// click's `acceptDialogs` (docs/decisions.md, 2026-12-23): confirms are accepted, so an
+    /// click's `acceptDialogs`: confirms are accepted, so an
     /// expected "Are you sure?" never pauses. Prompts are still held: they ask for text the flag
     /// cannot carry, so the agent answers them with the dialog tool. Alerts are always accepted.
     public static let acceptDialogs = DialogPreAnswer(confirm: .accept(), prompt: nil)

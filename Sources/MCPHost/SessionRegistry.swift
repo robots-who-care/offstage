@@ -68,7 +68,7 @@ public actor SessionRegistry {
     /// it measures; applied when the browser is created, or at once if it exists. Memory only.
     private var devInputPins: [String: InputRoutePin] = [:]
 
-    /// How long a detached session is kept when nobody says otherwise: 24 h (docs/decisions.md, host plumbing).
+    /// How long a detached session is kept when nobody says otherwise: 24 h.
     public static let defaultDetachedRetention: TimeInterval = AttachmentLedger.defaultDetachedRetention
 
     /// A registry with non-persistent stores. `profiles` chooses each session's profile when its helper attaches (the

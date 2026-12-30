@@ -2,7 +2,7 @@ import AppKit
 
 /// The status item's menu (ofs-ml8.29): the session list, a separator, Pause All Sessions (ofs-ml8.13), another
 /// separator, and one row of icon buttons for Settings… and Quit Offstage. It shows no app name or version; those live in
-/// Settings (docs/decisions.md, "No name or version in the status menu; About is a Settings pane").
+/// Settings.
 ///
 /// Choosing a session row shows that session's page to the person in a window (ofs-ml8.3; `onRevealSession`), or brings
 /// the window forward when it is already shown. A row whose session has no page yet is dimmed.

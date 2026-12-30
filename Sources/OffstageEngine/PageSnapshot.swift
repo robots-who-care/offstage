@@ -58,8 +58,7 @@ public struct PageSnapshot: Sendable, Equatable {
 
     /// Which reader produced the snapshot.
     public enum Reader: Sendable, Equatable {
-        /// WebKit's text extraction, with Offstage's reader script filling names and refs: the primary reader
-        /// (docs/decisions.md, "Reader: WebKit text extraction...").
+        /// WebKit's text extraction, with Offstage's reader script filling names and refs: the primary reader.
         case extraction
         /// Offstage's own DOM reader, the fallback when the extraction cannot be used (ofs-xqd.23): the reader script
         /// walking the DOM in every frame it reaches. Names and roles follow Offstage's own rules and may differ from

@@ -1,7 +1,6 @@
 import Foundation
 
-// The agent's script (the `evaluate` tool, ofs-5uz.7; docs/decisions.md, "Agent policies: dialogs, evaluate and
-// focus": evaluate on, with guards) and the fill lock it respects (docs/feasibility.md section 5).
+// The agent's script (the `evaluate` tool, ofs-5uz.7; evaluate is on by default, with guards) and the fill lock it respects (docs/feasibility.md section 5).
 
 /// Where `BrowserEngine.evaluate(_:arguments:world:in:timeout:)` runs an agent's script.
 public enum ScriptWorld: String, Sendable, Equatable, CaseIterable {

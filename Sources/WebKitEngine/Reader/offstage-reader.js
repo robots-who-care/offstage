@@ -5,7 +5,7 @@
 //
 // It runs only in Offstage's private content world, never in the page's world, so page script cannot see it,
 // call it or change the prototypes it uses. It reads the DOM and writes nothing into it: no attribute, no node,
-// no property on a page object. WebKit's text extraction is the reader (docs/decisions.md, 2026-12-22); this
+// no property on a page object. WebKit's text extraction is the reader; this
 // script fills in what the extraction leaves out:
 //
 //   - names (spikes/06-reader/NATIVE.md, "What the first-party name filler must close", gaps 1 to 5): CSS

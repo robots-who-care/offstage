@@ -83,7 +83,7 @@ through the `host(sc)` jq definition.
   launch path (`StateDirectory.prepareRoot()`); the walk runs on a utility queue after it.
   launch_ms and first_blank_page_ms were then re-based from a 7-rep run (`20261228-214618`,
   after a 3-rep warm-up so the new build's first launch stays out): the rest of the rise is the
-  cost of features added since 12-22, not the OS (docs/decisions.md, 2026-12-29).
+  cost of features added since 12-22, not the OS.
 - **first_blank_page_ms** is the first `navigate` of a fresh session on the launched app, to an
   empty page the corpus server serves at `/__corpus/blank` (`navigate` takes only http and https,
   so spike 2's `about:blank` is not available). `coldStartToHandshakeMs` is also recorded.
@@ -128,7 +128,7 @@ carry no git_sha, so the caller saves `harness/e2e.zsh --suite <name> --json` ou
 
 ### Decision: median plus max(2x spread, 5%), not "5-7 reps on a quiet machine"
 
-The rule from `docs/decisions.md` (memory metric entry) stands: ceiling = baseline median x
+The memory metric rule stands: ceiling = baseline median x
 (1 + max(2 x spread, 5%)). ofs-0ry.15 left open whether to keep it or to demand 5-7 reps on a
 quiet machine. Kept, with spread defined as the relative sample standard deviation across reps.
 

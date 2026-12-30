@@ -50,11 +50,9 @@ consumer loads the page exactly as recorded (and `serve.py` serves only ids and 
 |---|---|---|---|
 | `bbc` | `remove-overlay` | `refs` (`harness/refs.zsh`), `reader-bar` (`harness/reader-bar.zsh`) | removes the Sourcepoint cookie-consent message (its container, `[id^="sp_message_container_"]`, fixed over the whole viewport and holding the consent iframe) and its scroll-lock class if on, then checks they are gone and that nothing of it is at the viewport's centre |
 
-The user ruled it on 2026-12-24 (docs/decisions.md, "Ref-click oracle: BBC's consent overlay is cleared
-before sampling", `ofs-vhe.31`): the ref-click oracle gates on the prepared run and still reports the
-as-is run, overlay left up, for information. The same day the user extended it to the reader bar
-("Reader bar: BBC's consent banner is cleared there too, and the census hit test sees into shadow
-roots", `ofs-vhe.6`): it applies the step after the load and before either reader reads, checks it
+Since 2026-12-24 (`ofs-vhe.31`) the ref-click oracle gates on the prepared run and still reports the
+as-is run, overlay left up, for information. The same day the step was extended to the reader bar
+(`ofs-vhe.6`): it applies the step after the load and before either reader reads, checks it
 again after the census, and reports the evidence per page. Both drivers run the same code, the
 dev-only library `Sources/CorpusPreparation` (the parser `PreparationSpec` and `PagePreparation`).
 

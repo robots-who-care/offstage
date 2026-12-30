@@ -1,8 +1,8 @@
 import Foundation
 import Synchronization
 
-/// How long a session is kept after Claude Code detaches from it (ofs-ml8.19; docs/decisions.md, "Settings v1"): the
-/// General pane's one setting. The default is the 24 hours of the host plumbing decision.
+/// How long a session is kept after Claude Code detaches from it (ofs-ml8.19): the
+/// General pane's one setting. The default is 24 hours.
 public enum DetachedKeep: Int, CaseIterable, Sendable, Equatable {
     case oneHour = 3_600
     case eightHours = 28_800
@@ -31,7 +31,7 @@ public enum DetachedKeep: Int, CaseIterable, Sendable, Equatable {
 /// key. `name` is kept for the pane, which lists a switched profile even when no session uses it now.
 public struct ProfileToolSettings: Sendable, Equatable {
     public var name: String
-    /// Whether the `evaluate` tool may run in this profile's sessions. On by default (docs/decisions.md, "Agent policies").
+    /// Whether the `evaluate` tool may run in this profile's sessions. On by default.
     public var allowsEvaluate: Bool
 
     public init(name: String, allowsEvaluate: Bool = true) {

@@ -1,6 +1,6 @@
 # App icon
 
-Chosen by the user on 2026-12-23: option A, the **Spotlight**. A stage lantern on its batten throws a beam onto a dark stage floor, the same "call a session into the spotlight" idea as the menubar glyph (`assets/menubar/`), drawn as a full icon and not stretched from that glyph. Decision: `docs/decisions.md`, "App icon: the Spotlight" (`ofs-ml8.20`).
+Option A, the **Spotlight** (chosen 2026-12-23). A stage lantern on its batten throws a beam onto a dark stage floor, the same "call a session into the spotlight" idea as the menubar glyph (`assets/menubar/`), drawn as a full icon and not stretched from that glyph. Bead: `ofs-ml8.20`.
 
 ## Files
 

@@ -10,7 +10,7 @@ import WebKit
 
 /// `read` in markdown mode (ofs-5uz.5) against hidden product tabs fenced to loopback: the converter's constructs on a
 /// fixture page with a same- and a cross-origin frame, the reply and its spill through the tool and the response
-/// contract, and the bar of docs/decisions.md ("Markdown read mode: a DOM converter in v1") on the five corpus pages,
+/// contract, and the reader bar for Markdown on the five corpus pages,
 /// measured against a reference read in a world of its own. Each test ends checking that no window of this process was
 /// visible and the app never became active.
 @MainActor
@@ -426,9 +426,8 @@ struct MarkdownReadTests {
             #expect(fidelity.headings.ratio >= 0.95, "\(id): headings \(fidelity.headings.summary), missing \(fidelity.headings.missing.prefix(5))")
             #expect(fidelity.links.ratio >= 0.95, "\(id): rendered links \(fidelity.links.summary), missing \(fidelity.links.missing.prefix(5))")
             // The bar's size item: what the converter writes besides the link targets (text, markup, alt text) is at most
-            // 1.3x text mode. The targets are left out of it by the user's ruling of 2026-12-26 (docs/decisions.md,
-            // ofs-5uz.5): where they alone take more than 0.3x of text mode, no Markdown with every target meets 1.3x
-            // (`lowerBound`; docs/architecture.md, "Read tool, markdown mode", has the table).
+            // 1.3x text mode. The targets are left out of it (ofs-5uz.5): where they alone take
+            // more than 0.3x of text mode, no Markdown with every target meets 1.3x (`lowerBound`; docs/architecture.md, "Read tool, markdown mode", has the table).
             #expect(fidelity.withoutTargetsRatio <= 1.3, "\(id): without its link targets markdown is \(fidelity.withoutTargetsRatio)x text mode")
             // The size with the targets is not part of the bar; each page stays within its measured size, so a converter
             // that grows the Markdown still fails.

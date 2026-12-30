@@ -3,7 +3,7 @@
 /// Playwright's lines run in the Playwright world (function bodies). Every script returns JSON text. The judging rules
 /// are the confirming bake-off's (confirm/Judge.swift, Sampler.swift, ScriptsCopied.swift, ScriptsNew.swift).
 enum BarScripts {
-    /// The census hit test, shadow-aware (the user's ruling of 2026-12-24 on ofs-vhe.33), for both readers and every
+    /// The census hit test, shadow-aware (the change of 2026-12-24 on ofs-vhe.33), for both readers and every
     /// frame. Each world that runs it defines these functions itself.
     ///
     /// - `barDeepHit(doc, x, y)`: the document's `elementFromPoint`, then, while the hit is the host of an open shadow
@@ -12,7 +12,7 @@ enum BarScripts {
     ///   (`allowAccessingClosedShadowRoots`), so the mode is checked, and a hit that stops at a host with a closed root
     ///   says so (`closedStop`; in a world that cannot see closed roots, `shadowRoot` is null there and the caller asks
     ///   Offstage's world afterward). WebKit's user-agent roots (inside `<input>`, `<details>`) are not entered either.
-    ///   `flat` is the document's own hit, the hit test before the ruling.
+    ///   `flat` is the document's own hit, the hit test before that change.
     /// - `barInside(el, node)`: the element or inside it, across shadow boundaries, by the event path's parent rule: a
     ///   slotted node's assigned slot when that slot's root is open, else its parent node, and a shadow root's host.
     ///   So a slotted label counts as inside the shadow button whose slot shows it, and a hit inside an open root counts
@@ -21,7 +21,7 @@ enum BarScripts {
     /// - `barPoint(el, kids)`: the element's first box with area inside the viewport, after scrolling it into view when
     ///   none is; with `kids`, the first descendant with a box when the element has none, then its text's boxes (the
     ///   bake-off's "point with the children fallback", the production point route). `hitOk`: the deep hit is the
-    ///   element or inside it; `hitOkDocument`: the rule before the ruling (the document's hit is the element or a DOM
+    ///   element or inside it; `hitOkDocument`: the rule before that change (the document's hit is the element or a DOM
     ///   descendant), for information.
     static let helpers = #"""
         const barBoxes = el => [...el.getClientRects()].filter(b => b.width > 0 && b.height > 0);
@@ -98,7 +98,7 @@ enum BarScripts {
 
     /// The hover's verdict: the recorded target (innermost, or retargeted) is the pending element or inside it, by the
     /// same relation as the hit test (`barInside`, across shadow boundaries); `hitByContains`, the DOM-descendant rule
-    /// before the ruling, for information.
+    /// before that change, for information.
     static let verdictBody = helpers + """
         const state = globalThis.__barHover, element = globalThis.__barPending;
         globalThis.__barPending = null;
@@ -158,8 +158,8 @@ enum BarScripts {
     /// `ref`: resets the frame's scroll, resolves the element, finds its point (children fallback) and hit-tests it
     /// (shadow-aware, `helpers`); in a subframe whose parent is the main frame, adds the frame's offset and checks that
     /// the main frame's deep hit there is the frame element (a frame inside an open shadow root is found the same way).
-    /// Arms the recorder for the hover. `hitOkDocument`: the same two checks with the document's own hit, as before the
-    /// ruling. `closedStop`: the deep hit in the element's frame, or in the main frame at the frame's point, stopped at a
+    /// Arms the recorder for the hover. `hitOkDocument`: the same two checks with the document's own hit, as before that
+    /// change. `closedStop`: the deep hit in the element's frame, or in the main frame at the frame's point, stopped at a
     /// host with a closed root (this world can read closed roots, so it knows).
     static let prepare = """
         (() => {

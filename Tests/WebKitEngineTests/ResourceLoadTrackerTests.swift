@@ -317,7 +317,7 @@ struct ResourceLoadTrackerTests {
         let request = SettleRequest.decided
         #expect(request == SettleRequest())
         #expect(SettleRequest.decidedQuietWindow == .milliseconds(500) && SettleRequest.decidedCap == .seconds(10))
-        #expect(SettleWait.maximumReadGap == .seconds(1) && SettleWait.minimumReadTime == .seconds(1), "the coordinator's defaults kept with ofs-1t4.5")
+        #expect(SettleWait.maximumReadGap == .seconds(1) && SettleWait.minimumReadTime == .seconds(1), "provisional defaults kept with ofs-1t4.5")
         #expect(request.signals == Set(SettleSignal.allCases))
         #expect(request.quietWindow == .milliseconds(500) && request.cap == .seconds(10))
         #expect(request.longRequestLimit == nil && request.unthrottlesTimers && !request.countsQuietBeforeStart)

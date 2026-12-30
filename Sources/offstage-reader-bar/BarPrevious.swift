@@ -1,8 +1,8 @@
 import Foundation
 
 /// An earlier run of this harness, per page, reported beside the new numbers for information and never gated: items 2
-/// to 5 as that run judged them, and which lines it left out of items 3 to 5 (decision of 2026-12-24, "Reader bar: BBC's
-/// consent banner is cleared there too, and the census hit test sees into shadow roots": the previous numbers beside the
+/// to 5 as that run judged them, and which lines it left out of items 3 to 5 (the follow-ups of 2026-12-24: BBC's
+/// consent banner cleared there too, and the census hit test seeing into shadow roots; the previous numbers beside the
 /// new ones). harness/reader-bar.zsh passes the run at 638d8c7 by default
 /// (harness/results/reader-bar/20261224T202733Z.json): BBC measured with its consent banner up and the hit test not
 /// applied there, and the census hit test the document's `elementFromPoint`, which stops at a shadow host.
@@ -18,7 +18,7 @@ enum BarPrevious {
 
     struct Failure: Error, CustomStringConvertible { let description: String }
 
-    static let rules = "the rulings before 2026-12-24's follow-ups (ofs-vhe.6, ofs-vhe.33): BBC measured as recorded, its consent banner up, "
+    static let rules = "the rules before 2026-12-24's follow-ups (ofs-vhe.6, ofs-vhe.33): BBC measured as recorded, its consent banner up, "
         + "with the hit test not applied there (no line of either reader passed it); the census hit test the document's elementFromPoint, "
         + "which stops at a shadow host; information, never gated"
 

@@ -5,9 +5,9 @@ import WebKit
 // A corpus page's preparation steps (harness/corpus/pages.json, the page's `prepare` list), shared by the two dev-only
 // harness drivers that load the replayed corpus: offstage-refs (harness/refs.zsh, the ref-click oracle) and
 // offstage-reader-bar (harness/reader-bar.zsh, the reader bar on the production read). Each applies a page's steps after
-// every load of the page and before it reads: decisions of 2026-12-24, "Ref-click oracle: BBC's consent overlay is
-// cleared before sampling" (ofs-vhe.31) and "Reader bar: BBC's consent banner is cleared there too, and the census hit
-// test sees into shadow roots" (ofs-vhe.6). A library of the package that no product depends on: it is linked only into
+// every load of the page and before it reads (2026-12-24): the ref-click oracle clears BBC's consent overlay before
+// sampling (ofs-vhe.31), and the reader bar clears BBC's consent banner too, with a census hit test that sees into shadow
+// roots (ofs-vhe.6). A library of the package that no product depends on: it is linked only into
 // those two executables, which scripts/bundle.zsh never copies, so it never reaches Contents/MacOS.
 
 /// A preparation step declared for a corpus page. Declared data, not code: the drivers know one kind of step and the

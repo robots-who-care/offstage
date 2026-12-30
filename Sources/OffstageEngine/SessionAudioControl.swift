@@ -13,8 +13,7 @@ public struct SilenceDiagnostics: Sendable, Equatable, Codable {
     public var isAudioMuted: Bool
     /// The mechanism that is muting them (or would, if the session were muted).
     public var audioMuteMethod: AudioMuteMethod
-    /// Alert beeps swallowed on this session's pages since they opened (docs/decisions.md,
-    /// "Background sessions make no sound").
+    /// Alert beeps swallowed on this session's pages since they opened.
     public var beepsSuppressed: Int
 
     public init(isAudioMuted: Bool, audioMuteMethod: AudioMuteMethod, beepsSuppressed: Int) {
@@ -26,7 +25,7 @@ public struct SilenceDiagnostics: Sendable, Equatable, Codable {
 
 /// Page audio control, per session. Every session starts muted and stays muted until the user
 /// asks otherwise (the menubar toggle or an agent request); revealing a session does not unmute
-/// it (docs/decisions.md, "Background sessions make no sound").
+/// it.
 ///
 /// This is its own protocol, not part of `BrowserEngine`, so engines and test doubles that do
 /// not play sound are unaffected; the session registry asks for

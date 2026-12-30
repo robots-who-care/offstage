@@ -66,8 +66,7 @@ enum DOMReaderScript {
 }
 
 /// The DOM reader fallback (ofs-xqd.23; docs/architecture.md, "DOM reader fallback"): when WebKit's text extraction is
-/// unusable or answers in a form the model cannot read, `read()` comes here instead. Never Playwright (docs/decisions.md,
-/// "Reader: WebKit text extraction..."): the first-party reader script walks the DOM in every frame the reader reaches.
+/// unusable or answers in a form the model cannot read, `read()` comes here instead. Never Playwright: the first-party reader script walks the DOM in every frame the reader reaches.
 ///
 /// 1. `ReaderFrames.enumerate`, as every read (public API only: JS handles and `WKJSHandle.windowProxyFrame`).
 /// 2. One call per frame, `offstageDOMReader.read()`, checked against the frame's document: the frame's lines with depth,

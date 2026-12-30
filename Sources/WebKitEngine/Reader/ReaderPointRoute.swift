@@ -37,7 +37,7 @@ enum ReaderPointerKind: String, Sendable {
     case click, hover, scroll
 }
 
-/// The point route (ofs-vhe.8, docs/decisions.md "Reader"): how a ref becomes a trusted input target that page script
+/// The point route (ofs-vhe.8): how a ref becomes a trusted input target that page script
 /// cannot redirect.
 ///
 /// 1. **Resolve** the ref against the held read, with the bridge's stale checks (`resolve`).

@@ -8,9 +8,8 @@ import Testing
 
 @Suite("The frozen tool surface")
 struct ToolSurfaceTests {
-    /// docs/decisions.md, "v1 tool surface: frozen at 15 tools", plus `dialog` ("v1 tool surface: dialog
-    /// added (16 tools)"), in the order of docs/feature-priorities.md section 6. Changing this list
-    /// needs an entry there.
+    /// The 15 tools fixed for v1, plus `dialog` (16 tools), in the order of docs/feature-priorities.md section 6.
+    /// Changing this list is a deliberate change to the v1 surface.
     private let frozen = ["navigate", "read", "click", "dialog", "fill", "press", "wait", "evaluate", "fetch", "steps",
                           "tabs", "screenshot", "sign_in", "fill_totp", "request_human", "close"]
 
@@ -76,7 +75,7 @@ struct ToolSurfaceTests {
     }
 
     /// The click tool (ofs-vhe.18): the shared target fragment (`TargetArgument.schemaProperties`), `acceptDialogs` and `tab`.
-    /// Confirms are held by default (docs/decisions.md, 2026-12-23, "Agent policies"): the flag's text must say so, and
+    /// Confirms are held by default: the flag's text must say so, and
     /// never that they are dismissed.
     @Test("click takes the target (ref, role, name, text, exact), acceptDialogs and tab, nothing required; confirms are held unless acceptDialogs")
     func clickDefinition() throws {
@@ -245,8 +244,8 @@ struct ToolSurfaceTests {
     /// decision that added `dialog` put its cost at roughly 60 to 80 tokens. As JSON the 16 definitions
     /// were 10,280 bytes when dialog shipped, dialog's own 708 (the 15 before it: 9,571). About 350 of
     /// dialog's bytes are fixed: the schema's frame, the shared `tab` argument and the annotations.
-    /// The budget leaves room for the parameters the remaining tool tasks refine; a new tool needs a
-    /// decisions.md entry anyway. Click (ofs-vhe.18) brought the total to 10,982; fill (ofs-vhe.19), whose
+    /// The budget leaves room for the parameters the remaining tool tasks refine; a new tool is a
+    /// deliberate change to the v1 surface anyway. Click (ofs-vhe.18) brought the total to 10,982; fill (ofs-vhe.19), whose
     /// fields each carry the 558-byte target fragment, to 11,526. Press and wait (ofs-vhe.20) refined their descriptions.
     /// Steps (ofs-5uz.10) gained `maxItems`, a call-wide `tab` and a fuller description: 919 bytes, the total 12,586.
     /// Evaluate's `repeatable` (ofs-5uz.4), one sentence, brought the total to 12,734.
@@ -270,8 +269,8 @@ struct ToolSurfaceTests {
     }
 
     /// The byte budget of all 16 definitions as JSON (`JSONEncoder`, default options). Raised from 11,000 (a test guard
-    /// from ofs-vhe.27, not a user decision) to 13,000 when fill shipped (ofs-vhe.19; the coordinator's note of
-    /// 2026-12-28 on that bead): Claude Code defers MCP tool schemas until they are searched for, so the token cost is in
+    /// from ofs-vhe.27, not a measured limit) to 13,000 when fill shipped (ofs-vhe.19; noted on that bead
+    /// on 2026-12-28): Claude Code defers MCP tool schemas until they are searched for, so the token cost is in
     /// responses, not tool definitions (docs/feature-priorities.md, section 3, principle 5). The wording stays tight anyway.
     static let definitionsBudget = 13_000
     /// The dialog definition's budget.

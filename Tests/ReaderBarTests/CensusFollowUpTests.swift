@@ -7,11 +7,10 @@ import WebKit
 @_spi(Check) @testable import WebKitEngine
 @testable import offstage_reader_bar
 
-/// The reader bar's follow-ups of 2026-12-24 (docs/decisions.md, "Reader bar: BBC's consent banner is cleared there too,
-/// and the census hit test sees into shadow roots"; ofs-vhe.6, ofs-vhe.33): BBC's declared step reaches this harness
+/// The reader bar's follow-ups of 2026-12-24 (ofs-vhe.6, ofs-vhe.33): BBC's declared step reaches this harness
 /// through the parser offstage-refs shares, the driver's own preparation path fails a page loudly (a missing target, an
 /// overlay that comes back) and rechecks a clean one, the previous run's numbers come from its result file, the census
-/// tallies count the rule before the ruling and the closed-root stops, and the shadow-aware hit test itself, run in
+/// tallies count the rule before that change and the closed-root stops, and the shadow-aware hit test itself, run in
 /// hidden product views in both worlds the census uses (scripts only: no hover, click or key, and no network; the
 /// preparation pages are data URLs behind the driver's loopback fence).
 @MainActor
@@ -154,7 +153,7 @@ struct CensusFollowUpTests {
 
     // MARK: Tallies
 
-    @Test("census tallies: the rule before the ruling, gains and losses, open roots entered, closed-root stops")
+    @Test("census tallies: the rule before that change, gains and losses, open roots entered, closed-root stops")
     func tally() {
         var t = BarRun.Tally()
         t.record(["hitOk": true, "hitOkDocument": true])                                       // light DOM

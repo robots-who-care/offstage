@@ -16,7 +16,7 @@
 #                  (the inline list of elements in view was cut at the cap)
 # --mode picks the modes: text, snapshot, markdown, or all three; without it, text and snapshot (the
 # two the cap was set on, and the gate's inline_read_chars runs).
-# --fidelity judges each markdown read against the bar of docs/decisions.md ("Markdown read mode")
+# --fidelity judges each markdown read against the Markdown reader bar
 # and adds markdown to the modes when --mode left it out. Right after the markdown read, in the same
 # tab and load, it calls evaluate (isolated world) for the reference the reader spike defined (the
 # h1-h3 innerText and a[href] targets of the main document, each with checkVisibility()), then reads
@@ -26,7 +26,7 @@
 # the page's URL), off-page links on their own, all links, markdown and text characters, the size
 # ratio, the ratio without link targets and the lower bound (text plus each rendered target once).
 # The bar: headings and rendered links at least 95%, and the Markdown without its link targets at
-# most 1.3x text mode (the user's ruling of 2026-12-26); the size with targets is recorded, not judged.
+# most 1.3x text mode (the change of 2026-12-26); the size with targets is recorded, not judged.
 # `python3 -B -I harness/tokens_fidelity.py --self-test` checks the computation offline.
 # Each read comes right after its navigate, as an agent's would. Since ofs-vhe.15 navigate settles
 # before it replies, so the read sees content a page adds after its load (GitHub's snapshot lists the
@@ -34,7 +34,7 @@
 # --wait-ms N waits N ms more between navigate and read, to see how much later content adds (the JSON
 # records wait_ms; the default 0 is the acceptance run).
 # Characters are Unicode scalars; 8,000 of them are about 2,000 tokens at 4 per token, so no
-# tokenizer is needed (docs/roadmap.md, decision 9).
+# tokenizer is needed.
 #
 # Playwright MCP 0.0.87 (committed data in harness/tokens_compare.py, never run here): its snapshot characters per
 # page (BBC 46k, GitHub 52k, Wikipedia 974k, react.dev 49k, MDN 36k; docs/safari-evaluation.md, New evidence 6; the

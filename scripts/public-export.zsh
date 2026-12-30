@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Writes this repository's public tree into <dest-dir>, then checks it (docs/decisions.md, "Source repo: public
-# under robots-who-care, MIT, a filtered public tree"; bead ofs-7cz.2). The public repository is this export, never
+# Writes this repository's public tree into <dest-dir>, then checks it (the public repository is a filtered
+# tree under robots-who-care, MIT; bead ofs-7cz.2). The public repository is this export, never
 # a push of this history.
 #
 # Usage: scripts/public-export.zsh <dest-dir> [--from-worktree]
