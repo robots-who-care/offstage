@@ -51,6 +51,7 @@ public final class MCPHostService: @unchecked Sendable {
             context.closeBrowsers = { switches in
                 for closed in switches { Task { await registry.retireBrowser(closed) } }
             }
+            context.connectionEnded = { connectionID in Task { await registry.connectionEnded(connectionID) } }
         }
         self.ledger = ledger
         self.callActivity = servers.activity

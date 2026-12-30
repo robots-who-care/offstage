@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import HostShell
@@ -129,5 +130,28 @@ struct StateDirectoryTests {
     @Test("the standard location is Application Support/Offstage")
     func standardLocation() {
         #expect(StateDirectory.standard().root.path.hasSuffix("/Library/Application Support/Offstage"))
+    }
+}
+
+@Suite("State folder launch check")
+struct StateFolderLaunchCheckTests {
+    @Test("the app's maintenance runs before the mode walk, so the walk sees only what it kept")
+    func maintenanceBeforeWalk() throws {
+        let state = try makeScratchRoot()
+        try state.prepare()
+        let removed = try create("removed-by-maintenance.txt", in: state.root, mode: 0o644)
+        let kept = try create("kept.txt", in: state.root, mode: 0o644)
+        let order = Mutex<[String]>([])
+
+        let (outcome, milliseconds) = HostShell.checkStateFolder(state, after: [
+            { order.withLock { $0.append("first") }; unlink(removed.path) },
+            { order.withLock { $0.append("second") } },
+        ])
+
+        let report = try outcome.get()
+        #expect(order.withLock { $0 } == ["first", "second"])
+        #expect(report.repaired.map(\.path) == [kept.path], "the removed file was never walked")
+        #expect(try mode(of: kept) == 0o600)
+        #expect(milliseconds >= 0)
     }
 }

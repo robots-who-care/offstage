@@ -6,8 +6,11 @@ import MCPTools
 /// Keeps spilled tool output under the app's private state folder: `spill/<session>/<file>`,
 /// directories 0700 and files 0600, and never through a symbolic link.
 ///
-/// Files are not removed here. Pruning old spill folders belongs with the idle and history
-/// retention work.
+/// Files are not removed here. `StateSpillPruner` removes them: a session's folder when the session
+/// ends for good (the session registry calls it), and at launch every file older than 7 days, then
+/// every folder that leaves empty. It removes only names this store builds (`isSessionFolderName`,
+/// `isFileName`), so a change to the naming here must keep those two in step. A folder the pruner
+/// removed while a reply was being written is made again, once (`writeInSessionFolder`).
 public struct StateSpillStore: SpillStoring {
     public enum Failure: Error, CustomStringConvertible {
         case unsafeFolder(String)
@@ -34,18 +37,31 @@ public struct StateSpillStore: SpillStoring {
     }
 
     public func spill(_ text: String, session: String, label: String) throws -> SpillRecord {
-        let sessionFolder = try sessionFolder(for: session)
         let data = Data(text.utf8)
-        let path = sessionFolder + "/" + Self.fileName(label: label)
-        try writePrivately(data, to: path)
+        let path = try writeInSessionFolder(data, session: session, fileName: Self.fileName(label: label))
         return SpillRecord(path: path, characters: text.unicodeScalars.count, bytes: data.count)
     }
 
     public func saveFile(_ data: Data, session: String, label: String, fileExtension: String) throws -> SpillRecord {
-        let sessionFolder = try sessionFolder(for: session)
-        let path = sessionFolder + "/" + Self.fileName(label: label, fileExtension: fileExtension)
-        try writePrivately(data, to: path)
+        let path = try writeInSessionFolder(data, session: session,
+                                            fileName: Self.fileName(label: label, fileExtension: fileExtension))
         return SpillRecord(path: path, characters: 0, bytes: data.count)
+    }
+
+    /// Writes `data` as `fileName` in the session's folder and returns its path. When the folder went away between
+    /// making it and opening the file (the pruner removed it as empty, or its session ended meanwhile), it is made
+    /// again and the write tried once more.
+    private func writeInSessionFolder(_ data: Data, session: String, fileName: String) throws -> String {
+        var attempt = 0
+        while true {
+            let path = try sessionFolder(for: session) + "/" + fileName
+            do {
+                try writePrivately(data, to: path)
+                return path
+            } catch Failure.system(let operation, _, let code) where operation == "open" && code == ENOENT && attempt == 0 {
+                attempt += 1
+            }
+        }
     }
 
     // MARK: Folders
@@ -93,11 +109,41 @@ public struct StateSpillStore: SpillStoring {
 
     // MARK: Names
 
+    /// The characters `safeName` keeps.
+    private static let nameCharacters = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+
+    /// The most characters `safeName` keeps.
+    private static let nameLimit = 64
+
+    /// The file extensions this store writes: `txt` for text, `png` for a screenshot (`ReplyImage`). The pruner removes
+    /// only files with one of them, so a new kind of file must be added here.
+    static let fileExtensions: Set<Substring> = ["txt", "png"]
+
     /// Keeps ASCII letters, digits, `-` and `_` (at most 64), so a session id cannot name a path.
     static func safeName(_ raw: String, fallback: String) -> String {
-        let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
-        let kept = String(raw.filter { allowed.contains($0) }.prefix(64))
+        let kept = String(raw.filter { nameCharacters.contains($0) }.prefix(nameLimit))
         return kept.isEmpty ? fallback : kept
+    }
+
+    /// Whether `name` is a session folder name as `safeName` builds it: 1 to 64 ASCII letters, digits, `-` and `_`. So
+    /// never empty, `.`, `..`, absolute or holding a `/`.
+    static func isSessionFolderName<S: StringProtocol>(_ name: S) -> Bool {
+        !name.isEmpty && name.count <= nameLimit && name.allSatisfy { nameCharacters.contains($0) }
+    }
+
+    /// Whether `name` is a file name as `fileName` builds it: `<label>-<milliseconds>-<random>.<extension>`, with a label
+    /// `safeName` keeps, 1 to 16 digits, 8 lowercase hexadecimal digits, and an extension in `fileExtensions`.
+    static func isFileName(_ name: String) -> Bool {
+        guard let dot = name.lastIndex(of: "."), fileExtensions.contains(name[name.index(after: dot)...]) else { return false }
+        let stem = name[..<dot]
+        guard let randomDash = stem.lastIndex(of: "-") else { return false }
+        let random = stem[stem.index(after: randomDash)...]
+        guard random.count == 8, random.allSatisfy({ $0.isASCII && ($0.isNumber || ("a"..."f").contains($0)) }) else { return false }
+        let beforeRandom = stem[..<randomDash]
+        guard let millisecondsDash = beforeRandom.lastIndex(of: "-") else { return false }
+        let milliseconds = beforeRandom[beforeRandom.index(after: millisecondsDash)...]
+        guard (1...16).contains(milliseconds.count), milliseconds.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+        return isSessionFolderName(beforeRandom[..<millisecondsDash])
     }
 
     /// `<label>-<milliseconds>-<random>.<extension>` (`txt` unless named): sortable, and unique even within one

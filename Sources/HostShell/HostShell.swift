@@ -23,6 +23,8 @@ public final class HostShell {
     private var personWindows: PersonWindowCoordinator?
     private var stateRepairs = StateDirectory.RepairReport(repaired: [], skipped: [])
     private var stateProblem: String?
+    /// Work the app adds to the state folder's launch check (`addStateMaintenance`), run before the mode walk.
+    private var stateMaintenance: [@Sendable () -> Void] = []
     private var iconInputs: @MainActor () -> StatusIconInputs = { StatusIconInputs() }
     private var sessionRows: @MainActor () -> [SessionMenuRow] = { [] }
     private var quitSessions: @MainActor () -> [QuitWarningSession] = { [] }
@@ -78,6 +80,14 @@ public final class HostShell {
     public func setPasswordsSource(_ source: SettingsPasswordsSource) {
         passwordsSource = source
         personWindows?.settingsSource = settingsSource()
+    }
+
+    /// Adds work to the state folder's launch check: it runs once, off the launch path, on the utility queue that then
+    /// walks the folder's modes, and before that walk, so the walk does not visit what it removes (the app's spill
+    /// age-out, which the shell does not import). Nothing runs when the root could not be made private. Call before
+    /// `start()`.
+    public func addStateMaintenance(_ work: @escaping @Sendable () -> Void) {
+        stateMaintenance.append(work)
     }
 
     private func settingsSource() -> SettingsWindowSource {
@@ -315,9 +325,10 @@ public final class HostShell {
         iconTimer = timer
     }
 
-    /// Makes the root private on the launch path, then checks every mode below it on a background queue
-    /// (`StateDirectory.prepareRoot()`): the tree grows with every spilled read, and walking it held the launch up.
-    /// The report's repairs fill in when the walk ends; a walk that fails marks the folder unusable from then on.
+    /// Makes the root private on the launch path, then runs the app's maintenance and checks every mode below it on a
+    /// background queue (`StateDirectory.prepareRoot()`, `checkStateFolder`): the tree grows with every spilled read, and
+    /// walking it held the launch up. The report's repairs fill in when the walk ends; a walk that fails marks the
+    /// folder unusable from then on.
     private func prepareStateDirectory() {
         do {
             stateRepairs = try stateDirectory.prepareRoot()
@@ -330,14 +341,25 @@ public final class HostShell {
         }
         let directory = stateDirectory
         let rootRepairs = stateRepairs.repaired
+        let maintenance = stateMaintenance
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let started = ContinuousClock.now
-            let outcome = Result { () throws(StateDirectory.Failure) in try directory.repairPermissions() }
-            let milliseconds = (ContinuousClock.now - started) / .milliseconds(1)
+            let (outcome, milliseconds) = Self.checkStateFolder(directory, after: maintenance)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.finishStateRepair(outcome, rootRepairs: rootRepairs, milliseconds: milliseconds) }
             }
         }
+    }
+
+    /// The state folder's launch check, off the launch path: each piece of maintenance in turn, then the walk of every
+    /// mode, so the walk visits only what the maintenance kept. Returns the walk's outcome and how long the walk alone
+    /// took, in milliseconds.
+    nonisolated static func checkStateFolder(
+        _ directory: StateDirectory, after maintenance: [@Sendable () -> Void]
+    ) -> (Result<StateDirectory.RepairReport, StateDirectory.Failure>, Double) {
+        for work in maintenance { work() }
+        let started = ContinuousClock.now
+        let outcome = Result { () throws(StateDirectory.Failure) in try directory.repairPermissions() }
+        return (outcome, (ContinuousClock.now - started) / .milliseconds(1))
     }
 
     private func finishStateRepair(

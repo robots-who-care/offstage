@@ -20,6 +20,9 @@ struct HostContext: Sendable {
     /// Closes the browsers of sessions that attached again with another profile (ofs-5mq.1); the
     /// service passes the registry's `retireBrowser`. Must only schedule work.
     var closeBrowsers: @Sendable ([AttachmentLedger.ProfileSwitch]) -> Void = { _ in }
+    /// Called with a connection's number after its helper went away and the ledger recorded the detach; the service
+    /// passes the registry's `connectionEnded`, which deletes that connection's own spill folder. Must only schedule work.
+    var connectionEnded: @Sendable (Int) -> Void = { _ in }
 }
 
 /// Sends frames to a helper over its XPC connection.
@@ -284,6 +287,7 @@ final class HelperConnection: @unchecked Sendable {
             return
         }
         context.ledger.detach(connectionID: attachment.connectionID)
+        context.connectionEnded(attachment.connectionID)
         transport?.peerClosed()
         context.logger.info("detach: connection \(attachment.connectionID, privacy: .public) helper \(self.peerPID, privacy: .public) (\(description, privacy: .public)); the session stays")
     }

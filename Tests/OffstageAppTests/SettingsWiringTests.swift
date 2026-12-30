@@ -5,6 +5,7 @@ import MCPTools
 import RelayWire
 import OffstageEngine
 import Testing
+import ToolSpill
 
 @testable import MCPHost
 @testable import Offstage
@@ -177,8 +178,40 @@ struct SettingsWiringTests {
     }
 }
 
-/// A `BrowserEngine` with no browser, enough to build the registry. Nothing calls it.
-private actor InertEngine: BrowserEngine {
+/// The spill folders of the registry `ToolHost` builds (ofs-3jg.22): its pruner works in the tool host's state folder.
+@MainActor
+@Suite("The tool host's spill pruning (ofs-3jg.22)")
+struct ToolHostSpillWiringTests {
+    @Test("the registry ToolHost builds deletes an ended session's spill folder, and its pruner ages out the same folder")
+    func registryPrunesSpill() async throws {
+        let state = try scratchState()
+        let toolHost = ToolHost(engine: InertEngine(), stateDirectory: state, settings: SettingsStore(stateDirectory: state))
+        let registry = toolHost.registry
+        let hello = HelperHello(
+            claudeSessionID: "claude-spill", claudeProjectDirectory: "/work/p", currentDirectory: "/work/p", parentProcessID: 4000,
+            helperProcessID: 5000, isReconnect: false, profileFlag: nil, profileEnvironment: nil)
+        _ = registry.ledger.attach(hello)
+        let store = StateSpillStore(state: state)
+        let ended = try store.spill("page text", session: "claude-spill", label: "read")
+        let old = try store.spill("page text", session: "claude-gone", label: "read")
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-8 * 86_400)], ofItemAtPath: old.path)
+
+        await registry.end(claudeSessionID: "claude-spill")
+        #expect(!FileManager.default.fileExists(atPath: URL(fileURLWithPath: ended.path).deletingLastPathComponent().path))
+
+        let report = toolHost.spillPruner.ageOut(activeKeys: { registry.activeSpillKeys() })
+        #expect(report.removedFiles == 1 && report.removedFolders == 1)
+        #expect(!FileManager.default.fileExists(atPath: old.path))
+    }
+}
+
+/// A `BrowserEngine` with no browser, enough to build the registry and the tool host. Nothing calls it.
+private actor InertEngine: BrowserEngine, SessionAudioControl, SessionHostingControl {
+    func setAudioMuted(_ isMuted: Bool, for session: SessionID) async throws(EngineError) { throw unused() }
+    func isAudioMuted(of session: SessionID) async throws(EngineError) -> Bool { throw unused() }
+    func silenceDiagnostics(of session: SessionID) async throws(EngineError) -> SilenceDiagnostics { throw unused() }
+    func setHostingMode(_ mode: HostingMode, for session: SessionID) async throws(EngineError) { throw unused() }
+    func hostingMode(of session: SessionID) async throws(EngineError) -> HostingMode { throw unused() }
     private func unused() -> EngineError { .capabilityUnavailable("the inert engine has no browser") }
     func createSession(_ options: SessionOptions) async throws(EngineError) -> SessionID { throw unused() }
     func openTab(in session: SessionID) async throws(EngineError) -> TabID { throw unused() }

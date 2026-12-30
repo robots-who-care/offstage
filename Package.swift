@@ -339,9 +339,12 @@ let package = Package(
             name: "HelperRelayTests",
             dependencies: ["HelperRelay", "RelayWire"]
         ),
+        // ToolSpill and HostShell for a session's spill folder over the real store and pruner in a scratch state folder
+        // (SpillLifecycleTests, ofs-3jg.22).
         .testTarget(
             name: "MCPHostTests",
-            dependencies: ["MCPHost", "MCPTools", "OffstageEngine", "OffstageIdentity", "RelayWire", .product(name: "MCP", package: "swift-sdk")]
+            dependencies: ["MCPHost", "MCPTools", "OffstageEngine", "OffstageIdentity", "RelayWire", "ToolSpill", "HostShell",
+                           .product(name: "MCP", package: "swift-sdk")]
         ),
         .testTarget(
             name: "OffstageAppTests",

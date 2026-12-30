@@ -8,6 +8,7 @@ import OffstageEngine
 import OnePasswordCredentials
 import RelayWire
 import SPIGuard
+import ToolSpill
 import WebKitEngine
 import os
 import Synchronization
@@ -104,6 +105,13 @@ final class AppController: NSObject, NSApplicationDelegate {
         LaunchClock.mark("tool host made")
         let registry = toolHost.registry
         self.registry = registry
+        // Spill files older than 7 days go at launch, off the launch path, before the state folder's mode walk; a folder a
+        // session or connection uses now stays even when empty. Only the app itself prunes: a report run (`--shell-report`)
+        // knows none of a running app's sessions, so it deletes nothing.
+        let spillPruner = toolHost.spillPruner
+        if options == .app {
+            shell?.addStateMaintenance { spillPruner.ageOut(activeKeys: { registry.activeSpillKeys() }) }
+        }
         shell?.setProfilesSource(SettingsProfilesWiring.source(
             selector: toolHost.profiles, sessionProfiles: { registry.knownProfiles() }, stateDirectory: stateDirectory))
         shell?.setPasswordsSource(SettingsPasswordsWiring.source(provider: onePassword, stateDirectory: stateDirectory))

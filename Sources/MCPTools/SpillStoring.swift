@@ -42,3 +42,12 @@ public struct SpillRecord: Sendable, Equatable {
         self.bytes = bytes
     }
 }
+
+/// Deletes a session's spilled files once no reply of that session can be read again: the session registry's seam to the
+/// spill folder, so the registry opens no file of its own. The app's implementation is `ToolSpill.StateSpillPruner`.
+public protocol SpillPruning: Sendable {
+    /// Deletes the spill folder of the session `key` names (`ResponseContract.spillKey`) and the files in it that the
+    /// store wrote, unless one of `activeKeys`, the sessions and connections still known, would use the same folder.
+    /// Never throws: a file that cannot be removed is left for the launch's age-out.
+    func removeSessionFolder(forKey key: String, activeKeys: Set<String>)
+}

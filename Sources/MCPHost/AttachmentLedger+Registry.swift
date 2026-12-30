@@ -131,6 +131,16 @@ extension AttachmentLedger {
         }
     }
 
+    /// The spill keys still in use (`SessionRegistry.activeSpillKeys`): every session record's id and every live
+    /// connection's own key (`connection-<n>`), under one hold of the lock.
+    func spillKeys() -> Set<String> {
+        state.withLock { state in
+            Set(state.sessions.keys).union(state.liveConnections.map {
+                ResponseContract.spillKey(claudeSessionID: nil, connectionID: $0)
+            })
+        }
+    }
+
     /// Forgets a session for good and returns what it was.
     func remove(_ claudeSessionID: String) -> SessionRecord? {
         let removed = state.withLock { state in

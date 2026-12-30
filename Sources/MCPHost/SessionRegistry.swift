@@ -35,7 +35,10 @@ public enum SessionRegistryError: Error, Equatable, CustomStringConvertible, Sen
 ///   reattach with another profile closes a browser on the old one (`retireBrowser`).
 /// - The engine session is created on the first call that needs it, not at hello, so a connection
 ///   that only lists tools never builds a browser.
-/// - Everything goes through `BrowserEngine`; nothing here touches WebKit or the disk.
+/// - Everything goes through `BrowserEngine`; nothing here touches WebKit or the disk. A session that
+///   ends for good has its spill folder deleted through the `SpillPruning` seam (`end`, and
+///   `connectionEnded` for a connection's own folder), so the files are removed by the tool layer's
+///   store, not here.
 /// - State lives in the ledger only. The actor holds just the plumbing: in-flight creations and
 ///   the tasks that copy engine events into the ledger.
 public actor SessionRegistry {
@@ -44,6 +47,9 @@ public actor SessionRegistry {
     private let storage: ProfileStorage
     /// What each profile allows (ofs-5uz.7): read on every call that a profile can switch off.
     private let policies: any ProfilePolicyProviding
+    /// Deletes the spill folder of a session that ended for good, and of a connection that ended; nil keeps every
+    /// folder (tests that check no files).
+    private let spill: (any SpillPruning)?
     private let now: @Sendable () -> Date
     /// Called after a session gets a new name, so the menubar can show it at once instead of at
     /// its next once-a-second refresh. Runs on the registry's actor; it must only schedule work.
@@ -69,13 +75,16 @@ public actor SessionRegistry {
     /// app passes a `ProfileSelector` with the state folder's `profiles.json`; the default has no map). `sessionNamed` is
     /// called whenever a session gets a new name (see the property). `policies` says what each profile allows, read on
     /// every call; every profile allows everything by default. `detachedRetention` is how long a detached session is
-    /// kept, read at each detach (24 h by default; the app reads the Settings window's keep time, ofs-ml8.19).
+    /// kept, read at each detach (24 h by default; the app reads the Settings window's keep time, ofs-ml8.19). `spill`
+    /// deletes a session's spill folder when it ends for good (`end`) and a connection's when it ends
+    /// (`connectionEnded`); without one, nothing is deleted.
     public init(engine: any BrowserEngine, policies: any ProfilePolicyProviding = StandardProfilePolicies(),
                 profiles: any SessionProfileResolving = ProfileSelector(),
                 detachedRetention: @escaping @Sendable () -> TimeInterval = { SessionRegistry.defaultDetachedRetention },
+                spill: (any SpillPruning)? = nil,
                 sessionNamed: @escaping @Sendable () -> Void = {}) {
         self.init(engine: engine, ledger: AttachmentLedger(profiles: profiles, detachedRetention: detachedRetention),
-                  policies: policies, sessionNamed: sessionNamed)
+                  policies: policies, spill: spill, sessionNamed: sessionNamed)
     }
 
     init(
@@ -83,12 +92,14 @@ public actor SessionRegistry {
         ledger: AttachmentLedger,
         storage: ProfileStorage = ProfileStorage(),
         policies: any ProfilePolicyProviding = StandardProfilePolicies(),
+        spill: (any SpillPruning)? = nil,
         sessionNamed: @escaping @Sendable () -> Void = {}
     ) {
         self.engine = engine
         self.ledger = ledger
         self.storage = storage
         self.policies = policies
+        self.spill = spill
         self.now = ledger.now
         self.sessionNamed = sessionNamed
     }
@@ -210,16 +221,45 @@ public actor SessionRegistry {
         return kept
     }
 
-    /// Ends one session: unloads its engine session and forgets it. A later hello with the same
-    /// id starts fresh (this is what `/clear` and the `close` tool use).
+    /// Ends one session: unloads its engine session, forgets it and deletes its spill folder. A
+    /// later hello with the same id starts fresh (this is what `/clear` and the `close` tool use).
+    ///
+    /// Every path that forgets a session record comes through here (the `close` tool, expiry,
+    /// `endKnownSession`), so this is where a session's spilled files go: once the record is gone no
+    /// later reply can name them. The folder is deleted after the unload, which cuts short any call
+    /// still running in the session's pages, and before this returns, so a reply to the call that
+    /// ended the session goes out only once the files are gone; a reply written after that leaves a
+    /// folder for the launch's age-out. A detach never comes here, so a detached session's files
+    /// stay until it expires.
     public func end(claudeSessionID: String) async {
         creations[claudeSessionID]?.cancel()
         creations[claudeSessionID] = nil
         devStores[claudeSessionID] = nil
         devInputPins[claudeSessionID] = nil
         eventTasks.removeValue(forKey: claudeSessionID)?.cancel()
-        guard let record = ledger.remove(claudeSessionID), let session = record.engineSessionID else { return }
-        try? await engine.unload(session, depth: .terminateProcesses)
+        guard let record = ledger.remove(claudeSessionID) else { return }
+        if let session = record.engineSessionID { try? await engine.unload(session, depth: .terminateProcesses) }
+        removeSpillFolder(forKey: claudeSessionID)
+    }
+
+    /// A helper's connection ended (`HelperConnection`'s detach): deletes the spill folder of that connection's own key,
+    /// `connection-<n>`, which only a helper without a Claude session id writes to. Connection numbers are never reused
+    /// while the app runs, so no later reply can name that folder. A session's own folder is untouched: a detached
+    /// session keeps its files until it expires.
+    public func connectionEnded(_ connectionID: Int) {
+        removeSpillFolder(forKey: ResponseContract.spillKey(claudeSessionID: nil, connectionID: connectionID))
+    }
+
+    /// The keys of every spill folder a session or connection the registry knows may still write to or name: every
+    /// session record's id, attached or detached, and `connection-<n>` for every live connection. The launch's age-out
+    /// keeps these folders even when empty.
+    public nonisolated func activeSpillKeys() -> Set<String> {
+        ledger.spillKeys()
+    }
+
+    private func removeSpillFolder(forKey key: String) {
+        guard let spill, !key.isEmpty else { return }
+        spill.removeSessionFolder(forKey: key, activeKeys: ledger.spillKeys())
     }
 
     /// Ends every detached session whose keep-until has passed and returns their ids. The idle and

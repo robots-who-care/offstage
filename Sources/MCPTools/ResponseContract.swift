@@ -329,7 +329,13 @@ public struct ResponseContract: Sendable {
 
     /// The per-session folder name: the Claude session id, or the connection when there is none.
     static func sessionKey(for caller: CallerIdentity) -> String {
-        guard let session = caller.claudeSessionID, !session.isEmpty else { return "connection-\(caller.connectionID)" }
+        spillKey(claudeSessionID: caller.claudeSessionID, connectionID: caller.connectionID)
+    }
+
+    /// The key a session's spilled files are kept under: the Claude session id, or `connection-<n>` when the helper
+    /// gave none. The session registry names a session it ends by the same key (`SpillPruning`).
+    public static func spillKey(claudeSessionID: String?, connectionID: Int) -> String {
+        guard let session = claudeSessionID, !session.isEmpty else { return "connection-\(connectionID)" }
         return session
     }
 
