@@ -556,6 +556,9 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
             "not actionable: ref \(failure.ref) failed the \(failure.check.rawValue) check after waiting \(failure.waitedText) "
                 + "(\(failure.attempts) \(failure.attempts == 1 ? "try" : "tries")): \(failure.finding.description)"
                 + (failure.finding.isIntercepted ? "" : "; nothing was sent")
+        case .fillLocked(let lock) where lock.reason == .filledField:
+            "fill-locked: a field on tab \(lock.tab) still holds a secret Offstage filled, so that page, and pages that can reach it, "
+                + "are not scripted until the field is cleared or the page loads another document"
         case .fillLocked(let lock):
             "fill-locked: a secret filled on tab \(lock.tab) has not been submitted yet, so that page, and pages that can reach it, "
                 + "are not read or scripted until the form is submitted or the field is cleared"
@@ -888,6 +891,18 @@ public enum SecretActionFailure: String, Sendable, CaseIterable {
     case ambiguousTarget = "target matches more than one element"
     /// The field's value, read back after the fill (and after a retry per key in automatic mode), is not the secret (ofs-vhe.11).
     case notAccepted = "value not accepted"
+    /// A provider-resolved fill (ofs-57v.5): the credential provider refused the item for the security origin of the frame
+    /// that holds the target, or that frame has an opaque origin (a sandboxed frame, a data: document), which no item is for.
+    /// Nothing was read from the provider and nothing was typed.
+    case originMismatch = "item not for this frame's origin"
+    /// A provider-resolved fill (ofs-57v.5): the target's frame loaded another document, or the tab's page moved to another
+    /// web view, between the origin check and the moment the value would cross into the page. Nothing was typed after it.
+    case frameChanged = "the frame changed before the fill"
+    /// A provider-resolved fill (ofs-57v.5): the credential provider could not give the value (not set up, locked, waiting
+    /// for the person's approval, refused, out of requests, or failing). Nothing was typed.
+    case credentialUnavailable = "credential unavailable"
+    /// A provider-resolved fill (ofs-57v.5): the provider has no such item, or the item has no such field. Nothing was typed.
+    case itemNotFound = "item not found"
 
     /// What a secret-carrying action's error says.
     public var message: String { "fill failed: \(rawValue)" }

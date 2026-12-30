@@ -320,8 +320,12 @@ final class WebKitSession: TabLifecycleHandling {
 
     // MARK: Fill locks (the seam, ofs-5uz.7)
 
-    /// What the fill locks of the tabs `tab`'s page can reach looked like at one moment: how many times each has engaged.
-    typealias FillLockMark = [TabID: Int]
+    /// What the fill locks of the tabs `tab`'s page can reach looked like at one moment: how many times each has engaged,
+    /// and how many actions carrying a secret each has begun (ofs-57v.5).
+    struct FillLockMark {
+        var engagements: [TabID: Int] = [:]
+        var secretFills: [TabID: Int] = [:]
+    }
 
     /// The tabs whose pages `tab`'s page can reach by script, itself included: every tab with the same root opener (a
     /// popup reaches its opener through `window.opener`, an opener its popups by name). Unlike `blockingDialog`, sharing
@@ -339,15 +343,33 @@ final class WebKitSession: TabLifecycleHandling {
 
     /// The mark to compare against when a call that reads the page ends.
     func fillLockMark(for tab: WebKitTab) -> FillLockMark {
-        Dictionary(scriptReachable(from: tab).map { ($0.id, $0.fillLockState.engagements) }, uniquingKeysWith: max)
+        let reachable = scriptReachable(from: tab)
+        return FillLockMark(engagements: Dictionary(reachable.map { ($0.id, $0.fillLockState.engagements) }, uniquingKeysWith: max),
+                            secretFills: Dictionary(reachable.map { ($0.id, $0.secretFills.started) }, uniquingKeysWith: max))
     }
 
     /// The fill lock that blocks `tab` now, or one that engaged on a tab its page can reach since `mark` was taken and
     /// has been released since: a call that ran meanwhile may have read the secret, so its result must not come back.
-    /// A tab that became reachable since (a new popup) counts from zero.
+    /// An action carrying a secret that began on such a tab since counts the same way (`FillLock.Reason.filledField`,
+    /// ofs-57v.5). A tab that became reachable since (a new popup) counts from zero.
     func fillLock(blocking tab: WebKitTab, engagedSince mark: FillLockMark) -> FillLock? {
         if let held = fillLock(blocking: tab) { return held }
-        return scriptReachable(from: tab).first { $0.fillLockState.engagements > mark[$0.id, default: 0] }.map { FillLock(tab: $0.id) }
+        let reachable = scriptReachable(from: tab)
+        if let engaged = reachable.first(where: { $0.fillLockState.engagements > mark.engagements[$0.id, default: 0] }) {
+            return FillLock(tab: engaged.id)
+        }
+        return reachable.first { $0.secretFills.started > mark.secretFills[$0.id, default: 0] }.map { FillLock(tab: $0.id, reason: .filledField) }
+    }
+
+    /// The lock a field still holding a filled secret puts on `tab` (ofs-57v.5): the first tab `tab`'s page can reach whose
+    /// page may still hold one (`WebKitTab.holdsFilledSecret`), or nil. Asks only tabs that have run an action carrying a
+    /// secret, each within `timeout`. Evaluate checks it before the script runs, after a sign-in that failed without
+    /// clearing its fields too, when no fill lock is held any more.
+    func filledFieldLock(blocking tab: WebKitTab, timeout: Duration) async -> FillLock? {
+        for page in scriptReachable(from: tab) where page.secretFills.started > 0 {
+            if await page.holdsFilledSecret(timeout: timeout) { return FillLock(tab: page.id, reason: .filledField) }
+        }
+        return nil
     }
 
     /// The tab at the root of `tab`'s opener chain: `tab` itself unless a page opened it.

@@ -16,7 +16,7 @@ enum DOMQuietScript {
 
     /// The script as a document-start user script for every frame of the agent world.
     static func userScript(in world: WKContentWorld = WebViewFactory.agentWorld) -> WKUserScript {
-        WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
+        WKUserScript(source: ScriptSourceTap.sent(source), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
     }
 
     /// An expression for `ReaderScript.body(returning:)`: installs the script when this version is missing (a frame

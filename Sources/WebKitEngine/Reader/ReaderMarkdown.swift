@@ -9,7 +9,7 @@ import WebKit
 @MainActor
 enum MarkdownScript {
     /// The script's `VERSION`. A test checks that the two agree.
-    static let version = 1
+    static let version = 2
     static let globalName = "offstageMarkdown"
     static var source: String { MarkdownSource.text }
 

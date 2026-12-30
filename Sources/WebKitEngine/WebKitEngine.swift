@@ -11,7 +11,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// Applied to the summary and error text of every ordinary action, and to the agent's script
     /// results and errors (`evaluate`): pass the app's redaction set, so a registered secret that
     /// WebKit quotes back is replaced.
-    private let redactor: @Sendable (String) -> String
+    let redactor: @Sendable (String) -> String
 
     /// Whether the guarded cookie flush may be called. Tests turn it off for one engine, to run
     /// the public fallback without changing the process-wide SPI snapshot under other suites.
@@ -193,13 +193,18 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// The agent's script (ofs-5uz.7), in the page world or in `WebViewFactory.evaluateWorld`, never the agent world.
     /// The fill lock is checked before the script runs and again after it ends, whatever the outcome: a lock that
     /// engaged meanwhile (a secret fill on this tab or one its page can reach) drops the result or the exception,
-    /// either of which could hold the secret. The result's strings and keys and the error's text go through the
-    /// redactor here, before the tool encodes the result as JSON (whose escapes would hide a secret holding a quote or
-    /// a backslash from the response contract's redaction).
+    /// either of which could hold the secret. A field that still holds a secret an action filled, on this tab or one its
+    /// page can reach, refuses the script the same way, lock or no lock (`FillLock.Reason.filledField`, ofs-57v.5): after a
+    /// sign-in that failed without clearing its fields, a script could otherwise read the value. The result's strings and
+    /// keys and the error's text go through the redactor here, before the tool encodes the result as JSON (whose escapes
+    /// would hide a secret holding a quote or a backslash from the response contract's redaction).
     public func evaluate(_ script: String, arguments: [String: ScriptValue], world: ScriptWorld, in tab: TabID,
                          timeout: Duration) async throws(EngineError) -> ScriptValue {
         try await evaluate(script, arguments: arguments, world: world, repeatable: false, in: tab, timeout: timeout).value
     }
+
+    /// The longest evaluate's filled-field check (`WebKitSession.filledFieldLock`, ofs-57v.5) may take before the script.
+    static let filledFieldCheckLimit: Duration = .seconds(5)
 
     /// The agent's script as above, and for a repeatable one, once more in the new document when the page loaded another
     /// while it ran and the call got no answer (ofs-5uz.4, `WebKitTab.evaluateAgentScript(_:arguments:world:repeatable:timeout:mayRunAgain:)`).
@@ -214,7 +219,11 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         let outcome: Result<ScriptResult, EngineError>
         do {
             outcome = .success(try await session.whileUnblocked(target) { () async throws(EngineError) in
-                try await target.evaluateAgentScript(script, arguments: arguments, world: world, repeatable: repeatable, timeout: timeout) {
+                // A field that still holds a filled secret refuses the script, as a fill lock does (ofs-57v.5).
+                if let lock = await session.filledFieldLock(blocking: target, timeout: min(timeout, Self.filledFieldCheckLimit)) {
+                    throw .fillLocked(lock)
+                }
+                return try await target.evaluateAgentScript(script, arguments: arguments, world: world, repeatable: repeatable, timeout: timeout) {
                     () throws(EngineError) in
                     if let lock = session.fillLock(blocking: target) { throw .fillLocked(lock) }
                 }

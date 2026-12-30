@@ -1213,10 +1213,10 @@ def fill_no_paste(ctx):
 
 
 def fill_secret_nowhere(ctx):
-    """A secret fill into text-entry.html's password field, in a call with an ordinary field: the page holds the secret
-    (its length and checksum, read without the value), the reply verifies it without showing it, and it appears in no
-    reply, not in the trace (which keeps its length), the helper log or the spill folder. Then a secret the field does
-    not keep (the short password field keeps 4 characters) fails 'fill failed: value not accepted', still nowhere."""
+    """A secret fill into text-entry.html's password field, in a call with an ordinary field: the reply verifies it without
+    showing it, evaluate is then refused in both worlds while the field holds it (ofs-57v.5), and it appears in no reply,
+    not in the trace (which keeps its length), the helper log or the spill folder. Then a secret the field does not keep
+    (the short password field keeps 4 characters) fails 'fill failed: value not accepted', still nowhere."""
     check_fill_route(ctx)
     ensure_fixture_server()
     helper = ctx.helper()
@@ -1226,8 +1226,12 @@ def fill_secret_nowhere(ctx):
     outside, _ = split(reply.text)
     ctx.expect(not reply.is_error and reply.outcome == "Filled 2 fields.", f"outcome {reply.text}")
     ctx.expect(f"field 2: filled the field at ref {password}" in outside and f"field 2 {VERIFIED}" in outside, f"{outside}")
-    check = page_value(helper, CHECK_SCRIPT, arguments={"id": "secret"})
-    ctx.expect(check == {"length": len(FAKE_SECRET), "checksum": checksum(FAKE_SECRET)}, f"the page does not hold the secret: {check}")
+    # The field now holds a secret Offstage filled (ofs-57v.5), so evaluate is refused, in either world: no script reads it
+    # back, not even its length. The reply's verified line is the page's answer (compared in Offstage's private world).
+    for world in ("page", "isolated"):
+        refused = Reply(helper.call("evaluate", {"script": CHECK_SCRIPT, "world": world, "arguments": {"id": "secret"}}, timeout=60))
+        ctx.expect(refused.is_error and "still holds a secret Offstage filled" in refused.text,
+                   f"evaluate in the {world} world was not refused: {refused.text[:300]!r}")
     rejected = fill(helper, [{"ref": short, "value": FAKE_SECRET, "secret": True}])
     ctx.expect(rejected.is_error and rejected.outcome == "fill failed: value not accepted", f"outcome {rejected.outcome!r}")
     expect_secret_nowhere(ctx, helper, [reply, rejected])

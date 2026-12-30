@@ -84,8 +84,8 @@ enum PickerRefusal {
     }
 
     private static func ask(_ script: String, arguments: [String: Any], in webView: WKWebView) async -> Bool? {
-        let result = try? await webView.callAsyncJavaScript(
-            script, arguments: arguments, in: nil, contentWorld: WebViewFactory.agentWorld)
+        let result = try? await webView.callAsyncJavaScript(ScriptSourceTap.sent(
+            script), arguments: arguments, in: nil, contentWorld: WebViewFactory.agentWorld)
         return result as? Bool
     }
 

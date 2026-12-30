@@ -40,6 +40,11 @@ final class WebKitTab {
     private var formSubmissionItems = NSHashTable<WKBackForwardListItem>.weakObjects()
     /// Main-frame commits of this tab's views since it opened, page-cache restores included.
     private(set) var mainFrameCommits = 0
+    /// Document responses WebKit has let into frames below the main frame of this tab's views since it opened, each counted
+    /// before its frame can commit the document (`NavigationTracker.onSubframeResponse`). WebKit's public API does not say
+    /// which frame a response is for, so a secret fill bound to a subframe stops at any that comes after its frame's
+    /// document was confirmed (`SecretFillBinding.check`).
+    private(set) var subframeResponses = 0
     /// Views this tab has had replaced by the hosting switch.
     private(set) var replacedViews = 0
     /// Whether the current view has been in the live host window. Such a view never reaches `suspended` again
@@ -82,6 +87,7 @@ final class WebKitTab {
             settle?.mainFrameCommitted()
             self?.noteMainFrameCommit()
         }
+        navigationTracker.onSubframeResponse = { [weak self] in self?.subframeResponses += 1 }
         attachDelegates()
         host.apply(hosting, to: webView)
         currentViewWasLive = hosting == .live
@@ -544,9 +550,17 @@ final class WebKitTab {
     /// An action at a ref waits for its element to be actionable first (ofs-vhe.13, `performChecked`): visible, enabled,
     /// editable, stable and receiving events as the action needs, retried until they pass or the actionability cap runs
     /// out, then the router, whose routes, fallthrough and refusals are those of a ref.
+    ///
+    /// An action carrying a secret is counted (`secretFills`), from its start to its end, for evaluate's filled-field check
+    /// (ofs-57v.5): it may leave a field holding the secret.
     func perform(_ action: PageAction, sensitivity: ActionSensitivity, redact: @escaping @Sendable (String) -> String,
                  timeout: Duration, attempt: InputAttempt? = nil) async throws(EngineError) -> ActionOutcome {
         let attempt = attempt ?? InputAttempt()
+        if sensitivity == .carriesSecret {
+            secretFills.started += 1
+            secretFills.inFlight += 1
+        }
+        defer { if sensitivity == .carriesSecret { secretFills.inFlight -= 1 } }
         // With no input route left the router fails at once, before anything is sent: no read and no check for a target it
         // cannot act on.
         guard firstInputRoute(for: action) != nil else {
@@ -606,7 +620,7 @@ final class WebKitTab {
         javaScriptArguments[AgentScript.endKeyName] = call.key
         let source = AgentScript.wrapped(body)
         let commitsBefore = mainFrameCommits
-        webView.callAsyncJavaScript(source, arguments: javaScriptArguments, in: nil, in: world.contentWorld) { [weak self] result in
+        webView.callAsyncJavaScript(ScriptSourceTap.sent(source), arguments: javaScriptArguments, in: nil, in: world.contentWorld) { [weak self] result in
             call.answered(result)
             self?.forgetAnswered(call)
             switch result {
@@ -705,7 +719,7 @@ final class WebKitTab {
             return
         }
         call.endSent()
-        view.callAsyncJavaScript(AgentScript.endSource, arguments: ["id": call.id, "key": call.key], in: nil,
+        view.callAsyncJavaScript(ScriptSourceTap.sent(AgentScript.endSource), arguments: ["id": call.id, "key": call.key], in: nil,
                                  in: call.world.contentWorld) { result in
             call.endAnswered(found: (try? result.get()) as? Bool ?? false)
             answered?()
@@ -719,7 +733,7 @@ final class WebKitTab {
         let result: Result<ScriptValue, EngineError>
         do {
             result = try await awaitCallback("script", timeout: timeout) { done in
-                webView.callAsyncJavaScript(script, arguments: javaScriptArguments, in: nil, in: WebViewFactory.agentWorld) { outcome in
+                webView.callAsyncJavaScript(ScriptSourceTap.sent(script), arguments: javaScriptArguments, in: nil, in: WebViewFactory.agentWorld) { outcome in
                     switch outcome {
                     case .success(let value): done(.success(ScriptValue(javaScriptResult: value)))
                     case .failure(let error): done(.failure(.scriptFailed(error.localizedDescription)))
@@ -768,6 +782,53 @@ final class WebKitTab {
     func releaseFillLock() {
         fillLockState.isHeld = false
     }
+
+    // MARK: Filled secrets (ofs-57v.5)
+
+    /// The actions carrying a secret this tab has run: how many began, and how many are running now.
+    struct SecretFillCounts: Equatable {
+        var started = 0
+        var inFlight = 0
+    }
+
+    private(set) var secretFills = SecretFillCounts()
+
+    /// Whether this page may still hold a secret an action filled (ofs-57v.5), for evaluate's refusal
+    /// (`WebKitSession.filledFieldLock`): a secret fill is running; or one went into a field the private world could not
+    /// register and the main frame has not committed another document since; or a frame's secret field registry
+    /// (`offstageSecretFields.heldCount`) counts a field that is still in its document and not empty. A tab that never ran
+    /// one holds none and is not asked. Fails safe: when the main frame does not answer, or a frame does not answer (or
+    /// the enumeration leaves frames out) after a secret went into a frame below the main one, the page counts as holding
+    /// one. Everything runs within `timeout`.
+    func holdsFilledSecret(timeout: Duration) async -> Bool {
+        guard secretFills.started > 0 else { return false }
+        if secretFills.inFlight > 0 { return true }
+        let record = reader.secretFillRecord
+        if let generation = record.unregisteredGeneration, generation == reader.commitGeneration { return true }
+        let deadline = ContinuousClock.now + timeout
+        let list: ReaderFrameList
+        do {
+            list = try await ReaderFrames(webView: webView).enumerate(timeout: timeout)
+        } catch {
+            return true
+        }
+        if !list.isComplete && record.inSubframe { return true }
+        for frame in list.frames {
+            let left = ContinuousClock.now.duration(to: deadline)
+            do {
+                guard left > .zero else { throw EngineError.timedOut(operation: "filled-field check") }
+                let count = try await ReaderScript.call(Self.heldCountExpression, in: webView, frame: frame.info, documentId: frame.key,
+                                                        timeout: left)
+                if (count as? NSNumber)?.intValue != 0 { return true }
+            } catch {
+                if frame.isMainFrame || record.inSubframe { return true }
+            }
+        }
+        return false
+    }
+
+    /// How many fields of a frame's document still hold a filled secret (the reader script's registry).
+    static let heldCountExpression = "offstageSecretFields.heldCount()"
 
     // MARK: Events
 

@@ -45,6 +45,9 @@ final class NavigationTracker: NSObject, WKNavigationDelegate {
     /// Called on every main-frame commit, back-forward restores from the page cache included: the reader bridge's
     /// document counter (`ReaderBridge.mainFrameCommitted`).
     var onMainFrameCommit: (@MainActor () -> Void)?
+    /// Called for every document response WebKit lets into a frame below the main frame, before that frame can commit the
+    /// document: a provider-resolved secret fill bound to a subframe counts them (`WebKitTab.subframeResponses`).
+    var onSubframeResponse: (@MainActor () -> Void)?
     /// Called when the page's web content process ends (a crash, or `killWebContentProcess`).
     var onWebContentProcessTerminated: (@MainActor () -> Void)?
     private var records: [ObjectIdentifier: Record] = [:]
@@ -233,7 +236,10 @@ final class NavigationTracker: NSObject, WKNavigationDelegate {
     func webView(
         _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse
     ) async -> WKNavigationResponsePolicy {
-        guard navigationResponse.isForMainFrame else { return .allow }
+        guard navigationResponse.isForMainFrame else {
+            onSubframeResponse?()
+            return .allow
+        }
         let http = navigationResponse.response as? HTTPURLResponse
         if let http { provisional?.statusCode = http.statusCode }
         if let download = BlockedDownload(navigationResponse) {

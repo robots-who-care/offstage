@@ -291,6 +291,22 @@ struct EvaluateToolTests {
         #expect(reply.page == nil)
     }
 
+    @Test("a field still holding a filled secret refuses the call with its own fill-locked text and how to end it (ofs-57v.5)")
+    func filledFieldLocked() async throws {
+        let rig = Rig()
+        await rig.engine.serve(page)
+        try await rig.open()
+        let tab = try await rig.onlyTab()
+        await rig.engine.answerEvaluate(with: .failure(.fillLocked(FillLock(tab: tab, reason: .filledField))))
+
+        let reply = try await rig.evaluate(["script": "return document.querySelector('input[type=password]').value"])
+
+        #expect(reply.isError)
+        #expect(reply.outcome.hasPrefix("fill-locked: a field on tab \(tab) still holds a secret Offstage filled"))
+        #expect(reply.outcome.hasSuffix("Clear the filled field first (fill it with an empty value), or move on to another page, then try again."))
+        #expect(reply.page == nil)
+    }
+
     // MARK: Failures
 
     @Test("an exception names its type and line, with its message only in the untrusted block; a syntax error says nothing ran")

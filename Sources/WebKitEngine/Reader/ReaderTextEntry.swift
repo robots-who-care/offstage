@@ -9,7 +9,7 @@ import WebKit
 @MainActor
 enum TextEntryScript {
     /// The script's `VERSION`. A test checks that the two agree.
-    static let version = 2
+    static let version = 3
     static let globalName = "offstageTextEntry"
     static var source: String { TextEntrySource.text }
 
@@ -40,9 +40,12 @@ struct TextEntryJudgement {
     let tag: String
     /// The maxlength the browser applies to typing, or nil.
     let maxLength: Int?
-    /// The field's value before the fill. Page text: never logged, never in an outcome or an error.
+    /// The field's value before the fill. Page text: never logged, never in an outcome or an error. Empty when `held`.
     let old: String
     let oldLength: Int
+    /// The field (or a box of its group) still holds a secret a fill put there (ofs-57v.5): an ordinary fill into it is
+    /// answered as a secret fill is, and may only replace the value.
+    let held: Bool
     let oneTimeCode: Bool
     /// The one-time-code group's boxes, as script refs in document order, when the target is one of them.
     let group: [String]?
@@ -57,6 +60,7 @@ struct TextEntryJudgement {
         old = object["old"] as? String ?? ""
         oldLength = (object["oldLength"] as? NSNumber)?.intValue ?? 0
         oneTimeCode = object["oneTimeCode"] as? Bool ?? false
+        held = object["held"] as? Bool ?? false
         group = ((object["group"] as? [String: Any])?["refs"] as? [Any])?.compactMap { $0 as? String }
     }
 
@@ -111,21 +115,24 @@ extension ReaderBridge {
     /// A fill at a ref on the SPI route.
     func enterText(_ ref: String, text: String, replacing: Bool, mode: TextEntryMode, sensitivity: ActionSensitivity,
                    redact: @escaping @Sendable (String) -> String, timeout: Duration) async throws(EngineError) -> ActionOutcome {
-        let secret = sensitivity == .carriesSecret
+        let carriesSecret = sensitivity == .carriesSecret
         let deadline = ScriptDeadline(timeout)
         let target = try await resolve(ref, timeout: try deadline.remaining())
         guard let scriptRef = target.scriptRef, let frame = target.frame else {
             // A uid line the read's join did not reach: the private world cannot judge, focus or read the element back. The read
             // still says what kind of field it is, when it can (ofs-ci7): the fill tool's submit needs a single-line input.
             if mode == .perKey { throw .targetRefused(ref, reason: .unreachable) }
+            // Nor can it register the field as holding a secret (ofs-57v.5): evaluate stays refused on this document instead.
+            if carriesSecret { recordUnregisteredSecretFill(inSubframe: target.frame?.isMainFrame != true) }
             let outcome = try await pasteByNode(ref, uid: target.line.uid, text: text, replacing: replacing, sensitivity: sensitivity,
                                                 redact: redact, deadline: deadline)
-            return ActionOutcome(summary: secret ? ActionOutcome.unverifiedFillSummary : outcome.summary,
+            return ActionOutcome(summary: carriesSecret ? ActionOutcome.unverifiedFillSummary : outcome.summary,
                                  textEntry: TextEntryReport(entry: .pasteStyle, verified: false, unreadable: .unreachable,
                                                             fieldKind: target.line.element?.fieldKind))
         }
-        let place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
-        let judgement = try await judge(place, text: text, replacing: replacing, deadline: deadline)
+        var place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
+        let judgement = try await judge(&place, text: text, replacing: replacing, carriesSecret: carriesSecret, deadline: deadline)
+        let secret = carriesSecret || judgement.held
         let plan = try Self.plan(judgement, text: text, replacing: replacing, mode: mode, keyPress: SPIRegistry.isUsable(.interactionKeyPress),
                                  route: .spi, inFrame: !frame.isMainFrame)
         // A group's boxes take one character each: the plan has already held the text to the group's size.
@@ -188,12 +195,13 @@ extension ReaderBridge {
     /// measured on them). A per-key fill, or a one-time-code group in automatic mode, has no input route here.
     func enterTextByScript(_ target: ElementTarget, text: String, replacing: Bool, mode: TextEntryMode, sensitivity: ActionSensitivity,
                            redact: @escaping @Sendable (String) -> String, timeout: Duration) async throws(EngineError) -> ActionOutcome {
-        let secret = sensitivity == .carriesSecret
+        let carriesSecret = sensitivity == .carriesSecret
         let deadline = ScriptDeadline(timeout)
         if mode == .perKey { throw .capabilityUnavailable(Self.perKeyDetail, gap: .notOnRoute(.script)) }
         let (ref, scriptRef, frame) = try await scriptTarget(target, action: "fill", deadline: deadline)
-        let place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
-        let judgement = try await judge(place, text: text, replacing: replacing, deadline: deadline)
+        var place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
+        let judgement = try await judge(&place, text: text, replacing: replacing, carriesSecret: carriesSecret, deadline: deadline)
+        let secret = carriesSecret || judgement.held
         let plan = try Self.plan(judgement, text: text, replacing: replacing, mode: mode, keyPress: false, route: .script)
         let lease = TimerThrottlingLeases.acquire(webView.configuration.preferences)
         defer { if lease { TimerThrottlingLeases.release(webView.configuration.preferences) } }
@@ -201,6 +209,7 @@ extension ReaderBridge {
         let summary: String
         let route: ActionRoute
         if judgement.kind == .fixed {
+            try InputAttempt.checkSecretBinding()
             InputAttempt.willSend()
             let reply = try await callInFrame(ScriptInputScript.expression("fill(ref, text, replacing, secret)"),
                                               ["ref": scriptRef, "text": text, "replacing": replacing, "secret": secret],
@@ -208,6 +217,7 @@ extension ReaderBridge {
             summary = try Self.fillSummary(reply, ref: ref, replacing: replacing)
             route = .script
         } else {
+            try InputAttempt.checkSecretBinding()
             InputAttempt.willSend()
             let reply = try await callInFrame(TextEntryScript.expression("paste(ref, text, replacing, secret)"),
                                               ["ref": scriptRef, "text": text, "replacing": replacing, "secret": secret],
@@ -234,7 +244,7 @@ extension ReaderBridge {
     func enterTextByNSEvent(_ ref: String, text: String, replacing: Bool, mode: TextEntryMode, sensitivity: ActionSensitivity,
                             redact: @escaping @Sendable (String) -> String, timeout: Duration,
                             sender: NSEventSender) async throws(EngineError) -> ActionOutcome {
-        let secret = sensitivity == .carriesSecret
+        let carriesSecret = sensitivity == .carriesSecret
         let deadline = ScriptDeadline(timeout)
         if mode == .pasteStyle { throw NSEventInput.gap(NSEventInput.pasteDetail) }
         let target = try await resolve(ref, timeout: try deadline.remaining())
@@ -242,8 +252,9 @@ extension ReaderBridge {
             if mode == .perKey { throw .targetRefused(ref, reason: .unreachable) }
             throw NSEventInput.gap(NSEventInput.unreachableReason)
         }
-        let place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
-        let judgement = try await judge(place, text: text, replacing: replacing, deadline: deadline)
+        var place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
+        let judgement = try await judge(&place, text: text, replacing: replacing, carriesSecret: carriesSecret, deadline: deadline)
+        let secret = carriesSecret || judgement.held
         let plan = try Self.plan(judgement, text: text, replacing: replacing, mode: mode, keyPress: true, route: .nsevent,
                                  inFrame: !frame.isMainFrame)
         if plan.groupRefs == nil { try Self.refuseSecretTooLong(judgement, text: text, replacing: replacing, secret: secret) }
@@ -274,6 +285,10 @@ extension ReaderBridge {
         let ref: String
         let scriptRef: String
         let frame: ReaderReadFrame
+        /// What `verify` does with the secret field registry afterwards (ofs-57v.5; `offstageTextEntry.verify`'s `mark`):
+        /// "remember" after a secret fill, "forget" after an ordinary fill that replaces a held field's value, else "".
+        /// `judge` sets it.
+        var mark = ""
     }
 
     /// How a fill will enter its text, decided before anything is sent.
@@ -365,14 +380,35 @@ extension ReaderBridge {
 
     // MARK: Steps
 
-    private func judge(_ place: EntryPlace, text: String, replacing: Bool, deadline: ScriptDeadline) async throws(EngineError) -> TextEntryJudgement {
-        let reply = try await callInFrame(TextEntryScript.expression("judge(ref, length, replacing)"),
-                                          ["ref": place.scriptRef, "length": text.count, "replacing": replacing],
+    /// Judges the target; for a fill carrying a secret, the private world registers the field as holding one before
+    /// anything is sent (ofs-57v.5). A field that still holds a filled secret takes an ordinary fill only when it replaces
+    /// the value: appending would need the old value, which never leaves the private world. Sets `place.mark` for `verify`.
+    private func judge(_ place: inout EntryPlace, text: String, replacing: Bool, carriesSecret: Bool,
+                       deadline: ScriptDeadline) async throws(EngineError) -> TextEntryJudgement {
+        let reply = try await callInFrame(TextEntryScript.expression("judge(ref, length, replacing, secret)"),
+                                          ["ref": place.scriptRef, "length": text.count, "replacing": replacing, "secret": carriesSecret],
                                           frame: place.frame, ref: place.ref, timeout: try deadline.remaining())
         guard let object = reply as? [String: Any] else { throw .scriptFailed("the text entry script returned nothing") }
         try Self.throwIfStale(object, ref: place.ref)
         guard let judgement = TextEntryJudgement(object) else { throw .scriptFailed("the text entry script could not judge the field") }
+        if carriesSecret {
+            place.mark = "remember"
+            if !place.frame.isMainFrame { secretFillRecord.inSubframe = true }
+        } else if judgement.held {
+            guard replacing else { throw Self.heldAppendRefusal }
+            place.mark = "forget"
+        }
         return judgement
+    }
+
+    /// An ordinary fill that would append to a field still holding a filled secret (ofs-57v.5).
+    static let heldAppendRefusal = EngineError.invalidRequest(
+        "the field holds a secret that a fill put there, so a fill can only replace its value (or clear it), never add to it")
+
+    /// Notes a secret fill whose field the private world cannot reach, so cannot register (ofs-57v.5).
+    private func recordUnregisteredSecretFill(inSubframe: Bool) {
+        secretFillRecord.unregisteredGeneration = commitGeneration
+        if inSubframe { secretFillRecord.inSubframe = true }
     }
 
     /// SPI text input by node id, through the input actor's secret and redaction policy.
@@ -382,6 +418,7 @@ extension ReaderBridge {
             throw InputAttempt.routeCannot(.targetUnaddressable, .capabilityUnavailable(
                 "fill on the SPI route needs an element with a WebKit node id; this widget has a script ref only", gap: .notOnRoute(.spi)))
         }
+        await nodePasteHook?()
         return try await input.perform(.fill(.node(uid), text: text, replacing: replacing, entry: .pasteStyle), sensitivity: sensitivity,
                                        redact: redact, timeout: try deadline.remaining())
     }
@@ -429,6 +466,8 @@ extension ReaderBridge {
                         break
                     }
                 }
+                // A provider-resolved secret goes in only while its frame still holds the document it was bound to (ofs-57v.5).
+                try InputAttempt.checkSecretBinding()
                 if let sender {
                     try await sender.typeKey(String(character), deadline: deadline.instant)
                 } else {
@@ -510,8 +549,9 @@ extension ReaderBridge {
                         deadline: ScriptDeadline) async throws(EngineError) -> Verification {
         let object: [String: Any]
         do {
-            object = try await call(place, "verify(refs, old, text, replacing, secret)",
-                                    ["refs": refs, "old": old, "text": text, "replacing": replacing, "secret": secret], deadline: deadline)
+            object = try await call(place, "verify(refs, old, text, replacing, secret, mark)",
+                                    ["refs": refs, "old": old, "text": text, "replacing": replacing, "secret": secret, "mark": place.mark],
+                                    deadline: deadline)
         } catch {
             // The input was sent; an element the page replaced or a document it left cannot be read back, which is no failure of
             // the fill. Any other error (a timeout) is the action's answer.

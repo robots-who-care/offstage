@@ -18,15 +18,26 @@
 //
 // The text of a fill arrives as a call argument only. For a secret, nothing here returns, logs or stores it, or any value
 // read back: `verify` answers only whether the value matches.
+//
+// Fields a secret went into (ofs-57v.5): `judge` adds the target (and a one-time-code group's boxes) to the document's
+// `offstageSecretFields` registry (offstage-reader.js) before any of the secret is sent, and `verify` marks a field that
+// holds a value afterwards as autofilled and obscured, WebKit's own marking (public on macOS 27: the
+// `autofillScriptingEnabled` switch of this world exposes `autofilled` and `autofilledAndObscured`; where they are
+// missing only the registry marks it). Obscured, a text field draws its value as discs, as a password field does, and
+// WebKit's text extraction leaves an autofilled field's text out. An ordinary fill into a field that still holds a
+// filled secret is answered as a secret fill is: `judge` returns no old value for it (`held`), `verify` only whether
+// the value matches; when such a fill replaces the value and matches, the field leaves the registry and loses the mark.
 (() => {
   'use strict';
-  const VERSION = 2;
+  const VERSION = 3;
   const installed = globalThis.offstageTextEntry;
   if (installed && installed.version === VERSION) return VERSION;
   const reader = globalThis.offstageReader;
   if (!reader || typeof reader.typingKind !== 'function' || typeof reader.editingHostOf !== 'function') {
     throw new Error('offstage-text-entry: the reader script is missing');
   }
+  const secretFields = globalThis.offstageSecretFields;
+  if (!secretFields || typeof secretFields.holds !== 'function') throw new Error('offstage-text-entry: the secret field registry is missing');
 
   /** Input types a one-time-code box can be. */
   const BOX_TYPES = new Set(['text', 'tel', 'number', 'password', 'search']);
@@ -133,26 +144,47 @@
   const tokens = value => String(value || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
 
   /**
-   * What the ref's element is, for the fill: `{status: 'ok', kind, tag, maxLength, old, oldLength, oneTimeCode, group?}` or
-   * its stale state. `old` is the value now (page text); `group` (`{refs, index, count}`, the boxes' script refs in order)
-   * only when replacing with a text of at least two characters.
+   * What the ref's element is, for the fill: `{status: 'ok', kind, tag, maxLength, old, oldLength, oneTimeCode, held,
+   * group?}` or its stale state. `old` is the value now (page text), empty when the field (or a box of its group) still
+   * holds a filled secret (`held`); `group` (`{refs, index, count}`, the boxes' script refs in order) only when replacing
+   * with a text of at least two characters. With `secret`, the field and its group's boxes join the secret field registry
+   * here, before anything is sent.
    */
-  const judge = (ref, length, replacing) => {
+  const judge = (ref, length, replacing, secret) => {
     const target = lookup(ref);
     if (!target.element) return target.found;
     const el = target.element;
     const kind = kindOf(el);
-    const old = kind === 'value' || kind === 'fixed' || kind === 'editable' ? valueOf(el) : '';
+    const group = replacing && length >= 2 ? groupOf(el) : null;
+    const held = secretFields.holds(el) || (group ? group.some(box => secretFields.holds(box)) : false);
+    const value = kind === 'value' || kind === 'fixed' || kind === 'editable' ? valueOf(el) : '';
     const out = {
-      status: 'ok', kind, tag: el.localName, role: reader.roleOf(el), maxLength: maxLengthOf(el), old, oldLength: graphemes(old).length,
+      status: 'ok', kind, tag: el.localName, role: reader.roleOf(el), maxLength: maxLengthOf(el), old: held ? '' : value,
+      oldLength: graphemes(value).length,
       oneTimeCode: el.localName === 'input' && tokens(el.getAttribute('autocomplete')).includes('one-time-code'),
-      disabled: reader.isDisabled(el), readOnly: reader.isReadOnly(el),
+      disabled: reader.isDisabled(el), readOnly: reader.isReadOnly(el), held,
     };
-    if (replacing && length >= 2) {
-      const group = groupOf(el);
-      if (group) out.group = { refs: group.map(box => reader.refFor(box)), index: group.indexOf(el), count: group.length };
-    }
+    if (group) out.group = { refs: group.map(box => reader.refFor(box)), index: group.indexOf(el), count: group.length };
+    if (secret) for (const field of group || [el]) secretFields.add(field);
     return out;
+  };
+
+  /** Marks a field that holds a secret as WebKit marks an autofilled one, obscured, where this world has the properties. */
+  const markFilled = el => {
+    if (el.localName !== 'input' || !('autofilledAndObscured' in el)) return;
+    try {
+      el.autofilled = true;
+      el.autofilledAndObscured = true;
+    } catch (error) { /* a WebKit without the setters: the registry alone marks it */ }
+  };
+
+  /** Takes WebKit's autofill mark off a field that no longer holds a filled secret. */
+  const unmarkFilled = el => {
+    if (el.localName !== 'input' || !('autofilled' in el)) return;
+    try {
+      el.autofilledAndObscured = false;
+      el.autofilled = false;
+    } catch (error) { /* as above */ }
   };
 
   /** Focuses `el` (its editing host for editable content) from this world, with no click, and places the caret: 'end' after
@@ -338,9 +370,12 @@
    * the fill should have produced: `text` when replacing, `old` followed by `text` when appending; editable content compared
    * as a person reads it, a text area with its line breaks as \n. A group's value is its boxes' values joined. A promise of
    * `{status: 'ok', match}`, plus for an ordinary fill (`secret` false) `shown` (cut to SHOWN_LIMIT characters), `shownLength`
-   * and `expectedLength`; or a stale state. For a secret only `match` leaves this function.
+   * and `expectedLength`; or a stale state. For a secret only `match` leaves this function. `mark`: 'remember' after a
+   * secret fill (each field that holds a value is marked autofilled and obscured, and stays in the registry, match or not),
+   * 'forget' after an ordinary fill that replaced a held field's value (on a match the fields leave the registry and the
+   * mark), anything else nothing.
    */
-  const verify = async (refs, old, text, replacing, secret) => {
+  const verify = async (refs, old, text, replacing, secret, mark) => {
     await turn();
     await turn();
     const elements = [];
@@ -355,6 +390,17 @@
     const shown = elements.length > 1 ? elements.map(el => (typeof el.value === 'string' ? el.value : '')).join('') : valueOf(first);
     const expected = replacing ? String(text) : String(old) + String(text);
     const match = normalize(shown) === normalize(expected);
+    if (mark === 'remember') {
+      for (const el of elements) {
+        secretFields.add(el);
+        if (valueOf(el) !== '') markFilled(el);
+      }
+    } else if (mark === 'forget' && match) {
+      for (const el of elements) {
+        secretFields.forget(el);
+        unmarkFilled(el);
+      }
+    }
     if (secret) return { status: 'ok', match };
     const parts = graphemes(shown);
     return { status: 'ok', match, shown: parts.length > SHOWN_LIMIT ? parts.slice(0, SHOWN_LIMIT).join('') : shown,

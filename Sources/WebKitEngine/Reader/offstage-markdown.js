@@ -39,7 +39,7 @@
 // `escapeLineStart`), so the text stays close to innerText's size.
 (() => {
   'use strict';
-  const VERSION = 1;
+  const VERSION = 2;
   const installed = globalThis.offstageMarkdown;
   if (installed && installed.version === VERSION) return VERSION;
   const reader = globalThis.offstageReader;
@@ -621,6 +621,8 @@
   const convert = (base, options) => {
     const targets = makeTargets(base);
     const settings = options || {};
+    // Fields a secret was filled into (ofs-57v.5, offstage-reader.js's registry): nothing from inside one is written.
+    const secretFields = globalThis.offstageSecretFields || null;
     let elements = 0;
     let truncated = false;
     const rowStack = [];
@@ -670,6 +672,10 @@
       const cs = styleOf(el);
       if (!cs || cs.display === 'none') return;
       if (tag === 'input' && el.type === 'hidden') return;
+      if (secretFields && secretFields.has(el)) {
+        if (isBlockDisplay(cs.display)) w.requireBreak(1);
+        return;
+      }
       const display = cs.display;
       const visible = cs.visibility === 'visible';
 

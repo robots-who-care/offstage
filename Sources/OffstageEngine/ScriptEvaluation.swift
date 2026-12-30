@@ -126,11 +126,26 @@ extension ScriptValue {
 /// around its capture (ofs-5uz.11, the screenshot part of ofs-5uz.12). Nothing engages a lock yet: ofs-57v.7 engages it
 /// on a secret fill, releases it when the submit completes or the field clears, and adds `read`; ofs-5uz.12 adds fetch
 /// bodies.
+///
+/// A field that still holds a secret Offstage filled refuses `evaluate` the same way (ofs-57v.5, `Reason.filledField`):
+/// after a sign-in that failed without clearing the form, the lock may have lifted, but a script could still read the
+/// field's value.
 public struct FillLock: Sendable, Equatable {
+    /// What holds the page.
+    public enum Reason: Sendable, Equatable {
+        /// A secret filled on the tab has not been submitted yet (ofs-57v.7 engages and releases it).
+        case awaitingSubmit
+        /// A field on the tab still holds a secret Offstage filled into it, in the document it was filled in (ofs-57v.5),
+        /// or a secret fill on the tab is under way.
+        case filledField
+    }
+
     /// The tab whose page holds the filled secret.
     public let tab: TabID
+    public let reason: Reason
 
-    public init(tab: TabID) {
+    public init(tab: TabID, reason: Reason = .awaitingSubmit) {
         self.tab = tab
+        self.reason = reason
     }
 }

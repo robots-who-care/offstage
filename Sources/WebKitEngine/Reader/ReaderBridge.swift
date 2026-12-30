@@ -215,9 +215,27 @@ final class ReaderBridge {
     private var retiredOrder: [(read: Int, refs: [String])] = []
     static let retiredReads = 8
 
+    /// What secret fills have left in this tab's documents, beyond the private world's own registry
+    /// (`offstageSecretFields`, ofs-57v.5), for evaluate's filled-field check (`WebKitTab.holdsFilledSecret`).
+    struct SecretFillRecord: Equatable {
+        /// A secret went into a frame below the main frame: a frame enumeration that leaves frames out cannot clear the page.
+        var inSubframe = false
+        /// The main-frame commit generation of the latest secret fill whose field the private world could not reach (a uid
+        /// line the join missed), so could not register: until the main frame commits another document, the page counts as
+        /// holding a filled secret.
+        var unregisteredGeneration: Int?
+    }
+
+    var secretFillRecord = SecretFillRecord()
+
     /// Tests only: awaited at each `ReaderReadStep` of a read, with the read's token. An error it throws fails the read
     /// at that step; a hook that waits holds the read there. nil in the product.
     var stepHook: (@MainActor (ReaderReadStep, String) async throws(EngineError) -> Void)?
+
+    /// Tests only (`SecretFillTests`, nil in the product): awaited just before a fill hands its text to the SPI route's paste
+    /// by node id, after the route's last call into the field's frame, so a test can load another document into the frame
+    /// there.
+    var nodePasteHook: (@MainActor () async -> Void)?
 
     /// Tests only (`DOMReaderTests`): applied to the extraction's text before it is parsed, to stand for a WebKit whose JSON
     /// changed (ofs-xqd.23). Internal to the module like `stepHook`: no product code sets it, so it is nil in the product.

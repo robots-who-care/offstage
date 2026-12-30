@@ -79,6 +79,7 @@ final class InputActor {
         } catch {
             throw InputAttempt.routeCannot(.unavailable(request.feature.rawValue), EngineError(error))
         }
+        try InputAttempt.checkSecretBinding()
         let sentBefore = InputAttempt.willSend()
         do {
             return try await SPIWebView(webView).perform(request, timeout: remaining).summary
@@ -95,7 +96,7 @@ final class InputActor {
     private func awaitScrollSettled(deadline: ContinuousClock.Instant) async {
         var previous: [Double]?
         while ContinuousClock.now < deadline, !Task.isCancelled {
-            let offset = try? await webView.callAsyncJavaScript("return [scrollX, scrollY]", arguments: [:], in: nil,
+            let offset = try? await webView.callAsyncJavaScript(ScriptSourceTap.sent("return [scrollX, scrollY]"), arguments: [:], in: nil,
                                                                contentWorld: WebViewFactory.agentWorld) as? [Double]
             if let offset, offset == previous { return }
             previous = offset

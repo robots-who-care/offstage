@@ -154,7 +154,7 @@ public enum NativePopupSuppression {
         if isRevealed { hiddenWebViews.remove(webView) } else { hiddenWebViews.add(webView) }
         InjectionScope.setRevealed(isRevealed, for: webView)
         let script = "globalThis.\(PopupGuardScript.stateName).enabled = \(!isRevealed);"
-        webView.evaluateJavaScript(script, in: nil, in: guardWorld) { _ in }
+        webView.evaluateJavaScript(ScriptSourceTap.sent(script), in: nil, in: guardWorld) { _ in }
     }
 
     /// Drops `webView` from the hidden set and the reveal state: the hosting switch replaced it (ofs-3jg.3), so nothing
@@ -327,7 +327,7 @@ enum PopupGuardScript {
 
     @MainActor
     static func userScript(in world: WKContentWorld) -> WKUserScript {
-        WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
+        WKUserScript(source: ScriptSourceTap.sent(source), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
     }
 
     /// Capture listeners on the window, added before any page script runs, so a page listener

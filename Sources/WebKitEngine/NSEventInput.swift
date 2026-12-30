@@ -266,7 +266,7 @@ final class NSEventSender {
         guard left > .zero, !Task.isCancelled else { return }
         let webView = webView
         _ = try? await awaitCallback("animation frames", timeout: min(left, .seconds(1))) { (done: @escaping @Sendable (Bool) -> Void) in
-            webView.callAsyncJavaScript(Self.framesScript, arguments: ["n": count], in: nil, in: WebViewFactory.agentWorld) { _ in done(true) }
+            webView.callAsyncJavaScript(ScriptSourceTap.sent(Self.framesScript), arguments: ["n": count], in: nil, in: WebViewFactory.agentWorld) { _ in done(true) }
         }
     }
 
@@ -338,7 +338,7 @@ final class NSEventSender {
         var previous: [Double]?
         while ContinuousClock.now < deadline, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(60))
-            let offset = try? await webView.callAsyncJavaScript("return [scrollX, scrollY]", arguments: [:], in: nil,
+            let offset = try? await webView.callAsyncJavaScript(ScriptSourceTap.sent("return [scrollX, scrollY]"), arguments: [:], in: nil,
                                                                contentWorld: WebViewFactory.agentWorld) as? [Double]
             if let offset, offset == previous { return }
             previous = offset
@@ -350,7 +350,7 @@ final class NSEventSender {
         guard left > .zero, !Task.isCancelled else { return false }
         let webView = webView
         let answered = try? await awaitCallback("NSEvent settle", timeout: min(left, .seconds(2))) { (done: @escaping @Sendable (Bool) -> Void) in
-            webView.callAsyncJavaScript("return 1", arguments: [:], in: nil, in: WebViewFactory.agentWorld) { _ in done(true) }
+            webView.callAsyncJavaScript(ScriptSourceTap.sent("return 1"), arguments: [:], in: nil, in: WebViewFactory.agentWorld) { _ in done(true) }
         }
         return answered == true
     }

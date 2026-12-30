@@ -271,7 +271,7 @@ final class ConditionWait {
     private func abortSlices() {
         let script = "const waits = globalThis.\(Self.registryName); if (waits) for (const wait of Array.from(waits.values())) "
             + "{ if (wait.owner === owner) wait.finish('abort'); } return true;"
-        webView.callAsyncJavaScript(script, arguments: ["owner": owner], in: nil, in: WebViewFactory.agentWorld) { _ in }
+        webView.callAsyncJavaScript(ScriptSourceTap.sent(script), arguments: ["owner": owner], in: nil, in: WebViewFactory.agentWorld) { _ in }
     }
 
     private static func milliseconds(_ duration: Duration) -> Int {

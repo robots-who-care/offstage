@@ -42,6 +42,8 @@ public enum EngineToolCall {
         case .targetRefused(_, let reason): hint(forRefusal: reason)
         case .notActionable(let failure) where failure.judgedFromRead: ActionabilityReply.readJudgedHint
         case .notActionable(let failure): ActionabilityReply.hint(for: failure.check)
+        case .fillLocked(let lock) where lock.reason == .filledField:
+            "Clear the filled field first (fill it with an empty value), or move on to another page, then try again."
         case .fillLocked: "Finish the sign-in first: submit the form (or clear the filled field), then try again."
         case .scriptException: "Fix the script and run it again."
         case .ambiguousTarget: TargetArgument.ambiguityHint

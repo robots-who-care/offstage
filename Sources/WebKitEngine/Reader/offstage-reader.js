@@ -36,9 +36,101 @@
 // lazily, in a frame the user script missed (docs/architecture.md, "Reader world and frames").
 (() => {
   'use strict';
-  const VERSION = 10;
+  const VERSION = 11;
   const installed = globalThis.offstageReader;
   if (installed && installed.version === VERSION) return VERSION;
+
+  // MARK: Fields holding a filled secret (ofs-57v.5)
+
+  // `offstageSecretFields`: the elements of this document that a secret fill (an action carrying a secret) went into, one
+  // registry per document in this world, created by the first version of this script that runs here and kept by every
+  // later one, so a reinstall never forgets a field. Text entry (offstage-text-entry.js) adds a field before any of the
+  // secret crosses into it and forgets it when an ordinary fill replaces its value; the reads consult it: names never take
+  // a registered field's value (`embeddedValue`, `textOf`), the markdown converter writes nothing from inside one, and the
+  // text read leaves its text out (`scrub`); evaluate is refused while one still holds a value (`heldCount`). It keeps
+  // elements, never a value: `holds` and `heldCount` read the value through this world's own getters, which page script
+  // cannot replace, and answer only whether it is empty. The registry dies with the document; a document restored from
+  // the back-forward cache brings its own back.
+  //
+  // A page that renders its form again replaces a filled input or text area with a new element, often carrying the value
+  // over. Such a replacement is registered too (`adopt`) when it is found (`has`, `holds`, and `heldCount`, which looks
+  // through the document and its shadow roots whenever a registered field has left the document still holding a value):
+  // an input or text area in the document with the departed field's tag, type and value, and, when the departed field had
+  // a name, id or autocomplete attribute, the same value in at least one of them. A replacement that differs in those, and
+  // editable content rendered again, are not found; a form taken away with nothing in its place leaves nothing held.
+  if (!globalThis.offstageSecretFields) {
+    const fields = new Set();
+    const isValueField = el => el.localName === 'input' || el.localName === 'textarea';
+    const valueOf = el => (isValueField(el) ? String(el.value || '') : String(el.textContent || ''));
+    const typeOf = el => (el.getAttribute('type') || '').toLowerCase();
+    const namesOf = el => ['name', 'id', 'autocomplete'].map(attribute => el.getAttribute(attribute) || '');
+    const departed = el => isValueField(el) && !el.isConnected && valueOf(el) !== '';
+    /** Whether `el`, in the document, looks like the re-rendered `old`, which left it (see above). */
+    const replaces = (el, old) => {
+      if (old.localName !== el.localName || typeOf(old) !== typeOf(el) || valueOf(old) !== valueOf(el)) return false;
+      const was = namesOf(old), now = namesOf(el);
+      return was.every(name => name === '') || was.some((name, index) => name !== '' && name === now[index]);
+    };
+    /** Registers `el` when it replaces a registered field that left the document; whether it did. */
+    const adopt = el => {
+      if (!el || el.nodeType !== 1 || !isValueField(el) || !el.isConnected || valueOf(el) === '') return false;
+      for (const old of fields) {
+        if (old !== el && departed(old) && replaces(el, old)) {
+          fields.add(el);
+          return true;
+        }
+      }
+      return false;
+    };
+    /** The document's inputs and text areas, its author shadow roots' included. */
+    const valueFieldsOf = doc => {
+      const out = [];
+      const walk = root => {
+        for (const el of root.querySelectorAll('*')) {
+          if (isValueField(el)) out.push(el);
+          const inner = el.shadowRoot;
+          if (inner && (inner.mode === 'open' || inner.mode === 'closed')) walk(inner);
+        }
+      };
+      walk(doc);
+      return out;
+    };
+    const has = el => fields.has(el) || (fields.size > 0 && adopt(el));
+    const holds = el => has(el) && el.isConnected && valueOf(el) !== '';
+    Object.defineProperty(globalThis, 'offstageSecretFields', {
+      value: Object.freeze({
+        add: el => { if (el && el.nodeType === 1) fields.add(el); },
+        forget: el => { fields.delete(el); },
+        /** Whether `el` is registered, or replaces a registered field that left the document (and is registered now). */
+        has,
+        /** Whether `el` is registered (or a replacement, as for `has`), still in the document, and not empty. */
+        holds,
+        /** How many registered fields are still in the document and not empty, replacements found first. */
+        heldCount: () => {
+          if ([...fields].some(departed)) {
+            for (const el of valueFieldsOf(document)) if (!fields.has(el)) adopt(el);
+          }
+          let count = 0;
+          for (const el of fields) if (el.isConnected && valueOf(el) !== '') count += 1;
+          return count;
+        },
+        /** `text` (a frame's innerText) without the text of any registered editable content in the document; an input's or
+         *  text area's value is never in innerText. Each line of the content is removed wherever it appears. */
+        scrub: text => {
+          let out = String(text);
+          for (const el of fields) {
+            if (isValueField(el) || !el.isConnected) continue;
+            const inner = typeof el.innerText === 'string' ? el.innerText : String(el.textContent || '');
+            const parts = [inner, ...inner.split('\n')].map(part => part.trim()).filter(Boolean);
+            for (const part of parts) out = out.split(part).join('');
+          }
+          return out;
+        },
+      }),
+      configurable: false, enumerable: false, writable: false,
+    });
+  }
+  const secretFields = globalThis.offstageSecretFields;
 
   // MARK: Limits
 
@@ -392,9 +484,11 @@
       const type = (attr(el, 'type') || '').toLowerCase();
       if (['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'hidden', 'file', 'color'].includes(type)) return null;
       if (type === 'range') return attr(el, 'aria-valuetext') || String(el.value);
+      // A password field's value, or any field a secret was filled into, never becomes part of a name (ofs-57v.5).
+      if (type === 'password' || secretFields.has(el)) return '';
       return el.value || '';
     }
-    if (tag === 'textarea') return el.value || '';
+    if (tag === 'textarea') return secretFields.has(el) ? '' : el.value || '';
     if (tag === 'select') return Array.from(el.selectedOptions || []).map(option => option.textContent).join(' ');
     const role = roleAttribute(el);
     if (role === 'slider' || role === 'spinbutton' || role === 'scrollbar') {
@@ -455,6 +549,8 @@
     if (node.nodeType !== 1) return '';
     const el = node;
     if (SKIPPED_TAGS.has(el.localName) || el === opts.skip) return '';
+    // Editable content a secret was filled into adds nothing to a name (ofs-57v.5).
+    if (secretFields.has(el)) return '';
     const cs = styleOf(el);
     if (!opts.includeHidden) {
       if (cs && cs.display === 'none') return '';

@@ -211,9 +211,11 @@ let package = Package(
         /// the script input route's dispatcher, `Reader/offstage-text-entry.js`, text entry's private-world half,
         /// `Reader/offstage-dom-reader.js`, the DOM reader fallback (ofs-xqd.23), and `Reader/offstage-markdown.js`, the
         /// read tool's markdown converter (ofs-5uz.5), are compiled in by ReaderScriptPlugin rather than built as sources.
+        /// Credentials for the provider-resolved secret fill (ofs-57v.5), which binds the provider's answer to the target
+        /// frame's origin: the interface only, no provider.
         .target(
             name: "WebKitEngine",
-            dependencies: ["OffstageEngine", "SPIGuard"],
+            dependencies: ["OffstageEngine", "SPIGuard", "Credentials"],
             exclude: ["Reader/offstage-reader.js", "Settle/offstage-dom-quiet.js", "Reader/offstage-script-input.js", "Reader/offstage-text-entry.js",
                       "Reader/offstage-dom-reader.js", "Reader/offstage-markdown.js"],
             plugins: ["ReaderScriptPlugin"]
@@ -295,10 +297,12 @@ let package = Package(
             dependencies: ["ToolSpill", "MCPTools", "OffstageEngine", "HostShell", .product(name: "MCP", package: "swift-sdk")]
         ),
         // MCPHost and RelayWire for the session registry over the real engine (TabRequiredPageTests, ofs-5uz.28).
+        // Credentials and FixtureCredentials for the provider-resolved secret fill on fixture pages (SecretFillTests,
+        // ofs-57v.5): the fixture provider reads harness/fixtures/creds.json and contacts nothing.
         .testTarget(
             name: "WebKitEngineTests",
             dependencies: ["WebKitEngine", "OffstageEngine", "SPIGuard", "offstage-webview-check", "MCPTools", "MCPHost", "RelayWire",
-                           .product(name: "MCP", package: "swift-sdk")]
+                           "Credentials", "FixtureCredentials", .product(name: "MCP", package: "swift-sdk")]
         ),
         // Its own target, so its own process: WebKitEngineTests' suites stub the SPI registry and count timer leases
         // while others run (Tests/RefOracleTests/RefOracleTests.swift).

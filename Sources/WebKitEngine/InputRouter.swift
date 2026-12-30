@@ -237,6 +237,10 @@ final class InputAttempt {
     /// What the action's role or text target resolved to before routing (ofs-vhe.12), so an outcome cut short by a dialog
     /// names it too. Nil for a ref, node or point target, and until the target is resolved.
     var resolved: ResolvedTarget?
+    /// For a provider-resolved secret fill (ofs-57v.5, `SecretFillBinding`): the frame document the value was resolved for.
+    /// Every route checks it just before it hands the value over (`checkSecretBinding()`), so nothing is typed once the page
+    /// has moved on. Nil for every other action.
+    var secretBinding: SecretFillBinding?
 
     init(firstRoute: ActionRoute? = nil) {
         route = firstRoute
@@ -276,6 +280,13 @@ final class InputAttempt {
         guard let attempt = current else { return false }
         defer { attempt.hasSent = true }
         return attempt.hasSent
+    }
+
+    /// Throws `SecretActionFailure.frameChanged` when the running action is a provider-resolved secret fill whose frame no
+    /// longer holds the document the value was resolved for (ofs-57v.5). Called on every route just before input that can
+    /// carry the value is handed to the page or to WebKit; does nothing for any other action.
+    static func checkSecretBinding() throws(EngineError) {
+        try current?.secretBinding?.check()
     }
 
     /// `error`, recorded as the running route being unable to do the action for `reason`. `afterSending` says whether

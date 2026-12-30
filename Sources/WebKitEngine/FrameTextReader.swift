@@ -13,7 +13,13 @@ import WebKit
 /// The bounds are `ReaderFrames`' (16 frames below the main one, 3 levels), so a page full of ads cannot stall a read.
 @MainActor
 struct FrameTextReader {
-    private static let textScript = "return document.body ? document.body.innerText : ''"
+    /// A frame's innerText, less the text of editable content a secret was filled into (ofs-57v.5, the reader script's
+    /// `offstageSecretFields.scrub`); an input's or text area's value is never in innerText.
+    private static let textScript = """
+        const text = document.body ? document.body.innerText : '';
+        const held = globalThis.offstageSecretFields;
+        return held && typeof held.scrub === 'function' ? held.scrub(text) : text;
+        """
 
     let webView: WKWebView
 
@@ -42,7 +48,7 @@ struct FrameTextReader {
         let outcome: Boxed<Result<Any?, any Error>>
         do {
             outcome = try await awaitCallback("read script", timeout: timeout) { done in
-                webView.callAsyncJavaScript(body, arguments: arguments, in: frame, in: WebViewFactory.agentWorld) { result in
+                webView.callAsyncJavaScript(ScriptSourceTap.sent(body), arguments: arguments, in: frame, in: WebViewFactory.agentWorld) { result in
                     done(Boxed(result.map { Optional($0) }))
                 }
             }

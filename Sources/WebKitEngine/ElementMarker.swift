@@ -41,7 +41,7 @@ enum ElementMarker {
         }
         let marker = UUID().uuidString
         do {
-            _ = try await webView.callAsyncJavaScript("element.setAttribute('\(attribute)', marker); return true",
+            _ = try await webView.callAsyncJavaScript(ScriptSourceTap.sent("element.setAttribute('\(attribute)', marker); return true"),
                                                       arguments: ["element": handle, "marker": marker], in: nil, contentWorld: .page)
         } catch {
             throw .scriptFailed(error.localizedDescription)
@@ -71,8 +71,8 @@ enum ElementMarker {
     private static func confirm(_ marker: String, isOn node: String, in webView: WKWebView, unresolved: String) async throws(EngineError) {
         let reply: Any?
         do {
-            reply = try await webView.callAsyncJavaScript(
-                collector + "return { count: marked.length, handle: marked.length === 1 ? window.webkit.createJSHandle(marked[0]) : null };",
+            reply = try await webView.callAsyncJavaScript(ScriptSourceTap.sent(
+                collector + "return { count: marked.length, handle: marked.length === 1 ? window.webkit.createJSHandle(marked[0]) : null };"),
                 arguments: ["marker": marker], in: nil, contentWorld: WebViewFactory.agentWorld)
         } catch {
             throw .scriptFailed(error.localizedDescription)
@@ -97,7 +97,7 @@ enum ElementMarker {
         var arguments = extra
         arguments["marker"] = marker
         do {
-            return try await webView.callAsyncJavaScript(finder + body, arguments: arguments, in: nil,
+            return try await webView.callAsyncJavaScript(ScriptSourceTap.sent(finder + body), arguments: arguments, in: nil,
                                                          contentWorld: WebViewFactory.agentWorld)
         } catch {
             throw .scriptFailed(error.localizedDescription)

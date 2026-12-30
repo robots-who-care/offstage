@@ -15,7 +15,7 @@ import WebKit
 @MainActor
 enum ReaderScript {
     /// The script's `VERSION`. A test checks that the two agree.
-    static let version = 10
+    static let version = 11
 
     /// The object the script installs on its world's global object.
     static let globalName = "offstageReader"
@@ -37,7 +37,7 @@ enum ReaderScript {
 
     /// The script as a document-start user script for every frame of `world` (the agent world by default).
     static func userScript(in world: WKContentWorld = WebViewFactory.agentWorld) -> WKUserScript {
-        WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
+        WKUserScript(source: ScriptSourceTap.sent(source), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
     }
 
     /// A `callAsyncJavaScript` body that installs the script in the frame's world unless this version is already
@@ -107,7 +107,7 @@ enum ReaderScript {
         arguments[pageHiddenTokenName] = pageHiddenToken
         do {
             outcome = try await awaitCallback("reader script", timeout: timeout) { [arguments] done in
-                webView.callAsyncJavaScript(body(returning: expression, documentId: documentId), arguments: arguments,
+                webView.callAsyncJavaScript(ScriptSourceTap.sent(body(returning: expression, documentId: documentId)), arguments: arguments,
                                             in: frame, in: world) { result in
                     MainActor.assumeIsolated { done(ScriptOutcome(result)) }
                 }
