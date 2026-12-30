@@ -9,7 +9,7 @@
 #        scripts/check-no-fixture-provider.zsh --selftest
 #            the search and the verdict on files it writes to a temporary folder; builds nothing
 #
-# The formula configuration is what the formula builds (spike 11, docs/distribution.md; ofs-7cz.4 writes the formula):
+# The formula configuration is what the formula builds (spike 11; ofs-7cz.4 writes the formula):
 #   swift build --configuration release --disable-sandbox --disable-automatic-resolution --product Offstage
 #   (then --product offstage-mcp), with no --traits, so the package's default traits apply, and it has none. The dev
 #   build (scripts/swiftpm.zsh) passes --traits DevFixtureProvider, which links Sources/FixtureCredentials into the app.

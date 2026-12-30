@@ -21,7 +21,9 @@
 #                    subdomain of one) or at a reserved name: .test, .example, .invalid, .localhost
 #   private-ipv4     an IPv4 address in 10/8, 172.16/12, 192.168/16, 100.64/10 or 169.254/16 (loopback is fine)
 #   private-literal  a literal from the private patterns file, case-insensitive, in a file or a file path
-#   planning-citation  a text file that cites the decision log (the file name decisions.md) or speaks of the user's
+#   planning-citation  a text file that cites the decision log (the file name decisions.md), any other docs/*.md that the
+#                    export does not select (by path, or by bare file name when the checkout has that file in docs/;
+#                    docs/architecture.md stays citable; the list comes from scripts/public-export/allowlist), or speaks of the user's
 #                    rulings, choices or decisions in the planning sense ("the user's ruling", "the user chose", "frozen
 #                    by the user", "user pick", "the decided one", "the coordinator's default", ...): the log is never
 #                    published, so such a citation dangles and points at planning material. State the rule or the
@@ -242,6 +244,41 @@ for entry in "${(@f)$("${rg_files[@]}" --ignore-case -e $citation_regex -- . 2>/
   rest=${entry#*$'\0'}
   report "$(masked $file):${rest%%:*}" planning-citation
 done
+
+# Citations of a planning document the export leaves out. The published documents come from the export's own
+# allowlist and exclude files (scripts/public-export/, read through selection.zsh, so docs/architecture.md stays
+# citable and a newly listed document needs no change here). A path citation is any docs/<name>.md that the export
+# does not select. A bare file name is matched against the markdown files in this checkout's docs/ folder that the
+# export does not select (nothing to match in a clone without that folder). The search is case-insensitive and the
+# matched text never appears in the report. These files are exempt by path: the checks and their self-tests, the
+# export's list files and the sync self-test, which build and name such paths on purpose.
+if [[ -f $script_dir/public-export/selection.zsh && -f $script_dir/public-export/allowlist ]]; then
+  source $script_dir/public-export/selection.zsh
+  public_lists $script_dir/public-export
+  unpublished=()
+  for entry in $script_dir/../docs/*.md(N); do
+    [[ -f $entry ]] && ! public_selected docs/${entry:t} && unpublished+=(${entry:t:r})
+  done
+  doc_exempt=(scripts/check-public-tree.zsh scripts/check-public-tree-selftest.zsh scripts/public-sync-selftest.zsh
+              scripts/public-export/allowlist scripts/public-export/exclude)
+  doc_args=(-e '\bdocs/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*\.md\b')
+  if (( ${#unpublished} )); then
+    doc_args+=(-e "(^|[^A-Za-z0-9_./-])(${(j:|:)unpublished})\\.md\\b")
+  fi
+  for entry in "${(@f)$("${rg_files[@]}" --ignore-case "${doc_args[@]}" -- . 2>/dev/null)}"; do
+    [[ -n $entry ]] || continue
+    file=${${entry%%$'\0'*}#./}
+    (( ${doc_exempt[(Ie)$file]} )) && continue
+    rest=${entry#*$'\0'}
+    text=${rest#*:}
+    if [[ ${(L)text} == *docs/*.md ]]; then
+      cited=${(L)text}
+      cited=docs/${cited#*docs/}
+      public_selected $cited && continue
+    fi
+    report "$(masked $file):${rest%%:*}" planning-citation
+  done
+fi
 
 scan home-path -e $home_regex
 scan email -e $email_regex

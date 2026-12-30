@@ -70,7 +70,7 @@ let package = Package(
         ),
 
         /// The M2 spike probe: a long-lived WebKitEngine host driven one command at a time over a
-        /// unix socket (spikes 3, 7 and 10; docs/m2-sitting.md). Dev only, never bundled.
+        /// unix socket (spikes 3, 7 and 10). Dev only, never bundled.
         .executableTarget(
             name: "offstage-probe",
             dependencies: ["OffstageEngine", "WebKitEngine", "SPIGuard"]

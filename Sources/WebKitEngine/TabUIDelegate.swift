@@ -17,7 +17,7 @@ protocol TabLifecycleHandling: TabPolicyReporting {
 }
 
 /// The UI delegate of every tab. Nothing it handles ever shows a window, panel or sound
-/// (docs/feature-priorities.md section 5; docs/architecture.md, "Page policies"):
+/// (docs/architecture.md, "Page policies"):
 ///
 /// - Popups: `window.open`, `target=_blank` and OAuth windows become hidden tabs of the same session.
 /// - JavaScript dialogs go to the tab's `TabDialogs`: alerts are accepted at once, confirms and
@@ -259,8 +259,7 @@ struct OpenPanelPresenter: FileChooserPresenting {
     }
 }
 
-/// Pages never get the camera, the microphone or the location (docs/feature-priorities.md §5,
-/// "Permissions and geolocation": a policy, not a tool).
+/// Pages never get the camera, the microphone or the location (a policy, not a tool).
 enum PermissionPolicy {
     /// Always `.deny`: never `.prompt`, which shows a panel, and never `.grant`.
     static func decision(for kind: PermissionKind) -> WKPermissionDecision { .deny }

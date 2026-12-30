@@ -10,7 +10,7 @@ public protocol OriginMatching: Sendable {
     func matches(_ websites: [CredentialWebsite], origin: CredentialOrigin) -> Bool
 }
 
-/// The origin matcher both providers use (ofs-57v.4; docs/feasibility.md section 5, "Domain binding"). `origin` is
+/// The origin matcher both providers use (ofs-57v.4, domain binding). `origin` is
 /// always the security origin of the frame the value goes into (`WKFrameInfo.securityOrigin` of the target element's
 /// frame), never the top page's: a login form in a frame from another site is matched against that site.
 ///

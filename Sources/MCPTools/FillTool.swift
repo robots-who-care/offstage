@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import OffstageEngine
 
-/// The `fill` tool (ofs-vhe.19; docs/feature-priorities.md section 6): sets one or more fields in one call, text fields and
+/// The `fill` tool (ofs-vhe.19): sets one or more fields in one call, text fields and
 /// selects alike, optionally presses Enter to submit, then settles. It replaces browser_type, _fill_form, _select_option and
 /// _press_sequentially.
 ///

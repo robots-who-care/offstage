@@ -605,7 +605,7 @@ struct EvaluateTests {
     }
 
     /// The page's own script gets no activation from an evaluate: what WebKit removes when the call returns
-    /// (docs/native-app-research.md, "User activation") is the page's activation; only the script's own continuations
+    /// (for an app linked against the macOS 14 SDK or later, WebKit ends the activation when the script returns) is the page's activation; only the script's own continuations
     /// carry the gesture on.
     @Test("an evaluate call leaves the page's own script no user activation", .runLimit(.minutes(1)))
     func pageScriptAfterEvaluate() async throws {

@@ -23,8 +23,8 @@ import Foundation
 ///   only to disagree with AppKit.
 /// - A sender that sets a reason speaks for the system, not for the person at the menubar.
 ///
-/// Which one a real logout carries on macOS 27 is not measured yet: the person-run sitting step in
-/// docs/m2-sitting.md (section H) logs it. Every reason, known or not, gets the same answer.
+/// Which one a real logout carries on macOS 27 is not measured yet: the person-run logout step
+/// logs it. Every reason, known or not, gets the same answer.
 enum QuitReason: Equatable, Hashable, Sendable, CustomStringConvertible {
     /// `kAELogOut` (`'logo'`).
     case logOut

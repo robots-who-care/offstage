@@ -146,6 +146,17 @@ print -r -- "# Raw results (docs/decisions.md, the user's ruling)" > $REPLY/scri
 print -r -- "# docs/decisions.md" > $REPLY/scripts/public-export/allowlist
 expect "the export's allowlist and exclude files are exempt" 0 "" $REPLY
 
+# Citations of docs the export leaves out: by path (any name, listed or not in the checkout), by bare file name (a
+# name the checkout holds in docs/), in any case; the published docs/architecture.md and a similar name pass.
+for phrase in "see docs/roadmap.md, section 3" "(docs/Feature-Priorities.md section 6)" "docs/made-up-notes.md" \
+              "per docs/guides/setup.md" "as feature-priorities.md says" "Roadmap.md lists it" "see (native-app-research.md)"; do
+  variant doc-citation; print -r -- "// $phrase" > $REPLY/Sources/note.swift
+  expect "doc citation: $phrase" 1 planning-citation $REPLY
+done
+variant doc-citation-ok
+print -r -- "// See docs/architecture.md, Tabs. The roadmap-notes.md fixture and harness/roadmap.md path; README.md; xroadmap.md." > $REPLY/Sources/note.swift
+expect "docs/architecture.md and look-alike names pass" 0 "" $REPLY
+
 variant prose-listed; print x > $REPLY/harness/bench.md
 expect "a listed prose file passes" 0 "" $REPLY
 variant link-planning; mkdir -p $REPLY/harness $REPLY/scripts; print x > $REPLY/harness/exit.zsh; ln -s ../harness/exit.zsh $REPLY/scripts/lnk

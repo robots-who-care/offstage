@@ -65,7 +65,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// (ofs-285.11): the goodbye and the flush side by side, normally a few milliseconds. It equals
     /// `storeFlushBudget`, so that on a macOS without the flush the fallback can still outlast the
     /// network process's 2 s write delay. How long loginwindow waits for an app before it gives up
-    /// is not measured; the sitting step logs this wait at a real logout (docs/m2-sitting.md, H).
+    /// is not measured; a person-run step logs this wait at a real logout.
     static let sessionEndBudget: Duration = storeFlushBudget
 
     /// How long after a SIGTERM the process exits whatever it is doing (ofs-285.10, `SIGTERMHandler`): the store flush's

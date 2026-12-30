@@ -30,7 +30,7 @@ public struct HistoryEntry: Sendable, Equatable {
 ///
 /// History sits above the engine seam: it reads `EngineEvent`s and never imports WebKit, so it
 /// works unchanged with any `BrowserEngine`. Persistence, URL redaction and reports build on
-/// these entries later (the history feature in docs/feature-priorities.md).
+/// these entries later (the history feature).
 public actor HistoryRecorder {
     public private(set) var entries: [HistoryEntry] = []
 

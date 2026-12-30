@@ -24,7 +24,7 @@ public struct SettingsWindowSource {
     }
 }
 
-/// The standard macOS Settings window (docs/macos-design.md, "Settings window"; ofs-ml8.19): a toolbar of panes (General,
+/// The standard macOS Settings window (ofs-ml8.19): a toolbar of panes (General,
 /// Profiles, Advanced, and About last, ofs-ml8.22), the title following the pane, minimize and zoom dimmed (titled and closable only), the last pane
 /// restored, standard controls only. Each change is stored at once and applies without a restart.
 ///

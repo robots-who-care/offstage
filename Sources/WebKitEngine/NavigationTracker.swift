@@ -382,7 +382,7 @@ final class NavigationTracker: NSObject, WKNavigationDelegate {
 }
 
 /// What Offstage answers an authentication challenge (ofs-5uz.15; docs/architecture.md, "Native UI surfaces"). HTTP
-/// sign-in is not supported in v1 (docs/feature-priorities.md: "Later", filled from 1Password), so no challenge gets a
+/// sign-in is not supported in v1 (a later release fills it from 1Password), so no challenge gets a
 /// credential from Offstage.
 @MainActor
 enum HTTPAuthenticationPolicy {

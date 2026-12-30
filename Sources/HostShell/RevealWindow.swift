@@ -37,7 +37,7 @@ public struct RevealRequest {
     }
 }
 
-/// The window a revealed session is shown in (ofs-ml8.3; docs/macos-design.md, "Reveal window").
+/// The window a revealed session is shown in (ofs-ml8.3).
 ///
 /// - **A titled panel.** Its title is the session's name and its subtitle the address of the page in front, so the person
 ///   sees which site they type into. Standard chrome: a close button and a resizable frame, no minimize button (the zoom
@@ -247,8 +247,7 @@ enum RevealPlacement {
     }
 }
 
-/// The last frame of each session's reveal window, so a reveal reopens where the person left it (docs/macos-design.md,
-/// "Reveal window", from the HIG's Launching page). Kept in the state folder (`reveal-frames.json`, 0600, written atomically)
+/// The last frame of each session's reveal window, so a reveal reopens where the person left it (the HIG's Launching page). Kept in the state folder (`reveal-frames.json`, 0600, written atomically)
 /// so it survives a relaunch, as a session does; at most `limit` sessions, the most recently closed. Keyed by Claude session
 /// id; a file that cannot be read starts empty and is replaced at the next save. Without a state folder (tests) it is kept in
 /// memory only.

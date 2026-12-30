@@ -1,7 +1,6 @@
 import MCP
 
-/// The JSON Schema of each tool's arguments. These describe the v1 surface in
-/// docs/feature-priorities.md section 6; the tool tasks refine them as the tools gain behavior.
+/// The JSON Schema of each tool's arguments. These describe the v1 surface; the tool tasks refine them as the tools gain behavior.
 enum ToolSchemas {
     static func inputSchema(for tool: V1Tool) -> Value {
         switch tool {

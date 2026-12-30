@@ -1,7 +1,7 @@
 import Foundation
 import OffstageEngine
 
-/// The `tabs` tool: list, new, select and close (docs/feature-priorities.md section 5).
+/// The `tabs` tool: list, new, select and close.
 ///
 /// Pages open popups (`window.open`, `target=_blank`, OAuth windows) as hidden tabs of the same
 /// session; they show up in `list` with the tab that opened them. The current tab, which calls

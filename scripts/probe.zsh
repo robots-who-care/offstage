@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Starts, stops and talks to the M2 spike probe (offstage-probe; docs/m2-sitting.md).
+# Starts, stops and talks to the M2 spike probe (offstage-probe).
 #
 #   scripts/probe.zsh start [--probe NAME] [serve options...]   serve in the background, wait for ping
 #   scripts/probe.zsh stop [--probe NAME]                        quit, then TERM if it lingers

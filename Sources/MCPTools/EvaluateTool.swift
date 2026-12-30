@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import OffstageEngine
 
-/// The `evaluate` tool (ofs-5uz.7; docs/feature-priorities.md section 6): runs the agent's JavaScript, the body of an
+/// The `evaluate` tool (ofs-5uz.7): runs the agent's JavaScript, the body of an
 /// async function, in the tab's page and returns what it returns as JSON.
 ///
 /// - **World.** `isolated` (the default, as the frozen schema says) is a world of the agent's own, apart from the

@@ -1,6 +1,6 @@
 import Foundation
 
-// The agent's script (the `evaluate` tool, ofs-5uz.7; evaluate is on by default, with guards) and the fill lock it respects (docs/feasibility.md section 5).
+// The agent's script (the `evaluate` tool, ofs-5uz.7; evaluate is on by default, with guards) and the fill lock it respects.
 
 /// Where `BrowserEngine.evaluate(_:arguments:world:in:timeout:)` runs an agent's script.
 public enum ScriptWorld: String, Sendable, Equatable, CaseIterable {
@@ -115,7 +115,7 @@ extension ScriptValue {
     }
 }
 
-/// A fill lock (docs/feasibility.md section 5): a secret was filled on `tab` and its form has not been submitted, so
+/// A fill lock: a secret was filled on `tab` and its form has not been submitted, so
 /// what the page holds may include it. While it is held, the engine refuses calls that would bring the page's content
 /// back to the agent, on `tab` and on every tab whose page can reach it by script (a popup and its opener), with
 /// `EngineError.fillLocked`.

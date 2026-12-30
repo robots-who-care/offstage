@@ -13,7 +13,7 @@ struct CachedItemOverview: Equatable, Sendable {
     let websites: [CredentialWebsite]
 }
 
-/// The 1Password provider's copy of the last item list (ofs-57v.4; docs/feasibility.md section 5: neither the SDK nor
+/// The 1Password provider's copy of the last item list (ofs-57v.4: neither the SDK nor
 /// 1Password searches by URL, so the provider lists the items and matches them itself). It lets the candidates for the
 /// next page skip a list call, which reaches 1Password and takes about a second.
 ///

@@ -1,6 +1,6 @@
 import AppKit
 
-/// The first run (ofs-ml8.18; docs/macos-design.md, "First run"): one short window that explains the menubar icon's
+/// The first run (ofs-ml8.18): one short window that explains the menubar icon's
 /// five states. How to bring the icon back sits behind the standard help button (the round "?"), which shows it in a
 /// popover (the user's changes of 2026-12-28). It asks for nothing. Skip (Escape) and the close button dismiss it; Show
 /// Menu (Return) dismisses it and opens the status menu, so the person sees where Offstage lives. Whatever the person

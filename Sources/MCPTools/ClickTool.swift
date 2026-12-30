@@ -1,7 +1,7 @@
 import Foundation
 import OffstageEngine
 
-/// The `click` tool (ofs-vhe.18; docs/feature-priorities.md section 6): clicks one element and says what the click led to.
+/// The `click` tool (ofs-vhe.18): clicks one element and says what the click led to.
 /// It replaces browser_click, _check and _uncheck.
 ///
 /// - **Target.** By snapshot ref, by role with an optional name, or by text, exactly one (`TargetArgument`). A role or text

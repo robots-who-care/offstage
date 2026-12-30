@@ -1,7 +1,7 @@
 import Foundation
 import OffstageEngine
 
-// The settle measurement for the ofs-1t4.4 sitting (docs/m2-sitting.md, section I): the engine's settle wait
+// The settle measurement for the ofs-1t4.4 sitting: the engine's settle wait
 // (ofs-vhe.14) on demand or after an action, and a fixed sleep to compare it with. Everything goes to actions.jsonl:
 // signals, timings and outcome, never page text or URLs (`SettleRecord` holds request kinds only).
 

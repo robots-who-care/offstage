@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import OffstageEngine
 
-/// The `screenshot` tool (ofs-5uz.11; docs/feature-priorities.md section 5, docs/architecture.md "The screenshot tool"):
+/// The `screenshot` tool (ofs-5uz.11; docs/architecture.md, "The screenshot tool"):
 /// a PNG of the tab's viewport, or of one element, saved to the session's spill folder.
 ///
 /// - **To a file only.** The reply is one outcome line, then the file's path and its size in pixels and bytes

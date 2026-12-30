@@ -37,9 +37,9 @@
 # tokenizer is needed.
 #
 # Playwright MCP 0.0.87 (committed data in harness/tokens_compare.py, never run here): its snapshot characters per
-# page (BBC 46k, GitHub 52k, Wikipedia 974k, react.dev 49k, MDN 36k; docs/safari-evaluation.md, New evidence 6; the
-# repo holds no exact counts, so they are rounded and the JSON says `rounded`), its 224-502 character navigate stub, and
-# its navigator.webdriver and user agent per engine (New evidence 7). What the ratios compare: Playwright's
+# page (BBC 46k, GitHub 52k, Wikipedia 974k, react.dev 49k, MDN 36k, from an earlier Safari evaluation of the same
+# pages; the repo holds no exact counts, so they are rounded and the JSON says `rounded`), its 224-502 character navigate stub, and
+# its navigator.webdriver and user agent per engine (from the same evaluation). What the ratios compare: Playwright's
 # browser_snapshot returns the full snapshot inline, and its navigate returns the stub plus a snapshot file; Offstage's
 # read returns an inline reply under the cap plus a file. So per row inline_ratio = inline_chars / Playwright's snapshot
 # (what one read costs the agent against one browser_snapshot; below 1 is smaller) and full_ratio = full_chars / the

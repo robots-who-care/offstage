@@ -3,7 +3,7 @@ the baseline for the 10% rule, and the exit status. Pure functions on dicts; not
 network call (harness/test_tokens_compare.py runs them on synthetic results: python3 -B -I harness/test_tokens_compare.py).
 
 Playwright baseline (committed data, never measured here)
-    docs/safari-evaluation.md "New evidence" items 6 and 7 report Playwright MCP 0.0.87's snapshot sizes as 46k, 52k, 974k,
+    An earlier Safari evaluation of Playwright MCP reports Playwright MCP 0.0.87's snapshot sizes as 46k, 52k, 974k,
     49k and 36k characters for BBC, GitHub, Wikipedia, react.dev and MDN, a 224 to 502-character stub from
     browser_navigate, and each engine's navigator.webdriver and user agent. The repo holds no exact counts behind the
     rounded ones (searched docs/, spikes/, harness/ and harness/results/), so the figures below are the rounded ones and
@@ -49,7 +49,7 @@ THRESHOLD_PERCENT = 10
 PLAYWRIGHT = {
     "name": "Playwright MCP",
     "version": "0.0.87",
-    "source": "docs/safari-evaluation.md, New evidence items 6 and 7 (docs/feasibility.md: @playwright/mcp 0.0.87, Playwright 1.66.0)",
+    "source": "an earlier Safari evaluation of the same pages (@playwright/mcp 0.0.87, Playwright 1.66.0)",
     "rounded": True,
     "rounding": "reported to the nearest 1,000 characters; no exact counts exist in the repo",
     "snapshot_chars": {"bbc": 46000, "github": 52000, "wikipedia": 974000, "react": 49000, "mdn": 36000},

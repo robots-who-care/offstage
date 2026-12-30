@@ -33,7 +33,7 @@ import OffstageEngine
 /// Refusals never move an action to another route (the router's table): the loop runs the whole router again, SPI first.
 @MainActor
 struct ActionabilityLoop {
-    /// The actionability cap (docs/feature-priorities.md, "Actionability checks": at most 5 s).
+    /// The actionability cap (at most 5 s).
     static let defaultCap: Duration = .seconds(5)
     /// The pauses after the first, second, ... failed pass; every later one waits `steadyPause`.
     static let pauses: [Duration] = [.zero, .milliseconds(20), .milliseconds(100), .milliseconds(100), .milliseconds(500)]

@@ -2,7 +2,7 @@ import Foundation
 import OffstageEngine
 import WebKit
 
-/// The idle-unload tiers of docs/roadmap.md M8, as spike 7 exercises them:
+/// The idle-unload tiers, as spike 7 exercises them:
 /// tier 1 the hidden page under `.suspend` until its process is suspended; tier 2 the views
 /// released and the store kept; tier 3 the store object released too. A probe restart (quit,
 /// then serve again on the same store) stands in for an app quit.

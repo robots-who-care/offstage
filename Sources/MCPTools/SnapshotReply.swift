@@ -1,7 +1,7 @@
 import Foundation
 import OffstageEngine
 
-/// The read tool's snapshot mode (ofs-vhe.6; docs/feature-priorities.md section 5 and 8): inline, the title, the URL and
+/// The read tool's snapshot mode (ofs-vhe.6): inline, the title, the URL and
 /// the interactive elements in view with their refs; in a file, the full snapshot, every call.
 ///
 /// **In view.** An element is in view when it has a ref and its box, as the read measured it, intersects the main

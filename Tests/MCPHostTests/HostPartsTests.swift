@@ -8,7 +8,7 @@ import Testing
 
 @Suite("The frozen tool surface")
 struct ToolSurfaceTests {
-    /// The 15 tools fixed for v1, plus `dialog` (16 tools), in the order of docs/feature-priorities.md section 6.
+    /// The 15 tools fixed for v1, plus `dialog` (16 tools), in the order `tools/list` returns them.
     /// Changing this list is a deliberate change to the v1 surface.
     private let frozen = ["navigate", "read", "click", "dialog", "fill", "press", "wait", "evaluate", "fetch", "steps",
                           "tabs", "screenshot", "sign_in", "fill_totp", "request_human", "close"]
@@ -271,7 +271,7 @@ struct ToolSurfaceTests {
     /// The byte budget of all 16 definitions as JSON (`JSONEncoder`, default options). Raised from 11,000 (a test guard
     /// from ofs-vhe.27, not a measured limit) to 13,000 when fill shipped (ofs-vhe.19; noted on that bead
     /// on 2026-12-28): Claude Code defers MCP tool schemas until they are searched for, so the token cost is in
-    /// responses, not tool definitions (docs/feature-priorities.md, section 3, principle 5). The wording stays tight anyway.
+    /// responses, not tool definitions. The wording stays tight anyway.
     static let definitionsBudget = 13_000
     /// The dialog definition's budget.
     static let dialogBudget = 750

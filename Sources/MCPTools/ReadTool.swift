@@ -1,7 +1,7 @@
 import Foundation
 import OffstageEngine
 
-/// The `read` tool (docs/feature-priorities.md section 5). Text mode returns the page's visible
+/// The `read` tool. Text mode returns the page's visible
 /// text, read by the engine from an isolated world, across frames where the engine supports it.
 /// The response contract decides what is inline: a short page comes back whole, a long one as a
 /// capped summary with the full text in the session's spill folder.

@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import OffstageEngine
 
-/// The `steps` tool (ofs-5uz.10; docs/feature-priorities.md section 1, finding 2): calls to the other tools, run in order
+/// The `steps` tool (ofs-5uz.10): calls to the other tools, run in order
 /// in one call, with one combined reply. It covers most of what agents wrote Playwright's run_code scripts for, without
 /// running agent code in the app.
 ///
@@ -35,7 +35,7 @@ import OffstageEngine
 /// - **Bound.** A step's bound is its tool's own timeouts (`StepBound`), so a whole call takes at most the sum of its
 ///   steps' bounds. A step after the first starts only while its bound still fits in `callLimit` from the call's start;
 ///   otherwise the call stops before it and the reply names it. The helper puts no timeout on a call; the limit keeps a
-///   call well inside the client's idle timeout for a tool (30 minutes on stdio, docs/feasibility.md).
+///   call well inside the client's idle timeout for a tool (30 minutes on stdio).
 /// - **Counting.** Each step is counted under its own tool's name, a fixed-time wait as `wait_fixed`, as a call of that
 ///   tool alone would be (`StepCallObserver`), and the steps call itself under `steps`.
 public struct StepsToolHandler: ToolHandling {

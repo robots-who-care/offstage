@@ -1,7 +1,7 @@
 import AppKit
 import SPIGuard
 
-/// The words the reopen fallback window and the first run share (docs/macos-design.md: verb-led title-case buttons,
+/// The words the reopen fallback window and the first run share (verb-led title-case buttons,
 /// sentence case elsewhere). Each names only what macOS 27 shows, in its own capitalization (ofs-wfs):
 ///
 /// - Menu Bar is System Settings' pane, and Menu Bar Controls… the button at its foot that opens the sheet of apps with

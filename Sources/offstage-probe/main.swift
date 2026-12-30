@@ -1,4 +1,4 @@
-// offstage-probe: the M2 spike probe (spikes 3, 7 and 10; docs/m2-sitting.md).
+// offstage-probe: the M2 spike probe (spikes 3, 7 and 10).
 //
 //   offstage-probe serve [--probe NAME] [--out-dir DIR] [--config a|b|c] [--store NAME]
 //                        [--no-session] [--allow-reveal] [--nsevent] [--full-urls]

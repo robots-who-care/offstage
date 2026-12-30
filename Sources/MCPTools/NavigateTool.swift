@@ -2,7 +2,7 @@ import Foundation
 import OffstageEngine
 
 /// The `navigate` tool: opens a URL, goes back or forward, or reloads, and reports where the tab
-/// ended up (docs/feature-priorities.md section 6). It replaces browser_navigate, _navigate_back,
+/// ended up. It replaces browser_navigate, _navigate_back,
 /// _navigate_forward and _reload.
 ///
 /// Redirects are followed; the reply carries the final URL. A network failure or an HTTP 4xx/5xx

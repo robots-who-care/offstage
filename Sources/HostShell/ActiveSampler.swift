@@ -10,7 +10,7 @@ import AppKit
 /// idle (measured 2026-12-17, ofs-o0a). With neither open the timer does not exist. A person-initiated
 /// span (`.humanReveal`) alone does not sample: the person brought Offstage forward, so it may be
 /// active then, and samples taken while one is open are not counted (ofs-ml8.18). The 10 ms
-/// interval is a roadmap requirement (docs/roadmap.md, review item 32).
+/// interval is how often isActive is sampled.
 @MainActor
 final class ActiveSampler: CounterWatcher {
     /// The sampling period.

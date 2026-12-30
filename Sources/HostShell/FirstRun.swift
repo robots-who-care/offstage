@@ -90,7 +90,7 @@ public enum FirstRunDecision: Equatable, Sendable {
     case skip(String)
 }
 
-/// The first run's rule (docs/macos-design.md, "First run"): shown once, on the first launch a person started, and
+/// The first run's rule: shown once, on the first launch a person started, and
 /// never again once it has been shown, whatever became of it. Never for a launchd launch, a command-line mode or a
 /// suppressed launch.
 public enum FirstRun {

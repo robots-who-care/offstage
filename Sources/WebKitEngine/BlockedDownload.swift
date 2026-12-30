@@ -4,7 +4,7 @@ import WebKit
 
 /// A main-frame response that WebKit would turn into a file download: it is marked as an
 /// attachment, or its type is one the web view cannot show. v1 saves no downloads
-/// (docs/feature-priorities.md, downloads are v1.x), so the navigation is refused with a typed
+/// (downloads wait for a later release), so the navigation is refused with a typed
 /// error instead of waiting for a load that never finishes.
 struct BlockedDownload {
     let url: URL?

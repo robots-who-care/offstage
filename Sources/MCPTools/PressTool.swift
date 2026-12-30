@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import OffstageEngine
 
-/// The `press` tool (ofs-vhe.20; docs/feature-priorities.md section 6): presses one key or one chord at the focused element
+/// The `press` tool (ofs-vhe.20): presses one key or one chord at the focused element
 /// and says what it led to. It replaces browser_press_key.
 ///
 /// - **Key.** One key or one chord (`KeyPress`): a named key in any case (Enter, Tab, Escape, ArrowDown, ...), one printable

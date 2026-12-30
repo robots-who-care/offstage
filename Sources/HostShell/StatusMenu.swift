@@ -59,7 +59,7 @@ public final class StatusMenu {
         menu.autoenablesItems = false
         // The session items go here, above the separator.
         menu.addItem(.separator())
-        // Pause All Sessions in a group of its own, between the sessions and the icon row (docs/macos-design.md, "The menu").
+        // Pause All Sessions in a group of its own, between the sessions and the icon row.
         // The item keeps its target alive, as Settings… does, so the fallback window's button can send its action.
         pauseItem = NSMenuItem(title: Self.pauseTitle, action: #selector(MenuClosureAction.runClosureAction(_:)), keyEquivalent: "")
         pauseItem.target = pauseAction

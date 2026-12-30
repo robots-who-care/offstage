@@ -429,7 +429,7 @@ public struct CookieRecord: Sendable, Equatable, Codable {
     }
 }
 
-/// How much `unload` frees (docs/native-app-research.md §2, requirement 5).
+/// How much `unload` frees (the idle-unload tiers: the pages released, then the helper processes ended too).
 public enum UnloadDepth: Sendable, Equatable {
     /// Release every tab's page and its in-page state. The session's storage stays.
     case releasePages

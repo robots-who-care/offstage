@@ -1,7 +1,7 @@
 /// `offstage-probe help`.
 enum ProbeUsage {
     static let text = """
-        offstage-probe: the M2 spike probe (spikes 3, 7, 10). Procedure: docs/m2-sitting.md.
+        offstage-probe: the M2 spike probe (spikes 3, 7, 10).
 
         Server (scripts/probe.zsh start|stop wraps it):
           serve [--probe NAME] [--out-dir DIR] [--config a|b|c] [--store NAME|ephemeral]

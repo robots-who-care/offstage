@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import OffstageEngine
 
-/// The `wait` tool (ofs-vhe.20; docs/feature-priorities.md section 6): waits for a condition on the page, or for a fixed
+/// The `wait` tool (ofs-vhe.20): waits for a condition on the page, or for a fixed
 /// time. It replaces browser_wait_for.
 ///
 /// - **Conditions.** `text` (a case-insensitive substring of the visible text, white space collapsed, in the main frame

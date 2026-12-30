@@ -520,7 +520,7 @@ def scenario_crash_recovery():
     unsolicited = [raw for _, raw in helper.lines if json.loads(raw).get("id") == 1 and b"protocolVersion" in raw]
     check(name, "the replayed initialize answer was not forwarded to Claude", len(unsolicited) == 1, len(unsolicited))
     # ofs-faf.31: the retryable errors are replies the helper makes itself; the trace records each as h2c, so
-    # docs/m2-sitting.md D4's `rg -- '-32050'` on the trace finds them.
+    # `rg -- '-32050'` on the trace finds them.
     helper_made = [json.loads(line) for line in helper.trace_lines("h2c")]
     check(name, "the trace records each retryable reply the helper made, as h2c",
           len(helper_made) == retryable and all(reply["error"]["code"] == RETRYABLE_CODE for reply in helper_made)

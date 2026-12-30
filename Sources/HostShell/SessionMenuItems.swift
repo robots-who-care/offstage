@@ -7,7 +7,7 @@ import AppKit
 ///
 /// Choosing a row shows that session's page to the person in a window (ofs-ml8.3), or brings the window forward when it is
 /// already shown: the item sends `choose` with the row's Claude session id. A row whose session has no page yet is dimmed
-/// (docs/macos-design.md, "The menu": dim unavailable items rather than hiding them). Ending a session from its row comes
+/// (an unavailable item is dimmed, not hidden). Ending a session from its row comes
 /// with ofs-ml8.9.
 @MainActor
 enum SessionMenuItems {
