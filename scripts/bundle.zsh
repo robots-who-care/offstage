@@ -19,7 +19,8 @@
 #   Contents/MacOS/Offstage, Contents/MacOS/offstage-mcp   the app and the relay helper
 #   Contents/Info.plist                                    LSUIElement, NSLocalNetworkUsageDescription, NSAppTransportSecurity (web content may load http pages)
 #   Contents/Library/LaunchAgents/<label>.plist            the agent with MachServices
-#   Contents/Resources/Acknowledgements.txt                ISC notices, dependency licenses and the 1Password bridge's Go notices
+#   Contents/Resources/Acknowledgements.txt                ISC notices, the public suffix list's MPL-2.0 notice, dependency licenses
+#                                                          and the 1Password bridge's Go notices
 #   Contents/Resources/AppIcon.icns                        the app icon (assets/appicon, made by scripts/make-appicon.zsh)
 #   Contents/Resources/MenubarSpotlight.svg                the status item glyph (Lucide spotlight)
 #   Contents/Resources/MenubarSpotlightFilled.svg          the filled glyph for the acting and needs-you states
@@ -103,6 +104,11 @@ write_acknowledgements() {
   local output=$contents/Resources/Acknowledgements.txt
   local opbridge_notices=$root/build/opbridge/notices.txt
   [[ -s $opbridge_notices ]] || fail "missing $opbridge_notices (scripts/build-opbridge.zsh build writes it; the app links the 1Password bridge)"
+  # The public suffix list the Credentials module compiles in (ofs-57v.4): MPL-2.0, whose section 3.2 asks that
+  # recipients of the binary be told where its source form is.
+  local psl=$root/Sources/Credentials/PublicSuffixData
+  local psl_version=$(jq -r .version $psl/pin.json) psl_commit=$(jq -r .commit $psl/pin.json)
+  [[ -s $psl/LICENSE && $psl_version != null && $psl_commit != null ]] || fail "missing $psl/LICENSE or the version and commit in $psl/pin.json"
   {
     print "Offstage uses the following open-source software and assets."
     print
@@ -115,6 +121,19 @@ write_acknowledgements() {
     print "Lucide Extended icons (menu bar glyph), ISC License"
     print "================================================================"
     cat $root/assets/menubar/LICENSE-lucide-extended.txt
+    print
+    print "================================================================"
+    print "Public Suffix List (matching saved logins to sites), Mozilla Public License 2.0"
+    print "================================================================"
+    print "Offstage includes data from the Public Suffix List, https://publicsuffix.org/, version $psl_version"
+    print "(publicsuffix/list commit $psl_commit), compiled into the app. Its Source Code Form is"
+    print "https://publicsuffix.org/list/public_suffix_list.dat; the copy Offstage compiles is"
+    print "Sources/Credentials/PublicSuffixData/public_suffix_list.dat in Offstage's source"
+    print "(https://github.com/robots-who-care/offstage), the list's rules with its other comments removed."
+    print "This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of"
+    print "the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/."
+    print
+    cat $psl/LICENSE
     # The 1Password bridge (ofs-57v.1), which the app links (ofs-57v.2): Go's and every vendored Go module's license
     # texts, written by scripts/build-opbridge.zsh, which fails when a module has none. check-acknowledgements.zsh does
     # not see Go modules, so the checks below the file do.
@@ -133,6 +152,8 @@ write_acknowledgements() {
     done
   } > $output
   [[ -s $output ]] || fail "empty Acknowledgements"
+  rg -q '^Public Suffix List \(matching saved logins to sites\), Mozilla Public License 2\.0$' $output || fail "no public suffix list notice"
+  rg -q '^Mozilla Public License Version 2\.0$' $output || fail "no MPL-2.0 text for the public suffix list"
   for package in $linked_packages; do
     rg -q -F "$package:" $output || fail "no license text found for $package"
   done

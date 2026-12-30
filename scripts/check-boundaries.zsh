@@ -135,7 +135,8 @@ hits=$(rg -n '^\s*(@_exported\s+)?(@testable\s+)?import\s+OnePasswordCredentials
 [[ -n $hits ]] && report_violation "OnePasswordCredentials imported outside the app (the composition root)" "$hits"
 hits=$(rg -n '^\s*@_exported\s+import\s+(OnePasswordBridge|COnePasswordBridge)\b' Sources/OnePasswordCredentials)
 [[ -n $hits ]] && report_violation "OnePasswordCredentials re-exports the bridge" "$hits"
-hits=$(rg -n -i '1password|one[-_ ]?password' Sources/Credentials)
+# The pinned public suffix list (third-party data, ofs-57v.4) is not code, so a site name in it is not a finding.
+hits=$(rg -n -i '1password|one[-_ ]?password' Sources/Credentials -g '!PublicSuffixData/**')
 [[ -n $hits ]] && report_violation "the Credentials interface names a password manager" "$hits"
 
 # 9. The fixture provider stays a dev build's (ofs-57v.3).

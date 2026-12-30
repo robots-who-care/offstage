@@ -22,6 +22,11 @@ import OnePasswordBridge
 ///   "Denied authorization for SDK client", ...) retires the client and waits for a new approval, a new client within
 ///   what is left of a 60 s window, then makes the call once more; without an approval in the window it fails with
 ///   "approve Offstage in 1Password".
+/// - **Matching** (ofs-57v.4): `RegistrableDomainMatcher` against the target frame's origin, for candidates and again
+///   on the websites read with every password, username and code, so a fill stays bound to its frame.
+/// - **Item overviews** (`ItemOverviewCache`): the last item list (ids, titles, websites and autofill rules, nothing
+///   secret) serves the next candidates for `Deadlines.overviewLifetime` while its client stays approved and in use;
+///   a list with no match for the frame is listed again, so an item just added in 1Password is found.
 public final class OnePasswordProvider: CredentialProvider {
     /// The provider's name, and its section in `credentials.json`.
     public static let providerName = "1password"
@@ -48,11 +53,15 @@ public final class OnePasswordProvider: CredentialProvider {
         /// After this long unused, a client's approval may have lapsed (1Password: 10 idle minutes; a minute less for
         /// margin), so its next read may wait on 1Password's panel.
         public var possibleLapseAfter: Duration
+        /// How long an item list serves later candidates (`ItemOverviewCache`).
+        public var overviewLifetime: Duration
 
-        public init(read: Duration = .seconds(15), approvalWindow: Duration = .seconds(60), possibleLapseAfter: Duration = .seconds(9 * 60)) {
+        public init(read: Duration = .seconds(15), approvalWindow: Duration = .seconds(60), possibleLapseAfter: Duration = .seconds(9 * 60),
+                    overviewLifetime: Duration = .seconds(5 * 60)) {
             self.read = read
             self.approvalWindow = approvalWindow
             self.possibleLapseAfter = possibleLapseAfter
+            self.overviewLifetime = overviewLifetime
         }
 
         public static let standard = Deadlines()
@@ -68,14 +77,15 @@ public final class OnePasswordProvider: CredentialProvider {
     private let isInstalled: @Sendable () -> Bool
     private let events: @Sendable (String) -> Void
     let client: SharedClient
+    let overviews: ItemOverviewCache
 
-    /// The provider the app runs: the real bridge, the session's lock state, the continuous clock and the provisional
-    /// origin matcher. `events` receives fixed phrases about clients, approvals and timeouts (never a value or the
-    /// account) for the app's credentials log.
+    /// The provider the app runs: the real bridge, the session's lock state, the continuous clock and the
+    /// registrable-domain origin matcher. `events` receives fixed phrases about clients, approvals and timeouts (never
+    /// a value or the account) for the app's credentials log.
     public convenience init(stateFolder: URL, appVersion: String, events: @escaping @Sendable (String) -> Void = { _ in }) {
         self.init(config: CredentialsConfigFile(stateFolder: stateFolder),
                   bridge: LiveBridge(integrationName: Self.integrationName, integrationVersion: appVersion),
-                  screenLock: SessionScreenLock(), clock: SystemCredentialClock(), matcher: ExactHostMatcher(),
+                  screenLock: SessionScreenLock(), clock: SystemCredentialClock(), matcher: RegistrableDomainMatcher(),
                   deadlines: .standard, isInstalled: { Self.libraryInstalled() }, events: events)
     }
 
@@ -93,6 +103,7 @@ public final class OnePasswordProvider: CredentialProvider {
         self.events = events
         client = SharedClient(bridge: bridge, runner: DeadlineRunner(clock: clock, spawn: spawn), clock: clock,
                               possibleLapseAfter: deadlines.possibleLapseAfter, events: events)
+        overviews = ItemOverviewCache(lifetime: deadlines.overviewLifetime, clock: clock)
     }
 
     // MARK: State
@@ -113,16 +124,15 @@ public final class OnePasswordProvider: CredentialProvider {
 
     public func candidates(for origin: CredentialOrigin) async throws(CredentialError) -> [CredentialCandidate] {
         try requireFillable(origin)
-        let bridge = bridge
-        let overviews = try await withClient { client, deadline in bridge.listItems(client: client, deadline: deadline) }
-        let matching = overviews.filter { overview in
-            ItemReference(CredentialItemID(rawValue: "\(overview.vaultId).\(overview.itemId)")) != nil
-                && matcher.matches(Self.websites(overview.websites), origin: origin)
+        var matching = try cachedOverviews()?.filter { matcher.matches($0.websites, origin: origin) } ?? []
+        if matching.isEmpty {
+            matching = try await listOverviews().filter { matcher.matches($0.websites, origin: origin) }
         }
+        let bridge = bridge
         var candidates: [CredentialCandidate] = []
         for (index, overview) in matching.enumerated() {
-            let reference = ItemReference(vaultID: overview.vaultId, itemID: overview.itemId)
-            var candidate = CredentialCandidate(id: reference.id, title: overview.title, websites: Self.websites(overview.websites),
+            guard let reference = ItemReference(overview.id) else { continue }
+            var candidate = CredentialCandidate(id: overview.id, title: overview.title, websites: overview.websites,
                                                 username: nil, hasOneTimeCode: nil)
             if index < Self.maximumDetailedCandidates {
                 let details = try await withClient { client, deadline in bridge.itemDetails(client: client, item: reference, deadline: deadline) }
@@ -159,6 +169,33 @@ public final class OnePasswordProvider: CredentialProvider {
         let read = try await withClient { client, deadline in bridge.itemTOTP(client: client, item: reference, deadline: deadline) }
         try requireMatch(read.websites, origin: origin)
         return OneTimeCode(code: read.code, period: .seconds(read.periodSeconds))
+    }
+
+    // MARK: Item overviews
+
+    /// The list the live client made within the overview lifetime, after the same preflight as a call (so a locked Mac
+    /// still fails at once); nil when there is none, its client was retired, or the client is not `ready`.
+    private func cachedOverviews() throws(CredentialError) -> [CachedItemOverview]? {
+        guard overviews.hasFreshList else { return nil }
+        let account = try preflight()
+        guard let live = client.readyClient(account: account) else { return nil }
+        return overviews.overviews(listedBy: live)
+    }
+
+    /// Lists the items through 1Password and keeps the list for the client that made it. Items whose ids this provider
+    /// cannot encode are left out.
+    private func listOverviews() async throws(CredentialError) -> [CachedItemOverview] {
+        let bridge = bridge
+        let (handle, items) = try await withClient { client, deadline in
+            bridge.listItems(client: client, deadline: deadline).map { (client, $0) }
+        }
+        let listed = items.compactMap { item -> CachedItemOverview? in
+            let reference = ItemReference(vaultID: item.vaultId, itemID: item.itemId)
+            guard ItemReference(reference.id) != nil else { return nil }
+            return CachedItemOverview(id: reference.id, title: item.title, websites: Self.websites(item.websites))
+        }
+        overviews.store(listed, listedBy: handle)
+        return listed
     }
 
     // MARK: The call path
@@ -212,6 +249,7 @@ public final class OnePasswordProvider: CredentialProvider {
         if let problem = bridgeProblem() { throw .unavailable(problem) }
         if !isInstalled() { throw .unavailable(Self.notInstalled) }
         if screenLock.isScreenLocked() {
+            overviews.clear()
             events("the Mac is locked; a credential call was refused without asking 1Password")
             throw .locked
         }

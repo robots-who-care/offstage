@@ -298,6 +298,13 @@ final class SharedClient: Sendable {
         }
     }
 
+    /// The live client's handle while `approvalState` is `ready` (approved, and used within the lapse margin); nil
+    /// otherwise. The item overview cache serves a list only to the client this names.
+    func readyClient(account: String) -> UInt64? {
+        guard approvalState(account: account) == .ready else { return nil }
+        return state.withLock { $0.live }
+    }
+
     /// For tests and diagnostics: clients created, the live handle, leases held, and handles released.
     var snapshot: (created: Int, live: UInt64?, inFlight: [UInt64: Int], released: [UInt64]) {
         state.withLock { ($0.created, $0.live, $0.inFlight.filter { $0.value > 0 }, $0.released) }

@@ -20,6 +20,9 @@ import Foundation
 struct FixtureFile: Sendable {
     /// The largest file read, as for `credentials.json`.
     static let maximumBytes = 64 * 1024
+    /// The hosts a website may name: the fixture servers' (harness/fixtures/serve.zsh) and IPv6 loopback. Narrower than
+    /// `CredentialOrigin.isLoopback`, which takes all of 127.0.0.0/8 and any spelling of an address.
+    static let loopbackHosts: Set<String> = ["127.0.0.1", "localhost", "::1"]
 
     /// One item: a login with its websites, and optionally a one-time code.
     struct Item: Sendable {
@@ -159,7 +162,7 @@ struct FixtureFile: Sendable {
               let origin = CredentialOrigin(url: url), origin.scheme == "http" || origin.scheme == "https" else {
             return .failure(Problem(description: "a website's \"url\" is not an http or https URL"))
         }
-        guard origin.isLoopback else {
+        guard loopbackHosts.contains(origin.host) else {
             return .failure(Problem(description: "a website is not on this Mac (127.0.0.1, localhost or ::1): fixture items never name a real site"))
         }
         guard !anyPort || url.port == nil else {

@@ -280,7 +280,7 @@ final class Fixture: Sendable {
         let installed = installed
         let events = events
         provider = OnePasswordProvider(
-            config: configFile, bridge: bridge, screenLock: lock, clock: clock, matcher: ExactHostMatcher(), deadlines: deadlines,
+            config: configFile, bridge: bridge, screenLock: lock, clock: clock, matcher: RegistrableDomainMatcher(), deadlines: deadlines,
             isInstalled: { installed.isOn }, events: { events.record($0) })
     }
 

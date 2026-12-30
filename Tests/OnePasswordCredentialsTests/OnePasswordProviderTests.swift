@@ -319,11 +319,40 @@ struct OnePasswordProviderTests {
         let fixture = Fixture()
         let secretText = "mismatch-fixture-secret-4"
         fixture.bridge.script(password: .answer(.success(ItemSecret(
-            websites: [OnePasswordBridge.Website(url: "https://other.example.test", label: "", autofillBehavior: "AnywhereOnWebsite")],
+            websites: [OnePasswordBridge.Website(url: "https://login.other.test", label: "", autofillBehavior: "AnywhereOnWebsite")],
             value: SecretValue(secretText)))))
         let error = try #require(await outcome { try await fixture.provider.resolve(passwordRequest) }.failure)
-        #expect(error == .originMismatch(origin: loginOrigin, itemWebsites: ["https://other.example.test"]))
+        #expect(error == .originMismatch(origin: loginOrigin, itemWebsites: ["https://login.other.test"]))
         #expect(!String(describing: error).contains(secretText))
+    }
+
+    @Test("matching is by registrable domain on the websites read with each value; ExactDomain stays exact")
+    func registrableDomainBinding() async throws {
+        let fixture = Fixture()
+        let parent = OnePasswordBridge.Website(url: "https://example.test", label: "", autofillBehavior: "AnywhereOnWebsite")
+        fixture.bridge.script(password: .answer(.success(ItemSecret(websites: [parent], value: SecretValue("registrable-secret-1")))))
+        #expect(try await fixture.provider.resolve(passwordRequest).revealedString() == "registrable-secret-1",
+                "an item for example.test fills login.example.test")
+        let exact = OnePasswordBridge.Website(url: "https://example.test", label: "", autofillBehavior: "ExactDomain")
+        fixture.bridge.script(password: .answer(.success(ItemSecret(websites: [exact], value: SecretValue("registrable-secret-2")))))
+        #expect(await outcome { try await fixture.provider.resolve(passwordRequest) }.failure
+            == .originMismatch(origin: loginOrigin, itemWebsites: ["https://example.test"]))
+        fixture.bridge.setDefaultWebsites([.init(url: "https://example.test", label: "", autofillBehavior: "Never")])
+        #expect(await outcome { try await fixture.provider.oneTimeCode(for: itemA, boundTo: loginOrigin) }.failure
+            == .originMismatch(origin: loginOrigin, itemWebsites: ["https://example.test"]))
+    }
+
+    @Test("a fill into a frame from another site than the top page is matched against the frame: the top page's item is refused")
+    func frameOriginBinding() async throws {
+        let fixture = Fixture()
+        // The top page is login.example.test (the item's site); the field is in a frame from widgets.other.test.
+        let frame = try #require(CredentialOrigin(scheme: "https", host: "widgets.other.test", port: nil))
+        fixture.bridge.setDefaultItems([OnePasswordBridge.ItemOverview(vaultId: "vault1", itemId: "itemA", title: "Example", category: "Login",
+                                                                       websites: [.init(url: "https://login.example.test", label: "", autofillBehavior: "AnywhereOnWebsite")])])
+        #expect(try await fixture.provider.candidates(for: frame).isEmpty)
+        #expect(await outcome { try await fixture.provider.resolve(SecretRequest(item: itemA, field: .password, origin: frame)) }.failure
+            == .originMismatch(origin: frame, itemWebsites: ["https://login.example.test"]))
+        #expect(try await fixture.provider.candidates(for: loginOrigin).map(\.id) == [itemA])
     }
 
     @Test("an origin that can never be filled, or an item id the provider did not issue, is refused before any bridge call")
@@ -366,6 +395,114 @@ struct OnePasswordProviderTests {
             .list(client: 1, deadline: .seconds(15)),
             .details(client: 1, item: "vault1.itemA", deadline: .seconds(15)),
         ])
+    }
+
+    // MARK: Item overview cache
+
+    /// One Login item for login.example.test, as 1Password lists it.
+    static let listedItem = OnePasswordBridge.ItemOverview(
+        vaultId: "vault1", itemId: "itemA", title: "Example", category: "Login",
+        websites: [.init(url: "https://login.example.test", label: "website", autofillBehavior: "AnywhereOnWebsite")])
+
+    @Test("the cached item type holds an id, a title and websites with their autofill rules, and nothing that could hold a secret")
+    func cachedOverviewHoldsNoSecret() {
+        let overview = CachedItemOverview(id: itemA, title: "Example",
+                                          websites: [CredentialWebsite(url: "https://login.example.test", autofill: .exactDomain)])
+        // The stored properties and their types, all the way down: strings, the autofill rule, and containers of them.
+        let fields = Mirror(reflecting: overview).children.map { ($0.label, ObjectIdentifier(type(of: $0.value))) }
+        #expect(fields.map(\.0) == ["id", "title", "websites"])
+        #expect(fields.map(\.1) == [ObjectIdentifier(CredentialItemID.self), ObjectIdentifier(String.self),
+                                    ObjectIdentifier([CredentialWebsite].self)])
+        let idFields = Mirror(reflecting: overview.id).children.map { ($0.label, ObjectIdentifier(type(of: $0.value))) }
+        #expect(idFields.map(\.0) == ["rawValue"])
+        #expect(idFields.map(\.1) == [ObjectIdentifier(String.self)])
+        let websiteFields = Mirror(reflecting: overview.websites[0]).children.map { ($0.label, ObjectIdentifier(type(of: $0.value))) }
+        #expect(websiteFields.map(\.0) == ["url", "autofill"])
+        #expect(websiteFields.map(\.1) == [ObjectIdentifier(String.self), ObjectIdentifier(CredentialWebsite.Autofill.self)])
+        // No field anywhere is a SecretValue or bytes: every leaf is a string or an autofill rule.
+        var leaves = 0
+        func visit(_ value: Any) {
+            #expect(!(value is SecretValue) && !(value is Data) && !(value is [UInt8]), "\(type(of: value))")
+            if value is String || value is CredentialWebsite.Autofill {
+                leaves += 1
+                return
+            }
+            for child in Mirror(reflecting: value).children { visit(child.value) }
+        }
+        visit(overview)
+        #expect(leaves == 4)
+    }
+
+    @Test("candidates reuse the item list their client made, for the overview lifetime; the cache keeps no username or secret")
+    func overviewsAreReused() async throws {
+        let fixture = Fixture()
+        fixture.bridge.setDefaultItems([Self.listedItem])
+        #expect(try await fixture.provider.candidates(for: loginOrigin).map(\.id) == [itemA])
+        _ = try await fixture.provider.resolve(passwordRequest)
+        _ = try await fixture.provider.oneTimeCode(for: itemA, boundTo: loginOrigin)
+        fixture.clock.advance(by: .seconds(4 * 60))
+        let again = try await fixture.provider.candidates(for: loginOrigin)
+        #expect(again.map(\.id) == [itemA])
+        #expect(again.first?.username == "user@example.test", "usernames are read per item, not cached")
+        #expect(fixture.bridge.calls == [
+            .create(account: placeholderAccount, deadline: .seconds(60)),
+            .list(client: 1, deadline: .seconds(15)),
+            .details(client: 1, item: "vault1.itemA", deadline: .seconds(15)),
+            .password(client: 1, item: "vault1.itemA", deadline: .seconds(15)),
+            .totp(client: 1, item: "vault1.itemA", deadline: .seconds(15)),
+            .details(client: 1, item: "vault1.itemA", deadline: .seconds(15)),
+        ])
+        let cached = try #require(fixture.provider.overviews.overviews(listedBy: 1))
+        #expect(cached == [CachedItemOverview(id: itemA, title: "Example",
+                                              websites: [CredentialWebsite(url: "https://login.example.test", autofill: .anywhereOnWebsite)])])
+        var dumped = ""
+        dump(cached, to: &dumped)
+        for value in ["fixture-password-1", "123456", "user@example.test"] { #expect(!dumped.contains(value)) }
+        // Past the lifetime (5 minutes by default) the next candidates list again.
+        fixture.clock.advance(by: .seconds(60))
+        _ = try await fixture.provider.candidates(for: loginOrigin)
+        #expect(fixture.bridge.calls.suffix(2) == [.list(client: 1, deadline: .seconds(15)), .details(client: 1, item: "vault1.itemA", deadline: .seconds(15))])
+    }
+
+    @Test("a cached list with no match for the frame is listed again, so an item just added is found")
+    func missListsAgain() async throws {
+        let fixture = Fixture()
+        fixture.bridge.setDefaultItems([Self.listedItem])
+        _ = try await fixture.provider.candidates(for: loginOrigin)
+        let added = OnePasswordBridge.ItemOverview(vaultId: "vault1", itemId: "itemB", title: "New", category: "Login",
+                                                   websites: [.init(url: "https://new.other.test", label: "", autofillBehavior: "AnywhereOnWebsite")])
+        fixture.bridge.setDefaultItems([Self.listedItem, added])
+        let other = try #require(CredentialOrigin(scheme: "https", host: "new.other.test", port: nil))
+        #expect(try await fixture.provider.candidates(for: other).map(\.id.rawValue) == ["vault1.itemB"])
+        #expect(fixture.bridge.calls.filter { if case .list = $0 { true } else { false } }.count == 2)
+        #expect(fixture.provider.overviews.overviews(listedBy: 1)?.count == 2, "the new list replaced the old one")
+    }
+
+    @Test("a list serves only while its client is approved and in use, and a locked Mac clears it and still fails at once")
+    func overviewsFollowTheClient() async throws {
+        let fixture = Fixture(deadlines: .init(overviewLifetime: .seconds(30 * 60)))
+        fixture.bridge.setDefaultItems([Self.listedItem])
+        _ = try await fixture.provider.candidates(for: loginOrigin)
+        // Idle past the lapse margin: the client is no longer ready, so the list is not used (and the read gets the
+        // approval window, since 1Password may ask).
+        fixture.clock.advance(by: .seconds(9 * 60))
+        _ = try await fixture.provider.candidates(for: loginOrigin)
+        #expect(fixture.bridge.calls.filter { if case .list = $0 { true } else { false } }
+            == [.list(client: 1, deadline: .seconds(15)), .list(client: 1, deadline: .seconds(60))])
+        // A locked Mac: refused before the cache or the bridge, and the list is dropped.
+        let before = fixture.bridge.calls.count
+        fixture.lock.set(true)
+        #expect(await outcome { try await fixture.provider.candidates(for: loginOrigin) }.failure == .locked)
+        #expect(fixture.bridge.calls.count == before)
+        #expect(!fixture.provider.overviews.hasFreshList)
+        fixture.lock.set(false)
+        _ = try await fixture.provider.candidates(for: loginOrigin)
+        #expect(fixture.bridge.calls.filter { if case .list = $0 { true } else { false } }.count == 3)
+        // A retired client's list is not used by the next one.
+        fixture.bridge.script(password: .answer(.failure(BridgeFailure(code: BridgeFailure.unavailable, message: "1Password went away"))))
+        _ = await outcome { try await fixture.provider.resolve(passwordRequest) }
+        _ = try await fixture.provider.candidates(for: loginOrigin)
+        #expect(fixture.bridge.calls.contains { if case .list(client: 2, _) = $0 { true } else { false } })
     }
 
     @Test("a one-time code comes back redacted with its period; a username resolves through the item's details")

@@ -36,8 +36,9 @@ public struct CredentialOrigin: Hashable, Sendable, CustomStringConvertible {
     /// The port in effect: the explicit one, or the scheme's default.
     public var effectivePort: Int? { port ?? Self.defaultPort(for: scheme) }
 
-    /// True for hosts that never leave the Mac: localhost, 127.0.0.1 and ::1.
-    public var isLoopback: Bool { ["localhost", "127.0.0.1", "::1"].contains(host) }
+    /// True for hosts that never leave the Mac: localhost, 127.0.0.0/8 and ::1, in any spelling `HostName` reads
+    /// (`127.1`, `[0:0:0:0:0:0:0:1]`).
+    public var isLoopback: Bool { HostName(host)?.isLoopback ?? false }
 
     public var description: String {
         let shownHost = host.contains(":") ? "[\(host)]" : host

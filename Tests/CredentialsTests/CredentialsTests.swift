@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import Credentials
 
-/// The provider-neutral interface: the redacted secret type, origins, the provisional matcher, `credentials.json`,
-/// the lock decision and the error texts. No password manager is involved.
+/// The provider-neutral interface: the redacted secret type, origins, `credentials.json`, the lock decision and the
+/// error texts (the origin matcher has its own suite, OriginMatcherTests). No password manager is involved.
 @Suite("Credentials interface")
 struct CredentialsTests {
     /// A made-up value; real secrets never appear in tests.
@@ -54,6 +54,10 @@ struct CredentialsTests {
         #expect(CredentialOrigin(scheme: "http", host: "localhost", port: 8080)?.description == "http://localhost:8080")
         #expect(CredentialOrigin(scheme: "http", host: "[::1]", port: 80)?.description == "http://[::1]")
         #expect(CredentialOrigin(scheme: "http", host: "[::1]", port: 80)?.isLoopback == true)
+        #expect(CredentialOrigin(scheme: "http", host: "127.0.0.2", port: nil)?.isLoopback == true, "all of 127.0.0.0/8")
+        #expect(CredentialOrigin(scheme: "http", host: "LocalHost.", port: nil)?.isLoopback == true)
+        #expect(CredentialOrigin(scheme: "http", host: "localhost.example.com", port: nil)?.isLoopback == false)
+        #expect(CredentialOrigin(scheme: "http", host: "192.0.2.1", port: nil)?.isLoopback == false)
         #expect(CredentialOrigin(url: URL(string: "https://Sub.Example.com:8443/login?x=1")!)?.description == "https://sub.example.com:8443")
         #expect(CredentialOrigin(scheme: "", host: "example.com", port: nil) == nil)
         #expect(CredentialOrigin(scheme: "https", host: "", port: nil) == nil)
@@ -61,34 +65,6 @@ struct CredentialsTests {
         #expect(CredentialOrigin(scheme: "https", host: "example.com", port: 70_000) == nil)
         #expect(CredentialOrigin(scheme: "1http", host: "example.com", port: nil) == nil)
         #expect(CredentialOrigin(url: URL(string: "about:blank")!) == nil)
-    }
-
-    // MARK: Matcher
-
-    private func site(_ url: String, _ autofill: CredentialWebsite.Autofill = .anywhereOnWebsite) -> CredentialWebsite {
-        CredentialWebsite(url: url, autofill: autofill)
-    }
-
-    private func origin(_ text: String) -> CredentialOrigin { CredentialOrigin(url: URL(string: text)!)! }
-
-    @Test("the provisional matcher takes the exact host and port on https only, never a lookalike or a Never website")
-    func exactHostMatcher() {
-        let matcher = ExactHostMatcher()
-        let login = origin("https://login.example.com/")
-        #expect(matcher.matches([site("https://login.example.com/signin")], origin: login))
-        #expect(matcher.matches([site("login.example.com")], origin: login), "a website stored without a scheme is read as https")
-        #expect(matcher.matches([site("https://LOGIN.example.com.", .exactDomain)], origin: login))
-        #expect(!matcher.matches([site("https://example.com")], origin: login), "no registrable-domain matching until ofs-57v.4")
-        #expect(!matcher.matches([site("https://login.example.com.evil.test")], origin: login))
-        #expect(!matcher.matches([site("https://login.example.com", .never)], origin: login))
-        #expect(!matcher.matches([site("https://login.example.com:8443")], origin: login))
-        #expect(!matcher.matches([], origin: login))
-        #expect(!matcher.matches([site("not a url at all")], origin: login))
-        #expect(!matcher.matches([site("http://login.example.com")], origin: origin("http://login.example.com")), "http is refused")
-        #expect(!matcher.canMatch(origin("http://login.example.com")))
-        #expect(matcher.canMatch(origin("http://localhost:8080")))
-        #expect(matcher.matches([site("http://localhost:8080")], origin: origin("http://localhost:8080")))
-        #expect(matcher.matches([site("http://127.0.0.1:18461")], origin: origin("http://127.0.0.1:18461")))
     }
 
     // MARK: credentials.json

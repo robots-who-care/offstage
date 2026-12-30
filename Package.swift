@@ -172,8 +172,21 @@ let package = Package(
 
         /// The credential-provider interface the tools and the fill lock talk to: candidates for an origin, a secret for
         /// a fill bound to a frame's origin, a one-time code, the approval state; `SecretValue` (redacted), the origin
-        /// matcher seam, the screen-lock check and `credentials.json`. Names no password manager.
-        .target(name: "Credentials"),
+        /// matcher (registrable domains under the public suffix list, ofs-57v.4), the screen-lock check and
+        /// `credentials.json`. Names no password manager. `PublicSuffixData/` (the pinned list, its pin and its MPL-2.0
+        /// license) is compiled in by PublicSuffixListPlugin rather than built as sources.
+        .target(
+            name: "Credentials",
+            exclude: ["PublicSuffixData"],
+            plugins: ["PublicSuffixListPlugin"]
+        ),
+        /// Compiles the pinned public suffix list into a Swift string constant. Used by PublicSuffixListPlugin.
+        .executableTarget(name: "public-suffix-compile"),
+        .plugin(
+            name: "PublicSuffixListPlugin",
+            capability: .buildTool(),
+            dependencies: ["public-suffix-compile"]
+        ),
         /// The 1Password provider over the bridge: one lazily created DesktopAuth client per app process, deadlines with
         /// a watchdog, the lock check and re-approval. The only module besides the bridge that names 1Password.
         .target(

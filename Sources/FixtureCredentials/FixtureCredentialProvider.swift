@@ -12,10 +12,11 @@ import Foundation
 /// - **The file** is read again on every call, like `credentials.json`, from the checkout the build was compiled in
 ///   (`defaultFixtureURL`). It must carry `marker`, and every website must be on this Mac (`FixtureFile`), so the
 ///   provider can serve nothing but test data for loopback pages.
-/// - **Matching** is the real provider's: the same `OriginMatching` (the provisional `ExactHostMatcher` by default), so
-///   an http frame off this Mac is refused before anything is read, a frame whose host or port no item names gets no
-///   candidate, and a fill or a code is refused with `originMismatch` when the item does not match the frame. The one
-///   difference is the fixture's `*` port, which takes the frame's port (`FixtureFile.Website.matchable(for:)`).
+/// - **Matching** is the real provider's: the same `OriginMatching` (`RegistrableDomainMatcher` by default), so an
+///   http frame off this Mac is refused before anything is read, a frame whose host or port no item names gets no
+///   candidate (loopback hosts have no registrable domain, so the matcher compares them exactly), and a fill or a code
+///   is refused with `originMismatch` when the item does not match the frame. The one difference is the fixture's `*`
+///   port, which takes the frame's port (`FixtureFile.Website.matchable(for:)`).
 /// - **One-time codes** are RFC 6238 codes from the item's secret at the injected clock's `currentDate()`.
 /// - **State** is `ready` whenever the file can be used, `unavailable` with the reason otherwise. The screen lock is
 ///   not checked: nothing here waits on another app, and unattended runs often happen on a locked screen.
@@ -39,10 +40,10 @@ public final class FixtureCredentialProvider: CredentialProvider {
     private let clock: any CredentialClock
     private let matcher: any OriginMatching
 
-    /// The provider the app runs: the checkout's `creds.json`, the system clock and the provisional origin matcher.
-    /// Constructing it reads nothing.
+    /// The provider the app runs: the checkout's `creds.json`, the system clock and the registrable-domain origin
+    /// matcher. Constructing it reads nothing.
     public init(fixtureURL: URL = FixtureCredentialProvider.defaultFixtureURL, clock: any CredentialClock = SystemCredentialClock(),
-                matcher: any OriginMatching = ExactHostMatcher()) {
+                matcher: any OriginMatching = RegistrableDomainMatcher()) {
         self.fixtureURL = fixtureURL
         self.clock = clock
         self.matcher = matcher
