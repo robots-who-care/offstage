@@ -19,15 +19,21 @@ public struct RevealRequest {
     /// The person closed the window (its close button or ⌘W). Runs before the window goes, while `content` is still its
     /// content: the app puts the pages back where they were, then the shell takes the window down and remembers its frame.
     public var onClose: @MainActor () -> Void
+    /// One of the Edit menu's keys the person pressed in the page, which the page saw first and left unhandled
+    /// (ofs-ml8.14): the app sends it to the revealed page, with the person's clipboard for a paste. Nil answers the key
+    /// without editing.
+    public var performEdit: (@MainActor (PersonEditingCommand) -> Void)?
 
     public init(claudeSessionID: String, title: String, content: NSView, contentSize: CGSize,
-                address: @escaping @MainActor () -> URL? = { nil }, onClose: @escaping @MainActor () -> Void) {
+                address: @escaping @MainActor () -> URL? = { nil }, onClose: @escaping @MainActor () -> Void,
+                performEdit: (@MainActor (PersonEditingCommand) -> Void)? = nil) {
         self.claudeSessionID = claudeSessionID
         self.title = title
         self.content = content
         self.contentSize = contentSize
         self.address = address
         self.onClose = onClose
+        self.performEdit = performEdit
     }
 }
 
@@ -41,9 +47,14 @@ public struct RevealRequest {
 /// - **It stays when Offstage is inactive.** The HIG hides a panel with its app, but a person in a handoff may switch to
 ///   another app to copy a code and come back, so `hidesOnDeactivate` is off.
 /// - **Keys.** ⌘W closes it (hides the session), ⌘Q is the person's Quit and ⌘, opens Settings, as in Offstage's other
-///   windows; these are answered before the page sees them, as a browser's own shortcuts are. The Edit menu's keys are not
-///   answered here: the page's copy and paste go through the clipboard gate and are ofs-ml8.14's. A key sent to another
-///   window (a key a page handed back from a parked session window) is never answered.
+///   windows; these are answered before the page sees them, as a browser's own shortcuts are. The Edit menu's keys (⌘Z,
+///   ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A; `PersonEditingCommand`) go to the page first, as in Safari: the web view takes the key and sends
+///   the page its keydown. If the page cancels it, that is the end of it. If it leaves it unhandled, WebKit hands the key
+///   back to AppKit, which offers it to this window again; the web view passes on a key it hands back, and the window then
+///   answers it with the edit (`onEditCommand`: the app sends it to the page, with the person's clipboard for a paste,
+///   ofs-ml8.14). An answered key always counts as handled, so none ends in the alert sound. A key sent to another window
+///   (a key a page handed back from a parked session window) is never answered, and there is still no main menu, so an
+///   agent's key in a hidden page never becomes an edit.
 /// - **On the person's Space**, over a full-screen app too, like Offstage's other windows.
 ///
 /// Building it shows nothing: it is deferred and reaches the window server only when the coordinator's presenter orders it
@@ -58,6 +69,8 @@ final class RevealPanel: NSPanel {
     var onSettingsShortcut: (@MainActor () -> Void)?
     /// What ⌘Q does; nil leaves the key to the page.
     var onQuitShortcut: (@MainActor () -> Void)?
+    /// What an Edit menu key the page left unhandled does (`RevealRequest.performEdit`); nil answers it without editing.
+    var onEditCommand: (@MainActor (PersonEditingCommand) -> Void)?
 
     init(title: String, contentSize: CGSize) {
         super.init(contentRect: NSRect(origin: .zero, size: contentSize), styleMask: [.titled, .closable, .resizable],
@@ -92,7 +105,13 @@ final class RevealPanel: NSPanel {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard !isForAnotherWindow(event) else { return false }
         if event.type == .keyDown, answerShortcut(event) { return true }
-        return super.performKeyEquivalent(with: event)
+        // The page first: a web view holding the first responder takes the key and sends the page its keydown. When the
+        // page leaves it unhandled, WebKit sends the same key back through AppKit, the web view passes it on, and nothing
+        // in the window takes it: that is the hand-back, answered with the edit.
+        if super.performKeyEquivalent(with: event) { return true }
+        guard let command = PersonEditingCommand(event: event) else { return false }
+        onEditCommand?(command)
+        return true
     }
 
     /// ⌘W, ⌘Q and ⌘, with no other modifier (Caps Lock, the numeric pad and Fn aside). Returns whether it answered.
@@ -134,6 +153,7 @@ final class RevealWindowController: NSObject, NSWindowDelegate {
         panel = RevealPanel(title: request.title, contentSize: request.contentSize)
         super.init()
         panel.delegate = self
+        panel.onEditCommand = request.performEdit
         panel.contentView = request.content
         place(saved: frame, screens: screens)
         refreshSubtitle()

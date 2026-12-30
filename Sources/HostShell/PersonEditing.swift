@@ -1,9 +1,10 @@
 import AppKit
 import SPIGuard
 
-/// The standard editing commands a person's keys give in Offstage's own windows (ofs-fs8): the key equivalents and
-/// actions of a Mac app's Edit menu. Offstage has no main menu, so `PersonWindow` answers these keys itself.
-enum PersonEditingCommand: String, CaseIterable, Sendable {
+/// The standard editing commands a person's keys give in Offstage's own windows (ofs-fs8) and in a page they see in a
+/// reveal window (ofs-ml8.14): the key equivalents and actions of a Mac app's Edit menu. Offstage has no main menu, so
+/// `PersonWindow` and `RevealPanel` answer these keys themselves.
+public enum PersonEditingCommand: String, CaseIterable, Sendable {
     case undo, redo, cut, copy, paste, selectAll
 
     /// The responder action the Edit menu's item sends. The window answers undo and redo, with the undo manager of the
@@ -59,7 +60,7 @@ enum PersonEditingCommand: String, CaseIterable, Sendable {
 
     /// The command a key-down event gives: its key with exactly its modifiers (Caps Lock, the numeric pad and Fn
     /// aside), else nil.
-    init?(event: NSEvent) {
+    public init?(event: NSEvent) {
         guard event.type == .keyDown, let key = event.charactersIgnoringModifiers?.lowercased() else { return nil }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
         guard let command = Self.allCases.first(where: { $0.key == key && $0.modifiers == modifiers }) else { return nil }

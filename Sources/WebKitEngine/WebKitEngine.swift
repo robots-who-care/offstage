@@ -389,13 +389,22 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
 
     // MARK: Clipboard (ofs-vhe.32)
 
-    /// The seam for M7: only `captureForAgent` exists, so this records the choice and changes nothing.
+    /// The policy follows the person's reveal of the session (ofs-ml8.14): `personClipboard` while the session is shown to
+    /// them, `captureForAgent` otherwise, and only the reveal changes it. Asking for the policy the session has changes
+    /// nothing; asking for another is refused.
     public func setClipboardPolicy(_ policy: ClipboardPolicy, for session: SessionID) async throws(EngineError) {
-        try self.session(session).clipboard.policy = policy
+        let target = try self.session(session)
+        guard policy == target.clipboard.policy else {
+            throw .invalidRequest("the clipboard policy follows the person's reveal of the session, and only the reveal changes it")
+        }
     }
 
     public func clipboardPolicy(of session: SessionID) async throws(EngineError) -> ClipboardPolicy {
         try self.session(session).clipboard.policy
+    }
+
+    public func clipboardReadPolicy(of session: SessionID) async throws(EngineError) -> ClipboardReadPolicy {
+        try self.session(session).clipboardReadPolicy
     }
 
     // MARK: Settle (ofs-vhe.14)

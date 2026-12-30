@@ -18,6 +18,12 @@ import Synchronization
 ///
 /// The product's backstop, wrapped around the first layer, refuses a hidden session's menu without calling through, so
 /// this net sees a menu only when the product let it pass.
+///
+/// One test-only mode (ofs-ml8.14, `RevealedClipboardTests`): while `chooser` is set, a context menu that reaches the first
+/// layer is answered as the person choosing an item would, instead of being refused: the chooser names the item, which is
+/// performed (`-[NSMenu performActionForItemAtIndex:]`, which posts the will-send notification first, as a real choice
+/// does), and the delegate then hears the menu closed. Nothing is drawn either way. A chosen menu is counted apart
+/// (`chosen`), not in `total`.
 @MainActor
 enum MenuSafetyNet {
     /// True once installed. Touch it before anything makes a web view.
@@ -33,6 +39,12 @@ enum MenuSafetyNet {
     nonisolated static var recent: [String] { caught.withLock { Array($0.suffix(10)) } }
 
     private nonisolated static let caught = Mutex<[String]>([])
+
+    /// Tests only: picks the item to perform for a context menu that got past the product, or nil to refuse it as usual.
+    static var chooser: (@MainActor (NSMenu, NSView?) -> Int?)?
+
+    /// The menus the chooser answered since the net went in: "item title for view class".
+    private(set) static var chosen: [String] = []
     private static var trackingObserver: NSObjectProtocol?
 
     private static func install() -> Bool {
@@ -73,10 +85,25 @@ enum MenuSafetyNet {
         }
     }
 
+    /// Performs the chooser's item for `menu`, if a chooser is set and names one. AppKit pops menus up on the main thread.
+    private nonisolated static func choose(_ menu: NSMenu?, _ view: NSView?) -> Bool {
+        guard Thread.isMainThread, let menu else { return false }
+        nonisolated(unsafe) let offered = (menu: menu, view: view)
+        return MainActor.assumeIsolated {
+            guard let index = chooser?(offered.menu, offered.view), offered.menu.items.indices.contains(index) else { return false }
+            let place = offered.view.map { String(describing: type(of: $0)) } ?? "no view"
+            chosen.append("\(offered.menu.items[index].title) for \(place)")
+            offered.menu.performActionForItem(at: index)
+            offered.menu.delegate?.menuDidClose?(offered.menu)
+            return true
+        }
+    }
+
     private static func replaceContextMenu() {
         let selector = NSSelectorFromString("popUpContextMenu:withEvent:forView:")
         guard let method = class_getClassMethod(NSMenu.self, selector) else { return }
         let replacement: @convention(block) (AnyObject, NSMenu?, NSEvent?, NSView?) -> Void = { _, menu, _, view in
+            if choose(menu, view) { return }
             refuse("popUpContextMenu", menu, view)
         }
         method_setImplementation(method, imp_implementationWithBlock(replacement))

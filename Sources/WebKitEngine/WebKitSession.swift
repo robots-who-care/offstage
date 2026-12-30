@@ -189,7 +189,6 @@ final class WebKitSession: TabLifecycleHandling {
 
     func noteHostingState() {
         stopwatch.enter(tabs.isEmpty ? .unloaded : .hosted(hostingMode))
-        clipboard.isLive = hostingMode == .live
         clipboard.setHasPages(!tabs.isEmpty)
     }
 

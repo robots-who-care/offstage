@@ -156,7 +156,9 @@ public enum NativePopupSuppression {
     ///
     /// It is also the reveal state the NSEvent route obeys: while any session is revealed, the injection scope
     /// (`SPIGuard.InjectionScope.injecting`) refuses, so no NSEvent injection can make a hidden window key and take
-    /// the person's key window (ofs-5uz.1). And it is what a file chooser asks (`isRevealed(_:)`, `FileChooserPolicy`).
+    /// the person's key window (ofs-5uz.1). And it is what a file chooser asks (`isRevealed(_:)`, `FileChooserPolicy`),
+    /// what the person's clipboard may be lent to (`RevealedEditing.admits`), and whether the page's DOM paste requests show
+    /// the person WebKit's Paste menu (`DOMPasteRefusal.setShownToPerson`, ofs-ml8.14).
     public static func setRevealed(_ isRevealed: Bool, for webView: WKWebView) {
         if isRevealed {
             hiddenWebViews.remove(webView)
@@ -166,6 +168,7 @@ public enum NativePopupSuppression {
             hiddenWebViews.add(webView)
         }
         InjectionScope.setRevealed(isRevealed, for: webView)
+        DOMPasteRefusal.setShownToPerson(isRevealed, for: webView)
         setRevealedGuardScript(for: webView)
         let script = "globalThis.\(PopupGuardScript.stateName).enabled = \(!isRevealed);"
         webView.evaluateJavaScript(ScriptSourceTap.sent(script), in: nil, in: guardWorld) { _ in }
@@ -176,6 +179,12 @@ public enum NativePopupSuppression {
     public static func isRevealed(_ webView: WKWebView) -> Bool {
         revealedWebViews.contains(webView)
     }
+
+    /// Every view revealed to the person now.
+    public static var revealedViews: [WKWebView] { revealedWebViews.allObjects }
+
+    /// Every hidden session view now.
+    static var hiddenViews: [WKWebView] { hiddenWebViews.allObjects }
 
     /// Drops `webView` from the hidden set and the reveal state: the hosting switch replaced it (ofs-3jg.3), so nothing
     /// may still route to it or count it. Its user content controller keeps the page guard, which the replacement shares.

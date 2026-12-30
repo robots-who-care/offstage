@@ -39,12 +39,32 @@ private struct RevealRig {
     }
 }
 
-/// What the app's side of a reveal saw: the page's view, and each close.
+/// The page's view as a key equivalent sees it (ofs-ml8.14): like a web view holding the first responder, it takes a key it
+/// has not seen (the page gets its keydown) and passes on the same key when it comes back (the page left it unhandled,
+/// and WebKit re-sent it).
+@MainActor
+private final class KeyTakingPage: NSView {
+    /// Whether the view takes a key the first time it sees it.
+    var takesNewKeys = true
+    private(set) var seen: [NSEvent] = []
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        defer { seen.append(event) }
+        return takesNewKeys && !seen.contains { $0 === event }
+    }
+}
+
+/// What the app's side of a reveal saw: the page's view, each close, and each edit the window sent.
 @MainActor
 private final class PageStandIn {
-    let content = NSView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800))
+    let content: NSView
     var address: URL? = URL(string: "https://checkout.example:8443/pay?id=1")
     private(set) var closes: [Bool] = []
+    private(set) var edits: [PersonEditingCommand] = []
+
+    init(content: NSView = NSView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800))) {
+        self.content = content
+    }
 
     /// The request the app makes. Its close handler records whether the content was still in the window then.
     func request(_ id: String = "claude-a", title: String = "Checkout bug") -> RevealRequest {
@@ -54,14 +74,14 @@ private final class PageStandIn {
                                  self?.closes.append(content.window != nil)
                                  // The app takes its pages back, leaving an empty view, as the engine's conceal does.
                                  if let window = content.window, window.contentView === content { window.contentView = NSView() }
-                             })
+                             }, performEdit: { [weak self] command in self?.edits.append(command) })
     }
 }
 
 /// A key-down event for a window that was never ordered in (window number 0), or for the window numbered `windowNumber`.
 @MainActor
 private func key(_ characters: String, _ flags: NSEvent.ModifierFlags = .command, windowNumber: Int = 0) throws -> NSEvent {
-    let codes: [String: UInt16] = ["a": 0, "c": 8, "v": 9, "q": 12, "w": 13, ",": 43]
+    let codes: [String: UInt16] = ["a": 0, "x": 7, "c": 8, "v": 9, "q": 12, "w": 13, "z": 6, "l": 37, ",": 43]
     return try #require(NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: windowNumber, context: nil,
         characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: codes[characters] ?? 0))
@@ -150,7 +170,7 @@ struct RevealWindowTests {
         rig.expectNothingShown()
     }
 
-    @Test("⌘W closes as the close button does, ⌘Q is the person's Quit, ⌘, opens Settings; the page keeps other keys and foreign keys")
+    @Test("⌘W closes as the close button does, ⌘Q is the person's Quit, ⌘, opens Settings; Edit keys nothing took are answered; foreign keys are not")
     func keys() throws {
         _ = NSApplication.shared
         AppKitPatches.suppressAlertBeeps()
@@ -164,19 +184,68 @@ struct RevealWindowTests {
         panel.onSettingsShortcut = { settings += 1 }
         #expect(panel.performKeyEquivalent(with: try key("q")) && quits == 1)
         #expect(panel.performKeyEquivalent(with: try key(",")) && settings == 1)
+        // The content takes no key, so an Edit key reaches the window unhandled and is answered (ofs-ml8.14).
         for characters in ["a", "c", "v"] {
-            #expect(!panel.performKeyEquivalent(with: try key(characters)), "\(characters) is the page's (ofs-ml8.14)")
+            #expect(panel.performKeyEquivalent(with: try key(characters)), "\(characters) answered")
         }
+        #expect(page.edits == [.selectAll, .copy, .paste])
+        #expect(!panel.performKeyEquivalent(with: try key("l")), "not an Edit key")
         let elsewhere = 987_654
-        for characters in ["w", "q", ","] {
+        for characters in ["w", "q", ",", "a", "c", "v"] {
             #expect(!panel.performKeyEquivalent(with: try key(characters, windowNumber: elsewhere)), "\(characters) for another window")
         }
         #expect(!panel.performKeyEquivalent(with: try key("w", [.command, .shift])))
-        #expect(quits == 1 && settings == 1 && page.closes.isEmpty)
+        #expect(quits == 1 && settings == 1 && page.closes.isEmpty && page.edits == [.selectAll, .copy, .paste])
         #expect(panel.performKeyEquivalent(with: try key("w")))
         #expect(page.closes == [true], "⌘W hid the session like the close button")
         #expect(rig.coordinator.revealPanel(for: "claude-a") == nil)
         #expect(HostCounters().snapshot().alertBeepsSuppressed == beeps, "no alert sound")
+        rig.expectNothingShown()
+    }
+
+    @Test("an Edit key goes to the page first; only the same key handed back unhandled is answered with the edit, and always counts as handled (ofs-ml8.14)")
+    func editKeysAfterThePage() throws {
+        _ = NSApplication.shared
+        AppKitPatches.suppressAlertBeeps()
+        let beeps = HostCounters().snapshot().alertBeepsSuppressed
+        let rig = try RevealRig()
+        let content = KeyTakingPage(frame: NSRect(x: 0, y: 0, width: 1280, height: 800))
+        let page = PageStandIn(content: content)
+        rig.coordinator.showReveal(page.request())
+        let panel = try #require(rig.coordinator.revealPanel(for: "claude-a"))
+        #expect(panel.contentView === content)
+
+        let cases: [(String, NSEvent.ModifierFlags, PersonEditingCommand)] = [
+            ("z", .command, .undo), ("z", [.command, .shift], .redo), ("x", .command, .cut),
+            ("c", .command, .copy), ("v", .command, .paste), ("a", .command, .selectAll),
+        ]
+        for (characters, flags, command) in cases {
+            let event = try key(characters, flags)
+            let before = page.edits.count
+            // The page's turn: the view takes it, nothing is edited.
+            #expect(panel.performKeyEquivalent(with: event), "\(command): the page took the key")
+            #expect(page.edits.count == before, "\(command): edited before the page left it unhandled")
+            // The page left it unhandled: WebKit re-sends the same event, the view passes it on, the window answers.
+            #expect(panel.performKeyEquivalent(with: event), "\(command): answered at the hand-back")
+            #expect(page.edits.count == before + 1 && page.edits.last == command, "\(command): \(page.edits)")
+        }
+        #expect(page.edits == cases.map(\.2))
+
+        // A page that cancels the keydown: WebKit never re-sends it, so nothing more happens.
+        let cancelled = try key("v")
+        #expect(panel.performKeyEquivalent(with: cancelled))
+        #expect(page.edits.count == cases.count, "a cancelled key was edited")
+        // A key for another window is not answered on either pass.
+        let foreign = try key("v", windowNumber: 987_654)
+        #expect(!panel.performKeyEquivalent(with: foreign) && !panel.performKeyEquivalent(with: foreign))
+        #expect(page.edits.count == cases.count && content.seen.filter { $0 === foreign }.isEmpty)
+        // With no edit handler the key is still answered, so it never ends in the alert sound.
+        panel.onEditCommand = nil
+        content.takesNewKeys = false
+        #expect(panel.performKeyEquivalent(with: try key("c")))
+        #expect(page.edits.count == cases.count)
+        #expect(HostCounters().snapshot().alertBeepsSuppressed == beeps, "no alert sound")
+        #expect(NSApp.mainMenu == nil, "no main menu")
         rig.expectNothingShown()
     }
 

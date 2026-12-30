@@ -72,34 +72,39 @@ public struct ClipboardWrite: Sendable, Equatable {
     }
 }
 
-/// What a session does with its pages' clipboard writes: the seam for M7, when a person takes a session over and may
-/// want their own copy to reach the system clipboard. Hidden sessions have exactly one policy.
+/// What a session does with its pages' clipboard writes (ofs-vhe.32, ofs-ml8.14; docs/architecture.md, "Clipboard").
 public enum ClipboardPolicy: String, Sendable, Equatable, CaseIterable {
     /// Writes stay on Offstage's private pasteboard and go to the agent as page content (docs/decisions.md, the clipboard
-    /// ruling). The default, and the only policy until M7.
+    /// ruling). Every hidden session's policy, and every session's outside a reveal.
     case captureForAgent
+    /// The session is shown to the person in a reveal window, so its writes are the person's, as in any browser: a write
+    /// attributed to this session alone goes to the system clipboard (the person's copy or cut, a page's copy button
+    /// they clicked), and no write it may have made is ever given to an agent. Only the engine's reveal sets it, and its
+    /// end sets `captureForAgent` again; writes made shortly after (while a gesture the person gave could still run in
+    /// page code) stay private, given to no one.
+    case personClipboard
 }
 
-/// What a session's pages get when they ask to read the clipboard with `navigator.clipboard.read` or `readText` (ofs-vhe.34;
-/// docs/architecture.md, "DOM paste"): the M7 seam beside `ClipboardPolicy`. Nothing reads it yet, and nothing can change
-/// it. When a person takes a session over, M7 may add a policy that lets their own paste through: the web view factory
-/// would leave WebKit's DOM paste requests on for that session's web views (`DOMPasteRefusal.apply`, where a comment marks
-/// the place), and its Paste menu would pass the gate's backstop only while the session is revealed.
-///
-/// Note for M7: the backstop refuses every context menu that has no view, process-wide and revealed sessions included
-/// (`DOMPasteRefusal.refusesMenu`), because WebKit passes no view for a windowless web view. WebKit's Paste menu for a
-/// revealed session carries its window's content view, so it passes. Any other menu M7 shows a person must also be popped
-/// up against a view, or the predicate needs an explicit exemption for it; otherwise it is silently dismissed.
+/// What a session's pages get when they ask to read the clipboard with `navigator.clipboard.read` or `readText` (ofs-vhe.34,
+/// ofs-ml8.14; docs/architecture.md, "DOM paste"), beside `ClipboardPolicy`.
 public enum ClipboardReadPolicy: String, Sendable, Equatable, CaseIterable {
     /// Every DOM paste request is refused before WebKit can build its native Paste menu, and the page's read rejects with
-    /// `NotAllowedError`. The only policy until M7.
+    /// `NotAllowedError`. Every hidden session's policy.
     case refuse
+    /// The session is shown to the person in a reveal window: WebKit's Paste menu is shown to them at the pointer, and if
+    /// they choose Paste the page reads their clipboard, lent for that read only. Only the engine's reveal sets it.
+    ///
+    /// The gate's backstop refuses every context menu that has no view, process-wide (`DOMPasteRefusal.refusesMenu`),
+    /// because WebKit passes no view for a windowless web view. WebKit's Paste menu for a revealed page carries its window's
+    /// content view, so it passes. Any other menu shown to a person must also be popped up against a view.
+    case showToPerson
 }
 
 /// Per-session clipboard policy. Its own protocol, like `SessionAudioControl`, so engines without pages are unaffected.
-/// M7 adds a policy for a session a person has taken over; until then only `captureForAgent` exists, so setting it changes
-/// nothing, and no write ever reaches the system clipboard.
+/// The policies follow the person's reveal of a session (ofs-ml8.14), which only the engine's reveal starts and ends; an
+/// engine refuses any other change.
 public protocol SessionClipboardControl: BrowserEngine {
     func setClipboardPolicy(_ policy: ClipboardPolicy, for session: SessionID) async throws(EngineError)
     func clipboardPolicy(of session: SessionID) async throws(EngineError) -> ClipboardPolicy
+    func clipboardReadPolicy(of session: SessionID) async throws(EngineError) -> ClipboardReadPolicy
 }

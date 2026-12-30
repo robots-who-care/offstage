@@ -24,6 +24,7 @@ struct RevealWiringTests {
         var onEnd: (@MainActor () -> Void)?
         var failure: EngineError?
         var openWindows: Set<String> = []
+        var edits: [String] = []
         var revealedWhenLent: Bool?
         /// The engine ends the reveal before it returns (the tab closed at that moment).
         var endsBeforeReturning = false
@@ -60,7 +61,8 @@ struct RevealWiringTests {
                 seen.steps.append("close \(id)")
                 seen.openWindows.remove(id)
             },
-            refresh: { seen.steps.append("refresh") })
+            refresh: { seen.steps.append("refresh") },
+            edit: { session, command in seen.edits.append("\(command.rawValue) \(session.rawValue)") })
         return AppReveal(reveals: reveals, seams: seams, log: { _, _ in })
     }
 
@@ -94,6 +96,38 @@ struct RevealWiringTests {
         #expect(!reveals.refuses(ToolCall(tool: .click, arguments: [:], caller: caller)))
         request.onClose()
         #expect(seen.steps.count == 2, "a second close does nothing")
+    }
+
+    @Test("an Edit key the window answered goes to the engine for the shown session, and to nothing once the window closed (ofs-ml8.14)")
+    func editKeys() async throws {
+        let seen = Seen(), reveals = SessionReveals()
+        let reveal = controller(seen, reveals: reveals)
+        await reveal.show("claude-a")
+        let request = try #require(seen.requests.first)
+        let edit = try #require(request.performEdit)
+        for command in PersonEditingCommand.allCases { edit(command) }
+        #expect(seen.edits == PersonEditingCommand.allCases.map { "\($0.rawValue) engine-session-1" })
+        request.onClose()
+        edit(.paste)
+        #expect(seen.edits.count == PersonEditingCommand.allCases.count, "an edit after the close reached the engine")
+    }
+
+    @Test("only the reveal window's edit reaches the engine's revealed edit: one caller, the app's seam")
+    func onlyTheWindowEdits() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Sources")
+        var callers: [String] = []
+        let modules = ["Offstage", "MCPHost", "MCPTools", "MCPHostService", "HostShell", "OffstageEngine", "RelayWire"]
+        for module in modules {
+            let enumerator = FileManager.default.enumerator(at: sources.appending(path: module), includingPropertiesForKeys: nil)
+            for file in (enumerator?.allObjects as? [URL] ?? []) where file.pathExtension == "swift" {
+                let text = try String(contentsOf: file, encoding: .utf8)
+                for line in text.split(separator: "\n") where line.contains("performRevealedEdit(") || line.contains("lendPersonClipboard(") {
+                    callers.append("\(file.lastPathComponent): \(line.trimmingCharacters(in: .whitespaces))")
+                }
+            }
+        }
+        #expect(callers.count == 1 && callers.first?.hasPrefix("RevealWiring.swift:") == true, "\(callers)")
     }
 
     @Test("hide from code takes the pages back and closes the window; the engine's end closes it and unmarks without taking anything back")

@@ -14,6 +14,9 @@ import WebKitEngine
 ///   reload) and lends its pages, and the shell shows them in the reveal window, active and key. A session shown already
 ///   is brought forward. A session with no page, or one whose reveal the engine refuses (a call still running after the
 ///   wait), is unmarked again and nothing is shown; the log says why.
+/// - **Edit keys.** An Edit menu key the person pressed in the page and the page left unhandled (the window answers it,
+///   `RevealRequest.performEdit`) goes to the engine for the shown session (`WebKitEngine.performRevealedEdit`, ofs-ml8.14),
+///   which edits the page and lends the person's clipboard for a paste. Nothing but the window sends it.
 /// - **Hide.** Closing the window (its close button or ⌘W) gives the pages back to the parked session window, then unmarks
 ///   the session, so agent calls work again on the same tab with its page state; the shell remembers the window's frame.
 ///   `hide(_:)` does the same from code (the hand-back of ofs-ml8.4 will call it).
@@ -42,6 +45,8 @@ final class AppReveal {
         var close: @MainActor (_ claudeSessionID: String) -> Void
         /// The menu changed (a row's shown state).
         var refresh: @MainActor () -> Void
+        /// Sends an Edit menu key the page left unhandled to the shown session's page (ofs-ml8.14).
+        var edit: @MainActor (_ session: SessionID, _ command: PersonEditingCommand) -> Void = { _, _ in }
     }
 
     /// The pages the engine lent: what the window needs of `RevealedSession`, without WebKit's types, so a test can make one.
@@ -114,7 +119,8 @@ final class AppReveal {
         seams.present(RevealRequest(
             claudeSessionID: claudeSessionID, title: seams.title(claudeSessionID), content: pages.content,
             contentSize: pages.contentSize, address: pages.address,
-            onClose: { [weak self] in self?.personClosed(claudeSessionID) }))
+            onClose: { [weak self] in self?.personClosed(claudeSessionID) },
+            performEdit: { [weak self] command in self?.edit(command, in: claudeSessionID) }))
         seams.refresh()
     }
 
@@ -126,6 +132,13 @@ final class AppReveal {
         concealPages(claudeSessionID)
         seams.close(claudeSessionID)
         return true
+    }
+
+    /// An Edit menu key the person pressed in the shown session's page, which the page left unhandled: to the engine for
+    /// that session, only while it is shown.
+    private func edit(_ command: PersonEditingCommand, in claudeSessionID: String) {
+        guard let session = shown[claudeSessionID] else { return }
+        seams.edit(session, command)
     }
 
     /// The person closed the window: its pages are still in it, and go back first.
@@ -183,6 +196,10 @@ extension AppReveal {
             present: { [weak shell] in shell?.showReveal($0) },
             bringForward: { [weak shell] in shell?.bringRevealForward($0) ?? false },
             close: { [weak shell] in shell?.closeReveal($0) },
-            refresh: { [weak shell] in shell?.refreshStatusIcon() })
+            refresh: { [weak shell] in shell?.refreshStatusIcon() },
+            edit: { session, command in
+                guard let edit = RevealedEdit(rawValue: command.rawValue) else { return }
+                engine.performRevealedEdit(edit, in: session)
+            })
     }
 }

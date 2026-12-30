@@ -125,14 +125,47 @@ public enum DOMPasteGate {
 
     // MARK: The request switch
 
-    /// Switches WebKit's DOM paste requests off on `preferences`, before a web view is made from them, and checks that the
-    /// switch reads off. There is deliberately no way to switch them on: M7 adds one for a session a person has taken over
-    /// (`ClipboardReadPolicy`).
+    /// Switches WebKit's DOM paste requests off on `preferences`, before a web view is made from them (or again when the
+    /// person stops looking at it), and checks that the switch reads off.
     public static func turnOffRequests(in preferences: WKPreferences) throws(SPIError) {
         let feature = try requestsFeature()
         preferences._setEnabled(false, for: feature)
         guard !preferences._isEnabled(for: feature) else {
             throw .webKitFailure(operation: "switching DOM paste requests off", message: "\(requestsFeatureKey) still reads on")
+        }
+    }
+
+    /// What a menu item WebKit built does with the pasteboard, as far as a person's paste is concerned (ofs-ml8.14).
+    public enum PasteMenuItem: Sendable, Equatable {
+        /// The one item of the Paste menu WebKit shows for a page's `navigator.clipboard.read` or `readText`: choosing it
+        /// grants the page access to the general pasteboard's current contents.
+        case domPasteRead
+        /// A Paste item of WebKit's context menu (Paste, Paste and Match Style, and the like): choosing it sends the page
+        /// a paste command.
+        case contextPaste
+    }
+
+    /// Which of WebKit's paste items `item` is, or nil: the DOM paste menu's item by its action
+    /// (`WKDOMPasteMenuDelegate`'s `_web_grantDOMPasteAccess`), a context menu's by its identifier (WebKit names its
+    /// items `WKMenuItemIdentifier…`, the paste ones with "Paste" in the name). Nothing is called; the names are only
+    /// compared, and an item WebKit renames is simply not recognized, so no clipboard is lent for it.
+    public static func pasteMenuItem(_ item: NSMenuItem) -> PasteMenuItem? {
+        if let action = item.action, NSStringFromSelector(action) == "_web_grantDOMPasteAccess" { return .domPasteRead }
+        guard let identifier = item.identifier?.rawValue, identifier.hasPrefix("WKMenuItemIdentifier"), identifier.contains("Paste") else {
+            return nil
+        }
+        return .contextPaste
+    }
+
+    /// Switches WebKit's DOM paste requests back on for a web view the person sees in a reveal window (ofs-ml8.14,
+    /// `ClipboardReadPolicy.showToPerson`), and checks that the switch reads on. The page's request then shows WebKit's
+    /// Paste menu, which passes the backstop because the view is the person's; the engine switches it off again when the
+    /// reveal ends. Nothing else may call it.
+    public static func allowRequests(in preferences: WKPreferences) throws(SPIError) {
+        let feature = try requestsFeature()
+        preferences._setEnabled(true, for: feature)
+        guard preferences._isEnabled(for: feature) else {
+            throw .webKitFailure(operation: "switching DOM paste requests on for a revealed page", message: "\(requestsFeatureKey) still reads off")
         }
     }
 

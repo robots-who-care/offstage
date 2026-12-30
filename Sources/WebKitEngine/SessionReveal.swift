@@ -1,5 +1,6 @@
 import AppKit
 import OffstageEngine
+import SPIGuard
 import WebKit
 
 /// A session's live pages lent to a window the person sees (ofs-ml8.3; docs/architecture.md, "Reveal and hide"): what
@@ -115,7 +116,14 @@ extension WebKitSession {
             guard let stage = sessionWindow.reveal() else {
                 throw .invalidRequest("the session has no live page to show")
             }
-            sessionWindow.onRevealEnded = onEnd
+            sessionWindow.onRevealEnded = { [weak self] in
+                self?.endPersonClipboard()
+                onEnd()
+            }
+            // The session's writes are the person's from here on (ofs-ml8.14): a write it alone made goes to the system
+            // clipboard and none goes to an agent; its pages' DOM paste requests show the person WebKit's Paste menu
+            // (`setRevealed` switched them on).
+            clipboard.policy = .personClipboard
             HostingSwitchLog.logger.notice("reveal: tab \(tab.id.rawValue, privacy: .public) is shown to the person")
             for view in stage.subviews.compactMap({ $0 as? WKWebView }) { await PopupGuardFrames.set(enabled: false, in: view) }
             // The stage moves as a whole, a reparent of the same views; the position is checked once and applied once if
@@ -133,13 +141,15 @@ extension WebKitSession {
     /// Takes the session's pages back from the person's window into the parked session window, and marks every view hidden
     /// again: the page guard comes back in the main frame and every later document at once, and in frames already loaded
     /// shortly after (`PopupGuardFrames`, best effort; the app-side gates claim a hidden view's pickers meanwhile; a pass
-    /// still enumerating when the person reveals the session again sends nothing). The tabs
-    /// stay live, with the same views and their page state: a person closing the window is never refused, and no page is
-    /// reloaded. Returns false when the session was not revealed.
+    /// still enumerating when the person reveals the session again sends nothing). The clipboard is private again at once
+    /// (`endPersonClipboard`), and DOM paste requests are off again. The tabs stay live, with the same views and their page
+    /// state: a person closing the window is never refused, and no page is reloaded. Returns false when the session was not
+    /// revealed.
     @discardableResult
     func conceal() -> Bool {
         guard isRevealed else { return false }
         sessionWindow.onRevealEnded = nil
+        endPersonClipboard()
         sessionWindow.conceal()
         HostingSwitchLog.logger.notice("reveal: the session's pages are back in their parked window")
         for view in sessionWindow.views {
@@ -150,6 +160,20 @@ extension WebKitSession {
         }
         return true
     }
+
+    /// Makes the session's clipboard private again when its reveal ends (ofs-ml8.14): a loan of the person's clipboard
+    /// ends at once, a write still in progress is decided while the session still counts as the person's (so a copy the
+    /// person made just before closing the window reaches their clipboard, and never an agent), and the policy goes back to
+    /// `captureForAgent`. Writes the session's pages make in the next `ClipboardCapture.activityWindow` stay private, given
+    /// to no one, since a gesture the person gave could still run in page code.
+    func endPersonClipboard() {
+        PasteboardGate.endPersonClipboardLoan()
+        ClipboardCapture.shared.finishAllPending()
+        clipboard.policy = .captureForAgent
+    }
+
+    /// What the session's pages get when they ask to read the clipboard: shown to the person while revealed.
+    var clipboardReadPolicy: ClipboardReadPolicy { isRevealed ? .showToPerson : .refuse }
 
     /// The live tabs in `tab`'s opener group other than `tab`: they stay in the session window with it, and move with the
     /// stage.

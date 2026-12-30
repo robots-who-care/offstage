@@ -131,12 +131,13 @@ struct ClipboardTests {
         }
 
         /// Closes the tab, stops the server, runs every check, then waits out the closed-page grace, so the next test's
-        /// writes have one possible session. `backstopRefusals`: the menus the test expects the DOM paste backstop to refuse.
-        func finish(backstopRefusals: Int = 0, sourceLocation: SourceLocation = #_sourceLocation) async {
+        /// writes have one possible session. `backstopRefusals`: the menus the test expects the DOM paste backstop to refuse;
+        /// `netMenus`: those it expects the menu net to refuse.
+        func finish(backstopRefusals: Int = 0, netMenus: Int = 0, sourceLocation: SourceLocation = #_sourceLocation) async {
             let beeps = BeepAttribution.suppressedBeepCount(for: view)
             for summary in (try? await engine.tabs(in: session)) ?? [] { try? await engine.closeTab(summary.tab) }
             if ownsServer { server.stop() }
-            untouched.check(backstopRefusals: backstopRefusals, sourceLocation: sourceLocation)
+            untouched.check(backstopRefusals: backstopRefusals, netMenus: netMenus, sourceLocation: sourceLocation)
             #expect(NSApp.windows.allSatisfy { !$0.isVisible }, "a window of the test process was visible", sourceLocation: sourceLocation)
             #expect(!NSApp.windows.contains { $0 is NSPanel }, "a panel was created", sourceLocation: sourceLocation)
             #expect(NSApp.modalWindow == nil, "a modal window was running", sourceLocation: sourceLocation)
