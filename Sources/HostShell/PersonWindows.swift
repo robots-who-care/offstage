@@ -268,6 +268,22 @@ public final class PersonWindowCoordinator {
         release()
     }
 
+    // MARK: A person's press in the menu (ofs-87b)
+
+    /// Opens the person-initiated span for a press on a button or item of the status menu, and returns what ends it.
+    /// A mouse click and VoiceOver's accessibility press both come here before their action runs, so the activation,
+    /// the frontmost change and the window that follow are the person's. What it opens (Settings, a warning) holds the
+    /// span in its own right; the returned closure is called once, a turn of the main queue after the action ran.
+    public func beginPersonAction() -> @MainActor () -> Void {
+        hold()
+        var ended = false
+        return { [weak self] in
+            guard !ended else { return }
+            ended = true
+            self?.presenter.schedule(after: .zero) { self?.release() }
+        }
+    }
+
     // MARK: Settings
 
     /// Opens the Settings window, or brings the open one forward (ofs-ml8.19), showing `pane` when one is given (the

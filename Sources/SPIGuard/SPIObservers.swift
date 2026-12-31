@@ -41,9 +41,15 @@ public struct ResourceLoadEvent: Sendable, Equatable {
     /// `network.resource-load-documents` is unavailable.
     public let isMainFrame: Bool?
     public let phase: Phase
+    /// The request's `Accept` header, on `.sent` (the requests tool sends it again with a GET re-fetch, ofs-xqd.3); nil
+    /// otherwise. No other header is kept.
+    public let accept: String?
+    /// Where a server redirect leads, on `.redirected`; nil otherwise. Chosen by the server: untrusted.
+    public let redirectedTo: URL?
 
     public init(loadIdentifier: UInt64, url: URL, method: String, isFromCache: Bool, kind: ResourceLoadKind = .other,
-                isEventStream: Bool = false, documentID: UUID? = nil, isMainFrame: Bool? = nil, phase: Phase) {
+                isEventStream: Bool = false, documentID: UUID? = nil, isMainFrame: Bool? = nil, phase: Phase, accept: String? = nil,
+                redirectedTo: URL? = nil) {
         self.loadIdentifier = loadIdentifier
         self.url = url
         self.method = method
@@ -53,6 +59,8 @@ public struct ResourceLoadEvent: Sendable, Equatable {
         self.documentID = documentID
         self.isMainFrame = isMainFrame
         self.phase = phase
+        self.accept = accept
+        self.redirectedTo = redirectedTo
     }
 }
 
@@ -79,15 +87,16 @@ public final class ResourceLoadObserver: NSObject, @MainActor OffstageResourceLo
     }
 
     public func webView(_ webView: WKWebView, resourceLoad: _WKResourceLoadInfo, didSend request: URLRequest) {
-        let accept = request.value(forHTTPHeaderField: "Accept") ?? ""
-        onEvent(event(for: resourceLoad, isEventStream: accept.localizedCaseInsensitiveContains("text/event-stream"), phase: .sent))
+        let accept = request.value(forHTTPHeaderField: "Accept")
+        onEvent(event(for: resourceLoad, isEventStream: accept?.localizedCaseInsensitiveContains("text/event-stream") ?? false,
+                      phase: .sent, accept: accept))
     }
 
     public func webView(_ webView: WKWebView, resourceLoad: _WKResourceLoadInfo, didPerformHTTPRedirection response: URLResponse,
                         newRequest request: URLRequest) {
         let statusCode = (response as? HTTPURLResponse)?.statusCode
         onEvent(event(for: resourceLoad, isEventStream: false,
-                      phase: .redirected(statusCode: statusCode, method: request.httpMethod ?? "GET")))
+                      phase: .redirected(statusCode: statusCode, method: request.httpMethod ?? "GET"), redirectedTo: request.url))
     }
 
     /// WebKit asks with respondsToSelector: before calling a private callback, so a withheld redirect callback leaves the
@@ -108,7 +117,8 @@ public final class ResourceLoadObserver: NSObject, @MainActor OffstageResourceLo
                       phase: .completed(statusCode: statusCode, errorDescription: error?.localizedDescription, wasCanceled: wasCanceled)))
     }
 
-    private func event(for load: _WKResourceLoadInfo, isEventStream: Bool, phase: ResourceLoadEvent.Phase) -> ResourceLoadEvent {
+    private func event(for load: _WKResourceLoadInfo, isEventStream: Bool, phase: ResourceLoadEvent.Phase, accept: String? = nil,
+                       redirectedTo: URL? = nil) -> ResourceLoadEvent {
         var documentID: UUID?
         var isMainFrame: Bool?
         if readsDocuments {
@@ -119,7 +129,8 @@ public final class ResourceLoadObserver: NSObject, @MainActor OffstageResourceLo
         }
         return ResourceLoadEvent(loadIdentifier: load.resourceLoadID, url: load.originalURL, method: load.originalHTTPMethod,
                                  isFromCache: load.loadedFromCache, kind: ResourceLoadKind(load.resourceType),
-                                 isEventStream: isEventStream, documentID: documentID, isMainFrame: isMainFrame, phase: phase)
+                                 isEventStream: isEventStream, documentID: documentID, isMainFrame: isMainFrame, phase: phase,
+                                 accept: accept, redirectedTo: redirectedTo)
     }
 }
 

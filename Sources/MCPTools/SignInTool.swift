@@ -606,7 +606,7 @@ public struct SignInTool: ToolRunning {
     }
 
     /// What the fill lock refuses on the page, as the lock lines name it.
-    static let refusedWhileLocked = "read, evaluate, screenshot, pdf, console and fetch on this page"
+    static let refusedWhileLocked = "read, evaluate, screenshot, pdf, console, fetch and requests on this page"
 
     /// The lock's lines after the call's own input.
     static func lockLines(_ lock: LockEnd, fields: [Field]) -> [String] {

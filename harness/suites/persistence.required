@@ -1,3 +1,6 @@
 login-survives-relaunch
 optout-leaves-no-trace
 cookie-quit
+stores-isolated
+same-store-shared
+reconnect-same-session

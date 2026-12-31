@@ -14,6 +14,7 @@ enum ToolSchemas {
         case .wait: wait
         case .evaluate: evaluate
         case .fetch: fetch
+        case .requests: requests
         case .steps: steps
         case .tabs: tabs
         case .screenshot: screenshot
@@ -160,6 +161,17 @@ enum ToolSchemas {
         "body": string("The request body, for methods other than GET and HEAD. Give its Content-Type in headers."),
         "tab": tab,
     ], required: ["url"])
+
+    /// The requests tool (ofs-xqd.3): a list, a mark or one request's detail.
+    private static let requests = object([
+        "since": string("Since the mark (the default) or all.", options: ["mark", "all"]),
+        "mark": boolean("Set the mark now, alone."),
+        "method": string("Only this method, such as POST."),
+        "type": string("Only this type (fetch, xhr, document, ...), or api for fetch and xhr."),
+        "url": string("Only URLs containing this text."),
+        "detail": integer("One request, by its number in the list."),
+        "tab": tab,
+    ])
 
     /// The steps tool (ofs-5uz.10): 1 to `StepsToolHandler.maximumSteps` calls of `StepsToolHandler.stepTools`, and a
     /// `tab` for the steps that name none (`StepsPlan`).

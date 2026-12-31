@@ -1,6 +1,27 @@
-"""The persistence suite: what survives a quit and a relaunch (M6).
+"""The persistence suite: what survives a quit and a relaunch, and how sessions share or keep apart their logins (M6).
 
-Implemented: cookie-quit (ofs-5mq.15), login-survives-relaunch (ofs-5mq.2) and optout-leaves-no-trace (ofs-5mq.3).
+Implemented: cookie-quit (ofs-5mq.15), login-survives-relaunch (ofs-5mq.2), optout-leaves-no-trace (ofs-5mq.3), and
+stores-isolated, same-store-shared and reconnect-same-session (ofs-5mq.4).
+
+stores-isolated, same-store-shared and reconnect-same-session put each session on a profile made for the run (`--profile
+e2e-...-<tag>`, with saved logins, so the sessions share what a person's sessions share) and give its browser a dev store
+made for the run (`--dev-store <new uuid>`, set before the first call), never a profile's store: the profiles get no entry
+in profile-stores.json, which each case's cleanup checks through `--dev-forget-profile-store`, then it quits the app with
+`--dev-quit` and deletes its dev stores. They drive the fixture's cookie login page through the page's own requests (sign
+in, sign out, rotate, write script storage) in the page's world, so they work on any input route. They need a dev-signed
+app and skip when the app is not.
+
+- stores-isolated: two sessions on two profiles and two stores, at the same time, keep a login, a cookie of one name and a
+  localStorage value of one key apart, and a sign-out in one leaves the other signed in.
+- same-store-shared: spike 7's same-profile cases (two sessions on one store, one on another) under the sharing model, one
+  store per profile: two sessions on one profile and store are told of each other and share a sign-in,
+  script storage, 250 cookies written at the same moment, a sign-out and a token rotation at once; a session on another
+  profile and store sees none of it and keeps its own login.
+- reconnect-same-session: after the helper is restarted with the same session id (as /mcp reconnect does), `tabs` list
+  gives the same tab ids, URLs, titles and current tab, and the page is still signed in, before and after a reload.
+
+Concurrent act calls in sessions on different stores are the act suite's at `--parallel N` (harness/e2e/runner.py), which
+runs its session-local cases in sessions of their own at once: `harness/e2e.zsh --suite act --parallel 3`.
 
 login-survives-relaunch signs in on the fixture's cookie login page in a session on a profile made for the run
 (`--profile e2e-login-<tag>`, with saved logins: the helper is started without OFFSTAGE_TEST_EPHEMERAL), quits the app with
@@ -52,7 +73,10 @@ a misspelling cannot pass vacuously.
 
 import json
 import os
+import re
+import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -379,8 +403,526 @@ def optout_leaves_no_trace(ctx):
     ctx.expect(not failed, f"{len(failed)} optout-leaves-no-trace check(s) failed: " + "; ".join(failed))
 
 
+# MARK: - Concurrent sessions, isolation and reconnect (ofs-5mq.4)
+
+# What the cookie login page and the fixture server say about a session's login and the page's storage, read in the
+# page's world: the login (with the generation a rotation raises), which login cookies were sent and which the server
+# accepted, the page's script cookie, localStorage and IndexedDB values, and the run's own tag and cookie.
+SESSION_STATE_SCRIPT = """
+const who = await (await fetch('/auth/whoami', {cache: 'no-store'})).json();
+const stored = await new Promise(resolve => {
+  const open = indexedDB.open('fx', 1);
+  open.onupgradeneeded = () => open.result.createObjectStore('kv');
+  open.onerror = () => resolve('open failed');
+  open.onsuccess = () => {
+    const db = open.result;
+    try {
+      const get = db.transaction('kv').objectStore('kv').get('stamp');
+      get.onsuccess = () => { db.close(); resolve(get.result ?? null); };
+      get.onerror = () => { db.close(); resolve('read failed'); };
+    } catch (error) { db.close(); resolve(String(error)); }
+  };
+});
+const cookies = Object.fromEntries(document.cookie.split('; ').filter(Boolean)
+  .map(pair => [pair.split('=')[0], pair.slice(pair.indexOf('=') + 1)]));
+return {signedIn: who.signedIn, generation: who.generation ?? null, valid: who.valid, present: who.present,
+        scriptCookie: 'fx_js' in cookies, runCookie: cookies.fx_e2e_run ?? null, local: localStorage.getItem('fx_local'),
+        tag: localStorage.getItem('fx_e2e_tag'), indexedDB: stored};
+"""
+
+# The page's own requests, as its buttons send them (harness/fixtures/pages/cookie-login.html).
+SIGN_IN_ONLY_SCRIPT = """
+const response = await fetch('/auth/login', {method: 'POST', headers: {'Content-Type': 'application/json'},
+  body: JSON.stringify({username: 'fixture-user', password: 'correct horse'})});
+return {status: response.status, generation: (await response.json()).generation ?? null};
+"""
+SIGN_OUT_SCRIPT = """
+const response = await fetch('/auth/logout', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+return {status: response.status};
+"""
+ROTATE_SCRIPT = """
+const response = await fetch('/auth/rotate', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+return {status: response.status, generation: (await response.json()).generation ?? null};
+"""
+# The page's "Write script storage": one stamp in a 30-day script cookie, localStorage and IndexedDB.
+WRITE_STORAGE_SCRIPT = """
+await writeScriptStorage();
+return {local: localStorage.getItem('fx_local')};
+"""
+# The run's own marks, under one localStorage key and one cookie name (set by the server, 30 days) in every session.
+MARK_SCRIPT = """
+localStorage.setItem('fx_e2e_tag', tag);
+const response = await fetch(`/api/set-cookie?name=fx_e2e_run&value=${encodeURIComponent(tag)}&max_age=2592000`);
+return {status: response.status, tag: localStorage.getItem('fx_e2e_tag')};
+"""
+# Spike 7's concurrent writes: 100 script cookies and 25 cookies set by the server, named after `tag`.
+CONCURRENT_WRITES_SCRIPT = """
+for (let i = 0; i < 100; i++) document.cookie = `${tag}_${i}=${i}; Path=/; Max-Age=3600; SameSite=Lax`;
+const answers = await Promise.all(Array.from({length: 25}, (_, i) => fetch(`/api/set-cookie?name=${tag}_h${i}&value=${i}`)));
+return {tag, failed: answers.filter(answer => !answer.ok).length};
+"""
+# How many of each tag's script cookies and server cookies the page sees.
+COUNT_TAGGED_SCRIPT = """
+const names = document.cookie.split('; ').map(pair => pair.split('=')[0]);
+const counts = {};
+for (const tag of tags) {
+  const own = names.filter(name => name.startsWith(tag + '_'));
+  counts[tag] = {script: own.filter(name => /^[0-9]+$/.test(name.slice(tag.length + 1))).length,
+                 server: own.filter(name => /^h[0-9]+$/.test(name.slice(tag.length + 1))).length};
+}
+return counts;
+"""
+WRITES_PER_TAG = {"script": 100, "server": 25}
+
+# A tab's first line in a `tabs` list reply (TabsTool.line): its id, then "(current)" or "(opened by <id>)".
+TAB_HEADING = re.compile(r"^(?P<id>[0-9A-Za-z][0-9A-Za-z-]*)(?: \((?P<flags>[^()]*)\))?$")
+OPENED_TAB = re.compile(r"^(?P<id>\S+): opened this tab and made it current")
+
+
+def checker(failed):
+    """A check(name, passed, detail) that adds each failed check, with its detail, to `failed`."""
+    def check(name, passed, detail=""):
+        if not passed:
+            failed.append(f"{name} ({str(detail)[:300]})")
+        return bool(passed)
+    return check
+
+
+def new_store():
+    """A new identifier for a dev store made for this run, deleted after the app quits (`remove_run_state`)."""
+    return str(uuid.uuid4()).upper()
+
+
+def start_on_dev_store(ctx, profile, store):
+    """A helper on the run-made profile `profile`, with saved logins (no OFFSTAGE_TEST_EPHEMERAL), whose browser opens the
+    dev store `store` when the first call makes it (`--dev-store`), in place of the profile's own: the profile gets no
+    entry in profile-stores.json and nothing of the person's is opened. The store is set before any call. Skips the case
+    when the app is not dev-signed; fails it when the app refused the store."""
+    helper = ctx.helper(persistent=True, arguments=("--profile", profile))
+    answer = ctx.scenarios.dev_session_hook(helper.session, "--dev-store", store)
+    if "dev hooks are disabled" in str(answer.get("error", "")):
+        ctx.skip("the app is not signed for development, so the store and quit hooks are off")
+    ctx.expect(str(answer.get("store", "")).upper() == store.upper(),
+               f"--dev-store was refused: {str(answer.get('error', answer))[:200]}")
+    return helper
+
+
+def remove_run_state(ctx, stores, profiles, failed, facts):
+    """Leaves nothing of the run behind: stops the case's helpers, checks through a fresh session on each run-made profile
+    that none got an entry in profile-stores.json (forgetting it, and adding it to `failed`, if one did), quits the app,
+    which holds every store it opened until then, and deletes the run's dev stores. Puts the counts in `facts` (never an
+    identifier) and each problem in `failed`."""
+    scenarios = ctx.scenarios
+    for helper in ctx.helpers:
+        helper.stop()
+    doomed = list(stores)
+    for name in profiles:
+        try:
+            cleaner = ctx.helper(persistent=True, arguments=("--profile", name))
+        except AssertionError as error:  # the context's failure: the quit and the deletion must still run
+            failed.append(f"the cleanup could not start a session on profile {name} ({str(error)[:200]})")
+            continue
+        made = scenarios.dev_forget_profile_store(cleaner.session)
+        cleaner.stop()
+        if isinstance(made, dict):
+            failed.append(f"the cleanup could not check profile {name} for a store ({str(made.get('error', ''))[:200]})")
+        elif made:
+            failed.append(f"profile {name} got a store of its own: a browser opened on it without its dev store")
+            doomed.append(made)
+    ctx.app_will_quit()
+    _, exited = scenarios.dev_quit_and_wait()
+    if exited:
+        for store in doomed:
+            scenarios.delete_store(store)
+    left = [store for store in doomed if scenarios.store_folders(store)] if exited else doomed
+    facts["stores_made"] = len(doomed)
+    facts["stores_deleted"] = not left
+    if not exited:
+        failed.append("the app did not exit after --dev-quit, so the run's stores could not be deleted")
+    elif left:
+        failed.append(f"{len(left)} of the run's {len(doomed)} store(s) could not be deleted")
+
+
+def run_together(*calls):
+    """Runs each call on a thread of its own, all released at once, and returns their results in order. A call that
+    raised gives {"error": "<type>: <message>"} instead, so one failure cannot hide the others."""
+    results = [None] * len(calls)
+    gate = threading.Barrier(len(calls))
+
+    def run(index, call):
+        try:
+            gate.wait(timeout=10)
+            results[index] = call()
+        except Exception as error:  # noqa: BLE001 - reported as the call's result
+            results[index] = {"error": f"{type(error).__name__}: {error}"}
+
+    threads = [threading.Thread(target=run, args=(index, call), daemon=True) for index, call in enumerate(calls)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return results
+
+
+def wait_for(read, accept, timeout=3.0, interval=0.1):
+    """Calls `read()` until `accept(value)` holds or `timeout` seconds have passed. Returns (the last value, the seconds it
+    took to be accepted, or None when it never was)."""
+    started = time.monotonic()
+    while True:
+        value = read()
+        if accept(value):
+            return value, round(time.monotonic() - started, 2)
+        if time.monotonic() - started >= timeout:
+            return value, None
+        time.sleep(interval)
+
+
+def signed_in(state, generation=None):
+    """Whether a SESSION_STATE_SCRIPT reading is signed in with both login cookies accepted (the session-only one and the
+    30-day one), at `generation` when it is given."""
+    valid = state.get("valid") or {}
+    return (state.get("signedIn") is True and valid.get("fx_session") is True and valid.get("fx_persist") is True
+            and (generation is None or state.get("generation") == generation))
+
+
+def signed_out(state):
+    """Whether a reading is signed out with neither login cookie sent."""
+    present = state.get("present")
+    return state.get("signedIn") is False and isinstance(present, dict) and not any(present.values())
+
+
+def page_storage(state):
+    """The page storage a reading saw: the script cookie, the localStorage value and the IndexedDB value."""
+    return {key: state.get(key) for key in ("scriptCookie", "local", "indexedDB")}
+
+
+def sees_no_storage(state):
+    """Whether a reading saw none of the page's storage and none of the run's marks."""
+    return (state.get("scriptCookie") is False and state.get("local") is None and state.get("indexedDB") is None
+            and state.get("tag") is None and state.get("runCookie") is None)
+
+
+def sharing_notice(text):
+    """Offstage's sharing notice in a reply (ofs-5mq.17): its `profile: ` line before the untrusted block, or None."""
+    head = text.split("<untrusted-page-content>", 1)[0]
+    return next((line for line in head.splitlines() if line.startswith("profile: ") and "saved logins" in line), None)
+
+
+def tab_listing(text):
+    """The tabs of a `tabs` list reply, oldest first: each tab's id, whether it is current, the tab that opened it, and
+    its url and title as listed."""
+    lines = text.splitlines()
+    entries = []
+    for index, line in enumerate(lines):
+        match = TAB_HEADING.match(line)
+        if not match or index + 1 >= len(lines) or not lines[index + 1].startswith("  url: "):
+            continue
+        flags = [flag.strip() for flag in (match.group("flags") or "").split(",") if flag.strip()]
+        title_line = lines[index + 2] if index + 2 < len(lines) else ""
+        entries.append({"id": match.group("id"), "current": "current" in flags,
+                        "opened_by": next((flag[len("opened by "):] for flag in flags if flag.startswith("opened by ")), None),
+                        "url": lines[index + 1][len("  url: "):],
+                        "title": title_line[len("  title: "):] if title_line.startswith("  title: ") else None})
+    return entries
+
+
+def end_like_reconnect(helper, timeout=5):
+    """Ends a helper as Claude Code's /mcp reconnect does: its stdin closes and it exits on the end of input. Kills it when
+    it is still running after `timeout` seconds. Returns True when it exited by itself."""
+    try:
+        helper.process.stdin.close()
+    except OSError:
+        pass
+    try:
+        helper.process.wait(timeout=timeout)
+        return True
+    except subprocess.TimeoutExpired:
+        helper.stop()
+        return False
+
+
+def login_page(origin):
+    return f"{origin}/cookie-login.html"
+
+
+def stores_isolated(ctx):
+    """ofs-5mq.4: two sessions on two profiles made for the run, each on a dev store of its own, work at the same time and
+    keep a login, a cookie of one name and a localStorage value of one key apart: A signs in, writes the page's storage
+    and marks its store while B marks its own; B is signed out and sees only its own values, A only its own. Then B signs
+    in while A signs out: A is signed out and B stays signed in. Neither is told of the other. Fails listing every failed
+    check; leaves no store behind."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from skeleton import ORIGIN, Reply, ensure_fixture_server
+
+    ensure_fixture_server()
+    scenarios = ctx.scenarios
+    tag = uuid.uuid4().hex[:10]
+    profiles = [f"e2e-iso-a-{tag}", f"e2e-iso-b-{tag}"]
+    stores = [new_store(), new_store()]
+    failed, facts = [], {}
+    check = checker(failed)
+    marks = {"A": f"a-{tag}", "B": f"b-{tag}"}
+
+    a = start_on_dev_store(ctx, profiles[0], stores[0])  # skips here, before any browser, when the app is not dev-signed
+    try:
+        b = start_on_dev_store(ctx, profiles[1], stores[1])
+        sessions = {"A": a, "B": b}
+        for label, helper in sessions.items():
+            opened = Reply(helper.call("navigate", {"url": login_page(ORIGIN)}, timeout=60))
+            check(f"{label}: the cookie login page loaded", not opened.is_error, opened.text[:200])
+            check(f"{label}: no sharing notice, since the other session is on another profile",
+                  sharing_notice(opened.text) is None, sharing_notice(opened.text))
+
+        def a_writes():
+            return (page_value(a, SIGN_IN_ONLY_SCRIPT), page_value(a, WRITE_STORAGE_SCRIPT),
+                    page_value(a, MARK_SCRIPT, arguments={"tag": marks["A"]}))
+
+        first, marked_b = run_together(a_writes, lambda: page_value(b, MARK_SCRIPT, arguments={"tag": marks["B"]}))
+        signed, written, marked_a = first if isinstance(first, tuple) else (first, first, first)
+        check("A signed in, wrote the page's storage and marked its store",
+              signed.get("status") == 200 and written.get("local") and marked_a.get("status") == 200, [signed, written, marked_a])
+        check("B marked its store at the same time", marked_b.get("status") == 200, marked_b)
+        state = {label: page_value(helper, SESSION_STATE_SCRIPT) for label, helper in sessions.items()}
+        facts["first"] = state
+        check("A is signed in", signed_in(state["A"]), state["A"])
+        check("A sees its own script cookie, localStorage and IndexedDB values, tag and cookie",
+              page_storage(state["A"]) == {"scriptCookie": True, "local": written.get("local"), "indexedDB": written.get("local")}
+              and state["A"].get("tag") == marks["A"] and state["A"].get("runCookie") == marks["A"], state["A"])
+        check("B is signed out: A's login cookies never reached B's store", signed_out(state["B"]), state["B"])
+        check("B sees none of A's page storage",
+              page_storage(state["B"]) == {"scriptCookie": False, "local": None, "indexedDB": None}, state["B"])
+        check("B keeps its own value under the same localStorage key and cookie name",
+              state["B"].get("tag") == marks["B"] and state["B"].get("runCookie") == marks["B"], state["B"])
+
+        signed_b, signed_out_a = run_together(lambda: page_value(b, SIGN_IN_ONLY_SCRIPT), lambda: page_value(a, SIGN_OUT_SCRIPT))
+        check("B signed in while A signed out", signed_b.get("status") == 200 and signed_out_a.get("status") == 200,
+              [signed_b, signed_out_a])
+        state = {label: page_value(helper, SESSION_STATE_SCRIPT) for label, helper in sessions.items()}
+        facts["second"] = state
+        check("A is signed out", signed_out(state["A"]), state["A"])
+        check("B is signed in: A's sign-out did not reach it", signed_in(state["B"]), state["B"])
+        check("each still has only its own tag and cookie",
+              all(state[label].get("tag") == mark and state[label].get("runCookie") == mark for label, mark in marks.items()), state)
+
+        for label, helper in sessions.items():
+            entry = session_status(scenarios, helper.session)
+            facts[f"status_{label}"] = {key: entry.get(key) for key in ("profile", "saved_logins", "profile_peers")}
+            check(f"{label}: status shows its own profile, saved logins and no other session on it",
+                  entry.get("profile") == profiles[0 if label == "A" else 1] and entry.get("saved_logins") is True
+                  and not entry.get("profile_peers"), facts[f"status_{label}"])
+    finally:
+        remove_run_state(ctx, stores, profiles, failed, facts)
+        ctx.record(**facts)
+    ctx.expect(not failed, f"{len(failed)} stores-isolated check(s) failed: " + "; ".join(failed))
+
+
+def same_store_shared(ctx):
+    """ofs-5mq.4: spike 7's same-profile cases under the sharing model (every session on a profile uses the profile's one
+    store, so they share one live cookie jar and site storage, and each is told who else is on it). A1 and A2 are on one
+    profile made for the run and one dev store; B1 is on another profile and store. A1 and A2 are each named in the
+    other's first reply and in `tabs` list; B1 is told of no one. A1 signs in: A2 is signed in at once, B1 is not. A1
+    writes the page's script cookie, localStorage and IndexedDB values: A2 sees them without a reload, B1 sees none. A1 and
+    A2 each write 100 script cookies and 25 server cookies at the same moment: both see all 250, B1 none. A1 signs out:
+    A2 is signed out at once. A1 and B1 sign in and A1 rotates its session id: A2 follows to generation 2, B1 keeps its
+    own login at generation 1. A1 signs out again: A2 is signed out, B1 stays signed in. Fails listing every failed check;
+    leaves no store behind."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from skeleton import ORIGIN, Reply, ensure_fixture_server
+
+    ensure_fixture_server()
+    scenarios = ctx.scenarios
+    tag = uuid.uuid4().hex[:10]
+    shared, other = f"e2e-shared-{tag}", f"e2e-shared-other-{tag}"
+    stores = [new_store(), new_store()]
+    failed, facts = [], {}
+    check = checker(failed)
+
+    a1 = start_on_dev_store(ctx, shared, stores[0])  # skips here, before any browser, when the app is not dev-signed
+    try:
+        a2 = start_on_dev_store(ctx, shared, stores[0])
+        b1 = start_on_dev_store(ctx, other, stores[1])
+        sessions = {"A1": a1, "A2": a2, "B1": b1}
+
+        def read(helper):
+            return page_value(helper, SESSION_STATE_SCRIPT)
+
+        opened = {label: Reply(helper.call("navigate", {"url": login_page(ORIGIN)}, timeout=60)) for label, helper in sessions.items()}
+        for label, reply in opened.items():
+            check(f"{label}: the cookie login page loaded", not reply.is_error, reply.text[:200])
+        notices = {label: sharing_notice(reply.text) for label, reply in opened.items()}
+        facts["notices"] = {label: notice is not None for label, notice in notices.items()}
+        check("A1's first reply says A2 shares its profile's saved logins",
+              notices["A1"] is not None and "Another session shares" in notices["A1"] and a2.session in notices["A1"], notices["A1"])
+        check("A2's first reply says A1 shares them", notices["A2"] is not None and a1.session in notices["A2"], notices["A2"])
+        check("B1, alone on its profile, is told of no one", notices["B1"] is None, notices["B1"])
+        listing = Reply(a1.call("tabs", {"action": "list"}, timeout=60))
+        check("A1's tabs list names A2 as on its profile", f"Other sessions on this profile: {a2.session}." in listing.outcome,
+              listing.outcome)
+        expected_peers = {"A1": [a2.session], "A2": [a1.session], "B1": None}
+        for label, helper in sessions.items():
+            entry = session_status(scenarios, helper.session)
+            check(f"{label}: status shows its profile, saved logins and the sessions sharing them",
+                  entry.get("profile") == (other if label == "B1" else shared) and entry.get("saved_logins") is True
+                  and entry.get("profile_peers") == expected_peers[label],
+                  {key: entry.get(key) for key in ("profile", "saved_logins", "profile_peers")})
+        start = {label: read(helper) for label, helper in sessions.items()}
+        check("every session starts signed out with no page storage (fresh stores)",
+              all(signed_out(state) and sees_no_storage(state) for state in start.values()), start)
+
+        # A1 signs in.
+        signed = page_value(a1, SIGN_IN_ONLY_SCRIPT)
+        check("A1 signed in", signed.get("status") == 200, signed)
+        state, seconds = wait_for(lambda: read(a2), signed_in)
+        facts["a2_signed_in_after_s"] = seconds
+        check("A2, on the same store, is signed in at once with both of A1's login cookies", seconds is not None, state)
+        check("B1, on another store, is still signed out", signed_out(read(b1)), read(b1))
+
+        # A1 writes the page's script storage and the run's marks.
+        written = page_value(a1, WRITE_STORAGE_SCRIPT)
+        marked = page_value(a1, MARK_SCRIPT, arguments={"tag": tag})
+        check("A1 wrote the page's storage and the run's marks", written.get("local") and marked.get("status") == 200, [written, marked])
+        expected = {"scriptCookie": True, "local": written.get("local"), "indexedDB": written.get("local")}
+        state, seconds = wait_for(lambda: read(a2), lambda value: page_storage(value) == expected and value.get("tag") == tag
+                                  and value.get("runCookie") == tag)
+        facts["a2_storage_after_s"] = seconds
+        check("A2 sees A1's script cookie, localStorage and IndexedDB values and marks without a reload", seconds is not None, state)
+        check("B1 sees none of them", sees_no_storage(read(b1)), read(b1))
+
+        # A1 and A2 write at the same moment.
+        tags = {"A1": f"c{tag}x", "A2": f"c{tag}y"}
+        writes = run_together(lambda: page_value(a1, CONCURRENT_WRITES_SCRIPT, arguments={"tag": tags["A1"]}),
+                              lambda: page_value(a2, CONCURRENT_WRITES_SCRIPT, arguments={"tag": tags["A2"]}))
+        check("A1 and A2 each wrote 125 cookies at the same moment", all(write.get("failed") == 0 for write in writes), writes)
+        complete = {value: WRITES_PER_TAG for value in tags.values()}
+        counts = {}
+        for label, helper in sessions.items():
+            counts[label], seconds = wait_for(
+                lambda helper=helper: page_value(helper, COUNT_TAGGED_SCRIPT, arguments={"tags": list(tags.values())}),
+                lambda value, label=label: label == "B1" or value == complete)
+            facts[f"{label.lower()}_all_cookies_after_s"] = seconds
+        facts["concurrent_writes"] = counts
+        check("A1 and A2 each see all 250 cookies, both writers' (nothing lost)",
+              all(counts[label] == complete for label in ("A1", "A2")), counts)
+        check("B1 sees none of them", counts["B1"] == {value: {"script": 0, "server": 0} for value in tags.values()}, counts["B1"])
+
+        # A1 signs out while A2 is active.
+        check("A1 signed out", page_value(a1, SIGN_OUT_SCRIPT).get("status") == 200)
+        check("A1 is signed out", signed_out(read(a1)), read(a1))
+        state, seconds = wait_for(lambda: read(a2), signed_out)
+        facts["a2_signed_out_after_s"] = seconds
+        check("A2 is signed out at once: neither login cookie is sent any more", seconds is not None, state)
+        check("B1 is unaffected (still signed out, never signed in)", signed_out(read(b1)), read(b1))
+
+        # A1 and B1 sign in, then A1 rotates its session id.
+        again = [page_value(a1, SIGN_IN_ONLY_SCRIPT), page_value(b1, SIGN_IN_ONLY_SCRIPT)]
+        check("A1 and B1 signed in", all(answer.get("status") == 200 for answer in again), again)
+        rotated = page_value(a1, ROTATE_SCRIPT)
+        check("A1 rotated its session id to generation 2", rotated.get("status") == 200 and rotated.get("generation") == 2, rotated)
+        check("A1 is signed in at generation 2", signed_in(read(a1), 2), read(a1))
+        state, seconds = wait_for(lambda: read(a2), lambda value: signed_in(value, 2))
+        facts["a2_rotated_after_s"] = seconds
+        check("A2 follows the rotation: signed in at generation 2 with the new id", seconds is not None, state)
+        check("B1 keeps its own login at generation 1", signed_in(read(b1), 1), read(b1))
+
+        # A1 signs out again.
+        check("A1 signed out again", page_value(a1, SIGN_OUT_SCRIPT).get("status") == 200)
+        state, seconds = wait_for(lambda: read(a2), signed_out)
+        check("A2 is signed out again", seconds is not None, state)
+        check("B1 stays signed in at generation 1", signed_in(read(b1), 1), read(b1))
+    finally:
+        remove_run_state(ctx, stores, [shared, other], failed, facts)
+        ctx.record(**facts)
+    ctx.expect(not failed, f"{len(failed)} same-store-shared check(s) failed: " + "; ".join(failed))
+
+
+def reconnect_same_session(ctx):
+    """ofs-5mq.4: after a reconnect (Claude Code's /mcp reconnect: the helper's stdin closes, and a new helper starts with
+    the same session id and arguments), `tabs` list gives the same tab ids, URLs, titles and current tab, the session keeps
+    its engine session and name, and the page is still signed in to the fixture login, session-only cookie included, before
+    and after a reload. The session is on a profile made for the run, on a dev store, with two tabs: the login page (made
+    current again) and a second page. Fails listing every failed check; leaves no store behind."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from skeleton import ORIGIN, Reply, ensure_fixture_server, tab_ids
+
+    ensure_fixture_server()
+    scenarios = ctx.scenarios
+    tag = uuid.uuid4().hex[:10]
+    profile, store, name = f"e2e-reconnect-{tag}", new_store(), f"e2e reconnect {tag}"
+    failed, facts = [], {}
+    check = checker(failed)
+
+    first = start_on_dev_store(ctx, profile, store)  # skips here, before any browser, when the app is not dev-signed
+    try:
+        opened = Reply(first.call("navigate", {"url": login_page(ORIGIN), "session_name": name}, timeout=60))
+        check("the cookie login page loaded and the session was named", not opened.is_error and name in opened.outcome,
+              opened.text[:300])
+        login_tab = next((entry["id"] for entry in tab_listing(Reply(first.call("tabs", {"action": "list"}, timeout=60)).text)), None)
+        ctx.expect(login_tab is not None, "tabs list shows no tab after the first navigate")
+        signed = page_value(first, SIGN_IN_ONLY_SCRIPT)
+        written = page_value(first, WRITE_STORAGE_SCRIPT)
+        marked = page_value(first, MARK_SCRIPT, arguments={"tag": tag})
+        check("the session signed in, wrote the page's storage and marked its store",
+              signed.get("status") == 200 and written.get("local") and marked.get("status") == 200, [signed, written, marked])
+        second_page = f"{ORIGIN}/nav-target.html?reconnect={tag}"
+        added = Reply(first.call("tabs", {"action": "new", "url": second_page}, timeout=60))
+        match = OPENED_TAB.match(added.outcome)
+        check("a second tab opened on another page", not added.is_error and match is not None and added.url == second_page,
+              added.text[:300])
+        selected = Reply(first.call("tabs", {"action": "select", "tab": login_tab}, timeout=60))
+        check("the login tab is current again", not selected.is_error, selected.text[:200])
+        before = tab_listing(Reply(first.call("tabs", {"action": "list"}, timeout=60)).text)
+        check("tabs list shows the two tabs, the login tab current",
+              [entry["id"] for entry in before] == [login_tab, match.group("id") if match else None]
+              and [entry["current"] for entry in before] == [True, False], before)
+        state = page_value(first, SESSION_STATE_SCRIPT, tab=login_tab)
+        check("the login tab is signed in before the reconnect", signed_in(state), state)
+        record = scenarios.session_record(scenarios.app_status(), first.session) or {}
+
+        exited = end_like_reconnect(first)
+        check("the helper exited when its stdin closed", exited)
+        detached, seconds = wait_for(lambda: (scenarios.session_record(scenarios.app_status(), first.session) or {}).get("state"),
+                                     lambda value: value == "detached", timeout=10, interval=0.2)
+        facts["detached_after_s"] = seconds
+        check("the app recorded a detach and kept the session", detached == "detached", detached)
+
+        second = ctx.helper(session=first.session, persistent=True, arguments=("--profile", profile))
+        listing = Reply(second.call("tabs", {"action": "list"}, timeout=60))
+        after = tab_listing(listing.text)
+        facts["tabs"] = len(after)
+        check("the reconnected session's first reply closes no browser", not listing.is_error and "closed this session's browser" not in listing.text,
+              listing.text[:300])
+        check("tabs list gives the same tab ids, URLs, titles and current tab after the reconnect",
+              after == before and len(after) == 2, {"before": before, "after": after})
+        check("tabs list still gives the session's name", f'Session name: "{name}".' in listing.outcome, listing.outcome)
+        check("the second tab is on its page", (after[1]["url"] if len(after) > 1 else None) == second_page, after)
+        again = scenarios.session_record(scenarios.app_status(), first.session) or {}
+        check("the app reattached the same session: same engine session and tab ids, attached twice",
+              again.get("state") == "attached" and again.get("attachCount") == 2 and again.get("engineSessionID")
+              and again.get("engineSessionID") == record.get("engineSessionID") and tab_ids(again) == tab_ids(record),
+              {key: again.get(key) for key in ("state", "attachCount")})
+        state = page_value(second, SESSION_STATE_SCRIPT, tab=login_tab)
+        facts["after_reconnect"] = state
+        check("still signed in after the reconnect, session-only cookie included", signed_in(state), state)
+        check("the page's storage and the run's marks are still there",
+              page_storage(state) == {"scriptCookie": True, "local": written.get("local"), "indexedDB": written.get("local")}
+              and state.get("tag") == tag and state.get("runCookie") == tag, state)
+        reloaded = Reply(second.call("navigate", {"action": "reload", "tab": login_tab}, timeout=60))
+        check("the login tab reloaded", not reloaded.is_error and reloaded.url == login_page(ORIGIN), reloaded.text[:200])
+        state = page_value(second, SESSION_STATE_SCRIPT, tab=login_tab)
+        check("still signed in after a reload", signed_in(state), state)
+        entry = session_status(scenarios, second.session)
+        check("status shows the same profile, with saved logins",
+              entry.get("profile") == profile and entry.get("saved_logins") is True,
+              {key: entry.get(key) for key in ("profile", "saved_logins")})
+    finally:
+        remove_run_state(ctx, [store], [profile], failed, facts)
+        ctx.record(**facts)
+    ctx.expect(not failed, f"{len(failed)} reconnect-same-session check(s) failed: " + "; ".join(failed))
+
+
 CASES = {"login-survives-relaunch": login_survives_relaunch, "optout-leaves-no-trace": optout_leaves_no_trace,
-         "cookie-quit": cookie_quit}
+         "cookie-quit": cookie_quit, "stores-isolated": stores_isolated, "same-store-shared": same_store_shared,
+         "reconnect-same-session": reconnect_same_session}
 
 # How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
 # the pages of the sessions it starts, "app-global: <why>" when it must run alone.
@@ -388,4 +930,7 @@ SCOPES = {
     "login-survives-relaunch": "app-global: quits the app and lets launchd start it again",
     "optout-leaves-no-trace": "app-global: quits the app and lets launchd start it again",
     "cookie-quit": "app-global: quits the app and lets launchd start it again",
+    "stores-isolated": "app-global: quits the app to delete its dev stores, and reads every session's status",
+    "same-store-shared": "app-global: quits the app to delete its dev stores, and reads every session's status",
+    "reconnect-same-session": "app-global: quits the app to delete its dev store, and reads every session's listing",
 }

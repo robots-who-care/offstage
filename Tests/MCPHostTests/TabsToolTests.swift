@@ -105,6 +105,41 @@ struct TabsToolTests {
         #expect(try await rig.ids().contains(popup.rawValue))
     }
 
+    @Test("a reconnect (the same session id on a new connection) lists the same ids, URLs, titles and current tab (ofs-5mq.4)")
+    func reconnectKeepsTabs() async throws {
+        let rig = Rig()
+        for _ in 0..<2 { _ = try await rig.call(["action": .string("new")]) }
+        let ids = try await rig.ids()
+        let session = try await rig.fixture.registry.engineSession(for: rig.caller)
+        let pages = ["http://127.0.0.1:18461/cookie-login.html", "http://127.0.0.1:18461/nav-target.html?reconnect=1"]
+        for (id, page) in zip(ids, pages) {
+            await rig.fixture.engine.emit(.navigationFinished(TabID(id), url: URL(string: page)), in: session)
+            await rig.fixture.engine.emit(.titleChanged(TabID(id), title: "title of \(id)"), in: session)
+        }
+        #expect(await rig.fixture.eventually { rig.fixture.record("claude-tabs")?.tabs.compactMap(\.title).count == 2 })
+        _ = try await rig.call(["action": .string("select"), "tab": .string(ids[0])])
+        let before = try await rig.fixture.registry.listTabs(for: rig.caller)
+
+        rig.fixture.detach(rig.caller)
+        #expect(rig.fixture.record("claude-tabs")?.state == .detached)
+        let again = rig.fixture.attach("claude-tabs")
+        #expect(again.connectionID != rig.caller.connectionID)
+
+        let after = try await rig.fixture.registry.listTabs(for: again)
+        #expect(after == before)
+        #expect(after.map(\.url) == pages)
+        #expect(after.map(\.title) == ids.map { "title of \($0)" })
+        #expect(after.first(where: \.isCurrent)?.id == ids[0])
+        let list = try await rig.tool.run(ToolCall(tool: .tabs, arguments: [:], caller: again))
+        #expect(list.outcome == "2 open tabs. Current: \(ids[0]).")
+        // Still two agent tabs: a call that names none is refused, and a named one resolves to its tab in the same browser.
+        await #expect(throws: TabRequiredRefusal.self) { try await rig.fixture.registry.resolveTab(for: again, requested: nil) }
+        let target = try await rig.fixture.registry.resolveTab(for: again, requested: ids[1])
+        #expect(target.session == session && target.tab == TabID(ids[1]))
+        #expect(await rig.fixture.engine.createdOptions.count == 1)
+        #expect(rig.fixture.record("claude-tabs")?.attachCount == 2)
+    }
+
     @Test("closing the current tab with no opener falls back to the newest remaining tab")
     func closeCurrentFallsBack() async throws {
         let rig = Rig()

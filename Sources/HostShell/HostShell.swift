@@ -161,6 +161,7 @@ public final class HostShell {
                 MainActor.assumeIsolated { self?.reportPersonIdle() }
             }
         }
+        statusItem?.beginPersonAction = { [weak self] in self?.personWindows?.beginPersonAction() ?? {} }
         statusItem?.onSettings = { [weak self] in self?.showSettings() }
         statusItem?.onRevealSession = revealHandler
         statusItem?.onTurnOffReadOnly = readOnlyOffHandler

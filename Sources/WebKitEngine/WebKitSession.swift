@@ -171,6 +171,11 @@ final class WebKitSession: TabLifecycleHandling {
             if let self { self.scriptCallAbandoned(call, on: tab) } else { tab.sendEnd(for: call) }
         }
         tab.readOnly = readOnly
+        // The request log notes the requests sent while a fill lock blocks the page (the requests tool, ofs-xqd.3).
+        tab.settle.requests.fillLockHeld = { [weak self, weak tab] in
+            guard let self, let tab else { return false }
+            return self.fillLock(blocking: tab) != nil
+        }
         tabs.append(tab)
         noteHostingState()
         // The page can change cookies from now on (ofs-9q7).

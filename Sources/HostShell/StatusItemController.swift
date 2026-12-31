@@ -134,6 +134,12 @@ public final class StatusItemController {
         statusMenu.showSessions(rows)
     }
 
+    /// How a press on Settings… or Quit opens the person span (`PersonWindowCoordinator.beginPersonAction()`, ofs-87b).
+    var beginPersonAction: PersonActionBegin? {
+        get { statusMenu.beginPersonAction }
+        set { statusMenu.beginPersonAction = newValue }
+    }
+
     /// What choosing Settings… does (`PersonWindowCoordinator.showSettings()`, set by `HostShell`).
     public var onSettings: (@MainActor () -> Void)? {
         get { statusMenu.onSettings }

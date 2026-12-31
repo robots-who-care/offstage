@@ -125,6 +125,8 @@ enum SessionMenuItems {
         let item = NSMenuItem(title: row.title, action: nil, keyEquivalent: "")
         item.subtitle = row.subtitle
         item.toolTip = row.toolTip
+        // A note's words are read with the row (ofs-2wl); an ordinary row keeps AppKit's own reading.
+        if row.revealNote != nil { item.setAccessibilityLabel(row.accessibilityLabel) }
         item.badge = NSMenuItemBadge(string: row.badge.rawValue)
         if let choose, let claudeSessionID = row.claudeSessionID {
             // The item keeps its target alive, as the status menu's other actions do; a menu item holds its target weakly.

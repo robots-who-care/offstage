@@ -73,6 +73,7 @@ struct ToolHost {
         // The steps tool (ofs-5uz.10) runs each step through the handler every other call goes to.
         // A file the session downloaded can go back out through the upload tool (ofs-xqd.6, ofs-xqd.7).
         let router = ToolRouter.standard(engine: engine, tabs: registry, credentials: credentials, approvals: approvals,
+                                         redaction: contract.redaction,
                                          extraUploadRoots: Self.uploadRoots(downloadsRoot: stateDirectory.downloadsRoot))
         handler = StepsToolHandler(around: ContractToolHandler(runner: router,
                                                                contract: contract, gate: registry, pause: pause,

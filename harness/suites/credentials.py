@@ -27,6 +27,13 @@ and, from a tab on localhost, through Offstage's own connection with copied cook
 localhost's own whoami answers 401), then checks read-only refusing a POST; the sid cookie's and the login token's values
 are nowhere, for harness/leaks.zsh as well.
 
+requests-token-nowhere (ofs-xqd.3) loads harness/fixtures/pages/requests.html, whose script fetches the fixture token
+from /api/token and puts it in the query of its next request. The requests list shows that address with the token
+hidden, and a url filter on part of the token matches nothing, since filters see only the shown address; the detail of
+the /api/token GET fetches it again into a file whose token field is redacted, and the detail of the GET with the token
+in its query fetches that address again with the token whole and shows it hidden. The token's value is in no reply,
+the helper's trace or log, or the spill folder.
+
 Each call answers its own question: before a login's first fill in a Claude session the app asks the person (ofs-ml8.8),
 so `sign_in` and `fill_totp` here answer through the dev hook (`offstage-mcp --dev-approval`) while the call runs, as
 the menu's Allow for This Session does. sign-in-first-fill-approval and first-fill-approval-ends check the question
@@ -667,6 +674,49 @@ def fetch_session_cookie_nowhere(ctx):
     ctx.record(cookie_scan="done", spill_files_checked=spilled)
 
 
+def requests_token_nowhere(ctx):
+    """The requests tool (ofs-xqd.3) on the fixture token: requests.html fetches /api/token and sends the token in the
+    query of its next request. The list hides it in that address; a url filter on its tail matches nothing; the /api/token
+    GET's detail is fetched again into a file with the token field redacted; the detail of the GET that carried the token
+    fetches that address again and shows it hidden. The token is in no reply, the helper's trace or log, or the spill
+    folder."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    token = fixture_server().TOKEN
+    replies = [navigate(ctx, helper, f"{ORIGIN}/requests.html")]
+    deadline = time.monotonic() + 20
+    while True:
+        listed = Reply(helper.call("requests", {"since": "all"}, timeout=60))
+        lines = [line for line in listed.text.splitlines() if re.match(r"#\d+ ", line)]
+        done = any(line.endswith("/api/delay?ms=0&tag=fx-requests-frame") for line in lines)
+        if done or listed.is_error or time.monotonic() > deadline:
+            break
+        time.sleep(0.25)
+    replies.append(listed)
+    ctx.expect(done and not listed.is_error, f"the page's requests did not all answer: {listed.text[:1200]!r}")
+    carried = [line for line in lines if "tag=fx-requests-token" in line]
+    fetched_token = [line for line in lines if line.endswith("/api/token?step=get")]
+    ctx.expect(len(carried) == 1 and carried[0].endswith("&access_token=[redacted]"), f"want the token hidden in the address: {carried}")
+    ctx.expect(len(fetched_token) == 1, f"want one /api/token GET: {lines}")
+
+    probe = Reply(helper.call("requests", {"since": "all", "url": token[-8:]}, timeout=60))
+    replies.append(probe)
+    ctx.expect(not probe.is_error and probe.outcome.startswith("No requests that the tab holds match url"),
+               f"a filter on the token's tail matched: {probe.outcome!r}")
+
+    for line in fetched_token + carried:
+        number = int(line[1:].split(" ", 1)[0])
+        detail = Reply(helper.call("requests", {"detail": number}, timeout=60))
+        replies.append(detail)
+        ctx.expect(not detail.is_error and " fetched again with GET: status 200" in detail.outcome, f"detail #{number}: {detail.text[:600]!r}")
+    ctx.expect('"token":"[redacted]"' in replies[-2].text.replace(" ", ""), f"want the token field redacted: {replies[-2].text[:800]!r}")
+    ctx.expect("access_token=[redacted]" in replies[-1].text, f"want the address's token hidden: {replies[-1].text[:800]!r}")
+
+    spilled = expect_nowhere(ctx, helper, replies, re.compile(re.escape(token)), "the fixture token")
+    ctx.expect(spilled >= 2, f"want both details' bodies in the spill folder, found {spilled} files")
+    ctx.record(token_scan="done", spill_files_checked=spilled)
+
+
 # The person's approval of a login's first fill in each Claude session (ofs-ml8.8).
 
 SIGN_IN_DETAIL = "An agent wants to sign in with it. It never sees the password."
@@ -977,6 +1027,8 @@ CASES = {
     "session-cookie-nowhere": session_cookie_nowhere,
     # The fetch tool through the session's login (ofs-5uz.9).
     "fetch-session-cookie-nowhere": fetch_session_cookie_nowhere,
+    # The requests tool on the fixture token (ofs-xqd.3).
+    "requests-token-nowhere": requests_token_nowhere,
     # The person's approval of a login's first fill (ofs-ml8.8).
     "sign-in-first-fill-approval": sign_in_first_fill_approval,
     "first-fill-approval-ends": first_fill_approval_ends,
@@ -1000,6 +1052,7 @@ SCOPES = {
     "totp-invalid-key-press": "app-global: looks in the app's log for the dev fault's line, which names no session",
     "session-cookie-nowhere": "session-local",
     "fetch-session-cookie-nowhere": "session-local",
+    "requests-token-nowhere": "session-local",
     "sign-in-first-fill-approval": ("app-global: reads the menu bar icon and compares the app's activation and frontmost "
                                     "counters before and after"),
     "first-fill-approval-ends": "app-global: pauses every session of the app and ends a session",

@@ -8,6 +8,7 @@ import OffstageEngine
 import RelayWire
 import SPIGuard
 import Testing
+import WebKitEngine
 
 @testable import Offstage
 
@@ -30,6 +31,11 @@ struct RevealWiringTests {
         var revealedWhenLent: Bool?
         /// The engine ends the reveal before it returns (the tab closed at that moment).
         var endsBeforeReturning = false
+        /// The engine reports a wait for a running call before it answers (ofs-2wl), and `whileWaiting` runs then.
+        var waitsForStep = false
+        var whileWaiting: (@MainActor () -> Void)?
+        /// The note timers asked for, run by the test.
+        var timers: [(delay: Duration, body: @MainActor () -> Void)] = []
     }
 
     private static let session = SessionID("engine-session-1")
@@ -39,8 +45,9 @@ struct RevealWiringTests {
         -> AppReveal {
         let seams = AppReveal.Seams(
             target: { id in seen.steps.append("target \(id)"); return target },
-            reveal: { tab, onEnd throws(EngineError) in
+            reveal: { tab, onEnd, onWaiting throws(EngineError) in
                 seen.steps.append("reveal \(tab.rawValue)")
+                if seen.waitsForStep { onWaiting(); seen.whileWaiting?() }
                 seen.revealedWhenLent = reveals.isRevealed("claude-a")
                 if let failure = seen.failure { throw failure }
                 seen.onEnd = onEnd
@@ -64,7 +71,8 @@ struct RevealWiringTests {
                 seen.openWindows.remove(id)
             },
             refresh: { seen.steps.append("refresh") },
-            edit: { session, command in seen.edits.append("\(command.rawValue) \(session.rawValue)") })
+            edit: { session, command in seen.edits.append("\(command.rawValue) \(session.rawValue)") },
+            after: { delay, body in seen.timers.append((delay, body)) })
         return AppReveal(reveals: reveals, seams: seams, log: { _, _ in })
     }
 
@@ -82,6 +90,57 @@ struct RevealWiringTests {
         seen.steps = []
         await reveal.show("claude-a")
         #expect(seen.steps == ["forward claude-a"], "an open window is brought forward, not revealed again")
+    }
+
+    @Test("while the engine waits for a running call the row says so, and a reveal that cannot happen says why for 30 s (ofs-2wl)")
+    func rowNotes() async throws {
+        let seen = Seen(), reveals = SessionReveals()
+        let reveal = controller(seen, reveals: reveals)
+        // A wait that ends well: the note shows meanwhile and is gone once the window is up, leaving no entry behind.
+        seen.waitsForStep = true
+        var whileWaiting: [SessionRevealNote?] = []
+        seen.whileWaiting = { whileWaiting.append(reveal.note(for: "claude-a")) }
+        await reveal.show("claude-a")
+        #expect(whileWaiting == [.waitingForStep])
+        #expect(reveal.note(for: "claude-a") == nil && seen.timers.isEmpty, "no timer for a note that went on its own")
+        #expect(reveal.notes.isEmpty, "a note that went leaves no entry")
+        _ = reveal.hide("claude-a")
+        // A wait that gives up at its deadline: nothing is shown, the row says why until the timer runs.
+        seen.failure = WebKitEngine.callWaitRefusal(Self.tab, after: .seconds(15))
+        seen.steps = []
+        await reveal.show("claude-a")
+        #expect(!seen.steps.contains("present claude-a") && !reveals.isRevealed("claude-a"))
+        let failed = SessionRevealNote.couldNotShow(reason: "the agent's step is still running")
+        #expect(reveal.note(for: "claude-a") == failed)
+        #expect(failed.text == "Could not show: the agent's step is still running")
+        #expect(seen.timers.map(\.delay) == [.seconds(30)])
+        // A new attempt clears the note at once, and its entry with it.
+        seen.failure = nil
+        seen.waitsForStep = false
+        await reveal.show("claude-a")
+        #expect(reveal.note(for: "claude-a") == nil && reveal.notes.isEmpty)
+        _ = reveal.hide("claude-a")
+        // A failure after the wait ended (the tab closed meanwhile, so the page could not be brought live) is not the
+        // agent's step: the plain reason. The first note's timer then does nothing to this newer note.
+        let stale = seen.timers.removeFirst()
+        seen.waitsForStep = true
+        seen.failure = .invalidRequest("the page could not be brought live to show it: it is not in the session window")
+        await reveal.show("claude-a")
+        let plain = SessionRevealNote.couldNotShow(reason: "the page could not be shown")
+        #expect(whileWaiting.last == .waitingForStep && reveal.note(for: "claude-a") == plain)
+        seen.steps = []
+        stale.body()
+        #expect(reveal.note(for: "claude-a") == plain && seen.steps.isEmpty, "an old note's timer left the newer note alone")
+        // A failure that was not a wait names no running step either, and its timer ends the note, refreshes the menu and
+        // leaves no entry.
+        seen.waitsForStep = false
+        seen.failure = .invalidRequest("the session has no live page to show")
+        await reveal.show("claude-a")
+        #expect(reveal.note(for: "claude-a") == plain)
+        seen.steps = []
+        let latest = try #require(seen.timers.last)
+        latest.body()
+        #expect(reveal.note(for: "claude-a") == nil && seen.steps == ["refresh"] && reveal.notes.isEmpty)
     }
 
     @Test("the person's close takes the pages back, then unmarks the session, so the agent's next action works")

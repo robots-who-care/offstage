@@ -1,0 +1,34 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><style>body{font:16px -apple-system,sans-serif;margin:12px}input{display:block;margin:6px 0;height:34px;font-size:16px;min-width:220px}</style><title>Fixture requests</title></head><body>
+<!-- The requests tool (ofs-xqd.3; the tools-power suite's tool-requests and requests-fill-locked cases, the credentials
+     suite's requests-token-nowhere). No shared script, so the tab's request list is exactly the page's own, in order:
+     1. the page itself;
+     2. GET /api/token?step=get with Accept: application/json (its body holds the fixture token);
+     3. GET /api/delay?ms=0&tag=fx-requests-token&access_token=<that token>, so a token sits in an address;
+     4. POST /api/mark?tag=<?tag=, default fx-requests>&name=post&v=1 with a text body (204; the fixture server counts it);
+     5. GET /redirect?hops=1&to=/api/delay?ms=0&tag=fx-requests-redirected (a 302, then the delay);
+     6. an image at /no-such-image.png (404);
+     7. the frame requests-frame.html, whose page makes
+     8. GET /api/delay?ms=0&tag=fx-requests-frame and tells this page.
+     "fx-requests done" shows when every one has answered. The FxRequestsSecret field (a password field) is for a secret
+     fill that engages the fill lock. No select, picker or clipboard. -->
+<p id="state">fx-requests running</p>
+<label>FxRequestsSecret <input id="secret" type="password" autocomplete="off"></label>
+<script>
+(async () => {
+  const tag = new URLSearchParams(location.search).get('tag') || 'fx-requests';
+  const answer = await fetch('/api/token?step=get', { headers: { 'Accept': 'application/json' } });
+  const token = (await answer.json()).token;
+  await fetch('/api/delay?ms=0&tag=fx-requests-token&access_token=' + encodeURIComponent(token));
+  await fetch('/api/mark?tag=' + encodeURIComponent(tag) + '&name=post&v=1', { method: 'POST', body: 'fx-requests-body' });
+  await fetch('/redirect?hops=1&to=' + encodeURIComponent('/api/delay?ms=0&tag=fx-requests-redirected'));
+  await new Promise((done) => { const image = new Image(); image.onload = image.onerror = done; image.src = '/no-such-image.png'; });
+  const frameDone = new Promise((done) => addEventListener('message', (event) => { if (event.data === 'fx-requests-frame-done') done(); }));
+  const frame = document.createElement('iframe');
+  frame.src = '/requests-frame.html';
+  frame.title = 'FxRequestsFrame';
+  document.body.append(frame);
+  await frameDone;
+  document.getElementById('state').textContent = 'fx-requests done';
+})();
+</script>
+</body></html>

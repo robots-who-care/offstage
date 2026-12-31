@@ -306,6 +306,80 @@ struct ResourceLoadTrackerTests {
         #expect(tracker.churn(since: from) == RequestChurn(finished: ResourceLoadTracker.maximumCompletions, longest: .milliseconds(1)))
     }
 
+    @Test("the request log (ofs-xqd.3): records numbered in the tab, documents numbered as first seen, redirects, Accept, Offstage's own fetch and sends under a fill lock noted; numbers and the mark outlive a commit")
+    func requestLog() {
+        let clock = Clock()
+        let tracker = ResourceLoadTracker(now: { clock.now })
+        var locked = false
+        tracker.fillLockHeld = { locked }
+        let page = UUID(), frame = UUID(), next = UUID()
+        func event(_ id: UInt64, _ address: String, _ kind: ResourceLoadKind, method: String = "GET", document: UUID?, main: Bool?,
+                   accept: String? = nil, phase: ResourceLoadEvent.Phase = .sent, to target: URL? = nil) -> ResourceLoadEvent {
+            ResourceLoadEvent(loadIdentifier: id, url: URL(string: "http://127.0.0.1:9\(address)")!, method: method, isFromCache: false,
+                              kind: kind, documentID: document, isMainFrame: main, phase: phase, accept: accept, redirectedTo: target)
+        }
+        #expect(tracker.setMark() == 0 && tracker.mark == 0, "a mark before any request sits at 0")
+        tracker.handle(event(10, "/page", .document, document: page, main: true, accept: "text/html"))
+        tracker.mainFrameCommitted()
+        clock.advance(.milliseconds(100))
+        tracker.handle(completed(10))
+        tracker.handle(event(11, "/api/items", .fetch, method: "POST", document: page, main: true))
+        tracker.handle(event(12, "/redirect?to=/api/me", .xmlHTTPRequest, document: page, main: true, accept: "application/json"))
+        tracker.handle(event(12, "/redirect?to=/api/me", .xmlHTTPRequest, document: page, main: true,
+                             phase: .redirected(statusCode: 302, method: "GET"), to: URL(string: "http://127.0.0.1:9/api/me")))
+        tracker.handle(event(13, "/frame.html", .document, document: frame, main: false))
+        tracker.handle(event(14, "/api/frame", .fetch, document: frame, main: false))
+        let own = tracker.expectOwnFetch(method: "get", url: URL(string: "http://127.0.0.1:9/api/own")!)
+        tracker.handle(event(15, "/api/own", .fetch, document: page, main: true))
+        tracker.endOwnFetch(own)
+        tracker.handle(event(16, "/api/own", .fetch, document: page, main: true))
+        locked = true
+        tracker.handle(event(17, "/pixel?p=copy", .beacon, document: page, main: true))
+        locked = false
+        clock.advance(.milliseconds(40))
+        tracker.handle(completed(11, status: 201))
+        tracker.handle(completed(12))
+        tracker.handle(completed(99, cache: true))
+
+        let log = tracker.requestLog(at: clock.now)
+        #expect(log.map(\.id) == Array(1...9) && tracker.latestSequence == 9)
+        #expect(log.map(\.type) == [.document, .fetch, .xhr, .document, .fetch, .fetch, .fetch, .beacon, .xhr])
+        #expect(log.map(\.document) == [1, 1, 1, 2, 2, 1, 1, 1, nil] && log.map(\.isMainFrame) == [true, true, true, false, false, true, true, true, nil])
+        #expect(log.map(\.state) == [.finished, .finished, .finished, .open, .open, .open, .open, .open, .finished])
+        #expect(log.map(\.status) == [200, 201, 200, nil, nil, nil, nil, nil, 200])
+        #expect(log[0].accept == "text/html" && log[2].accept == "application/json" && log[1].accept == nil)
+        #expect(log[2].redirects == RequestRedirects(count: 1, lastStatus: 302, location: URL(string: "http://127.0.0.1:9/api/me")))
+        #expect(log.map(\.sentByOffstage) == [false, false, false, false, false, true, false, false, false], "only the expected fetch, once")
+        #expect(log.map(\.sentWhileFillLocked) == [false, false, false, false, false, false, false, true, false])
+        #expect(log[0].duration == .milliseconds(100) && log[0].startedAgo == .milliseconds(140) && log[1].duration == .milliseconds(40))
+        #expect(log[3].duration == nil && log[8].fromCache && log[8].duration == .zero)
+        #expect(log[0].url.absoluteString == "http://127.0.0.1:9/page" && log[7].url.query == "p=copy", "full addresses in memory")
+        #expect(tracker.currentDocumentNumber == 1)
+
+        #expect(tracker.setMark() == 9 && tracker.mark == 9)
+        tracker.handle(event(20, "/next", .document, document: next, main: true))
+        tracker.mainFrameCommitted()
+        let after = tracker.requestLog(at: clock.now)
+        #expect(after.last?.id == 10 && after.last?.document == 3 && tracker.currentDocumentNumber == 3 && tracker.mark == 9)
+        #expect(after.filter { $0.state == .pageLeft }.map(\.id) == [4, 5, 6, 7, 8], "the old page's open requests left with it")
+        tracker.processEnded()
+        #expect(tracker.currentDocumentNumber == nil && tracker.latestSequence == 10)
+    }
+
+    @Test("the request log's document numbers are never reused, and the ones no record holds are forgotten past the bound")
+    func documentNumbersBounded() {
+        let tracker = ResourceLoadTracker()
+        let count = ResourceLoadTracker.maximumDocumentNumbers + 50
+        for id in 0..<UInt64(count) {
+            tracker.handle(sent(id, .document, document: UUID(), mainFrame: false))
+            tracker.handle(completed(id))
+        }
+        let log = tracker.requestLog(at: .now)
+        #expect(log.count == ResourceLoadTracker.maximumFinished)
+        #expect(log.compactMap(\.document) == Array((count - ResourceLoadTracker.maximumFinished + 1)...count), "numbered in order, none reused")
+        #expect(log.map(\.id) == Array((count - ResourceLoadTracker.maximumFinished + 1)...count))
+    }
+
     @Test("a record's loggable address has no query, fragment or credentials")
     func loggableURL() {
         let record = RequestRecord(id: 1, kind: .fetch, method: "GET", url: URL(string: "https://user:pw@example.test:8443/a/b?code=1#x")!,

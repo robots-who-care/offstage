@@ -18,8 +18,8 @@ import WebKit
 /// spill store, the fixture provider behind the registering wrapper (as the app wires it), hidden product tabs on two loopback
 /// servers (`127.0.0.1:<port>`, where the fixture has `login-a` and `login-b`, and `localhost:<port + 1>`, where it has `totp`).
 ///
-/// - After sign_in fills a form and does not submit, read, evaluate in both worlds, screenshot, pdf, console and fetch on both
-///   routes answer exactly what read answers (`fill-locked: ...`), nothing reaches the fetch server and no file is saved, while
+/// - After sign_in fills a form and does not submit, read, evaluate in both worlds, screenshot, pdf, console, fetch on both
+///   routes and requests (its list and a detail) answer exactly what read answers (`fill-locked: ...`), nothing reaches the fetch server and no file is saved, while
 ///   the page shows the password base64-encoded and reversed and logs that copy to its console. The submit's next page, or
 ///   clearing the fields, lets every one of them run. A lock that engages while a fetch is out drops its response, on both
 ///   routes.
@@ -287,8 +287,9 @@ struct FillLockToolsTests {
     }
 
     /// Every tool the lock refuses, with arguments that would read the locked page or fetch through its tab: both evaluate worlds,
-    /// a screenshot, a PDF, the console, and fetch on the page's own origin (from the page) and on the other server (Offstage's
-    /// own connection, with copied cookies).
+    /// a screenshot, a PDF, the console, fetch on the page's own origin (from the page) and on the other server (Offstage's
+    /// own connection, with copied cookies), and the request list and the detail of its first request (the page's own GET,
+    /// which a detail fetches again).
     private static func lockedCalls(_ rig: Rig) -> [(name: String, tool: V1Tool, arguments: [String: MCP.Value])] {
         [
             ("evaluate in the isolated world", .evaluate, ["script": "return document.getElementById('copy')?.textContent ?? 'no copy'"]),
@@ -298,6 +299,8 @@ struct FillLockToolsTests {
             ("console", .console, [:]),
             ("fetch from the page", .fetch, ["url": "/api/delay?ms=0&tag=fx-page"]),
             ("fetch on Offstage's own connection", .fetch, ["url": .string("http://localhost:\(rig.other.port)/api/delay?ms=0&tag=fx-copied")]),
+            ("requests", .requests, [:]),
+            ("requests detail", .requests, ["detail": 1]),
         ]
     }
 
@@ -305,7 +308,7 @@ struct FillLockToolsTests {
     private func fillWithoutSubmit(_ rig: Rig) async throws -> (text: String, password: String) {
         let password = try await rig.secret("fixture/login-a", .password)
         let filled = try await rig.call(.signIn, ["item": "fixture/login-a", "submit": false])
-        #expect(!filled.isError && filled.text.contains("fill lock: held: read, evaluate, screenshot, pdf, console and fetch on this page"),
+        #expect(!filled.isError && filled.text.contains("fill lock: held: read, evaluate, screenshot, pdf, console, fetch and requests on this page"),
                 "\(Rig.leaks(password, in: filled.text) ? "(holds the password)" : filled.text)")
         #expect(try await rig.holds("pass", password), "the password field holds the value")
         return (filled.text, password)
@@ -337,7 +340,7 @@ struct FillLockToolsTests {
 
     // MARK: Every reading tool is refused
 
-    @Test("after sign_in fills without submitting, evaluate (both worlds), screenshot, pdf, console and fetch (both routes) answer exactly what read answers; the submit's next page lets each run",
+    @Test("after sign_in fills without submitting, evaluate (both worlds), screenshot, pdf, console, fetch (both routes) and requests answer exactly what read answers; the submit's next page lets each run",
           .runLimit(.minutes(3)))
     func refusedUntilSubmit() async throws {
         try await exclusive {

@@ -1,6 +1,6 @@
 """The tools-power suite: the power tools through the real helper and app (M5).
 
-Implemented: tool-tabs (ofs-5uz.6), tool-evaluate (ofs-5uz.7; its repeatable retry after a navigation, ofs-5uz.4), tool-screenshot (ofs-5uz.11), tool-steps (ofs-5uz.10) and tool-fetch (ofs-5uz.9).
+Implemented: tool-tabs (ofs-5uz.6), tool-evaluate (ofs-5uz.7; its repeatable retry after a navigation, ofs-5uz.4), tool-screenshot (ofs-5uz.11), tool-steps (ofs-5uz.10), tool-fetch (ofs-5uz.9), and tool-requests and requests-fill-locked (ofs-xqd.3).
 
 While a session has more than one open tab the agent opened, a call that names no tab is refused (ofs-5uz.28), so
 tool-tabs names its tab once it has opened a second one, and checks the refusal on the way.
@@ -12,6 +12,8 @@ import re
 import struct
 import sys
 import time
+import urllib.request
+import uuid
 import zlib
 from pathlib import Path
 
@@ -633,8 +635,165 @@ def tool_fetch(ctx):
         ctx.expect("a=b" not in refused.text, f"the refusal of {what} quotes the header value")
 
 
+REQUESTS_PAGE = "requests.html"  # harness/fixtures/pages/requests.html: eight requests in a known order, then "fx-requests done"
+REQUESTS_SETTLE_SECONDS = 20
+
+
+def requests(helper, **arguments):
+    return Reply(helper.call("requests", arguments, timeout=60))
+
+
+def request_lines(reply):
+    """The list's request lines (`#<n> <method> ...`) in the untrusted block."""
+    return [line for line in reply.text.splitlines() if re.match(r"#\d+ ", line)]
+
+
+def request_line(ctx, reply, pattern, what):
+    """The one list line that matches `pattern` (a regex, matched whole), and its number."""
+    found = [line for line in request_lines(reply) if re.fullmatch(pattern, line)]
+    ctx.expect(len(found) == 1, f"want one line for {what}, found {len(found)}: {reply.text[-1500:]!r}")
+    return (found[0], int(found[0][1:].split(" ", 1)[0])) if found else ("", 0)
+
+
+def requests_settled(ctx, helper):
+    """The list once the fixture page's eight requests have all answered (its frame's is the last); polls the tool, which
+    sends nothing itself."""
+    deadline = time.monotonic() + REQUESTS_SETTLE_SECONDS
+    while True:
+        reply = requests(helper, since="all")
+        done = any(line.endswith("/api/delay?ms=0&tag=fx-requests-frame") for line in request_lines(reply))
+        if (done and " open" not in reply.outcome) or reply.is_error or time.monotonic() > deadline:
+            ctx.expect(done and not reply.is_error, f"the page's requests did not all answer: {reply.text[:1500]!r}")
+            return reply
+        time.sleep(0.25)
+
+
+def fixture_marks(tag):
+    """The rows the fixture server recorded from /api/mark with `tag` (a loopback read, no proxy)."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(f"{ORIGIN}/api/marks?tag={tag}", timeout=10) as answer:
+        return json.loads(answer.read())
+
+
+def open_requests_page(ctx, helper):
+    """Loads the fixture page with a tag of this case's own for its POST, and waits for its requests."""
+    tag = f"fx-requests-{uuid.uuid4().hex[:8]}"
+    opened = navigate(helper, url=f"{ORIGIN}/{REQUESTS_PAGE}?tag={tag}")
+    ctx.expect(not opened.is_error, f"{REQUESTS_PAGE} did not load: {opened.text[:400]!r}")
+    return tag, requests_settled(ctx, helper)
+
+
+def tool_requests(ctx):
+    """ofs-xqd.3: requests lists the tab's requests (method, status, type, timing, document and frame, the address with its
+    token hidden); a mark limits the next list to later requests; a GET's detail is fetched again from the page into a 0600
+    file in the spill folder with a preview, and the list then shows that fetch as Offstage's; a POST's detail answers
+    without a body and sends nothing (the fixture server counts the page's one POST). Filters, the cut, read-only and the
+    pause are covered by the Swift tests (RequestsToolTests, RequestsTests)."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    tag, listed = open_requests_page(ctx, helper)
+    ctx.expect(listed.outcome.startswith("8 requests that the tab holds"), f"outcome {listed.outcome!r}")
+    ctx.expect("format: #number method status type duration start document address." in listed.text, f"no format line: {listed.text[:800]!r}")
+    timing = r"#\d+ {method} {status} {kind} \d+(?:\.\d)?m?s \+\d+\.\d{{3}}s d\d+ {frame} "
+    o = re.escape(ORIGIN)
+    expected = [
+        ("the page", timing.format(method="GET", status=200, kind="document", frame="main") + o + re.escape(f"/{REQUESTS_PAGE}?tag={tag}")),
+        ("the token GET", timing.format(method="GET", status=200, kind="fetch", frame="main") + o + re.escape("/api/token?step=get")),
+        ("the token in a query", timing.format(method="GET", status=200, kind="fetch", frame="main") + o
+         + re.escape("/api/delay?ms=0&tag=fx-requests-token&access_token=[redacted]")),
+        ("the POST", timing.format(method="POST", status=204, kind="fetch", frame="main") + o + re.escape(f"/api/mark?tag={tag}&name=post&v=1")),
+        ("the redirect", timing.format(method="GET", status=200, kind="fetch", frame="main") + o + re.escape("/redirect?hops=1&to=")
+         + r"\S+" + re.escape(f" (redirected 302 to {ORIGIN}/api/delay?ms=0&tag=fx-requests-redirected)")),
+        ("the missing image", timing.format(method="GET", status=404, kind="image", frame="main") + o + re.escape("/no-such-image.png")),
+        ("the frame", timing.format(method="GET", status=200, kind="document", frame="frame") + o + re.escape("/requests-frame.html")),
+        ("the frame's request", timing.format(method="GET", status=200, kind="fetch", frame="frame") + o
+         + re.escape("/api/delay?ms=0&tag=fx-requests-frame")),
+    ]
+    numbers = {what: request_line(ctx, listed, pattern, what)[1] for what, pattern in expected}
+    ctx.expect(fixture_server_token() not in listed.text, "the list shows the token")
+
+    marked = requests(helper, mark=True)
+    ctx.expect(not marked.is_error and marked.outcome.startswith("Marked after request #"), f"mark: {marked.text[:300]!r}")
+    quiet = requests(helper)
+    ctx.expect(quiet.outcome.startswith("No requests since the mark"), f"after the mark: {quiet.text[:300]!r}")
+    evaluated = Reply(helper.call("evaluate", {"script": "await fetch('/api/delay?ms=0&tag=fx-requests-after'); return 1", "world": "page"},
+                                  timeout=60))
+    ctx.expect(not evaluated.is_error, f"the page's fetch: {evaluated.text[:300]!r}")
+    after = requests(helper)
+    ctx.expect(after.outcome.startswith("1 request since the mark"), f"after the page's fetch: {after.text[:600]!r}")
+    request_line(ctx, after, timing.format(method="GET", status=200, kind="fetch", frame="main") + o + re.escape("/api/delay?ms=0&tag=fx-requests-after"),
+                 "the request after the mark")
+
+    detail = requests(helper, detail=numbers["the token GET"])
+    ctx.expect(not detail.is_error and detail.outcome.startswith(f"Request #{numbers['the token GET']} (GET, status 200, ")
+               and " fetched again with GET: status 200" in detail.outcome, f"GET detail: {detail.text[:600]!r}")
+    ctx.expect("route: from the tab's page" in detail.text, f"the detail did not go from the page: {detail.text[:600]!r}")
+    body = Path(detail.facts.get("file", ""))
+    ctx.expect(body.parent == spill_folder(helper.session) and body.is_file() and body.name.startswith("requests-"),
+               f"the detail's file {body} is not in the session's spill folder")
+    if body.is_file():
+        ctx.expect(oct(body.stat().st_mode & 0o777) == "0o600", f"the detail's file mode is {oct(body.stat().st_mode & 0o777)}")
+        text = body.read_text(errors="replace")
+        ctx.expect('"token"' in text and fixture_server_token() not in text, "the file does not hold the redacted body")
+    ctx.expect("issued_for" in detail.text and fixture_server_token() not in detail.text, f"no redacted preview: {detail.text[:800]!r}")
+    again = requests(helper, since="all", url="api/token")
+    ctx.expect(len(request_lines(again)) == 2 and request_lines(again)[-1].endswith("/api/token?step=get (sent by Offstage's fetch)"),
+               f"the detail's fetch is not listed as Offstage's: {again.text[-800:]!r}")
+
+    spilled = sorted(spill_folder(helper.session).glob("*"))
+    posted = requests(helper, detail=numbers["the POST"])
+    ctx.expect(not posted.is_error and posted.outcome.startswith(f"Request #{numbers['the POST']} (POST, status 204, ")
+               and "its request and response bodies are not available: Offstage records no bodies, and never sends a POST again"
+               in posted.outcome, f"POST detail: {posted.text[:600]!r}")
+    ctx.expect(sorted(spill_folder(helper.session).glob("*")) == spilled, "the POST's detail saved a file")
+    marks = fixture_marks(tag)
+    ctx.expect(len(marks) == 1, f"the fixture server saw {len(marks)} POSTs with this case's tag, want the page's one")
+    ctx.record(requests_listed=len(request_lines(listed)))
+
+
+def fixture_server_token():
+    """The fixture server's token (harness/fixtures/server.py TOKEN), which /api/token answers."""
+    source = (Path(__file__).resolve().parents[1] / "fixtures/server.py").read_text()
+    return re.search(r'^TOKEN = "([^"]+)"', source, re.MULTILINE).group(1)
+
+
+def requests_fill_locked(ctx):
+    """ofs-xqd.3 under the fill lock: after a secret fill into the page's password field, not submitted, the list and a
+    detail answer exactly what read answers (`fill-locked: ...`) and send nothing; a mark, which reads nothing of the page,
+    still runs. Clearing the field lifts the lock and the list answers again."""
+    if ctx.route not in (None, "spi", "js"):
+        ctx.skip(f"a secret fill covers the SPI and script routes, not --route {ctx.route}")
+    ensure_fixture_server()
+    helper = ctx.helper()
+    _, listed = open_requests_page(ctx, helper)
+    _, number = request_line(ctx, listed, r"#\d+ GET 200 fetch .* " + re.escape(f"{ORIGIN}/api/token?step=get"), "the token GET")
+    snapshot = Reply(helper.call("read", {"mode": "snapshot"}, timeout=90))
+    match = re.search(r'^- textbox "FxRequestsSecret" \[ref=([^\]]+)\]', snapshot.text, re.MULTILINE)
+    ctx.expect(match is not None, f"the snapshot lists no FxRequestsSecret field: {snapshot.text[:800]!r}")
+    ref = match.group(1) if match else "?"
+    secret = "fx-Requests-Secret-e2e-7d2a"
+    filled = Reply(helper.call("fill", {"fields": [{"ref": ref, "value": secret, "secret": True}]}, timeout=90))
+    ctx.expect(not filled.is_error, f"the secret fill failed: {filled.text[:400]!r}")
+
+    read = Reply(helper.call("read", {"mode": "text"}, timeout=60))
+    ctx.expect(read.is_error and read.outcome.startswith("fill-locked: "), f"read was not refused: {read.text[:300]!r}")
+    seen = len([line for line in request_lines(listed) if "/api/token" in line])
+    for arguments in ({}, {"detail": number}, {"since": "all", "type": "api"}):
+        locked = requests(helper, **arguments)
+        ctx.expect(locked.is_error and locked.text == read.text, f"requests {arguments} was not refused with read's words: {locked.text[:400]!r}")
+    marked = requests(helper, mark=True)
+    ctx.expect(not marked.is_error and marked.outcome.startswith("Marked after request #"), f"a mark under the lock: {marked.text[:300]!r}")
+
+    cleared = Reply(helper.call("fill", {"fields": [{"ref": ref, "value": ""}]}, timeout=90))
+    ctx.expect(not cleared.is_error, f"clearing the field failed: {cleared.text[:300]!r}")
+    unlocked = requests(helper, since="all", url="api/token")
+    ctx.expect(not unlocked.is_error and len(request_lines(unlocked)) == seen, f"after clearing: {unlocked.text[-800:]!r}")
+    replies = [listed, snapshot, filled, read, marked, cleared, unlocked]
+    ctx.expect(not any(secret in reply.text for reply in replies), "a reply holds the secret")
+
+
 CASES = {"tool-tabs": tool_tabs, "tool-evaluate": tool_evaluate, "tool-screenshot": tool_screenshot, "tool-steps": tool_steps,
-         "tool-fetch": tool_fetch}
+         "tool-fetch": tool_fetch, "tool-requests": tool_requests, "requests-fill-locked": requests_fill_locked}
 
 # How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
 # the pages of the sessions it starts, "app-global: <why>" when it must run alone.
@@ -644,4 +803,6 @@ SCOPES = {
     "tool-screenshot": "session-local",
     "tool-steps": "session-local",
     "tool-fetch": "session-local",
+    "tool-requests": "session-local",
+    "requests-fill-locked": "session-local",
 }

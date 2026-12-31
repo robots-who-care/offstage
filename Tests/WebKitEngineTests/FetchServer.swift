@@ -12,7 +12,8 @@ import Synchronization
 /// Routes: `/page` (a page); `/login?name=<n>` (a page that sets the HttpOnly cookie `<n>` to the server's secret for it);
 /// `/whoami` (JSON: the host, method, cookie names, the names whose value was the secret, the body's size and type, and
 /// the `X-Fx-Test` header); `/redirect?to=<address>[&status=<3xx>]`; `/big?bytes=<n>` (text); `/binary` (bytes with a NUL);
-/// `/token` (a JSON token field, an `X-Auth-Token` header and a `Set-Cookie`, all holding `tokenValue`); `/slow?ms=<n>`.
+/// `/token` (a JSON token field, an `X-Auth-Token` header and a `Set-Cookie`, all holding `tokenValue`); `/slow?ms=<n>`; and
+/// any page given to `start` by path (the requests tool's fixtures, ofs-xqd.3).
 final class FetchServer: Sendable {
     /// One request as the server saw it. Never a cookie value.
     struct Seen: Sendable, Equatable {
@@ -25,6 +26,8 @@ final class FetchServer: Sendable {
         var contentType: String?
         var testHeader: String?
         var bodyLength: Int
+        /// The query, as sent.
+        var query: String = ""
     }
 
     private let listener: NWListener
@@ -34,17 +37,19 @@ final class FetchServer: Sendable {
     let secrets: [String: String]
     /// What `/token` answers in its body field, its header and its cookie.
     let tokenValue: String
+    /// HTML pages by path, served with status 200.
+    let pages: [String: String]
 
     var seen: [Seen] { log.withLock { $0 } }
 
-    static func start(cookieNames: [String]) async throws -> FetchServer {
+    static func start(cookieNames: [String], pages: [String: String] = [:]) async throws -> FetchServer {
         var attempt = 0
         while true {
-            do { return try await open(cookieNames: cookieNames) } catch where attempt < 4 { attempt += 1 }
+            do { return try await open(cookieNames: cookieNames, pages: pages) } catch where attempt < 4 { attempt += 1 }
         }
     }
 
-    private static func open(cookieNames: [String]) async throws -> FetchServer {
+    private static func open(cookieNames: [String], pages: [String: String]) async throws -> FetchServer {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         let listener = try NWListener(using: parameters)
@@ -64,14 +69,15 @@ final class FetchServer: Sendable {
         }
         let secrets = Dictionary(uniqueKeysWithValues: cookieNames.map { ($0, "fxsecret" + UUID().uuidString.replacingOccurrences(of: "-", with: "")) })
         return FetchServer(listener: listener, port: port, secrets: secrets,
-                           tokenValue: "fxtoken" + UUID().uuidString.replacingOccurrences(of: "-", with: ""))
+                           tokenValue: "fxtoken" + UUID().uuidString.replacingOccurrences(of: "-", with: ""), pages: pages)
     }
 
-    private init(listener: NWListener, port: UInt16, secrets: [String: String], tokenValue: String) {
+    private init(listener: NWListener, port: UInt16, secrets: [String: String], tokenValue: String, pages: [String: String]) {
         self.listener = listener
         self.port = port
         self.secrets = secrets
         self.tokenValue = tokenValue
+        self.pages = pages
         listener.newConnectionHandler = { [weak self] connection in self?.serve(connection) }
     }
 
@@ -132,7 +138,7 @@ final class FetchServer: Sendable {
         }
         let seen = Seen(host: fields["host"] ?? "", method: method, path: path, cookieNames: cookies.map(\.0).sorted(),
                         validNames: cookies.filter { secrets[$0.0] == $0.1 }.map(\.0).sorted(), contentType: fields["content-type"],
-                        testHeader: fields["x-fx-test"], bodyLength: body.count)
+                        testHeader: fields["x-fx-test"], bodyLength: body.count, query: components?.percentEncodedQuery ?? "")
         log.withLock { $0.append(seen) }
         let send = { (response: Data) in
             connection.send(content: response, contentContext: .finalMessage, isComplete: true,
@@ -149,6 +155,7 @@ final class FetchServer: Sendable {
     }
 
     private func response(path: String, query: [String: String], seen: Seen) -> Data {
+        if let page = pages[path] { return Self.response(200, type: "text/html; charset=utf-8", body: Data(page.utf8)) }
         switch path {
         case "/page":
             return Self.page("Fetch page")

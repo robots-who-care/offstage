@@ -76,12 +76,14 @@ extension WebKitSession {
     /// caller puts the stage in its window. `onEnd` runs once if the reveal ends without `conceal()`: the session window
     /// closed with its last view (the tab closed, the session unloaded, the app quit).
     ///
-    /// Waits, up to `callWait`, for the calls running in the pages it moves, while new calls into them wait for it; once it
-    /// has lent the pages, those of the waiting calls that would act on a page are refused (`humanActive`) and the reads
-    /// run. Refused (`invalidRequest`) when the session is revealed already, when a call is still running at the deadline,
-    /// or when the tab could not be brought live.
+    /// Waits, up to `callWait`, for the calls running in the pages it moves, while new calls into them wait for it, and
+    /// runs `onWaiting` once when that wait begins (never for a reveal that finds no call running); once it has lent the
+    /// pages, those of the waiting calls that would act on a page are refused (`humanActive`) and the reads run. Refused
+    /// (`invalidRequest`) when the session is revealed already, when a call is still running at the deadline
+    /// (`WebKitEngine.callWaitRefusal`), or when the tab could not be brought live.
     func reveal(_ tab: WebKitTab, callWait: Duration = revealCallWait,
-                onEnd: @escaping @MainActor () -> Void) async throws(EngineError) -> RevealedSession {
+                onEnd: @escaping @MainActor () -> Void,
+                onWaiting: (@MainActor () -> Void)? = nil) async throws(EngineError) -> RevealedSession {
         try await hostingSwitches.serialized { () async throws(EngineError) -> RevealedSession in
             guard self.tab(tab.id) === tab, !tab.isClosed else { throw .unknownTab(tab.id) }
             guard !isRevealed else { throw .invalidRequest("the session is shown in a window already") }
@@ -93,10 +95,13 @@ extension WebKitSession {
                 noteHostingState()
             }
             let deadline = ContinuousClock.now + callWait
+            var announcedWaiting = false
             while let busy = moving.first(where: \.hasPageCallRunning) {
-                guard ContinuousClock.now < deadline else {
-                    throw .invalidRequest("tab \(busy.id) still has a call running after \(callWait); try again when it ends")
+                if !announcedWaiting {
+                    announcedWaiting = true
+                    onWaiting?()
                 }
+                guard ContinuousClock.now < deadline else { throw WebKitEngine.callWaitRefusal(busy.id, after: callWait) }
                 try? await Task.sleep(for: .milliseconds(50))
             }
             var report: HostingSwitchReport?
@@ -189,11 +194,29 @@ extension WebKitEngine {
     /// Lends `tab`'s session to a window the person sees and returns its pages (`WebKitSession.reveal`). Only the app's
     /// reveal calls it, when the person chooses the session in the status menu: no tool and no host command reaches it.
     /// `onEnd` runs once if the reveal ends without `conceal(_:)` (the session window closed with its last view).
+    /// `onWaiting` runs once if the reveal has to wait for calls already running in the pages it moves (ofs-2wl).
     public func reveal(_ tab: TabID, callWait: Duration = .seconds(15),
-                       onEnd: @escaping @MainActor () -> Void) async throws(EngineError) -> RevealedSession {
+                       onEnd: @escaping @MainActor () -> Void,
+                       onWaiting: (@MainActor () -> Void)? = nil) async throws(EngineError) -> RevealedSession {
         let (session, page) = try lookup(tab)
-        return try await session.reveal(page, callWait: callWait, onEnd: onEnd)
+        return try await session.reveal(page, callWait: callWait, onEnd: onEnd, onWaiting: onWaiting)
     }
+
+    /// The refusal of a reveal whose wait for a call already running in its pages ran out (ofs-2wl): `invalidRequest`,
+    /// naming the busy tab and the wait. `isCallWaitRefusal(_:)` tells it apart from the reveal's other refusals.
+    nonisolated public static func callWaitRefusal(_ tab: TabID, after wait: Duration) -> EngineError {
+        .invalidRequest("tab \(tab) \(callWaitRefusalPhrase) \(wait); try again when it ends")
+    }
+
+    /// Whether `error` is the refusal of a reveal that gave up waiting for a running call (`callWaitRefusal`): the one
+    /// refusal the person's row explains as the agent's step still running. A tab closed during the wait, or a page that
+    /// could not be brought live after it, is refused otherwise.
+    nonisolated public static func isCallWaitRefusal(_ error: EngineError) -> Bool {
+        guard case .invalidRequest(let message) = error else { return false }
+        return message.contains(callWaitRefusalPhrase)
+    }
+
+    nonisolated private static let callWaitRefusalPhrase = "still has a call running after"
 
     /// Takes the session's pages back from the person's window into their parked window (`WebKitSession.conceal`). The
     /// tabs stay live with their page state. Returns false when the session is unknown or was not revealed.

@@ -55,6 +55,25 @@ struct SessionMenuRowTests {
         #expect(row(facts()).subtitle == "Checkout" && !row(facts()).isReadOnly)
     }
 
+    @Test("a reveal's note is the row's subtitle while it shows, with the VoiceOver label to match, and the item carries it (ofs-2wl)")
+    @MainActor func revealNote() {
+        var waiting = facts()
+        waiting.revealNote = .waitingForStep
+        #expect(row(waiting).subtitle == "Waiting for the agent's current step…")
+        #expect(row(waiting).accessibilityLabel == "shop · 9f3c1a · work, Waiting for the agent's current step…, idle")
+        var failed = facts()
+        failed.revealNote = .couldNotShow(reason: SessionRevealNote.stepStillRunningReason)
+        failed.isReadOnly = true
+        #expect(row(failed).subtitle == "Could not show: the agent's step is still running", "the note is the whole subtitle")
+        #expect(row(failed).accessibilityLabel.contains("Could not show: the agent's step is still running"))
+        #expect(row(facts()).subtitle == "Checkout" && row(facts()).revealNote == nil)
+        #expect(row(facts()).accessibilityLabel == "shop · 9f3c1a · work, Checkout, idle")
+        // The menu item: the subtitle, and the label that matches it (an ordinary row sets none).
+        let items = SessionMenuItems.items(for: [row(waiting)])
+        #expect(items.first?.subtitle == "Waiting for the agent's current step…")
+        #expect(items.first?.accessibilityLabel() == row(waiting).accessibilityLabel)
+    }
+
     @Test("a row carries its Claude session id, and can be chosen when the session has a page or is shown (ofs-ml8.3)")
     func revealFacts() {
         #expect(row(facts()).claudeSessionID == "9f3c1a7e-0000-4000-8000-000000000000")

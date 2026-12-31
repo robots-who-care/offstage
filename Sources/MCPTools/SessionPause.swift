@@ -25,6 +25,8 @@ public enum PauseClass: String, Sendable, Equatable, CaseIterable {
     ///   only paints it). A screenshot of an element scrolls it into view first when no part of
     ///   it is in view, and a hidden capture that holds a video with no frame or a flat canvas renders the page once in its
     ///   hidden window (the reply names both); neither is input, so both stay allowed.
+    /// - `requests` is a read for its list and its mark, which only read what the engine recorded; its `detail` can send a
+    ///   GET through the session's login, as fetch does, so a call with a detail is an action.
     /// - `tabs` is a read for `list` (the default) and `select`, which only changes the session's current tab; `new` and
     ///   `close`, and an action it does not know or an argument of the wrong type, are actions, so a malformed call is
     ///   refused rather than guessed at.
@@ -34,6 +36,11 @@ public enum PauseClass: String, Sendable, Equatable, CaseIterable {
         switch tool {
         case .read, .wait, .screenshot, .console, .pdf:
             return .read
+        case .requests:
+            switch arguments["detail"] {
+            case nil, .null?: return .read
+            default: return .action
+            }
         case .tabs:
             switch arguments["action"] {
             case nil, .null?: return .read

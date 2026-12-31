@@ -39,6 +39,9 @@ final class StatusMenuActionRow: NSView {
 
     /// The buttons, leading to trailing.
     let controls: [Control]
+    /// Opens the person-initiated span for a press and returns what ends it (ofs-87b). Every way of pressing a button
+    /// enters it first: a click, and the accessibility press VoiceOver sends, which has no mouse event.
+    var beginPersonAction: PersonActionBegin?
 
     /// One button per action, in order, each sending the action of the item beside it.
     init(_ actions: [(action: Action, item: NSMenuItem)]) {
@@ -51,6 +54,7 @@ final class StatusMenuActionRow: NSView {
             control.button.tag = index
             control.button.target = self
             control.button.action = #selector(chooseControl(_:))
+            (control.button as? ActionRowButton)?.onAccessibilityPress = { [weak self] button in self?.chooseControl(button) }
         }
         let stack = NSStackView(views: controls.map(\.button))
         stack.orientation = .horizontal
@@ -74,13 +78,20 @@ final class StatusMenuActionRow: NSView {
     @objc(chooseControl:) func chooseControl(_ sender: NSButton) {
         guard controls.indices.contains(sender.tag) else { return }
         let index = sender.tag
+        // The span opens before the menu ends and stays open until the action has run, so what the action and the
+        // menu's closing cause (activation, a window) is filed as the person's.
+        let end = beginPersonAction?()
         guard let menu = enclosingMenuItem?.menu else {
             sendAction(of: index)
+            end?()
             return
         }
         menu.cancelTracking()
         RunLoop.main.perform(inModes: [.default, .modalPanel]) {
-            MainActor.assumeIsolated { self.sendAction(of: index) }
+            MainActor.assumeIsolated {
+                self.sendAction(of: index)
+                end?()
+            }
         }
     }
 
@@ -92,16 +103,16 @@ final class StatusMenuActionRow: NSView {
     /// An image-only button that draws no border until the pointer is over it, in the secondary label color. Without
     /// the symbol it shows the label as text, so it is never blank.
     private static func makeButton(for action: Action) -> NSButton {
-        let button: NSButton
+        let button: ActionRowButton
         let configuration = NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: .regular)
         if let image = NSImage(systemSymbolName: action.symbolName, accessibilityDescription: action.label)?
             .withSymbolConfiguration(configuration) {
             image.isTemplate = true
-            button = NSButton(image: image, target: nil, action: nil)
+            button = ActionRowButton(image: image, target: nil, action: nil)
             button.title = ""
             button.imagePosition = .imageOnly
         } else {
-            button = NSButton(title: action.label, target: nil, action: nil)
+            button = ActionRowButton(title: action.label, target: nil, action: nil)
         }
         button.bezelStyle = .accessoryBar
         button.isBordered = true
@@ -116,5 +127,21 @@ final class StatusMenuActionRow: NSView {
             button.heightAnchor.constraint(equalToConstant: buttonSize.height),
         ])
         return button
+    }
+}
+
+/// Opens the person-initiated span for something the person did and returns what ends it (ofs-87b).
+typealias PersonActionBegin = @MainActor () -> @MainActor () -> Void
+
+/// A row button whose accessibility press goes through the row's `chooseControl(_:)`, the entry a click uses, so
+/// VoiceOver's press opens the person span like a mouse click does.
+@MainActor
+final class ActionRowButton: NSButton {
+    var onAccessibilityPress: (@MainActor (NSButton) -> Void)?
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let onAccessibilityPress else { return super.accessibilityPerformPress() }
+        onAccessibilityPress(self)
+        return true
     }
 }

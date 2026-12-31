@@ -1,0 +1,7 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Fixture requests frame</title></head><body>
+<!-- The frame of requests.html (ofs-xqd.3): one request of its own, then a message to the page. -->
+<p>fx-requests-frame</p>
+<script>
+fetch('/api/delay?ms=0&tag=fx-requests-frame').then(() => parent.postMessage('fx-requests-frame-done', '*'));
+</script>
+</body></html>

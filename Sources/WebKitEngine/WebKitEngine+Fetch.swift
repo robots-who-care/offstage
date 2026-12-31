@@ -85,6 +85,9 @@ extension WebKitTab {
             "limit": request.maximumBodyBytes,
             "deadline": deadline,
         ]
+        // The request log marks this load as Offstage's own, not the page's (the requests tool, ofs-xqd.3).
+        let ownFetch = settle.requests.expectOwnFetch(method: request.method, url: request.url)
+        defer { settle.requests.endOwnFetch(ownFetch) }
         let answer: PageFetch.Answer
         do {
             answer = try await awaitCallback("fetch", timeout: timeout) { done in

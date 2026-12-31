@@ -33,8 +33,8 @@ IDENTIFIERS = json.loads(subprocess.check_output([str(HELPER), "--identifiers"])
 LABEL = IDENTIFIERS["launchAgentLabel"]
 SUBSYSTEM = IDENTIFIERS["logSubsystem"]
 SCRATCH = Path(tempfile.mkdtemp(prefix="offstage-e2e-"))
-V1_TOOLS = ["navigate", "read", "click", "dialog", "upload", "fill", "press", "wait", "evaluate", "fetch", "steps",
-            "tabs", "screenshot", "console", "pdf", "sign_in", "fill_totp", "request_human", "close"]
+V1_TOOLS = ["navigate", "read", "click", "dialog", "upload", "fill", "press", "wait", "evaluate", "fetch", "requests",
+            "steps", "tabs", "screenshot", "console", "pdf", "sign_in", "fill_totp", "request_human", "close"]
 RETRYABLE_CODE = -32050
 
 failures = 0
@@ -323,7 +323,7 @@ def scenario_roundtrip():
     helper = Helper()
     check(name, "initialize answered", helper.handshake() is not None)
     names = helper.list_tools()
-    check(name, "tools/list shows the 19 v1 tools in order", names == V1_TOOLS, names)
+    check(name, "tools/list shows the 20 v1 tools in order", names == V1_TOOLS, names)
     skeleton = fixture_server()
     page = f"{skeleton.ORIGIN}/nav-target.html"
     reply = skeleton.Reply(helper.call("navigate", {"url": page}, timeout=60))
@@ -1488,7 +1488,7 @@ def scenario_session_names():
         tools = (listed or {}).get("result", {}).get("tools", [])
         navigate = next((tool for tool in tools if tool["name"] == "navigate"), {})
         parameter = navigate.get("inputSchema", {}).get("properties", {}).get("session_name", {})
-        check(name, "tools/list still has the 19 v1 tools", [tool["name"] for tool in tools] == V1_TOOLS, len(tools))
+        check(name, "tools/list still has the 20 v1 tools", [tool["name"] for tool in tools] == V1_TOOLS, len(tools))
         check(name, "navigate offers session_name with the agreed description",
               parameter.get("type") == "string" and parameter.get("description") == SESSION_NAME_DESCRIPTION, parameter)
 

@@ -15,7 +15,7 @@ struct TransportRoundTripTests {
         return (result?["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []
     }
 
-    @Test("initialize then tools/list through a fake helper shows the 19 v1 tools")
+    @Test("initialize then tools/list through a fake helper shows the 20 v1 tools")
     func handshakeRoundTrip() async throws {
         let fixture = HostFixture()
         let helper = fixture.connectHelper()
@@ -40,7 +40,7 @@ struct TransportRoundTripTests {
         let discover = try await helper.request(id: 0, method: "server/discover", params: statelessMeta)
         #expect(discover.object["error"] == nil)
         let list = try await helper.request(id: 1, method: "tools/list", params: statelessMeta)
-        #expect(toolNames(in: list).count == 19)
+        #expect(toolNames(in: list).count == 20)
     }
 
     @Test("a tool call answers 'not implemented yet' as a tool error the agent can read")

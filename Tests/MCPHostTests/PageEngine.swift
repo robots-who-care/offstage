@@ -627,6 +627,28 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         return try consoleResult.get()
     }
 
+    // MARK: Requests (the requests tool, ofs-xqd.3)
+
+    private var requestLogResult: Result<RequestLog, EngineError> = .failure(.capabilityUnavailable("no request log was set"))
+    private(set) var requestLogCalls: [(tab: TabID, timeout: Duration)] = []
+    private(set) var markCalls: [TabID] = []
+
+    func answerRequestLog(with result: Result<RequestLog, EngineError>) { requestLogResult = result }
+
+    func requestLog(in tab: TabID, timeout: Duration) async throws(EngineError) -> RequestLog {
+        requestLogCalls.append((tab, timeout))
+        return try requestLogResult.get()
+    }
+
+    /// Sets the scripted log's mark after its newest request, as the engine does.
+    func markRequests(in tab: TabID) async throws(EngineError) -> Int {
+        markCalls.append(tab)
+        var log = try requestLogResult.get()
+        log.mark = log.latestID
+        requestLogResult = .success(log)
+        return log.latestID
+    }
+
     func exportState(of session: SessionID) async throws(EngineError) -> SessionState { SessionState(cookies: [], tabURLs: []) }
 
     func importState(_ state: SessionState, into session: SessionID, timeout: Duration) async throws(EngineError) {}

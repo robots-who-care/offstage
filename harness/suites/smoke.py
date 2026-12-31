@@ -1,7 +1,7 @@
 """The smoke suite: the helper, the app and the MCP front door answer, with nothing on screen."""
 
-V1_TOOLS = ["navigate", "read", "click", "dialog", "upload", "fill", "press", "wait", "evaluate", "fetch", "steps",
-            "tabs", "screenshot", "sign_in", "fill_totp", "request_human", "close"]
+V1_TOOLS = ["navigate", "read", "click", "dialog", "upload", "fill", "press", "wait", "evaluate", "fetch", "requests",
+            "steps", "tabs", "screenshot", "console", "pdf", "sign_in", "fill_totp", "request_human", "close"]
 
 
 def initialize(ctx):

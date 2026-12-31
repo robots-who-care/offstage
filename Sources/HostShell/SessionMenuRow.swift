@@ -23,6 +23,26 @@ public enum SessionBadge: String, CaseIterable, Sendable, Equatable {
     case shown
 }
 
+/// What the row says about a reveal the person asked for (ofs-2wl): it is waiting for a step of the agent's that was
+/// already running, or it could not happen. The note replaces the row's subtitle while it shows.
+public enum SessionRevealNote: Sendable, Equatable {
+    /// The reveal waits (up to 15 s) for calls already running in the session's pages; nothing is shown yet.
+    case waitingForStep
+    /// The reveal did not happen; `reason` finishes "Could not show: ".
+    case couldNotShow(reason: String)
+
+    /// The reason for a reveal that gave up waiting for a running call.
+    public static let stepStillRunningReason = "the agent's step is still running"
+
+    /// The words the row shows and VoiceOver reads.
+    public var text: String {
+        switch self {
+        case .waitingForStep: "Waiting for the agent's current step…"
+        case .couldNotShow(let reason): "Could not show: \(reason)"
+        }
+    }
+}
+
 /// A question one of the session's calls waits on the person for (ofs-ml8.8), shown beneath the session's row with its
 /// answers: for a login's first fill in the session, "Use the login "GitHub" on https://github.com?" with Allow for This
 /// Session and Deny. The app makes it from the tool layer's pending approval; the shell only shows it and reports the
@@ -114,13 +134,17 @@ public struct SessionMenuFacts: Sendable, Equatable {
     public var approvals: [SessionApprovalRow]
     /// The session's profile and its saved-logins setting (ofs-ml8.9); nil when the session has no profile.
     public var profileLogins: SessionProfileLogins?
+    /// What the person's reveal of the session is doing or why it failed (ofs-2wl); nil when there is nothing to say.
+    public var revealNote: SessionRevealNote?
 
     public init(
         claudeSessionID: String, sessionName: String? = nil, projectFolder: String, profile: String, tabTitle: String? = nil,
         isDetached: Bool = false, keepUntil: Date? = nil, callsWorking: Int = 0, callsWaitingForHuman: Int = 0,
         isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false, isReadOnly: Bool = false,
-        approvals: [SessionApprovalRow] = [], profileLogins: SessionProfileLogins? = nil
+        approvals: [SessionApprovalRow] = [], profileLogins: SessionProfileLogins? = nil,
+        revealNote: SessionRevealNote? = nil
     ) {
+        self.revealNote = revealNote
         self.profileLogins = profileLogins
         self.isReadOnly = isReadOnly
         self.approvals = approvals
@@ -176,9 +200,18 @@ public struct SessionMenuRow: Sendable, Equatable {
     /// The session's profile and its saved-logins setting (ofs-ml8.9), which the menu shows as an item under the row.
     public let profileLogins: SessionProfileLogins?
 
+    /// The reveal's note (ofs-2wl), which is the whole subtitle while it shows; nil otherwise.
+    public let revealNote: SessionRevealNote?
+
+    /// What VoiceOver reads for the row: title, subtitle and badge, so a note's words are read with the row.
+    public var accessibilityLabel: String {
+        [title, subtitle, badge.rawValue].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
     public init(title: String, subtitle: String?, badge: SessionBadge, toolTip: String? = nil, claudeSessionID: String? = nil,
                 canReveal: Bool = false, isRevealed: Bool = false, isReadOnly: Bool = false, approvals: [SessionApprovalRow] = [],
-                profileLogins: SessionProfileLogins? = nil) {
+                profileLogins: SessionProfileLogins? = nil, revealNote: SessionRevealNote? = nil) {
+        self.revealNote = revealNote
         self.profileLogins = profileLogins
         self.isReadOnly = isReadOnly
         self.approvals = approvals
@@ -216,7 +249,8 @@ public struct SessionMenuRow: Sendable, Equatable {
             ? facts.keepUntil.map { "kept until " + Self.keepUntilText($0, now: now, locale: locale, timeZone: timeZone) }
             : nil
         let parts = [facts.isReadOnly ? Self.readOnlyLabel : nil, facts.tabTitle, keptUntil].compactMap { $0 }.filter { !$0.isEmpty }
-        subtitle = parts.isEmpty ? nil : parts.joined(separator: " · ")
+        revealNote = facts.revealNote
+        subtitle = facts.revealNote?.text ?? (parts.isEmpty ? nil : parts.joined(separator: " · "))
     }
 
     /// A detached session is shown as detached whatever it last did; a call waiting for the human, or a question waiting

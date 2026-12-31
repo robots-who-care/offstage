@@ -142,6 +142,19 @@ public protocol BrowserEngine: AnyObject, Sendable {
     /// - No response is `requestFailed`; `timeout` is `timedOut`.
     func fetch(_ request: FetchRequest, in tab: TabID, timeout: Duration) async throws(EngineError) -> FetchResponse
 
+    /// Every request the tab's pages made that the engine still holds (`RequestLog`; docs/architecture.md, "The requests
+    /// tool"), from the guarded resource-load observer: address, method, status, type, timing, and the document and frame
+    /// that sent each. No header but `Accept`, no body. Nothing is added to the page, so it sees no wrapped `fetch`.
+    ///
+    /// - A fill lock on the tab, or on a tab its page can reach, refuses the call with `fillLocked`: a page can put what was
+    ///   filled into a request's address.
+    /// - A tab with no request observer (the feature is unavailable) refuses it with `capabilityUnavailable`.
+    func requestLog(in tab: TabID, timeout: Duration) async throws(EngineError) -> RequestLog
+
+    /// Sets the tab's request mark after its newest request, so the requests after it are "since the mark", and returns that
+    /// request's id (0 when there is none). It reads nothing of the page, so a fill lock does not refuse it.
+    func markRequests(in tab: TabID) async throws(EngineError) -> Int
+
     // MARK: State and lifetime
 
     /// Captures what is needed to rebuild the session later: cookies and tab URLs.
@@ -312,6 +325,16 @@ extension BrowserEngine {
     /// An engine without a network route of its own fetches nothing.
     public func fetch(_ request: FetchRequest, in tab: TabID, timeout: Duration) async throws(EngineError) -> FetchResponse {
         throw .capabilityUnavailable("this engine cannot fetch")
+    }
+
+    /// An engine that does not watch its pages' requests keeps no request log.
+    public func requestLog(in tab: TabID, timeout: Duration) async throws(EngineError) -> RequestLog {
+        throw .capabilityUnavailable("this engine keeps no request log")
+    }
+
+    /// An engine that does not watch its pages' requests has nothing to mark.
+    public func markRequests(in tab: TabID) async throws(EngineError) -> Int {
+        throw .capabilityUnavailable("this engine keeps no request log")
     }
 
     /// An engine that does not watch its pages has no console.

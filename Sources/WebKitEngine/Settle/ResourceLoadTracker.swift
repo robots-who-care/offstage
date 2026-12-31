@@ -4,8 +4,9 @@ import SPIGuard
 import WebKit
 
 /// One request as a tab saw it, from the guarded resource-load observer: what settle counts, and what the
-/// requests tool (ofs-xqd.3) will list. No bodies. The full URL is kept in memory for that tool; anything
-/// written to a log or a reply uses `loggableURL`, which drops the query, fragment and credentials.
+/// requests tool (ofs-xqd.3) lists. No bodies, and no header but `Accept`. The full URL is kept in memory for that tool,
+/// whose replies pass the response contract's redaction; anything written to a log uses `loggableURL`, which drops the
+/// query, fragment and credentials.
 struct RequestRecord: Sendable, Equatable {
     /// How a request stopped being open.
     enum End: String, Sendable, Equatable {
@@ -42,6 +43,20 @@ struct RequestRecord: Sendable, Equatable {
     /// Open when the main frame committed, and kept open through the commit because the committed document sent it:
     /// its own load, or a load it sent before the commit reached the app (see `ResourceLoadTracker`).
     var keptAcrossCommit = false
+    /// The requests tool's number for it: 1, 2, ... in the tab, in the order records are made (0 until numbered).
+    var sequence = 0
+    /// The tab's number for `documentID` (`ResourceLoadTracker.documentNumber`).
+    var documentNumber: Int? = nil
+    /// The `Accept` header it was sent with.
+    var accept: String? = nil
+    /// Server redirects followed (`network.resource-load-redirects`), and the last one's status and target.
+    var redirectCount = 0
+    var lastRedirectStatus: Int? = nil
+    var redirectedTo: URL? = nil
+    /// Offstage's own page-route fetch sent it (`ResourceLoadTracker.expectOwnFetch`).
+    var sentByOffstage = false
+    /// A fill lock blocked the tab's page when it was sent (`ResourceLoadTracker.fillLockHeld`).
+    var sentWhileFillLocked = false
 
     /// Whether the request counts toward the in-flight number.
     var counts: Bool { !isEventStream }
@@ -89,6 +104,11 @@ struct RequestRecord: Sendable, Equatable {
 ///
 /// Bounded: at most `maximumOpenRecords` open requests keep a record (later ones are still counted, by id), and
 /// the newest `maximumFinished` finished ones and `maximumCompletions` completions are kept.
+///
+/// For the requests tool (ofs-xqd.3) each record gets a number in the tab (`RequestRecord.sequence`), its document a
+/// number too, and the tool's mark is a number (`mark`); `requestLog(at:)` gives every record held. The tracker also
+/// notes which requests Offstage's own page-route fetch sent (`expectOwnFetch`) and which went out while a fill lock
+/// blocked the page (`fillLockHeld`).
 @MainActor
 final class ResourceLoadTracker {
     static let maximumOpenRecords = 2048
@@ -136,6 +156,19 @@ final class ResourceLoadTracker {
     private(set) var lastCommittedDocumentMethod: String?
     /// The committed document's own load, kept open through the commit, until it ends.
     private var committedDocumentLoad: UInt64?
+    /// The requests tool's mark (ofs-xqd.3): the requests numbered after it are "since the mark". Nil until one is set.
+    private(set) var mark: Int?
+    /// The last number given to a record.
+    private(set) var latestSequence = 0
+    /// The document the main frame shows now: the one the last commit committed, when a document load named it.
+    private(set) var currentDocumentID: UUID?
+    /// Asked as each request is reported sent: whether a fill lock blocks the tab's page now. The session sets it.
+    var fillLockHeld: (@MainActor () -> Bool)?
+    /// The tab's numbers for WebKit's document ids, in the order first seen.
+    private var documentNumbers: [UUID: Int] = [:]
+    private var lastDocumentNumber = 0
+    /// Offstage's own page-route fetches in flight, by token: `"<METHOD> <address>"`.
+    private var ownFetches: [UUID: String] = [:]
     /// Whether a frame's document load (any frame but the main one, or one whose frame the observer does not name) was a
     /// POST since the tracker was attached to its current view. A history item keeps its frames' form data, and a restored
     /// `interactionState` sent a frame's form again (measured in `HostingSwitchTests`), so the hosting switch never
@@ -195,24 +228,31 @@ final class ResourceLoadTracker {
             onSent?(event)
             // A load id WebKit already reported is the same load (a redirect, or a repeated report): counted once.
             guard open[event.loadIdentifier] == nil, !overflowOpen.contains(event.loadIdentifier) else { return }
-            let record = RequestRecord(id: event.loadIdentifier, kind: event.kind, method: event.method, url: event.url, start: at,
+            var record = RequestRecord(id: event.loadIdentifier, kind: event.kind, method: event.method, url: event.url, start: at,
                                        isFromCache: event.isFromCache, isEventStream: event.isEventStream,
                                        documentID: event.documentID, isMainFrame: event.isMainFrame)
+            record.accept = event.accept
             if event.kind == .document, event.isMainFrame == true {
                 pendingMainDocument = (event.loadIdentifier, event.documentID, event.method)
             } else if event.kind == .document, event.method.uppercased() == "POST" {
                 sawFrameDocumentPost = true
             }
             if open.count < Self.maximumOpenRecords {
-                open[record.id] = record
+                open[record.id] = numbered(record)
             } else if record.counts {
                 overflowOpen.insert(record.id)
             } else {
                 return
             }
             if record.counts { noteCount(at: at) }
-        case .redirected(_, let method):
-            // Only the main-frame document's method matters, for what its history item keeps. Nothing counted changes.
+        case .redirected(let statusCode, let method):
+            // The record notes it for the requests tool. Only the main-frame document's method matters, for what its history
+            // item keeps. Nothing counted changes.
+            if open[event.loadIdentifier] != nil {
+                open[event.loadIdentifier]?.redirectCount += 1
+                open[event.loadIdentifier]?.lastRedirectStatus = statusCode
+                open[event.loadIdentifier]?.redirectedTo = event.redirectedTo
+            }
             if let pending = pendingMainDocument, pending.id == event.loadIdentifier {
                 pendingMainDocument = (pending.id, pending.document, method)
             }
@@ -239,8 +279,8 @@ final class ResourceLoadTracker {
                 finished[index].ended = end
             } else {
                 // A completion with no start: a disk-cache hit. Never open, so no count change.
-                keep(RequestRecord(id: event.loadIdentifier, kind: event.kind, method: event.method, url: event.url, start: at,
-                                   end: at, ended: end, statusCode: statusCode, isFromCache: true, isEventStream: false))
+                keep(numbered(RequestRecord(id: event.loadIdentifier, kind: event.kind, method: event.method, url: event.url, start: at,
+                                            end: at, ended: end, statusCode: statusCode, isFromCache: true, isEventStream: false)))
             }
         }
         onChange?()
@@ -253,6 +293,7 @@ final class ResourceLoadTracker {
         documentBegan = now()
         committedDocumentLoad = nil
         lastCommittedDocumentMethod = pendingMainDocument?.method
+        currentDocumentID = pendingMainDocument?.document
         if let pending = pendingMainDocument {
             if open[pending.id] != nil {
                 spared.insert(pending.id)
@@ -283,8 +324,82 @@ final class ResourceLoadTracker {
     func processEnded() {
         pendingMainDocument = nil
         committedDocumentLoad = nil
+        currentDocumentID = nil
         documentBegan = now()
         closeAll(as: .processEnded)
+    }
+
+    // MARK: The request log (ofs-xqd.3)
+
+    /// Every record held, oldest first by number, as the requests tool reads it at `instant`.
+    func requestLog(at instant: ContinuousClock.Instant) -> [LoggedRequest] {
+        (finished + open.values).sorted { $0.sequence < $1.sequence }.map { record in
+            LoggedRequest(id: record.sequence, method: record.method, url: record.url,
+                          type: RequestType(record.kind, eventStream: record.isEventStream), status: record.statusCode,
+                          state: RequestState(record.ended), startedAgo: instant - record.start, duration: record.end.map { $0 - record.start },
+                          fromCache: record.isFromCache, document: record.documentNumber, isMainFrame: record.isMainFrame,
+                          redirects: record.redirectCount == 0 ? nil
+                              : RequestRedirects(count: record.redirectCount, lastStatus: record.lastRedirectStatus, location: record.redirectedTo),
+                          accept: record.accept, sentByOffstage: record.sentByOffstage, sentWhileFillLocked: record.sentWhileFillLocked)
+        }
+    }
+
+    /// The tab's number for the document the main frame shows now, when known.
+    var currentDocumentNumber: Int? { currentDocumentID.flatMap { documentNumbers[$0] } }
+
+    /// Sets the mark after the newest record, and returns its number (0 when there is none).
+    @discardableResult
+    func setMark() -> Int {
+        mark = latestSequence
+        return latestSequence
+    }
+
+    /// Offstage's page-route fetch is about to send `method` to `url` from the page: the next fetch load reported with that
+    /// method and address is marked as Offstage's (`RequestRecord.sentByOffstage`). Returns the token `endOwnFetch` takes
+    /// once the call has ended. A page's own request to the same address at the same moment could take the mark instead.
+    func expectOwnFetch(method: String, url: URL) -> UUID {
+        let token = UUID()
+        ownFetches[token] = Self.ownFetchKey(method: method, url: url)
+        return token
+    }
+
+    func endOwnFetch(_ token: UUID) {
+        ownFetches.removeValue(forKey: token)
+    }
+
+    private static func ownFetchKey(method: String, url: URL) -> String { method.uppercased() + " " + url.absoluteString }
+
+    /// The record numbered, its document numbered, and marked as Offstage's own or as sent under a fill lock.
+    private func numbered(_ record: RequestRecord) -> RequestRecord {
+        var record = record
+        latestSequence += 1
+        record.sequence = latestSequence
+        record.documentNumber = record.documentID.map(documentNumber(for:))
+        record.sentWhileFillLocked = fillLockHeld?() ?? false
+        if record.kind == .fetch, !ownFetches.isEmpty {
+            let key = Self.ownFetchKey(method: record.method, url: record.url)
+            if let token = ownFetches.first(where: { $0.value == key })?.key {
+                ownFetches.removeValue(forKey: token)
+                record.sentByOffstage = true
+            }
+        }
+        return record
+    }
+
+    /// Past this many document numbers, those no held record or current document uses are forgotten.
+    static let maximumDocumentNumbers = 1024
+
+    private func documentNumber(for document: UUID) -> Int {
+        if let number = documentNumbers[document] { return number }
+        if documentNumbers.count >= Self.maximumDocumentNumbers {
+            var used = Set((finished + open.values).compactMap(\.documentID))
+            if let current = currentDocumentID { used.insert(current) }
+            if let pending = pendingMainDocument?.document { used.insert(pending) }
+            documentNumbers = documentNumbers.filter { used.contains($0.key) }
+        }
+        lastDocumentNumber += 1
+        documentNumbers[document] = lastDocumentNumber
+        return lastDocumentNumber
     }
 
     // MARK: Churn (ofs-5uz.29)
@@ -350,6 +465,47 @@ final class ResourceLoadTracker {
         if finished.count > Self.maximumFinished {
             droppedFinished += finished.count - Self.maximumFinished
             finished.removeFirst(finished.count - Self.maximumFinished)
+        }
+    }
+}
+
+extension RequestType {
+    /// The requests tool's name for what WebKit reported; an event stream, which WebKit reports as `other`, is its own type.
+    init(_ kind: ResourceLoadKind, eventStream: Bool) {
+        if eventStream {
+            self = .eventSource
+            return
+        }
+        switch kind {
+        case .applicationManifest: self = .manifest
+        case .beacon: self = .beacon
+        case .cspReport: self = .cspReport
+        case .document: self = .document
+        case .image: self = .image
+        case .fetch: self = .fetch
+        case .font: self = .font
+        case .media: self = .media
+        case .object: self = .object
+        case .ping: self = .ping
+        case .script: self = .script
+        case .stylesheet: self = .stylesheet
+        case .xmlHTTPRequest: self = .xhr
+        case .xslt: self = .xslt
+        case .other: self = .other
+        }
+    }
+}
+
+extension RequestState {
+    init(_ end: RequestRecord.End?) {
+        switch end {
+        case nil: self = .open
+        case .finished?: self = .finished
+        case .failed?: self = .failed
+        case .canceled?: self = .canceled
+        case .mainFrameCommitted?: self = .pageLeft
+        case .mainFrameLoadEnded?: self = .loadStopped
+        case .processEnded?: self = .processEnded
         }
     }
 }

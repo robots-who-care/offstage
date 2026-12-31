@@ -779,3 +779,78 @@ struct RestoreStepsTests {
         #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)
     }
 }
+
+@Suite("A press in the status menu opens the person span like a click (ofs-87b)")
+struct MenuPressAttributionTests {
+    @MainActor
+    private func turnRunLoop(until done: () -> Bool) {
+        for _ in 0..<100 where !done() {
+            _ = CFRunLoopRunInMode(.defaultMode, 0.01, true)
+        }
+    }
+
+    @Test("VoiceOver's accessibility press on the gear opens the span before the menu ends, so what follows is attributed, and the span closes after the action")
+    @MainActor
+    func accessibilityPressOnTheGear() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(presence: shown)
+        rig.menu.beginPersonAction = { rig.coordinator.beginPersonAction() }
+        var chosen = 0
+        rig.menu.onSettings = { chosen += 1 }
+        let gear = try #require(rig.menu.actionRow.controls.first?.button)
+        #expect(gear is ActionRowButton)
+        #expect(rig.counters.scopes.isOpen(.humanReveal) == false)
+        // The press VoiceOver sends: no mouse event, the button's accessibility action.
+        #expect(gear.accessibilityPerformPress())
+        #expect(rig.counters.scopes.isOpen(.humanReveal), "the span opened at the press")
+        #expect(!rig.coordinator.isIdle)
+        // What the press causes before the action runs is the person's: an activation and a frontmost change.
+        rig.counters.countActivation()
+        rig.counters.countFrontmostChange()
+        #expect(chosen == 0, "the action waits for the menu's tracking to end")
+        turnRunLoop { chosen > 0 }
+        #expect(chosen == 1)
+        let snapshot = rig.counters.snapshot()
+        #expect(snapshot.activations == 0 && snapshot.frontmostChanges == 0)
+        #expect(snapshot.attributedActivations == 1 && snapshot.attributedFrontmostChanges == 1)
+        // The press lets go on the next turn of the queue; the span closes a grace later.
+        rig.presenter.runScheduled()
+        #expect(rig.coordinator.isIdle)
+        #expect(!rig.counters.scopes.isOpen(.humanReveal))
+        rig.expectNothingShown()
+    }
+
+    @Test("an activation just before the press is re-filed as attributed, as for a click")
+    @MainActor
+    func activationBeforeThePress() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(presence: shown)
+        rig.menu.beginPersonAction = { rig.coordinator.beginPersonAction() }
+        rig.counters.countActivation()
+        #expect(rig.counters.snapshot().activations == 1)
+        let gear = try #require(rig.menu.actionRow.controls.first?.button)
+        #expect(gear.accessibilityPerformPress())
+        let snapshot = rig.counters.snapshot()
+        #expect(snapshot.activations == 0 && snapshot.attributedActivations == 1)
+        rig.presenter.runScheduled()
+    }
+
+    @Test("the plain Settings and Quit items VoiceOver shows open the span around their action")
+    @MainActor
+    func plainItems() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(presence: shown)
+        rig.menu.beginPersonAction = { rig.coordinator.beginPersonAction() }
+        rig.menu.showPlainItems(true)
+        var spanOpenDuring: [Bool] = []
+        rig.menu.onSettings = { spanOpenDuring.append(rig.counters.scopes.isOpen(.humanReveal)) }
+        rig.menu.onQuit = { spanOpenDuring.append(rig.counters.scopes.isOpen(.humanReveal)) }
+        for item in [rig.menu.settingsItem, rig.menu.quitItem] {
+            let index = rig.menu.menu.index(of: item)
+            rig.menu.menu.performActionForItem(at: index)
+        }
+        #expect(spanOpenDuring == [true, true])
+        rig.presenter.runScheduled()
+        #expect(rig.coordinator.isIdle && !rig.counters.scopes.isOpen(.humanReveal))
+    }
+}

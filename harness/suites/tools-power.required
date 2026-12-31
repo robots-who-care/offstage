@@ -3,3 +3,5 @@ tool-fetch
 tool-steps
 tool-tabs
 tool-screenshot
+tool-requests
+requests-fill-locked

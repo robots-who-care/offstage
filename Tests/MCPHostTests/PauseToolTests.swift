@@ -22,7 +22,7 @@ struct PauseToolTests {
     /// `PauseClass.of` does not build without a case for it.
     static let expectedClasses: [V1Tool: PauseClass] = [
         .navigate: .action, .read: .read, .click: .action, .dialog: .action, .upload: .action, .fill: .action, .press: .action,
-        .wait: .read, .evaluate: .action, .fetch: .action, .steps: .action, .tabs: .read, .screenshot: .read, .console: .read,
+        .wait: .read, .evaluate: .action, .fetch: .action, .requests: .read, .steps: .action, .tabs: .read, .screenshot: .read, .console: .read,
         .pdf: .read, .signIn: .action,
         .fillTotp: .action, .requestHuman: .action, .close: .action,
     ]
@@ -42,6 +42,9 @@ struct PauseToolTests {
             (.wait, ["timeMs": 1]),
             (.evaluate, ["script": "return 1"]),
             (.fetch, ["url": .string(other.absoluteString)]),
+            (.requests, [:]),
+            (.requests, ["mark": true]),
+            (.requests, ["detail": 1]),
             (.steps, ["steps": [["tool": "read"]]]),
             (.tabs, [:]),
             (.tabs, ["action": "list"]),
@@ -215,7 +218,7 @@ struct PauseToolTests {
         let answers = await rig.engine.answerCount
         #expect(performs == 0 && evaluations == 0 && answers == 0)
         #expect(rig.pause.snapshot.refusedByTool == refused)
-        #expect(Set(refused.keys) == Set(Self.expectedClasses.filter { $0.value == .action }.map(\.key.rawValue)).union(["tabs"]))
+        #expect(Set(refused.keys) == Set(Self.expectedClasses.filter { $0.value == .action }.map(\.key.rawValue)).union(["tabs", "requests"]))
 
         rig.pause.set(false)
         await rig.engine.script([Self.clicked])

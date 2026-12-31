@@ -32,7 +32,8 @@ final class AppReveal {
         /// The Claude session's engine session and current tab, or nil when it has no page.
         var target: @MainActor (_ claudeSessionID: String) -> RevealTarget?
         /// Lends the tab's session to the person's window; the closure runs if the engine ends the reveal itself.
-        var reveal: @MainActor (_ tab: TabID, _ onEnd: @escaping @MainActor () -> Void) async throws(EngineError) -> RevealedPages
+        var reveal: @MainActor (_ tab: TabID, _ onEnd: @escaping @MainActor () -> Void,
+                                _ onWaiting: @escaping @MainActor () -> Void) async throws(EngineError) -> RevealedPages
         /// Gives the session's pages back to their parked window.
         var conceal: @MainActor (_ session: SessionID) -> Void
         /// The session's menu title, for the window's title.
@@ -47,7 +48,12 @@ final class AppReveal {
         var refresh: @MainActor () -> Void
         /// Sends an Edit menu key the page left unhandled to the shown session's page (ofs-ml8.14).
         var edit: @MainActor (_ session: SessionID, _ command: PersonEditingCommand) -> Void = { _, _ in }
+        /// Runs `body` once after `delay`: it ends a "could not show" note. One timer at a time, only while a note shows.
+        var after: @MainActor (_ delay: Duration, _ body: @escaping @MainActor () -> Void) -> Void = AppReveal.sleepThen
     }
+
+    /// How long the row says a reveal could not happen (ofs-2wl).
+    static let failureNoteDuration: Duration = .seconds(30)
 
     /// The pages the engine lent: what the window needs of `RevealedSession`, without WebKit's types, so a test can make one.
     struct RevealedPages {
@@ -65,6 +71,12 @@ final class AppReveal {
     private var shown: [String: SessionID] = [:]
     /// Reveals asked for and not finished yet, so a second click while the engine works does not start another.
     private var starting: Set<String> = []
+    /// What each session's row says about its reveal (ofs-2wl), with the number it was set under, so an older failure
+    /// note's expiry does not end a newer one. A session's entry goes when its note does (a shown window, a new attempt, the
+    /// expiry), so a session that ended leaves none behind once its last note expires.
+    private(set) var notes: [String: (note: SessionRevealNote, number: Int)] = [:]
+    /// The last number a note was set under, across sessions; numbers are never reused.
+    private var lastNoteNumber = 0
 
     init(reveals: SessionReveals, seams: Seams,
          log: @escaping @MainActor (_ message: String, _ isError: Bool) -> Void = AppReveal.hostLog) {
@@ -76,6 +88,26 @@ final class AppReveal {
     /// Whether the Claude session is shown to the person now (or its reveal is starting).
     func isShown(_ claudeSessionID: String) -> Bool {
         shown[claudeSessionID] != nil || starting.contains(claudeSessionID)
+    }
+
+    /// What the session's row says about its reveal now: waiting for the agent's running step, or why it did not happen
+    /// (for `failureNoteDuration`); nil otherwise.
+    func note(for claudeSessionID: String) -> SessionRevealNote? { notes[claudeSessionID]?.note }
+
+    private func setNote(_ note: SessionRevealNote?, for claudeSessionID: String) {
+        guard let note else {
+            notes[claudeSessionID] = nil
+            return
+        }
+        lastNoteNumber += 1
+        let number = lastNoteNumber
+        notes[claudeSessionID] = (note, number)
+        guard case .couldNotShow = note else { return }
+        seams.after(Self.failureNoteDuration) { [weak self] in
+            guard let self, self.notes[claudeSessionID]?.number == number else { return }
+            self.notes[claudeSessionID] = nil
+            self.seams.refresh()
+        }
     }
 
     /// Shows the session's current tab to the person, or brings its window forward when it is shown already. Only the
@@ -95,19 +127,30 @@ final class AppReveal {
         reveals.set(true, claudeSession: claudeSessionID)
         seams.refresh()
         let pages: RevealedPages
+        setNote(nil, for: claudeSessionID)
         // The engine can end the reveal before this resumes (the tab closed as the reveal returned): nothing is shown then.
         let end = RevealEnd()
         do {
-            pages = try await seams.reveal(target.tab) { [weak self] in
+            pages = try await seams.reveal(target.tab, { [weak self] in
                 end.ended = true
                 self?.engineEnded(claudeSessionID)
-            }
+            }, { [weak self] in
+                // Calls already running in the pages are finishing: the row says so while nothing is shown.
+                self?.setNote(.waitingForStep, for: claudeSessionID)
+                self?.seams.refresh()
+            })
         } catch {
             reveals.set(false, claudeSession: claudeSessionID)
+            // Only the wait's own deadline means the agent's step still runs; a tab closed during the wait, or a page that
+            // could not be brought live after it, gets the plain reason.
+            let reason = WebKitEngine.isCallWaitRefusal(error) ? SessionRevealNote.stepStillRunningReason
+                : "the page could not be shown"
+            setNote(.couldNotShow(reason: reason), for: claudeSessionID)
             seams.refresh()
             log("reveal: not shown: \(error.description)", true)
             return
         }
+        setNote(nil, for: claudeSessionID)
         guard !end.ended else {
             reveals.set(false, claudeSession: claudeSessionID)
             seams.refresh()
@@ -170,6 +213,14 @@ final class AppReveal {
         var ended = false
     }
 
+    /// The product's timer for a note: one sleep, started when a failure note appears.
+    static func sleepThen(_ delay: Duration, _ body: @escaping @MainActor () -> Void) {
+        Task { @MainActor in
+            try? await Task.sleep(for: delay)
+            body()
+        }
+    }
+
     static func hostLog(_ message: String, _ isError: Bool) {
         if isError {
             HostLog.host.error("\(message, privacy: .public)")
@@ -186,8 +237,8 @@ extension AppReveal {
                         title: @escaping @MainActor (String) -> String) -> Seams {
         Seams(
             target: { registry.revealTarget(ofClaudeSession: $0) },
-            reveal: { tab, onEnd throws(EngineError) in
-                let revealed = try await engine.reveal(tab, onEnd: onEnd)
+            reveal: { tab, onEnd, onWaiting throws(EngineError) in
+                let revealed = try await engine.reveal(tab, onEnd: onEnd, onWaiting: onWaiting)
                 return RevealedPages(session: revealed.session, tab: revealed.tab, content: revealed.content,
                                      contentSize: revealed.contentSize, address: revealed.address)
             },

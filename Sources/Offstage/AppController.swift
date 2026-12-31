@@ -467,7 +467,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                         SessionProfileLogins(
                             storeKey: key, name: summary.profile, keepsSavedLogins: stored.keepsSavedLogins(storeKey: key),
                             isEditable: settings != nil && settingsProblem == nil)
-                    }), now: now)
+                    }, revealNote: reveal?.note(for: id)), now: now)
             }
         }
         // A read-only session's Turn Off Read-Only (ofs-5uz.32): the one way read-only goes off, the person's choice.
@@ -843,14 +843,15 @@ extension SessionMenuFacts {
     /// The host's summary of a session, as the menu row wants it, with whether every session is paused (ofs-ml8.13),
     /// whether the person can show it and has it shown (ofs-ml8.3), and the questions its calls wait on (ofs-ml8.8).
     init(_ summary: HostSessionSummary, isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false,
-         approvals: [SessionApprovalRow] = [], profileLogins: SessionProfileLogins? = nil) {
+         approvals: [SessionApprovalRow] = [], profileLogins: SessionProfileLogins? = nil,
+         revealNote: SessionRevealNote? = nil) {
         self.init(
             claudeSessionID: summary.claudeSessionID, sessionName: summary.sessionName, projectFolder: summary.projectFolder,
             profile: summary.profile,
             tabTitle: summary.tabTitle, isDetached: summary.isDetached, keepUntil: summary.keepUntil,
             callsWorking: summary.callsWorking, callsWaitingForHuman: summary.callsWaitingForHuman, isPaused: isPaused,
             canReveal: canReveal, isRevealed: isRevealed, isReadOnly: summary.isReadOnly, approvals: approvals,
-            profileLogins: profileLogins)
+            profileLogins: profileLogins, revealNote: revealNote)
     }
 }
 

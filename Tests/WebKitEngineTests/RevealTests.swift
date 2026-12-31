@@ -451,6 +451,56 @@ struct RevealTests {
         await rig.stop()
     }
 
+    @Test("a reveal runs onWaiting once when it begins waiting for a running call, whether the wait ends in the reveal or its refusal, and never when no call runs (ofs-2wl)",
+          .runLimit(.minutes(2)), .runsAlone)
+    func waitingHook() async throws {
+        let rig = try await rig("reveal-waiting")
+        let session = try await rig.base.session()
+        let tab = try await rig.base.tab(in: session, page: "handoff.html?s=waiting")
+        #expect(try await rig.engine.hostingMode(ofTab: tab) == .hidden, "the reveal moves the tab, so it waits for its calls")
+        let running = Task { @MainActor in
+            try await rig.engine.evaluate("await new Promise(done => setTimeout(done, 2500)); return 1", arguments: [:], in: tab,
+                                          timeout: .seconds(10))
+        }
+        let entered = ContinuousClock.now + .seconds(5)
+        while !rig.base.page(tab).hasPageCallRunning, ContinuousClock.now < entered { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(rig.base.page(tab).hasPageCallRunning, "the call is running in the page")
+
+        // The wait runs out (several passes of the wait's loop): one call, made while nothing was shown, then the refusal
+        // the row explains as the agent's step.
+        var refusedWaits: [Bool] = []
+        let refusal = await #expect(throws: EngineError.self) {
+            _ = try await rig.engine.reveal(tab, callWait: .milliseconds(300), onEnd: {},
+                                            onWaiting: { refusedWaits.append(rig.engine.isRevealed(session)) })
+        }
+        #expect(refusedWaits == [false], "once, before anything was shown: \(refusedWaits)")
+        #expect(refusal.map(WebKitEngine.isCallWaitRefusal) == true, "\(String(describing: refusal))")
+        #expect(rig.base.page(tab).hasPageCallRunning && !rig.engine.isRevealed(session), "the refusal left the call running")
+
+        // The call ends within the wait: one call though the wait lasted many passes, then the reveal.
+        var shownWaits: [Bool] = []
+        let revealed = try await rig.engine.reveal(tab, callWait: .seconds(10), onEnd: {},
+                                                   onWaiting: { shownWaits.append(rig.engine.isRevealed(session)) })
+        #expect(shownWaits == [false], "once, before anything was shown: \(shownWaits)")
+        _ = try await running.value
+        rig.panel.show(revealed.content)
+        let again = await #expect(throws: EngineError.self) { _ = try await rig.engine.reveal(tab) {} }
+        #expect(again.map(WebKitEngine.isCallWaitRefusal) == false, "a reveal of a shown session is refused otherwise")
+        #expect(shownWaits.count == 1)
+
+        // No call running: a reveal that moves two pages (a new hidden tab, and the first, live since its reveal) never
+        // calls it.
+        #expect(rig.engine.conceal(session))
+        let quiet = try await rig.base.tab(in: session, page: "handoff.html?s=quiet")
+        #expect(try await rig.engine.hostingMode(ofTab: quiet) == .hidden && rig.base.page(tab).hostingMode == .live)
+        var quietWaits = 0
+        let next = try await rig.engine.reveal(quiet, callWait: .seconds(10), onEnd: {}, onWaiting: { quietWaits += 1 })
+        rig.panel.show(next.content)
+        #expect(quietWaits == 0 && rig.engine.isRevealed(session))
+        rig.checkUnseen("after the reveals")
+        await rig.stop()
+    }
+
     // MARK: File chooser
 
     @Test("a revealed page's file chooser shows the person a panel and the page gets the chosen file's name and size; hidden, it is held for the agent",

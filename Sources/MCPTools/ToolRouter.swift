@@ -13,13 +13,15 @@ public struct ToolRouter: ToolRunning {
     }
 
     /// The runners of the tools that exist so far: `navigate`, `read`, `click`, `dialog`, `upload`, `fill`, `press`, `wait`,
-    /// `evaluate`, `fetch`, `tabs`, `screenshot`, `console` and `pdf`, and `sign_in` and `fill_totp` when there is a credential provider (the app's,
+    /// `evaluate`, `fetch`, `requests`, `tabs`, `screenshot`, `console` and `pdf`, and `sign_in` and `fill_totp` when there is a credential provider (the app's,
     /// ofs-57v.8, .9).
     /// The session registry is `tabs`: it finds tabs, names sessions and resolves each caller's profile policy. `approvals`
     /// asks the person before a login's first fill in each Claude session (ofs-ml8.8; the app's `PersonApprovals`); without
-    /// it the credential tools fill without asking.
+    /// it the credential tools fill without asking. `redaction` is the set the response contract redacts with, which the
+    /// requests tool's address filter applies before it matches, so it never finds a value the reply hides.
     public static func standard(engine: any BrowserEngine, tabs: any TabManaging & SessionNaming & ProfilePolicyResolving,
                                 credentials: (any CredentialProvider)? = nil, approvals: (any PersonApproving)? = nil,
+                                redaction: RedactionSet = .shared,
                                 extraUploadRoots: @escaping @Sendable (SessionID) -> [String] = { _ in [] }) -> ToolRouter {
         // One secret fill at a time per session, across sign_in, fill_totp and the fill tool's secret fields (ofs-5uz.12).
         let secretFills = SecretFillGate()
@@ -38,6 +40,7 @@ public struct ToolRouter: ToolRunning {
             .console: ConsoleTool(engine: engine, tabs: tabs),
             .pdf: PDFTool(engine: engine, tabs: tabs),
             .fetch: FetchTool(engine: engine, tabs: tabs),
+            .requests: RequestsTool(engine: engine, tabs: tabs, redaction: redaction),
         ]
         if let credentials {
             runners[.signIn] = SignInTool(engine: engine, tabs: tabs, provider: credentials, approvals: approvals, gate: secretFills)

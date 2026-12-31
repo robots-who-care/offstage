@@ -8,6 +8,9 @@ enum ToolAnnotations {
         case .read, .screenshot, .console, .pdf, .tabs, .wait:
             // wait (ofs-vhe.20) only watches the page: it sends no input and changes nothing.
             Tool.Annotations(title: title(for: tool), readOnlyHint: true, openWorldHint: false)
+        case .requests:
+            // Its detail sends a GET again through the session's login (ofs-xqd.3): it reaches the web, and never writes.
+            Tool.Annotations(title: title(for: tool), readOnlyHint: true, openWorldHint: true)
         case .close:
             Tool.Annotations(title: title(for: tool), destructiveHint: false, idempotentHint: true, openWorldHint: false)
         case .dialog:

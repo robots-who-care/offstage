@@ -209,6 +209,18 @@ public final class StatusMenu {
         }
     }
 
+    /// How a person's press on Settings… or Quit Offstage opens the person-initiated span (ofs-87b): `HostShell` points it
+    /// at `PersonWindowCoordinator.beginPersonAction()`. It covers the icon row's buttons (a click and VoiceOver's
+    /// press) and the plain items.
+    var beginPersonAction: PersonActionBegin? {
+        get { actionRow.beginPersonAction }
+        set {
+            actionRow.beginPersonAction = newValue
+            settingsAction.beginPersonAction = newValue
+            quitAction.beginPersonAction = newValue
+        }
+    }
+
     /// What choosing Settings… does: `HostShell` points it at `PersonWindowCoordinator.showSettings()`.
     public var onSettings: (@MainActor () -> Void)? {
         get { settingsAction.body }
@@ -279,9 +291,14 @@ public final class StatusMenu {
 @MainActor
 final class MenuClosureAction: NSObject {
     var body: (@MainActor () -> Void)?
+    /// Opens the person-initiated span around the action (ofs-87b): choosing the item by any route, the plain items
+    /// VoiceOver shows included, enters the span first.
+    var beginPersonAction: PersonActionBegin?
 
     @objc(runClosureAction:) func runClosureAction(_ sender: Any?) {
+        let end = beginPersonAction?()
         body?()
+        end?()
     }
 }
 

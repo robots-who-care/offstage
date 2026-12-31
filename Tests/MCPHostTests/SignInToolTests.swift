@@ -223,7 +223,7 @@ struct SignInToolTests {
         #expect(!unsent.isError, "\(unsent)")
         #expect(unsent.outcome == "Filled the username and the password of the saved login \"Login A\". Not submitted (submit false): "
             + "submit the form yourself (click its button or press Enter in a filled field).")
-        #expect(unsent.details.contains { $0.hasPrefix("fill lock: held: read, evaluate, screenshot, pdf, console and fetch on this page are refused") && $0.contains("ref 14 and ref 15") })
+        #expect(unsent.details.contains { $0.hasPrefix("fill lock: held: read, evaluate, screenshot, pdf, console, fetch and requests on this page are refused") && $0.contains("ref 14 and ref 15") })
         #expect(await rig.engine.performs.count == 1, "no key and no click without submit")
     }
 
