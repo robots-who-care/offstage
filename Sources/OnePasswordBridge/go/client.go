@@ -19,6 +19,7 @@ import "C"
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -161,13 +162,113 @@ func sanitized(text string) string {
 	return text
 }
 
-// classify turns an SDK error into the bridge's error object. carriesSecret: the call reads a secret, so a message
-// the bridge cannot classify is withheld (an SDK decoding error could quote part of the response).
+// stepError marks which SDK call of a bridge call failed: listing the vaults, or listing one vault's items (by its
+// position among the vaults, never its name or id). Its text is the SDK error's own.
+type stepError struct {
+	step   string
+	vault  int
+	vaults int
+	err    error
+}
+
+func (e *stepError) Error() string { return e.err.Error() }
+func (e *stepError) Unwrap() error { return e.err }
+
+// detailWords are the words errorDetail looks for in an SDK message: what a failure in the SDK's core or 1Password's
+// IPC library could say about itself. Only the words found are reported, never the message.
+var detailWords = []string{
+	"timeout", "timed out", "deadline", "cancel", "lock", "denied", "unauthori", "authori", "permission", "busy",
+	"concurren", "in progress", "already", "another", "rate", "limit", "invalid", "not found", "channel", "connection",
+	"closed", "dropped", "serializ", "json", "unexpected", "eof", "internal", "panic", "expired", "session", "client id",
+	"too many", "pipe", "reset", "vault", "account",
+}
+
+// stepNames name the bridge calls in an error's detail.
+var stepNames = map[string]string{
+	"creating a client":               "client-new",
+	"listing items":                   "items-list",
+	"reading an item's details":       "item-details",
+	"reading an item's password":      "item-secret",
+	"reading an item's one-time code": "item-totp",
+}
+
+// returnCode is the return code of 1Password's IPC library when the SDK's message reports one ("... mention the return
+// code: -9"), or "".
+func returnCode(text string) string {
+	const marker = "return code: "
+	index := strings.Index(text, marker)
+	if index < 0 {
+		return ""
+	}
+	rest := text[index+len(marker):]
+	end := 0
+	for end < len(rest) && (rest[end] >= '0' && rest[end] <= '9' || end == 0 && rest[end] == '-') {
+		end++
+	}
+	if _, err := strconv.Atoi(rest[:end]); err != nil {
+		return ""
+	}
+	return rest[:end]
+}
+
+// errorDetail describes an SDK error without its text, which may name an item, a vault, an account or a website, so a
+// failure can be told apart in logs and the dev probe (ofs-cel): the step that failed, the Go types of the error and of
+// each error it wraps, the IPC library's return code when the SDK reported one, and which of detailWords the message
+// contains (left out for a call that reads a secret, whose message could quote part of the response). Space-separated
+// key=value tokens, for example "step=items-list vault=2/3 sdk_error=*errors.errorString words=busy".
+func errorDetail(err error, what string, carriesSecret bool) string {
+	step := stepNames[what]
+	if step == "" {
+		step = "other"
+	}
+	parts := []string{"step=" + step}
+	var marked *stepError
+	if errors.As(err, &marked) {
+		parts[0] = "step=" + marked.step
+		if marked.vaults > 0 {
+			parts = append(parts, fmt.Sprintf("vault=%d/%d", marked.vault, marked.vaults))
+		}
+		err = marked.err
+	}
+	types := []string{}
+	for wrapped := err; wrapped != nil && len(types) < 4; wrapped = errors.Unwrap(wrapped) {
+		types = append(types, fmt.Sprintf("%T", wrapped))
+	}
+	parts = append(parts, "sdk_error="+strings.Join(types, ">"))
+	text := err.Error()
+	if code := returnCode(text); code != "" {
+		parts = append(parts, "ipc_return_code="+code)
+	}
+	if !carriesSecret {
+		lower := strings.ToLower(text)
+		found := []string{}
+		for _, word := range detailWords {
+			if strings.Contains(lower, word) {
+				found = append(found, strings.ReplaceAll(word, " ", "_"))
+			}
+		}
+		if len(found) > 0 {
+			parts = append(parts, "words="+strings.Join(found, ","))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// classify turns an SDK error into the bridge's error object, with errorDetail as its detail. carriesSecret: the call
+// reads a secret, so a message the bridge cannot classify is withheld (an SDK decoding error could quote part of the
+// response).
 func classify(ctx context.Context, err error, what string, carriesSecret bool) error {
 	var own *bridgeError
 	if errors.As(err, &own) {
 		return own
 	}
+	classified := classifyCode(ctx, err, what, carriesSecret)
+	classified.detail = errorDetail(err, what, carriesSecret)
+	return classified
+}
+
+// classifyCode picks the error object's code and message for an SDK error.
+func classifyCode(ctx context.Context, err error, what string, carriesSecret bool) *bridgeError {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return failure(C.OPBRIDGE_FAILED, "timeout", "1Password did not answer in time while %s", what)
 	}
@@ -321,17 +422,17 @@ func listItems(client C.opbridge_handle, request *C.char) (any, error) {
 	list, err := runWithDeadline(ctx, what, func(ctx context.Context) (itemList, error) {
 		vaults, err := sdkClient.Vaults().List(ctx)
 		if err != nil {
-			return itemList{}, err
+			return itemList{}, &stepError{step: "vaults-list", err: err}
 		}
 		result := itemList{Vaults: len(vaults), Items: []itemOverview{}}
 		active := onepassword.NewItemListFilterTypeVariantByState(&onepassword.ItemListFilterByStateInner{Active: true})
-		for _, vault := range vaults {
+		for index, vault := range vaults {
 			if ctx.Err() != nil {
 				return itemList{}, ctx.Err()
 			}
 			overviews, err := sdkClient.Items().List(ctx, vault.ID, active)
 			if err != nil {
-				return itemList{}, err
+				return itemList{}, &stepError{step: "items-list", vault: index + 1, vaults: len(vaults), err: err}
 			}
 			for _, overview := range overviews {
 				if !listedCategory(overview.Category) {

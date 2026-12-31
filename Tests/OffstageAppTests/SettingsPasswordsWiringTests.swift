@@ -82,9 +82,12 @@ struct SettingsPasswordsWiringTests {
         let (_, provider, source) = try Self.rig()
         #expect(source.state("acct-one") == SettingsPasswords.State(kind: .notSetUp, detail: OnePasswordProvider.notSetUp))
         try source.saveAccounts([.init(account: "acct-one")])
-        let expected: Set<SettingsPasswords.StateKind> = OnePasswordProvider.libraryInstalled() ? [.needsApproval, .locked] : [.unavailable]
+        // Before any call for it succeeded, the account is not checked yet: never ready.
+        let expected: Set<SettingsPasswords.StateKind> = OnePasswordProvider.libraryInstalled() ? [.notChecked, .locked] : [.unavailable]
         #expect(expected.contains(source.state("acct-one").kind), "\(source.state("acct-one"))")
         #expect(provider.clientsCreated == 0)
+        #expect(SettingsPasswordsWiring.state(OnePasswordProvider.noApprovalYet) == SettingsPasswords.State(kind: .notChecked, detail: "click Check"))
+        #expect(SettingsPasswordsWiring.state(OnePasswordProvider.noApprovalYet).line == "Not checked yet: click Check")
         #expect(SettingsPasswordsWiring.state(.ready) == SettingsPasswords.State(kind: .ready))
         #expect(SettingsPasswordsWiring.state(.locked) == SettingsPasswords.State(kind: .locked, detail: "the Mac is locked; try again after unlocking"))
         #expect(SettingsPasswordsWiring.state(.needsApproval("waiting")) == SettingsPasswords.State(kind: .needsApproval, detail: "waiting"))

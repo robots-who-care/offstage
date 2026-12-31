@@ -14,17 +14,21 @@ import Security
 /// afterward (best effort: the JSON decoder's own temporaries are not reachable; ofs-57v.6 owns scrubbing).
 package enum OnePasswordBridge {
     /// A failed bridge call: the status (`OPBRIDGE_FAILED`, `OPBRIDGE_BAD_REQUEST` or `OPBRIDGE_PANIC`) and the
-    /// error object's code and message. A message never carries a secret value (opbridge.h).
+    /// error object's code, message and detail. A message never carries a secret value (opbridge.h).
     package struct BridgeError: Error, Equatable, Sendable, CustomStringConvertible {
         package var status: Int32
         package var code: String
         package var message: String
+        /// For an error that came from the SDK: space-separated key=value tokens describing it without its text (the
+        /// step, the error's Go types, the IPC library's return code, words found), safe for logs; nil otherwise.
+        package var detail: String?
         package var description: String { "\(code): \(message) (status \(status))" }
 
-        package init(status: Int32, code: String, message: String) {
+        package init(status: Int32, code: String, message: String, detail: String? = nil) {
             self.status = status
             self.code = code
             self.message = message
+            self.detail = detail
         }
 
         /// The request was refused before anything reached the SDK.
@@ -125,11 +129,12 @@ package enum OnePasswordBridge {
     typealias EntryPoint = (UnsafePointer<CChar>?, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> opbridge_status
 
     private struct ErrorObject: Decodable {
-        struct Detail: Decodable {
+        struct Fields: Decodable {
             var code: String
             var message: String
+            var detail: String?
         }
-        var error: Detail
+        var error: Fields
     }
 
     /// Calls an entry point, copies its response and frees it: the status and the response's bytes, whatever the
@@ -173,7 +178,7 @@ package enum OnePasswordBridge {
         guard let object = try? JSONDecoder().decode(ErrorObject.self, from: data) else {
             return BridgeError(status: status, code: "unreadable-error", message: "the error response is not an error object")
         }
-        return BridgeError(status: status, code: object.error.code, message: object.error.message)
+        return BridgeError(status: status, code: object.error.code, message: object.error.message, detail: object.error.detail)
     }
 
     static func decode<Value: Decodable>(_ type: Value.Type, from data: Data) throws -> Value {

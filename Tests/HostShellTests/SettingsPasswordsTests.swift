@@ -49,7 +49,9 @@ private final class StandInPasswords {
             },
             accountProblem: { text in
                 if text.isEmpty { return "is empty" }
-                return text.trimmingCharacters(in: .whitespacesAndNewlines) == text ? nil : "has white space at an end or a control character"
+                let control = text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+                return text.trimmingCharacters(in: .whitespacesAndNewlines) == text && !control
+                    ? nil : "has white space at an end or a control character"
             },
             labelProblem: { $0.count > 64 ? "is longer than 64 characters" : nil })
     }
@@ -72,16 +74,22 @@ struct SettingsPasswordsTests {
         PasswordsSettingsGroup(source: stand.source) { log.all.append($0) }
     }
 
-    @Test("a heading, help on where 1Password shows each account's name and that the ID works too, and a row per account")
+    @Test("a heading, help on the SDK setting and where 1Password lists each account's email, and a row per account")
     func rows() {
         let stand = StandInPasswords()
         stand.accounts.rows = [.init(account: "acct-one", label: "personal", fileIndex: 0), .init(account: "acct-two", fileIndex: 1)]
         stand.states["acct-one"] = SettingsPasswords.State(kind: .ready)
         let group = group(stand)
         #expect(PasswordsSettingsGroup.heading == "1Password")
-        #expect(PasswordsSettingsGroup.helpText.contains(PasswordsSettingsGroup.whereNamesShow))
-        #expect(PasswordsSettingsGroup.helpText.contains("or the account's ID"))
+        #expect(PasswordsSettingsGroup.accountColumn == "Email")
+        #expect(PasswordsSettingsGroup.helpText.contains("Settings > Developer"))
+        #expect(PasswordsSettingsGroup.helpText.contains("“Integrate with 1Password SDKs”"))
+        #expect(PasswordsSettingsGroup.helpText.contains("email as 1Password lists it: \(PasswordsSettingsGroup.whereEmailsShow)"))
+        #expect(PasswordsSettingsGroup.whereEmailsShow == "the account menu > Manage Accounts…, under the account's name")
         #expect(PasswordsSettingsGroup.helpText.contains("Check"))
+        for old in ["sidebar", "name or ID", "press Return"] {
+            #expect(!PasswordsSettingsGroup.helpText.contains(old), "\(old)")
+        }
         #expect(group.rows.count == 2)
         #expect(group.rows.map(\.accountField.stringValue) == ["acct-one", "acct-two"])
         #expect(group.rows.map(\.labelField.stringValue) == ["personal", ""])
@@ -95,9 +103,10 @@ struct SettingsPasswordsTests {
         #expect(group.noAccountsLabel.isHidden && group.canAdd)
     }
 
-    @Test("the state words: not set up, needs approval, ready, locked, unavailable, each with its detail")
+    @Test("the state words: not set up, not checked yet, needs approval, ready, locked, unavailable, each with its detail")
     func stateWords() {
         #expect(SettingsPasswords.State(kind: .notSetUp, detail: "add it").line == "Not set up: add it")
+        #expect(SettingsPasswords.State(kind: .notChecked, detail: "click Check").line == "Not checked yet: click Check")
         #expect(SettingsPasswords.State(kind: .needsApproval, detail: "waiting").line == "Needs approval: waiting")
         #expect(SettingsPasswords.State(kind: .ready).line == "Ready")
         #expect(SettingsPasswords.State(kind: .locked, detail: "the Mac is locked").line == "Locked: the Mac is locked")
@@ -111,7 +120,7 @@ struct SettingsPasswordsTests {
         #expect(group.rows.isEmpty && !group.noAccountsLabel.isHidden)
         group.addAccount()
         #expect(group.rows.count == 1 && group.draft != nil)
-        #expect(group.rows[0].stateLabel.stringValue == "Not set up: type the account's name or ID, then press Return")
+        #expect(group.rows[0].stateLabel.stringValue == "Not set up: type the account's email")
         #expect(group.table.selectedRow == 0, "the new row is selected")
         #expect(!group.checkButton.isEnabled, "nothing to check before the account is written")
         #expect(!group.canAdd)
@@ -137,7 +146,10 @@ struct SettingsPasswordsTests {
         #expect(group.problem.stringValue == "That account is listed already (row 1).")
         #expect(group.rows[1].accountField.stringValue == "acct-two", "a saved row gets its account back")
         group.commitAccount(row: 0, text: "")
-        #expect(group.problem.stringValue == "The account can't be empty; use Remove to take an account off the list.")
+        #expect(group.problem.stringValue == "The email can't be empty; click − to take the account off the list.")
+        #expect(group.rows[0].accountField.stringValue == "acct-one", "a saved row gets its account back")
+        group.commitAccount(row: 0, text: "acct one\u{7}")
+        #expect(group.problem.stringValue == "The email has white space at an end or a control character.")
         group.addAccount()
         group.commitAccount(row: 2, text: "acct-two")
         #expect(group.problem.stringValue == "That account is listed already (row 2).")
@@ -175,6 +187,8 @@ struct SettingsPasswordsTests {
         group.remove(row: 0)
         #expect(stand.saved == [[.init(account: "acct-two", fileIndex: 1)]])
         #expect(group.rows.map(\.accountField.stringValue) == ["acct-two"])
+        #expect(group.rows[0].accountField.accessibilityLabel() == "Email for account 1", "the rows after it are renumbered")
+        #expect(group.table.numberOfRows == 1 && group.table.selectedRow == -1)
     }
 
     @Test("Check runs the person's first call for the row's account: it says it is checking, then the count and the new state")
@@ -242,7 +256,8 @@ struct SettingsPasswordsTests {
         let group = group(stand)
         let row = group.rows[1]
         group.table.selectRowIndexes([1], byExtendingSelection: false)
-        #expect(row.accountField.accessibilityLabel() == "Account 2, its name or ID as 1Password shows it")
+        #expect(row.accountField.accessibilityLabel() == "Email for account 2")
+        #expect(row.accountField.placeholderString == "Email")
         #expect(row.labelField.accessibilityLabel() == "Short name for account 2")
         #expect(row.stateLabel.accessibilityLabel() == "State of account 2")
         #expect(row.checkLabel.accessibilityLabel() == "Check result for account 2")
@@ -304,3 +319,186 @@ struct SettingsPasswordsTests {
         #expect(pane.passwords.rows.map(\.accountField.stringValue) == ["acct-one"])
     }
 }
+
+/// The General pane in a Settings window that is built and never shown, with the 1Password group's row views made, so
+/// its fields can take a field editor as they do on screen.
+@MainActor
+private func passwordsWindow(_ stand: StandInPasswords) throws -> (controller: SettingsWindowController, group: PasswordsSettingsGroup) {
+    let store = SettingsStore(stateDirectory: try passwordsScratchState())
+    let controller = SettingsWindowController(
+        source: SettingsWindowSource(store: store, profiles: nil, passwords: stand.source, capabilityRows: { [] })) {}
+    controller.show(.general, remember: false)
+    controller.window.contentView?.layoutSubtreeIfNeeded()
+    return (controller, controller.general.passwords)
+}
+
+/// Puts the focus in row `row`'s field (`account` or the short name) and types `text` there as the person would,
+/// replacing what it held, without ending the edit.
+@MainActor
+private func type(_ text: String, inRow row: Int, account: Bool, of group: PasswordsSettingsGroup) throws {
+    _ = group.table.view(atColumn: account ? 0 : 1, row: row, makeIfNecessary: true)
+    let field = account ? group.rows[row].accountField : group.rows[row].labelField
+    let window = try #require(field.window)
+    if field.currentEditor() == nil { #expect(window.makeFirstResponder(field)) }
+    let editor = try #require(field.currentEditor() as? NSTextView)
+    editor.selectAll(nil)
+    editor.insertText(text, replacementRange: editor.selectedRange())
+}
+
+/// Lets the main queue run what is queued on it now (a field's write after it ends editing).
+private func drainMainQueue() async {
+    await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+}
+
+@MainActor
+@Suite("Settings: 1Password edits are written without Return and never end the person's editing (ofs-o8t, ofs-6gi)")
+struct SettingsPasswordsEditingTests {
+    enum WayOut: String, CaseIterable {
+        case leaveField, check, add, remove, selectRow, switchPane, closeWindow, quitApp, loseKey
+    }
+
+    @Test("a short name typed without Return is written by leaving the field, Check, +, −, another row, another pane or closing the window",
+          arguments: WayOut.allCases)
+    func writtenWithoutReturn(way: WayOut) async throws {
+        let stand = StandInPasswords()
+        stand.accounts.rows = [.init(account: "acct-one", fileIndex: 0), .init(account: "acct-two", fileIndex: 1)]
+        let (controller, group) = try passwordsWindow(stand)
+        // − acts on the selected row: the other one, so what it writes first can be seen.
+        group.table.selectRowIndexes([way == .remove ? 1 : 0], byExtendingSelection: false)
+        try type("personal", inRow: 0, account: false, of: group)
+        #expect(stand.saved.isEmpty, "nothing is written while the person types")
+        switch way {
+        case .leaveField:
+            #expect(controller.window.makeFirstResponder(nil))
+            await drainMainQueue()
+        case .check:
+            group.checkClicked(nil)
+            await group.lastCheck?.value
+            #expect(stand.checks == ["acct-one"])
+        case .add:
+            group.addOrRemove(segment: PasswordsSettingsGroup.Segment.add)
+            #expect(group.draft != nil && group.rows.count == 3)
+        case .remove:
+            group.addOrRemove(segment: PasswordsSettingsGroup.Segment.remove)
+            #expect(stand.saved.last == [.init(account: "acct-one", label: "personal", fileIndex: 0)])
+        case .selectRow:
+            // The table ends the edit when its selection moves; the field's write runs on the next turn.
+            group.table.selectRowIndexes([1], byExtendingSelection: false)
+            await drainMainQueue()
+        case .switchPane:
+            controller.show(.profiles, remember: false)
+        case .quitApp:
+            NotificationCenter.default.post(name: NSApplication.willTerminateNotification, object: nil)
+        case .loseKey:
+            controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: controller.window))
+        case .closeWindow:
+            controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: controller.window))
+        }
+        #expect(stand.saved.first == [.init(account: "acct-one", label: "personal", fileIndex: 0), .init(account: "acct-two", fileIndex: 1)])
+        #expect(group.problem.isHidden)
+        #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)
+    }
+
+    @Test("an email typed in the new row enables Check and +; Check writes it, then checks it")
+    func newRowCheck() async throws {
+        let stand = StandInPasswords()
+        let (controller, group) = try passwordsWindow(stand)
+        group.addAccount()
+        #expect(group.rows[0].accountField.currentEditor() != nil, "+ focuses the new row's email")
+        #expect(!group.checkButton.isEnabled && !group.canAdd, "nothing typed yet")
+        try type("acct-new", inRow: 0, account: true, of: group)
+        #expect(group.checkButton.isEnabled && group.canAdd, "the click writes the typed email first")
+        group.checkClicked(nil)
+        await group.lastCheck?.value
+        #expect(stand.saved == [[.init(account: "acct-new")]])
+        #expect(stand.checks == ["acct-new"])
+        #expect(group.draft == nil && group.rows[0].stateLabel.stringValue == "Ready")
+        #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)
+    }
+
+    @Test("typing an email in the new row and clicking straight into its short name keeps the focus there, no row made anew")
+    func emailThenShortName() async throws {
+        let stand = StandInPasswords()
+        stand.accounts.rows = [.init(account: "acct-one", fileIndex: 0)]
+        let (controller, group) = try passwordsWindow(stand)
+        group.addAccount()
+        let rows = group.rows.map(ObjectIdentifier.init)
+        let reloads = group.reloads
+        try type("acct-two", inRow: 1, account: true, of: group)
+        // The click into the short name: the email field ends editing, and its write runs on the next turn.
+        _ = group.table.view(atColumn: 1, row: 1, makeIfNecessary: true)
+        let label = group.rows[1].labelField
+        #expect(controller.window.makeFirstResponder(label))
+        let editor = try #require(label.currentEditor())
+        await drainMainQueue()
+        #expect(stand.saved == [[.init(account: "acct-one", fileIndex: 0), .init(account: "acct-two")]])
+        #expect(group.draft == nil)
+        #expect(group.rows.map(ObjectIdentifier.init) == rows, "the same row views")
+        #expect(group.reloads == reloads, "no row made anew")
+        #expect(label.currentEditor() === editor && controller.window.firstResponder === editor, "the short name keeps the focus")
+        try type("work", inRow: 1, account: false, of: group)
+        group.commitPendingEdits()
+        #expect(stand.saved.last == [.init(account: "acct-one", fileIndex: 0), .init(account: "acct-two", label: "work", fileIndex: 1)])
+        #expect(label.currentEditor() === editor, "a write keeps the editor")
+        #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)
+    }
+
+    @Test("with an edit in progress in one cell, a save, the state refresh, a change from the file and a removal elsewhere leave its editor in place")
+    func editorStays() async throws {
+        let stand = StandInPasswords()
+        stand.accounts.rows = [.init(account: "acct-one", fileIndex: 0), .init(account: "acct-two", fileIndex: 1)]
+        let (controller, group) = try passwordsWindow(stand)
+        try type("in progress", inRow: 0, account: false, of: group)
+        let label = group.rows[0].labelField
+        let editor = try #require(label.currentEditor())
+        let first = group.rows[0]
+        let reloads = group.reloads
+        let unchanged: @MainActor () -> Bool = {
+            label.currentEditor() === editor && controller.window.firstResponder === editor && label.stringValue == "in progress"
+        }
+        // A save in another row.
+        group.commitAccount(row: 1, text: "acct-two-new")
+        #expect(stand.saved.last == [.init(account: "acct-one", fileIndex: 0), .init(account: "acct-two-new", fileIndex: 1)])
+        #expect(group.rows[1].accountField.stringValue == "acct-two-new")
+        #expect(unchanged())
+        // The state refresh, with a new state line and a Check line that make the other row taller.
+        let height = group.table.rect(ofRow: 1).height
+        group.check(row: 1)
+        await group.lastCheck?.value
+        group.updateStates()
+        #expect(group.table.rect(ofRow: 1).height > height)
+        #expect(group.rows[1].stateLabel.stringValue == "Ready")
+        #expect(unchanged())
+        // The file changed elsewhere: only the field that differs changes.
+        stand.accounts.rows[1].label = "work"
+        group.refresh()
+        #expect(group.rows[1].labelField.stringValue == "work")
+        #expect(unchanged())
+        #expect(group.reloads == reloads && group.rows[0] === first)
+        // Removing the other row removes that row only.
+        group.remove(row: 1)
+        #expect(group.rows.count == 1 && group.rows[0] === first && group.reloads == reloads)
+        #expect(label.currentEditor() === editor && controller.window.firstResponder === editor)
+        #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)
+    }
+
+    @Test("when the file's list grows elsewhere while the person types, the rows are made anew and the field gets its focus and text back")
+    func focusBackAfterRebuild() throws {
+        let stand = StandInPasswords()
+        stand.accounts.rows = [.init(account: "acct-one", fileIndex: 0)]
+        let (controller, group) = try passwordsWindow(stand)
+        try type("half typed", inRow: 0, account: false, of: group)
+        let reloads = group.reloads
+        stand.accounts.rows.insert(.init(account: "acct-zero", fileIndex: 0), at: 0)
+        stand.accounts.rows[1].fileIndex = 1
+        group.refresh()
+        #expect(group.reloads == reloads + 1)
+        #expect(group.rows.map(\.accountField.stringValue) == ["acct-zero", "acct-one"])
+        let label = group.rows[1].labelField
+        #expect(label.currentEditor() != nil, "the same account's short name has the focus again")
+        #expect(label.stringValue == "half typed")
+        #expect(stand.saved.isEmpty, "nothing was written")
+        #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)
+    }
+}
+

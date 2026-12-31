@@ -6,9 +6,12 @@ import Foundation
 /// re-prompt after a lapse or a screen lock, and the call times, from the real signed app.
 ///
 /// The answer carries counts, states and times only: no item id, title, username, website, account or value, and not a
-/// value's length; an account that did not answer while others did is given by its position. An error carries its kind always and its text only for kinds whose text is the provider's instruction to the
-/// person (`notFound`, `originMismatch`, `invalidRequest` and `failed` may name items or carry the password manager's
-/// own words, so they give the kind alone).
+/// value's length; an account that did not answer while others did is given by its position. An error carries its kind
+/// always and its text only for kinds whose text is the provider's instruction to the person (`notFound`,
+/// `originMismatch`, `invalidRequest` and `failed` may name items or carry the password manager's own words, so they
+/// give the kind alone). Where the provider has a scrubbed detail for an error (`CredentialProvider.scrubbedDetail(of:)`:
+/// the password manager's error code or type and the step that failed, ofs-cel), the answer carries it too
+/// (`error_detail`, and `detail` on an unanswered account), so a `failed` error stays diagnosable without its text.
 struct CredentialProbe: Sendable {
     /// What the command asks for: `{"origin": "https://example.com", "resolve": true}` (`resolve` optional, false).
     struct Request: Decodable, Equatable, Sendable {
@@ -33,6 +36,8 @@ struct CredentialProbe: Sendable {
         var failedStep: String?
         var errorKind: String?
         var error: String?
+        /// The provider's scrubbed detail for the error, when it has one.
+        var errorDetail: String?
         /// The accounts that did not answer the candidate search while others did (ofs-o8t), by position and error kind
         /// only; absent when every account answered.
         var accountsUnanswered: [UnansweredAccountAnswer]?
@@ -41,18 +46,20 @@ struct CredentialProbe: Sendable {
             case provider, origin, candidates, resolved, error
             case stateBefore = "state_before", stateAfter = "state_after", withUsername = "with_username"
             case withOneTimeCode = "with_one_time_code", candidatesMs = "candidates_ms", resolveMs = "resolve_ms"
-            case failedStep = "failed_step", errorKind = "error_kind", accountsUnanswered = "accounts_unanswered"
+            case failedStep = "failed_step", errorKind = "error_kind", errorDetail = "error_detail"
+            case accountsUnanswered = "accounts_unanswered"
         }
     }
 
-    /// An account that did not answer, as the answer gives it: its position in the person's list and the error's kind,
-    /// never its name or the error's text.
+    /// An account that did not answer, as the answer gives it: its position in the person's list, the error's kind and
+    /// the provider's scrubbed detail when it has one, never its name or the error's text.
     struct UnansweredAccountAnswer: Encodable, Equatable, Sendable {
         var position: Int
         var errorKind: String
+        var detail: String?
 
         enum CodingKeys: String, CodingKey {
-            case position
+            case position, detail
             case errorKind = "error_kind"
         }
     }
@@ -75,11 +82,13 @@ struct CredentialProbe: Sendable {
             let search = try await provider.searchCandidates(for: origin)
             found = search.candidates
             if !search.unanswered.isEmpty {
-                answer.accountsUnanswered = search.unanswered.map { UnansweredAccountAnswer(position: $0.position, errorKind: $0.error.kind) }
+                answer.accountsUnanswered = search.unanswered.map {
+                    UnansweredAccountAnswer(position: $0.position, errorKind: $0.error.kind, detail: provider.scrubbedDetail(of: $0.error))
+                }
             }
         } catch {
             answer.candidatesMs = Self.milliseconds(clock.now - listStart)
-            Self.record(error, step: "candidates", in: &answer)
+            record(error, step: "candidates", in: &answer)
             answer.stateAfter = provider.state().name
             return answer
         }
@@ -94,7 +103,7 @@ struct CredentialProbe: Sendable {
                 answer.resolved = true
             } catch {
                 answer.resolved = false
-                Self.record(error, step: "resolve", in: &answer)
+                record(error, step: "resolve", in: &answer)
             }
             answer.resolveMs = Self.milliseconds(clock.now - readStart)
         }
@@ -102,7 +111,7 @@ struct CredentialProbe: Sendable {
         return answer
     }
 
-    private static func record(_ error: CredentialError, step: String, in answer: inout Answer) {
+    private func record(_ error: CredentialError, step: String, in answer: inout Answer) {
         answer.failedStep = step
         let sayable = switch error {
         case .notConfigured, .locked, .approvalRequired, .timedOut, .unavailable, .rateLimited, .canceled: true
@@ -110,6 +119,7 @@ struct CredentialProbe: Sendable {
         }
         answer.errorKind = error.kind
         answer.error = sayable ? error.description : nil
+        answer.errorDetail = provider.scrubbedDetail(of: error)
     }
 
     private static func milliseconds(_ duration: Duration) -> Int {

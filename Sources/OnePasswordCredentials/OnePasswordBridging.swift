@@ -2,18 +2,39 @@ import Credentials
 import Foundation
 import OnePasswordBridge
 
-/// A bridge call that failed: the bridge's error code and message (opbridge.h lists the codes). Never carries a
+/// A bridge call that failed: the bridge's error code, message and detail (opbridge.h lists the codes). Never carries a
 /// secret value.
 struct BridgeFailure: Error, Equatable, Sendable {
     var code: String
     var message: String
     /// True when the bridge refused the request before the SDK ran (`OPBRIDGE_BAD_REQUEST`).
     var isBadRequest: Bool
+    /// The bridge's description of an SDK error without its text (`BridgeError.detail`); nil when it gave none.
+    var detail: String?
 
-    init(code: String, message: String, isBadRequest: Bool = false) {
+    init(code: String, message: String, isBadRequest: Bool = false, detail: String? = nil) {
         self.code = code
         self.message = message
         self.isBadRequest = isBadRequest
+        self.detail = detail
+    }
+
+    /// What logs and the dev probe may say about this failure: the bridge's code, whether the bridge refused the request
+    /// itself, and the bridge's detail with every character outside a narrow set dropped (it is built from fixed words,
+    /// Go type names and numbers; never the message, which may name an item, a vault, an account or a website). At most
+    /// 300 characters.
+    var scrubbedDetail: String {
+        var words = ["bridge=" + Self.scrub(code)]
+        if isBadRequest { words.append("bad_request") }
+        if let detail, !detail.isEmpty { words.append(Self.scrub(detail)) }
+        return String(words.joined(separator: " ").prefix(300))
+    }
+
+    /// `text` with only ASCII letters, digits, spaces and `_ - = . * > / , :` kept.
+    static func scrub(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter { scalar in
+            scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || " _-=.*>/,:".unicodeScalars.contains(scalar))
+        }))
     }
 
     /// The codes the bridge's SDK calls return.
@@ -172,7 +193,7 @@ struct LiveBridge: OnePasswordBridging {
         do {
             return .success(try body())
         } catch let error as OnePasswordBridge.BridgeError {
-            return .failure(BridgeFailure(code: error.code, message: error.message, isBadRequest: error.isBadRequest))
+            return .failure(BridgeFailure(code: error.code, message: error.message, isBadRequest: error.isBadRequest, detail: error.detail))
         } catch {
             return .failure(BridgeFailure(code: "failed", message: "the bridge call failed: \(error)"))
         }

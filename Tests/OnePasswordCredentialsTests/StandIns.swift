@@ -75,6 +75,15 @@ final class StandInBridge: OnePasswordBridging, Sendable {
         var itemsByAccount: [String: [OnePasswordBridge.ItemOverview]] = [:]
         /// The account each client handle was created for.
         var handleAccounts: [UInt64: String] = [:]
+        /// Item lists scripted for one account's clients, played before the shared `list` queue.
+        var listByAccount: [String: [Behavior<[OnePasswordBridge.ItemOverview]>]] = [:]
+        /// When set, an item list fails while another account's list overlaps it, as two lists at once did at a sitting
+        /// (ofs-cel); each list then stays in the bridge this long, so an overlap has time to happen.
+        var overlappingListsFail: Duration?
+        var listsInFlight: [UInt64] = []
+        var overlappedLists: Set<UInt64> = []
+        /// The most item lists that were in the bridge at once.
+        var mostListsAtOnce = 0
     }
 
     private let state = Mutex(State())
@@ -96,6 +105,16 @@ final class StandInBridge: OnePasswordBridging, Sendable {
     func setDefaultDetails(_ details: OnePasswordBridge.ItemDetails) { state.withLock { $0.defaultDetails = details } }
     func setDefaultWebsites(_ websites: [OnePasswordBridge.Website]) { state.withLock { $0.defaultWebsites = websites } }
     func script(create: Behavior<UInt64>, forAccount account: String) { state.withLock { $0.createByAccount[account, default: []].append(create) } }
+    func script(list: Behavior<[OnePasswordBridge.ItemOverview]>, forAccount account: String) {
+        state.withLock { $0.listByAccount[account, default: []].append(list) }
+    }
+    /// Makes an item list fail with "failed" whenever another account's list is in the bridge at the same time; each list
+    /// stays `hold` (real time) in the bridge.
+    func failOverlappingLists(hold: Duration = .milliseconds(150)) { state.withLock { $0.overlappingListsFail = hold } }
+    var mostListsAtOnce: Int { state.withLock { $0.mostListsAtOnce } }
+    /// The failure an overlapping list gets: the SDK's words would be withheld; the detail is what the bridge says.
+    static let overlapFailure = BridgeFailure(code: "failed", message: "Overlap Title Alpha could not be listed",
+                                              detail: "step=items-list vault=1/1 sdk_error=*errors.errorString words=busy")
     func setItems(_ items: [OnePasswordBridge.ItemOverview], forAccount account: String) { state.withLock { $0.itemsByAccount[account] = items } }
     /// The handles created for an account, in order.
     func handles(of account: String) -> [UInt64] {
@@ -141,12 +160,32 @@ final class StandInBridge: OnePasswordBridging, Sendable {
     }
 
     func listItems(client: UInt64, deadline: Duration) -> Result<[OnePasswordBridge.ItemOverview], BridgeFailure> {
-        let (behavior, items) = state.withLock { state in
+        typealias Plan = (behavior: Behavior<[OnePasswordBridge.ItemOverview]>?, items: [OnePasswordBridge.ItemOverview], hold: Duration?)
+        let (behavior, items, hold) = state.withLock { state -> Plan in
             state.calls.append(.list(client: client, deadline: deadline))
-            let items = state.handleAccounts[client].flatMap { state.itemsByAccount[$0] } ?? state.defaultItems
-            return (state.list.isEmpty ? nil : state.list.removeFirst(), items)
+            let account = state.handleAccounts[client]
+            let items = account.flatMap { state.itemsByAccount[$0] } ?? state.defaultItems
+            if let hold = state.overlappingListsFail {
+                if !state.listsInFlight.isEmpty { state.overlappedLists.formUnion(state.listsInFlight + [client]) }
+                state.listsInFlight.append(client)
+                state.mostListsAtOnce = max(state.mostListsAtOnce, state.listsInFlight.count)
+                return (nil, items, hold)
+            }
+            state.mostListsAtOnce = max(state.mostListsAtOnce, 1)
+            if let account, var scripted = state.listByAccount[account], !scripted.isEmpty {
+                let first = scripted.removeFirst()
+                state.listByAccount[account] = scripted
+                return (first, items, nil)
+            }
+            return (state.list.isEmpty ? nil : state.list.removeFirst(), items, nil)
         }
-        return play(behavior) { .success(items) }
+        guard let hold else { return play(behavior) { .success(items) } }
+        Thread.sleep(forTimeInterval: Double(hold.components.seconds) + Double(hold.components.attoseconds) / 1e18)
+        let overlapped = state.withLock { state -> Bool in
+            state.listsInFlight.removeAll { $0 == client }
+            return state.overlappedLists.remove(client) != nil
+        }
+        return overlapped ? .failure(Self.overlapFailure) : .success(items)
     }
 
     func itemDetails(client: UInt64, item: ItemReference, deadline: Duration) -> Result<OnePasswordBridge.ItemDetails, BridgeFailure> {

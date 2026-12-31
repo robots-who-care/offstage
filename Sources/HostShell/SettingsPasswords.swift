@@ -6,7 +6,7 @@ import AppKit
 public enum SettingsPasswords {
     /// One account as the file lists it.
     public struct Account: Equatable, Sendable {
-        /// The account as the password manager shows it, or its ID.
+        /// The account's email as the password manager lists it (its name or ID works too): whatever the person typed.
         public var account: String
         /// The person's short name for it; empty for none.
         public var label: String
@@ -35,12 +35,15 @@ public enum SettingsPasswords {
 
     /// An account's state, in the words the pane shows.
     public enum StateKind: String, Equatable, Sendable {
-        case notSetUp, needsApproval, ready, locked, unavailable
+        /// `notChecked`: listed, but no call for it has succeeded in this run (no Check yet, or none answered), so nothing
+        /// says yet that it works.
+        case notSetUp, notChecked, needsApproval, ready, locked, unavailable
 
         /// The state line's first words.
         public var words: String {
             switch self {
             case .notSetUp: "Not set up"
+            case .notChecked: "Not checked yet"
             case .needsApproval: "Needs approval"
             case .ready: "Ready"
             case .locked: "Locked"
@@ -108,7 +111,7 @@ public struct SettingsPasswordsSource {
     }
 }
 
-/// One account's row in the 1Password group's table: the account field, the short-name field, and the status (the
+/// One account's row in the 1Password group's table: the email field, the short-name field, and the status (the
 /// account's state line and, after a Check, what it found), each in the cell view of its column. The views live as long
 /// as the row, so the state lines change in place and a field being edited keeps its focus.
 @MainActor
@@ -127,10 +130,12 @@ final class PasswordsAccountRow {
     let accountCell: NSTableCellView
     let labelCell: NSTableCellView
     let statusCell: NSTableCellView
+    /// The row's place in the table, from 1, which its VoiceOver labels name.
+    private(set) var position = 0
 
     init(position: Int, account: SettingsPasswords.Account) {
         accountField.stringValue = account.account
-        accountField.placeholderString = "Account name or ID"
+        accountField.placeholderString = PasswordsSettingsGroup.accountColumn
         labelField.stringValue = account.label
         labelField.placeholderString = "Optional"
         for field in [accountField, labelField] {
@@ -138,14 +143,9 @@ final class PasswordsAccountRow {
             field.drawsBackground = false
             field.lineBreakMode = .byTruncatingTail
             field.cell?.sendsActionOnEndEditing = true
-            field.tag = position - 1
         }
         checkLabel.isHidden = true
         checkLabel.textColor = .secondaryLabelColor
-        accountField.setAccessibilityLabel("Account \(position), its name or ID as 1Password shows it")
-        labelField.setAccessibilityLabel("Short name for account \(position)")
-        stateLabel.setAccessibilityLabel("State of account \(position)")
-        checkLabel.setAccessibilityLabel("Check result for account \(position)")
         let status = NSStackView(views: [stateLabel, checkLabel])
         status.orientation = .vertical
         status.alignment = .leading
@@ -153,6 +153,22 @@ final class PasswordsAccountRow {
         accountCell = Self.cell(accountField)
         labelCell = Self.cell(labelField)
         statusCell = Self.cell(status)
+        move(to: position)
+    }
+
+    /// Gives the row its place: its VoiceOver labels name the account by position.
+    func move(to position: Int) {
+        guard position != self.position else { return }
+        self.position = position
+        accountField.setAccessibilityLabel("Email for account \(position)")
+        labelField.setAccessibilityLabel("Short name for account \(position)")
+        stateLabel.setAccessibilityLabel("State of account \(position)")
+        checkLabel.setAccessibilityLabel("Check result for account \(position)")
+    }
+
+    /// The field of the row being edited now, if one is.
+    var editingField: NSTextField? {
+        [accountField, labelField].first { $0.currentEditor() != nil }
     }
 
     /// The row's height with the status cell `statusWidth` wide: the taller of a field and the status lines (they wrap
@@ -192,44 +208,55 @@ final class PasswordsAccountRow {
     }
 }
 
-/// The 1Password group of the General pane (ofs-o8t): the 1Password accounts Offstage fills from, in a table (account,
+/// The 1Password group of the General pane (ofs-o8t): the 1Password accounts Offstage fills from, in a table (email,
 /// short name, status), with + and − below it and Check for the selected account. One gray line says the accounts are
 /// searched together; the setup steps are behind the group's help button.
 ///
-/// - The accounts are `credentials.json`'s list, read through the source. A change is written as soon as a field ends
-///   editing (Return, Tab or leaving it) and applies to the next call, with no restart.
-/// - + opens one new row, selected and focused; it is written once its account field holds a name that keeps the rules.
-///   An account already listed, an empty one or one with stray white space is refused with the reason, and nothing is
-///   written. − takes the selected account off the list (on the new row it only closes it).
-/// - Check is the person's own first call for the selected saved account; while it runs the row says 1Password may ask
-///   for approval, and afterward it shows the count it found or why it failed. One Check per account at a time.
+/// - The accounts are `credentials.json`'s list, read through the source. Each is entered by its email as 1Password
+///   lists it (whatever the person types is kept: the password manager also takes an account's name or ID).
+/// - No Return is needed: a field's text is written when the field ends editing (Return, Tab or leaving it), and also
+///   when the person clicks Check, + or −, selects another row, switches pane or closes the window, so a typed value is
+///   never lost. A change applies to the next call, with no restart.
+/// - Saving never ends the person's editing or moves focus: a write or the state refresh changes only the rows and
+///   fields that differ, leaves a field being edited alone, and adds or removes a row without reloading the others.
+/// - + opens one new row, selected and focused; it is written once its email field holds an account that keeps the
+///   rules. An account already listed, an empty one or one with stray white space is refused with the reason, and
+///   nothing is written. − takes the selected account off the list (on the new row it only closes it).
+/// - Check is the person's own first call for the selected account (the new row is written first); while it runs the
+///   row says 1Password may ask for approval, and afterward it shows the count it found or why it failed. One Check per
+///   account at a time. Until a call for an account succeeds, its state reads not checked yet.
 /// - A file the pane cannot keep is never overwritten: the group shows why and offers no change.
 /// - Log lines name accounts by position, never by name.
 @MainActor
-final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     static let heading = "1Password"
     /// What the help button explains, for its accessibility label.
     static let helpTopic = "1Password accounts"
-    /// Where 1Password shows each account's name. One phrase, so the guidance is corrected in one place.
-    static let whereNamesShow = "at the top of the sidebar in the 1Password app"
+    /// Where 1Password lists each account's email. One phrase, so the guidance is corrected in one place.
+    static let whereEmailsShow = "the account menu > Manage Accounts…, under the account's name"
+    /// The 1Password setting the SDK needs.
+    static let integrationSetting = "Integrate with 1Password SDKs"
     /// The group's one gray line.
     static let note = "Accounts are searched together."
     static let helpHeading = "Adding a 1Password account"
     /// The setup steps, behind the help button.
     static let helpParagraphs = [
-        "1. Click +, type the account's name as 1Password shows it \(whereNamesShow), or the account's ID, and press Return.",
-        "2. With the account selected, click Check. 1Password asks you to approve Offstage, once for each account.",
+        "1. In 1Password, turn on “\(integrationSetting)” in Settings > Developer.",
+        "2. Click + and type the account's email as 1Password lists it: \(whereEmailsShow).",
+        "3. Click Check. 1Password asks you to approve Offstage, once for each account.",
         "The short name (for example personal or work) is what an agent's sign-in choices show for the account; left "
-            + "empty, they show the name you typed.",
+            + "empty, they show the email.",
     ]
     static var helpText: String { helpParagraphs.joined(separator: "\n") }
-    static let accountColumn = "Account name or ID"
+    static let accountColumn = "Email"
     static let labelColumn = "Short name"
     static let statusColumn = "Status"
-    static let noAccounts = "No account yet: click + to add one."
-    static let draftState = SettingsPasswords.State(kind: .notSetUp, detail: "type the account's name or ID, then press Return")
+    static let noAccounts = "No account yet: click + and type its email."
+    static let draftState = SettingsPasswords.State(kind: .notSetUp, detail: "type the account's email")
     static let checkingText = "Checking… If 1Password asks, approve Offstage there."
     static let unavailableText = "Passwords are not available in this run."
+    /// The refusal for an email emptied on a saved row.
+    static let emptyAccount = "The email can't be empty; click − to take the account off the list."
     static let accountWidth: CGFloat = 170
     static let labelWidth: CGFloat = 100
     /// The most rows the table shows before it scrolls.
@@ -279,6 +306,9 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
     private(set) var checkOutcomes: [String: SettingsPasswords.CheckOutcome] = [:]
     /// The task of the last Check started, so a test can wait for it.
     private(set) var lastCheck: Task<Void, Never>?
+    /// How many times the table reloaded every row (the first build, a file changed elsewhere, a lock); a test checks
+    /// that a save or a refresh does not.
+    private(set) var reloads = 0
     /// Called when the group's height may have changed (rows added or removed, a status line grown), so the window can
     /// fit it.
     var onLayoutChange: (@MainActor () -> Void)?
@@ -289,6 +319,18 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
     private var rowHeights: [CGFloat] = []
     private var hasBuiltRows = false
     private var stateTimer: Timer?
+
+    /// A field being edited, by the account its row shows, so it can be found again after the rows are made anew.
+    private struct EditingSpot {
+        enum Row: Equatable {
+            case saved(String)
+            case draft
+        }
+
+        var row: Row
+        var isAccount: Bool
+        var text: String
+    }
 
     init(source: SettingsPasswordsSource?, log: @escaping @MainActor (String) -> Void) {
         self.source = source
@@ -380,8 +422,10 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
         }
     }
 
-    /// Reads the accounts again. The rows are rebuilt only when the file's list changed, so a field being edited keeps
-    /// its focus; the state lines are read every time.
+    /// Reads the accounts again. While the file lists as many accounts as there are saved rows, the rows stay and only
+    /// the fields that differ change (never one being edited); the rows are made anew only when the file's list grew or
+    /// shrank elsewhere or the file became usable or unusable, and then a field being edited gets its focus and text back.
+    /// The state lines are read every time.
     func refresh() {
         guard let source else {
             SettingsLayout.show(Self.unavailableText, in: problem)
@@ -396,11 +440,26 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
         let lockedChanged = listing.lockedReason != lockedReason
         lockedReason = listing.lockedReason
         if lockedChanged, lockedReason == nil { SettingsLayout.show(nil, in: problem) }
-        if listing.rows != saved || rows.count != saved.count + (draft == nil ? 0 : 1) || lockedChanged {
+        if !hasBuiltRows || lockedChanged || listing.rows.count != saved.count || rows.count != saved.count + (draft == nil ? 0 : 1) {
+            let spot = editingSpot()
             saved = listing.rows
             rebuildRows()
+            if let spot { restore(spot) }
+        } else {
+            saved = listing.rows
+            updateRowsInPlace()
         }
         updateStates()
+    }
+
+    /// The saved rows' fields set to the file's texts where they differ, except a field being edited.
+    private func updateRowsInPlace() {
+        for (row, account) in zip(rows, saved) {
+            for (field, text) in [(row.accountField, account.account), (row.labelField, account.label)]
+            where field.currentEditor() == nil && field.stringValue != text {
+                field.stringValue = text
+            }
+        }
     }
 
     /// Makes the rows again from the saved accounts and the new row, then selects `selection` (nil keeps the selected
@@ -410,15 +469,9 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
         if !hasBuiltRows, selection == nil, selected < 0 { selected = 0 }
         hasBuiltRows = true
         let shown = saved + (draft.map { [$0] } ?? [])
-        rows = shown.enumerated().map { index, account in
-            let row = PasswordsAccountRow(position: index + 1, account: account)
-            row.accountField.target = self
-            row.accountField.action = #selector(accountEdited(_:))
-            row.labelField.target = self
-            row.labelField.action = #selector(labelEdited(_:))
-            return row
-        }
+        rows = shown.enumerated().map { index, account in makeRow(position: index + 1, account: account) }
         rowHeights = []
+        reloads += 1
         table.reloadData()
         if rows.indices.contains(selected) {
             table.selectRowIndexes([selected], byExtendingSelection: false)
@@ -428,7 +481,43 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
         updateRowHeights(force: true)
     }
 
-    /// The state lines, the Check lines and which controls are enabled, from what is known now.
+    private func makeRow(position: Int, account: SettingsPasswords.Account) -> PasswordsAccountRow {
+        let row = PasswordsAccountRow(position: position, account: account)
+        row.accountField.target = self
+        row.accountField.action = #selector(accountEdited(_:))
+        row.accountField.delegate = self
+        row.labelField.target = self
+        row.labelField.action = #selector(labelEdited(_:))
+        row.labelField.delegate = self
+        return row
+    }
+
+    /// The field being edited now, by its row's account, with the text typed so far.
+    private func editingSpot() -> EditingSpot? {
+        for (index, row) in rows.enumerated() {
+            guard let field = row.editingField else { continue }
+            let key: EditingSpot.Row = saved.indices.contains(index) ? .saved(saved[index].account) : .draft
+            return EditingSpot(row: key, isAccount: field === row.accountField, text: field.stringValue)
+        }
+        return nil
+    }
+
+    /// Puts the focus back in the field `spot` names, with its text, when its row is still shown.
+    private func restore(_ spot: EditingSpot) {
+        let index: Int? = switch spot.row {
+        case .saved(let account): saved.firstIndex { $0.account == account }
+        case .draft: draft == nil ? nil : saved.count
+        }
+        guard let index, rows.indices.contains(index), let window = table.window else { return }
+        let field = spot.isAccount ? rows[index].accountField : rows[index].labelField
+        _ = table.view(atColumn: spot.isAccount ? 0 : 1, row: index, makeIfNecessary: true)
+        field.stringValue = spot.text
+        guard window.makeFirstResponder(field) else { return }
+        field.currentEditor()?.selectedRange = NSRange(location: (spot.text as NSString).length, length: 0)
+    }
+
+    /// The state lines, the Check lines and which controls are enabled, from what is known now. Never touches a field's
+    /// text, so a field being edited keeps its editor.
     func updateStates() {
         guard let source else { return }
         let editable = lockedReason == nil
@@ -436,20 +525,39 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
             let isDraft = index >= saved.count
             let account = isDraft ? nil : saved[index].account
             let state = account.map { source.state($0) } ?? Self.draftState
-            row.stateLabel.stringValue = state.line
+            if row.stateLabel.stringValue != state.line { row.stateLabel.stringValue = state.line }
             row.stateLabel.textColor = state.kind == .ready ? .secondaryLabelColor : .labelColor
             if let account, checking.contains(account) {
                 SettingsLayout.show(Self.checkingText, in: row.checkLabel)
             } else {
                 SettingsLayout.show(account.flatMap { checkOutcomes[$0] }.map(Self.checkLine), in: row.checkLabel)
             }
-            row.accountField.isEditable = editable
-            row.labelField.isEditable = editable
+            for field in [row.accountField, row.labelField] where field.isEditable != editable {
+                field.isEditable = editable
+            }
         }
+        if let lockedReason {
+            SettingsLayout.show("\(lockedReason). Offstage won't change the file; fix or remove it, and the accounts show "
+                + "here again.", in: problem)
+        }
+        updateControls()
+        updateRowHeights()
+    }
+
+    /// Which of Check, + and − are enabled, and their VoiceOver labels, for the selected row. Check and + also work on
+    /// the new row once its email field holds text: the click writes it first.
+    private func updateControls() {
+        guard source != nil else { return }
+        let editable = lockedReason == nil
         let selected = table.selectedRow
-        let selectedAccount = saved.indices.contains(selected) ? saved[selected].account : nil
-        checkButton.isEnabled = editable && selectedAccount.map { !checking.contains($0) } ?? false
+        let draftTyped = draft != nil && !typedDraftAccount.isEmpty
+        if saved.indices.contains(selected) {
+            checkButton.isEnabled = editable && !checking.contains(saved[selected].account)
+        } else {
+            checkButton.isEnabled = editable && selected == saved.count && draftTyped
+        }
         addRemove.setEnabled(editable && rows.indices.contains(selected), forSegment: Segment.remove)
+        addRemove.setEnabled(editable && (draft == nil || draftTyped), forSegment: Segment.add)
         // VoiceOver names the account Check and − act on, by position, as each row's own labels do.
         let position = rows.indices.contains(selected) ? selected + 1 : nil
         SettingsAccessibility.set(position.map { "Check account \($0)" } ?? "Check the selected account", for: checkButton)
@@ -458,12 +566,12 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
             addRemove.setImage(Self.segmentImage(NSImage.removeTemplateName, label: removeLabel), forSegment: Segment.remove)
         }
         noAccountsLabel.isHidden = !rows.isEmpty || !editable
-        addRemove.setEnabled(editable && draft == nil, forSegment: Segment.add)
-        if let lockedReason {
-            SettingsLayout.show("\(lockedReason). Offstage won't change the file; fix or remove it, and the accounts show "
-                + "here again.", in: problem)
-        }
-        updateRowHeights()
+    }
+
+    /// What the new row's email field holds now, typed or written, trimmed; empty without a new row.
+    private var typedDraftAccount: String {
+        guard draft != nil, let row = rows.last else { return "" }
+        return row.accountField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Measures the rows again and, when a height changed, tells the table and fits the table's height to its rows (up
@@ -504,47 +612,91 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
 
     // MARK: Changes
 
-    /// + or −.
+    /// + or −. Which segment was clicked is read first: the write below updates the control (its − label follows the
+    /// selection), which can clear a momentary control's selected segment.
     @objc func addOrRemove(_ sender: NSSegmentedControl) {
-        if sender.selectedSegment == Segment.add { addAccount() } else { remove(row: table.selectedRow) }
+        addOrRemove(segment: sender.selectedSegment)
     }
 
-    /// Opens the new row (one at a time), selected, and focused when the window is on screen.
+    /// + (`Segment.add`) or − (any other segment), after writing a field being edited.
+    func addOrRemove(segment: Int) {
+        commitPendingEdits()
+        if segment == Segment.add { addAccount() } else { remove(row: table.selectedRow) }
+    }
+
+    /// Writes the text of the field being edited now, as leaving it would: before Check, + and −, another row, another
+    /// pane or a closed window, so a typed value is never lost. The field keeps its editor (and its text when refused).
+    func commitPendingEdits() {
+        for (index, row) in rows.enumerated() {
+            guard let field = row.editingField else { continue }
+            if field === row.accountField {
+                commitAccount(row: index, text: field.stringValue)
+            } else {
+                commitLabel(row: index, text: field.stringValue)
+            }
+            return
+        }
+    }
+
+    /// Opens the new row (one at a time; a new row with an email typed is written first), selected, and focused when the
+    /// window is on screen. The other rows stay as they are: a field being edited there keeps its editor.
     func addAccount() {
-        guard source != nil, lockedReason == nil, draft == nil else { return }
-        draft = SettingsPasswords.Account(account: "")
-        let index = saved.count
-        rebuildRows(selecting: index)
+        guard source != nil, lockedReason == nil else { return }
+        if draft != nil, !typedDraftAccount.isEmpty { commitAccount(row: saved.count, text: typedDraftAccount) }
+        guard draft == nil, rows.count == saved.count else { return }
+        let account = SettingsPasswords.Account(account: "")
+        draft = account
+        let index = rows.count
+        rows.append(makeRow(position: index + 1, account: account))
+        table.insertRows(at: [index], withAnimation: [])
+        table.selectRowIndexes([index], byExtendingSelection: false)
         updateStates()
-        guard let window = table.window, rows.indices.contains(index) else { return }
+        guard let window = table.window else { return }
         table.scrollRowToVisible(index)
         _ = table.view(atColumn: 0, row: index, makeIfNecessary: true)
         window.makeFirstResponder(rows[index].accountField)
     }
 
-    /// Return or leaving an account field. The save rebuilds the rows, so it runs on the next turn of the main queue,
-    /// after the field has ended editing.
+    /// Return or leaving an email field. Written on the next turn of the main queue, after the field has ended editing;
+    /// the row is found by its field then, so a row removed meanwhile writes nothing.
     @objc func accountEdited(_ sender: NSTextField) {
-        let row = sender.tag, text = sender.stringValue
-        DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated { self?.commitAccount(row: row, text: text) }
+        let text = sender.stringValue
+        DispatchQueue.main.async { [weak self, weak sender] in
+            MainActor.assumeIsolated {
+                guard let self, let sender, let row = self.rows.firstIndex(where: { $0.accountField === sender }) else { return }
+                self.commitAccount(row: row, text: text)
+            }
         }
     }
 
     @objc func labelEdited(_ sender: NSTextField) {
-        let row = sender.tag, text = sender.stringValue
-        DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated { self?.commitLabel(row: row, text: text) }
+        let text = sender.stringValue
+        DispatchQueue.main.async { [weak self, weak sender] in
+            MainActor.assumeIsolated {
+                guard let self, let sender, let row = self.rows.firstIndex(where: { $0.labelField === sender }) else { return }
+                self.commitLabel(row: row, text: text)
+            }
         }
     }
 
-    /// Check, for the selected account.
+    /// Typing in a field: Check and + follow whether the new row's email holds text.
+    func controlTextDidChange(_ notification: Notification) {
+        updateControls()
+    }
+
+    /// Check, for the selected account; a field being edited (the new row's email included) is written first.
     @objc func checkClicked(_ sender: Any?) {
-        check(row: table.selectedRow)
+        commitPendingEdits()
+        let selected = table.selectedRow
+        if selected == saved.count, draft != nil, !typedDraftAccount.isEmpty {
+            commitAccount(row: selected, text: typedDraftAccount)
+        }
+        check(row: selected)
     }
 
     /// The account typed into row `row`: written when it keeps the rules and is not listed already; otherwise the
-    /// reason is shown and nothing is written (a saved row gets its account back; the new row keeps what was typed).
+    /// reason is shown and nothing is written (a saved row gets its account back once its field is no longer edited;
+    /// the new row keeps what was typed).
     func commitAccount(row: Int, text: String) {
         guard let source, lockedReason == nil, rows.indices.contains(row) else { return }
         let account = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -553,11 +705,15 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
             draft?.account = account
             guard !account.isEmpty else { return }
         } else if account == saved[row].account {
-            rows[row].accountField.stringValue = account
+            setUnlessEditing(rows[row].accountField, to: account)
             return
         }
-        if let reason = account.isEmpty ? "can't be empty; use Remove to take an account off the list" : source.accountProblem(account) {
-            refuse("The account \(reason).", row: row, isDraft: isDraft)
+        if account.isEmpty {
+            refuse(Self.emptyAccount, row: row, isDraft: isDraft)
+            return
+        }
+        if let reason = source.accountProblem(account) {
+            refuse("The email \(reason).", row: row, isDraft: isDraft)
             return
         }
         if let other = saved.indices.first(where: { $0 != row && saved[$0].account == account }) {
@@ -571,7 +727,12 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
             checkOutcomes[saved[row].account] = nil
             accounts[row].account = account
         }
-        if save(accounts, what: "account \(row + 1)'s name"), isDraft { draft = nil }
+        if save(accounts, what: "account \(row + 1)'s email") {
+            // The file lists them now. The new row becomes a saved row in place (the same row views, so a field being
+            // edited elsewhere keeps its editor); `refresh` reads the file back for the rows' places in it.
+            saved = accounts
+            if isDraft { draft = nil }
+        }
         refresh()
     }
 
@@ -582,7 +743,7 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
         let label = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let reason = source.labelProblem(label) {
             SettingsLayout.show("The short name \(reason).", in: problem)
-            rows[row].labelField.stringValue = row < saved.count ? saved[row].label : draft?.label ?? ""
+            setUnlessEditing(rows[row].labelField, to: row < saved.count ? saved[row].label : draft?.label ?? "")
             return
         }
         guard row < saved.count else {
@@ -596,21 +757,32 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
         refresh()
     }
 
-    /// Takes row `row` off the list (the new row is only closed). Nothing is selected afterward, so a second − does not
-    /// take another account by accident.
+    /// Takes row `row` off the list (the new row is only closed), removing only that row from the table. Nothing is
+    /// selected afterward, so a second − does not take another account by accident.
     func remove(row: Int) {
         guard lockedReason == nil, rows.indices.contains(row) else { return }
         guard row < saved.count else {
             draft = nil
-            rebuildRows(selecting: -1)
+            removeRow(at: row)
             updateStates()
             return
         }
         var accounts = saved
         let removed = accounts.remove(at: row)
         checkOutcomes[removed.account] = nil
-        if save(accounts, what: "the list without account \(row + 1)") { table.deselectAll(nil) }
+        if save(accounts, what: "the list without account \(row + 1)") { removeRow(at: row) }
         refresh()
+    }
+
+    /// Removes one row from the table without reloading the others, renumbers the rest, and selects nothing.
+    private func removeRow(at index: Int) {
+        rows.remove(at: index)
+        if index < saved.count { saved.remove(at: index) }
+        if rowHeights.indices.contains(index) { rowHeights.remove(at: index) }
+        table.removeRows(at: [index], withAnimation: [])
+        for (offset, row) in rows.enumerated() { row.move(to: offset + 1) }
+        table.deselectAll(nil)
+        updateRowHeights(force: true)
     }
 
     /// The person's Check for saved row `row`: runs the source's check, then shows its outcome and the new state.
@@ -637,7 +809,13 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
 
     private func refuse(_ reason: String, row: Int, isDraft: Bool) {
         SettingsLayout.show(reason, in: problem)
-        if !isDraft { rows[row].accountField.stringValue = saved[row].account }
+        if !isDraft { setUnlessEditing(rows[row].accountField, to: saved[row].account) }
+    }
+
+    /// Sets a field's text unless the person is editing it (their text stays until they leave the field).
+    private func setUnlessEditing(_ field: NSTextField, to text: String) {
+        guard field.currentEditor() == nil, field.stringValue != text else { return }
+        field.stringValue = text
     }
 
     /// Writes `accounts`; on failure says so and leaves the file as it was.
@@ -674,7 +852,9 @@ final class PasswordsSettingsGroup: NSObject, NSTableViewDataSource, NSTableView
         rowHeights.indices.contains(row) ? rowHeights[row] : tableView.rowHeight
     }
 
+    /// Another row selected: a field being edited is written first.
     func tableViewSelectionDidChange(_ notification: Notification) {
+        commitPendingEdits()
         updateStates()
     }
 

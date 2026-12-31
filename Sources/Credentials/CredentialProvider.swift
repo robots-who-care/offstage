@@ -31,12 +31,20 @@ public protocol CredentialProvider: Sendable {
 
     /// The current one-time code of an item, bound to the frame's origin the same way.
     func oneTimeCode(for item: CredentialItemID, boundTo origin: CredentialOrigin) async throws(CredentialError) -> OneTimeCode
+
+    /// What this provider can say about an error it threw recently beyond the error's text, in words safe for any log or
+    /// answer: the password manager's error code or type and the step that failed, never an item, vault, account,
+    /// website or value. For `failed` errors, whose text is the password manager's own and may name an item, so a
+    /// failure stays diagnosable where the text must be withheld. Nil when the provider has nothing (the default).
+    func scrubbedDetail(of error: CredentialError) -> String?
 }
 
 extension CredentialProvider {
     public func searchCandidates(for origin: CredentialOrigin) async throws(CredentialError) -> CandidateSearch {
         CandidateSearch(candidates: try await candidates(for: origin))
     }
+
+    public func scrubbedDetail(of error: CredentialError) -> String? { nil }
 }
 
 /// What a provider can do right now, as `CredentialProvider.state()` reports it (and `offstage-mcp status --json`).

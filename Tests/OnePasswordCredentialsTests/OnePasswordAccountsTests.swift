@@ -75,7 +75,7 @@ struct OnePasswordSeveralAccountsTests {
         _ = try await fixture.provider.candidates(for: loginOrigin)
         let unknown = SecretRequest(item: CredentialItemID(rawValue: "a9.vault2.itemB"), field: .password, origin: loginOrigin)
         #expect(await outcome { try await fixture.provider.resolve(unknown) }.failure
-            == .notFound("the item's 1Password account is no longer listed in Offstage Settings > General > Passwords"))
+            == .notFound("the item's 1Password account is no longer listed in Offstage Settings > General > 1Password"))
         #expect(!fixture.bridge.calls.contains { if case .password = $0 { true } else { false } })
     }
 
@@ -155,7 +155,7 @@ struct OnePasswordSeveralAccountsTests {
         #expect(fixture.bridge.released == [workHandle])
         #expect(fixture.provider.slot(forAccount: secondPlaceholderAccount) == nil)
         #expect(await outcome { try await fixture.provider.resolve(SecretRequest(item: Self.workID, field: .password, origin: loginOrigin)) }.failure
-            == .notFound("the item's 1Password account is no longer listed in Offstage Settings > General > Passwords"))
+            == .notFound("the item's 1Password account is no longer listed in Offstage Settings > General > 1Password"))
         #expect(fixture.events.all.contains("an account was taken off the list; its 1Password client is released"))
         fixture.writeConfig(Fixture.accountsConfig([(placeholderAccount, "personal"), (secondPlaceholderAccount, "work")]))
         let again = try await fixture.provider.candidates(for: loginOrigin)
@@ -174,7 +174,7 @@ struct OnePasswordSeveralAccountsTests {
         fixture.writeConfig(Fixture.accountsConfig([(placeholderAccount, nil)]))
         _ = try await fixture.provider.candidates(for: loginOrigin)
         gate.open()
-        #expect(await read.value.failure == .unavailable("this 1Password account was taken off the list in Offstage Settings > General > Passwords"))
+        #expect(await read.value.failure == .unavailable("this 1Password account was taken off the list in Offstage Settings > General > 1Password"))
         #expect(await eventually { fixture.bridge.released.contains(70) })
     }
 
@@ -217,7 +217,7 @@ struct OnePasswordSeveralAccountsTests {
         #expect(fixture.events.all.contains("account 2: checked from Settings: 2 items listed"))
         #expect(!fixture.events.all.joined(separator: "\n").contains("placeholder"))
         let unlisted = await outcome { try await fixture.provider.check(account: "not-listed-placeholder") }.failure
-        #expect(unlisted == .notConfigured("this account is not saved yet; type it in Offstage Settings > General > Passwords and press Return"))
+        #expect(unlisted == .notConfigured("this account is not saved yet; type its email in Offstage Settings > General > 1Password"))
     }
 
     @Test("a repeated account is listed once, at its first place")

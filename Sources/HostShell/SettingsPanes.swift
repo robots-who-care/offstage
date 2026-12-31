@@ -202,10 +202,14 @@ protocol SettingsPaneContent: AnyObject {
     func refresh()
     /// Closes any help popover the pane shows (another pane is chosen, or the window closes).
     func closeHelp()
+    /// Writes what a field being edited holds now, as leaving it would (another pane is chosen, or the window closes),
+    /// so a typed value is never lost.
+    func commitEdits()
 }
 
 extension SettingsPaneContent {
     func closeHelp() {}
+    func commitEdits() {}
 }
 
 // MARK: General
@@ -300,6 +304,11 @@ final class GeneralSettingsPane: SettingsPaneContent {
 
     func closeHelp() {
         for button in groups.flatMap(\.helpButtons) { button.closeHelp() }
+    }
+
+    /// The 1Password group's email or short name being edited is written.
+    func commitEdits() {
+        passwords.commitPendingEdits()
     }
 
     func refresh() {

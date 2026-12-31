@@ -58,6 +58,36 @@ private final class PartlyAnsweringProvider: CredentialProvider, @unchecked Send
     }
 }
 
+/// A provider whose search fails with `failed` (its text names an item) and which has a scrubbed detail for it, as the
+/// 1Password provider notes the bridge's description of a failure (ofs-cel). With `partly`, one account answers and the
+/// other's failure comes back unanswered instead.
+private final class FailingWithDetailProvider: CredentialProvider, @unchecked Sendable {
+    let name = "stand-in"
+    static let error = CredentialError.failed("1Password failed: Probe Title Alpha could not be listed")
+    static let detail = "account 1 failed: bridge=failed step=items-list vault=1/2 sdk_error=*errors.errorString words=busy; account 2 failed: bridge=failed step=vaults-list sdk_error=*errors.errorString"
+    let partly: Bool
+    let found: [CredentialCandidate]
+
+    init(partly: Bool, found: [CredentialCandidate] = []) {
+        self.partly = partly
+        self.found = found
+    }
+
+    func state() -> CredentialProviderState { .needsApproval("no approval yet in this run") }
+    func searchCandidates(for origin: CredentialOrigin) async throws(CredentialError) -> CandidateSearch {
+        guard partly else { throw Self.error }
+        return CandidateSearch(candidates: found, unanswered: [UnansweredAccount(position: 2, label: "probe-account-work", error: Self.error)])
+    }
+    func candidates(for origin: CredentialOrigin) async throws(CredentialError) -> [CredentialCandidate] {
+        try await searchCandidates(for: origin).candidates
+    }
+    func resolve(_ request: SecretRequest) async throws(CredentialError) -> SecretValue { SecretValue("value-never-shown-9") }
+    func oneTimeCode(for item: CredentialItemID, boundTo origin: CredentialOrigin) async throws(CredentialError) -> OneTimeCode {
+        throw .notFound("stand-in")
+    }
+    func scrubbedDetail(of error: CredentialError) -> String? { error == Self.error ? Self.detail : nil }
+}
+
 /// `dev-credentials-probe` (ofs-57v.2's sitting): counts, states and times only, answered off the listener's queue.
 @MainActor
 @Suite("Dev credentials probe")
@@ -100,6 +130,25 @@ struct CredentialProbeTests {
         let everyone = try #require(await Self.answer(Self.commands(provider: ScriptedProvider(found: .success(Self.candidates))),
                                                       #"dev-credentials-probe={"origin":"https://example.com"}"#))
         #expect(everyone["accounts_unanswered"] == nil, "absent when every account answered")
+    }
+
+    @Test("a failed error keeps its text withheld but carries the provider's scrubbed detail, for the error and an unanswered account (ofs-cel)")
+    func failedDetail() async throws {
+        let failed = try #require(await Self.answer(Self.commands(provider: FailingWithDetailProvider(partly: false)),
+                                                    #"dev-credentials-probe={"origin":"https://example.com"}"#))
+        #expect(failed["failed_step"] as? String == "candidates" && failed["error_kind"] as? String == "failed")
+        #expect(failed["error"] == nil, "the text may name an item")
+        #expect(failed["error_detail"] as? String == FailingWithDetailProvider.detail)
+        let partly = try #require(await Self.answer(Self.commands(provider: FailingWithDetailProvider(partly: true, found: Self.candidates)),
+                                                    #"dev-credentials-probe={"origin":"https://example.com"}"#))
+        #expect(partly["candidates"] as? Int == 2 && partly["error_detail"] == nil)
+        let unanswered = try #require(partly["accounts_unanswered"] as? [[String: Any]])
+        #expect(unanswered.first?["position"] as? Int == 2 && unanswered.first?["error_kind"] as? String == "failed")
+        #expect(unanswered.first?["detail"] as? String == FailingWithDetailProvider.detail)
+        // A provider with no detail adds none.
+        let plain = try #require(await Self.answer(Self.commands(provider: ScriptedProvider(found: .failure(.failed("Probe Title Beta: no")))),
+                                                   #"dev-credentials-probe={"origin":"https://example.com"}"#))
+        #expect(plain["error_kind"] as? String == "failed" && plain["error_detail"] == nil && plain["error"] == nil)
     }
 
     @Test("it lists one origin's items and reads the first password, answering counts, states and times only")

@@ -6,7 +6,8 @@ import Synchronization
 /// The 1Password credential provider (ofs-57v.2): DesktopAuth through the SDK compiled into the app (ofs-1t4.11). The only module that names 1Password or the SDK's types, besides the bridge itself.
 ///
 /// - **Every listed account** (ofs-o8t): `credentials.json` lists the person's accounts in order
-///   (`OnePasswordAccounts`; Settings writes it, General > Passwords). The provider holds one `SharedClient` per listed
+///   (`OnePasswordAccounts`; Settings writes it, General > 1Password), each by the email 1Password lists it under (a
+///   name or ID works too). The provider holds one `SharedClient` per listed
 ///   account, keyed by the account as typed, each created lazily by the first call that needs it and each with its own
 ///   1Password approval, deadlines and item overview cache. An account taken off the list drops its client (released)
 ///   at the next operation; nothing needs a relaunch. The file is read again on every call and every `state()`.
@@ -16,9 +17,17 @@ import Synchronization
 ///   qualified by the account (`QualifiedItemID`), so `resolve` and `oneTimeCode` go to the account the item is in. An
 ///   account that does not answer is reported with why (`CandidateSearch.unanswered`); the search throws only when no
 ///   account answers, with the error of the first listed account.
+/// - **One item list at a time** (ofs-cel): every account's item list (`listItems`) passes through one provider-wide
+///   `CallGate`, so two accounts never list at once (at a sitting, a search that listed two accounts at once failed every
+///   time, while one list beside another account's item reads worked). Item reads, secrets and codes still overlap. A
+///   list waiting for the gate keeps its own deadline: the wait counts against it.
+/// - **Failures diagnosable:** a call that fails with `failed` logs the bridge's scrubbed detail (its code, the step,
+///   the SDK error's Go types, never the message) by position, and `scrubbedDetail(of:)` gives it for the error after it
+///   was thrown (the dev probe's `error_detail`); when every account fails a search, the detail names each by position.
 /// - **State:** `accountStatuses()` gives each listed account's state (for Settings); `state()` gives one for status:
 ///   ready when every account is ready, else the state of the account that most needs the person (unavailable before
-///   needs approval), with every account's state, by position, in the detail. Logs and status name accounts by position
+///   needs approval), with every account's state, by position, in the detail. An account is ready only once a call on
+///   its live client has succeeded in this run (`noApprovalYet` before). Logs and status name accounts by position
 ///   (account 1, account 2), never by name.
 /// - **Locked Mac:** before every bridge call that could reach 1Password the screen lock is checked
 ///   (`SessionScreenLock`); when locked the call fails at once with "the Mac is locked; try again after unlocking" and
@@ -44,7 +53,10 @@ public final class OnePasswordProvider: CredentialProvider {
     /// What 1Password's approval panel names (the SDK's integration name).
     public static let integrationName = "Offstage"
     /// Where the person sets up accounts, in the words of every not-configured text.
-    public static let settingsPlace = "Offstage Settings > General > Passwords"
+    public static let settingsPlace = "Offstage Settings > General > 1Password"
+    /// An account's state until a call on its client succeeds in this run: no client yet, a client that never came, or
+    /// one that has not answered (Settings shows it as not checked yet).
+    public static var noApprovalYet: CredentialProviderState { SharedClient.noApprovalYet }
     /// What the provider says while no account is listed (no file, no section, an empty list).
     public static let notSetUp = "1Password is not set up: add your 1Password account in \(settingsPlace)"
     /// How many matching items of each account `candidates` reads details for (username, one-time code); the rest
@@ -127,14 +139,14 @@ public final class OnePasswordProvider: CredentialProvider {
         }
 
         init(account: String, token: String, position: Int, bridge: any OnePasswordBridging, runner: DeadlineRunner,
-             clock: any CredentialClock, deadlines: Deadlines, events: @escaping @Sendable (String) -> Void) {
+             clock: any CredentialClock, deadlines: Deadlines, notes: FailureNotes, events: @escaping @Sendable (String) -> Void) {
             self.account = account
             self.token = token
             let place = Place(position)
             self.place = place
             overviews = ItemOverviewCache(lifetime: deadlines.overviewLifetime, clock: clock)
             client = SharedClient(account: account, bridge: bridge, runner: runner, clock: clock,
-                                  possibleLapseAfter: deadlines.possibleLapseAfter,
+                                  possibleLapseAfter: deadlines.possibleLapseAfter, notes: notes, noteKey: token,
                                   events: { line in events("account \(place.position): \(line)") })
         }
 
@@ -163,6 +175,9 @@ public final class OnePasswordProvider: CredentialProvider {
     private let events: @Sendable (String) -> Void
     private let runner: DeadlineRunner
     private let accounts = Mutex(Accounts())
+    /// The gate every account's item list passes through, so at most one runs at a time.
+    let listingGate: CallGate
+    private let notes = FailureNotes()
 
     /// The provider the app runs: the real bridge, the session's lock state, the continuous clock and the
     /// registrable-domain origin matcher. `events` receives fixed phrases about clients, approvals and timeouts (never
@@ -187,6 +202,7 @@ public final class OnePasswordProvider: CredentialProvider {
         self.isInstalled = isInstalled
         self.events = events
         runner = DeadlineRunner(clock: clock, spawn: spawn)
+        listingGate = CallGate(clock: clock)
     }
 
     // MARK: State
@@ -279,12 +295,37 @@ public final class OnePasswordProvider: CredentialProvider {
                 unanswered.append(UnansweredAccount(position: index + 1, label: listed[index].account.candidateLabel, error: error))
             }
         }
-        if unanswered.count == listed.count, let first = unanswered.first { throw first.error }
+        if unanswered.count == listed.count, let first = unanswered.first {
+            noteEveryAccount(unanswered, tokens: listed.map(\.slot.token), for: first.error)
+            throw first.error
+        }
         if !unanswered.isEmpty {
             let reasons = unanswered.map { "account \($0.position) (\($0.error.kind))" }.joined(separator: ", ")
             events("candidates from \(listed.count - unanswered.count) of \(listed.count) accounts; no answer from \(reasons)")
         }
         return CandidateSearch(candidates: candidates, unanswered: unanswered)
+    }
+
+    /// The scrubbed detail noted for a `failed` error this provider threw recently: the bridge's code and its description
+    /// of the SDK error (the step, the error's Go types, words found; never the message). For a search no account
+    /// answered, every account's kind and detail by position. Nil for an error with no note.
+    public func scrubbedDetail(of error: CredentialError) -> String? {
+        notes.detail(of: error)
+    }
+
+    /// When every account failed a search with more than one account: notes, for the error the search throws, each
+    /// account's error kind and noted detail by position ("account 1 failed: bridge=failed ...; account 2 timed_out"),
+    /// so the one error thrown still describes them all. Nothing is noted when no account has a detail.
+    private func noteEveryAccount(_ unanswered: [UnansweredAccount], tokens: [String], for thrown: CredentialError) {
+        guard unanswered.count > 1 else { return }
+        let details = unanswered.map { account in
+            (account, notes.detail(of: account.error, key: tokens.indices.contains(account.position - 1) ? tokens[account.position - 1] : nil))
+        }
+        guard details.contains(where: { $0.1 != nil }) else { return }
+        let combined = details.map { account, detail in
+            "account \(account.position) \(account.error.kind)" + (detail.map { ": \($0)" } ?? "")
+        }.joined(separator: "; ")
+        notes.record(thrown, detail: combined)
     }
 
     public func resolve(_ request: SecretRequest) async throws(CredentialError) -> SecretValue {
@@ -325,7 +366,7 @@ public final class OnePasswordProvider: CredentialProvider {
     public func check(account: String) async throws(CredentialError) -> AccountCheck {
         let listed = try listedSlots()
         guard let entry = listed.first(where: { $0.account.account == account }) else {
-            throw .notConfigured("this account is not saved yet; type it in \(Self.settingsPlace) and press Return")
+            throw .notConfigured("this account is not saved yet; type its email in \(Self.settingsPlace)")
         }
         let items = try await listOverviews(entry.slot)
         events(entry.slot.line("checked from Settings: \(items.count) items listed"))
@@ -344,7 +385,7 @@ public final class OnePasswordProvider: CredentialProvider {
         case .failure(let problem): throw problem.error
         }
         try preflight()
-        let bridge = bridge, runner = runner, clock = clock, deadlines = deadlines, events = events
+        let bridge = bridge, runner = runner, clock = clock, deadlines = deadlines, events = events, notes = notes
         let (slots, dropped): ([AccountSlot], [AccountSlot]) = accounts.withLock { state in
             var slots: [AccountSlot] = []
             for (index, entry) in listed.enumerated() {
@@ -362,7 +403,7 @@ public final class OnePasswordProvider: CredentialProvider {
                     state.tokens[entry.account] = token
                 }
                 let slot = AccountSlot(account: entry.account, token: token, position: index + 1, bridge: bridge, runner: runner,
-                                       clock: clock, deadlines: deadlines, events: events)
+                                       clock: clock, deadlines: deadlines, notes: notes, events: events)
                 state.slots[entry.account] = slot
                 slots.append(slot)
             }
@@ -437,10 +478,10 @@ public final class OnePasswordProvider: CredentialProvider {
     }
 
     /// Lists the account's items through 1Password and keeps the list for the client that made it. Items whose ids this
-    /// provider cannot encode are left out.
+    /// provider cannot encode are left out. The list call passes through `listingGate`, so no two accounts list at once.
     private func listOverviews(_ slot: AccountSlot) async throws(CredentialError) -> [CachedItemOverview] {
         let bridge = bridge
-        let (handle, items) = try await withClient(slot) { client, deadline in
+        let (handle, items) = try await withClient(slot, gate: listingGate) { client, deadline in
             bridge.listItems(client: client, deadline: deadline).map { (client, $0) }
         }
         let listed = items.compactMap { item -> CachedItemOverview? in
@@ -455,10 +496,10 @@ public final class OnePasswordProvider: CredentialProvider {
     // MARK: The call path
 
     /// Runs one bridge call on the account's client: the bridge, installation and lock checks, then the call under its
-    /// deadline; on a lapsed or revoked approval, one wait for a new approval within the approval window and the call
-    /// once more.
+    /// deadline (through `gate` first, when given); on a lapsed or revoked approval, one wait for a new approval within
+    /// the approval window and the call once more.
     private func withClient<Value: Sendable>(
-        _ slot: AccountSlot,
+        _ slot: AccountSlot, gate: CallGate? = nil,
         _ operation: @escaping @Sendable (_ client: UInt64, _ deadline: Duration) -> Result<Value, BridgeFailure>
     ) async throws(CredentialError) -> Value {
         try preflight()
@@ -472,7 +513,7 @@ public final class OnePasswordProvider: CredentialProvider {
             }
         }
         do throws(CallFailure) {
-            return try await slot.client.call(approvalEnd: approvalEnd, readDeadline: deadlines.read, check: check, operation)
+            return try await slot.client.call(approvalEnd: approvalEnd, readDeadline: deadlines.read, gate: gate, check: check, operation)
         } catch {
             guard case .needsApproval = error else { throw Self.final(error) }
         }
@@ -480,7 +521,7 @@ public final class OnePasswordProvider: CredentialProvider {
         // client (1Password asks again) within what is left of the window.
         events(slot.line("waiting for 1Password's approval again"))
         do throws(CallFailure) {
-            return try await slot.client.call(approvalEnd: approvalEnd, readDeadline: deadlines.read, check: check, operation)
+            return try await slot.client.call(approvalEnd: approvalEnd, readDeadline: deadlines.read, gate: gate, check: check, operation)
         } catch {
             if case .needsApproval = error { throw .approvalRequired(Self.approvalMessage) }
             throw Self.final(error)

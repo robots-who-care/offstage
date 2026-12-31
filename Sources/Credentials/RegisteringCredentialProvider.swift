@@ -72,4 +72,6 @@ public final class RegisteringCredentialProvider: CredentialProvider {
         if !code.code.isEmpty { register(code.code, .duration(Self.oneTimeCodeRetention(period: code.period))) }
         return code
     }
+
+    public func scrubbedDetail(of error: CredentialError) -> String? { base.scrubbedDetail(of: error) }
 }

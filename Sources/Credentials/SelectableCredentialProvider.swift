@@ -65,6 +65,13 @@ public final class SelectableCredentialProvider: CredentialProvider {
     public func oneTimeCode(for item: CredentialItemID, boundTo origin: CredentialOrigin) async throws(CredentialError) -> OneTimeCode {
         try await selected.oneTimeCode(for: item, boundTo: origin)
     }
+
+    /// Every provider is asked, the selected one first: the error may come from a call that started before a switch.
+    public func scrubbedDetail(of error: CredentialError) -> String? {
+        let selected = selected
+        return selected.scrubbedDetail(of: error)
+            ?? providers.lazy.filter { $0.name != selected.name }.compactMap { $0.scrubbedDetail(of: error) }.first
+    }
 }
 
 /// Why `SelectableCredentialProvider.select(_:)` changed nothing.

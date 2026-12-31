@@ -186,7 +186,7 @@ struct GeneralPaneGroupsTests {
         #expect(passwords.rows.count == 1 && passwords.rows[0].kind == .content)
         #expect(passwords.rows[0].noteLabel?.stringValue == "Accounts are searched together.")
         #expect(passwords.help === pane.passwords.help)
-        #expect(pane.passwords.table.tableColumns.map(\.title) == ["Account name or ID", "Short name", "Status"])
+        #expect(pane.passwords.table.tableColumns.map(\.title) == ["Email", "Short name", "Status"])
         #expect(pane.passwords.tableArea.isDescendant(of: passwords.box))
         // + and − below the table at the leading end, Check at the trailing end.
         #expect(pane.passwords.buttonsStrip.views(in: .leading) == [pane.passwords.addRemove])
@@ -229,7 +229,7 @@ struct GeneralPaneGroupsTests {
         for old in [
             "When Claude Code exits or disconnects", "so the agent finds its tabs again", "Quitting Offstage closes the pages",
             "Logging out, restarting and shutting down never ask", "Offstage fills sign-ins from every 1Password account",
-            "Warn before quitting while sessions are connected", "Keep detached sessions for:", PasswordsSettingsGroup.whereNamesShow,
+            "Warn before quitting while sessions are connected", "Keep detached sessions for:", PasswordsSettingsGroup.whereEmailsShow,
             "approve Offstage, once for each account",
         ] {
             #expect(!joined.contains(old), "\(old)")
@@ -254,9 +254,13 @@ struct GeneralPaneGroupsTests {
         let texts = try #require(help.helpController?.texts)
         #expect(texts == [PasswordsSettingsGroup.helpHeading] + PasswordsSettingsGroup.helpParagraphs)
         let steps = texts.joined(separator: "\n")
-        for words in ["Click +", PasswordsSettingsGroup.whereNamesShow, "or the account's ID", "press Return", "click Check",
-                      "approve Offstage, once for each account", "short name", "sign-in choices"] {
+        for words in ["Settings > Developer", "Integrate with 1Password SDKs", "Click +", "the account's email",
+                      PasswordsSettingsGroup.whereEmailsShow, "Click Check", "approve Offstage, once for each account", "short name",
+                      "sign-in choices"] {
             #expect(steps.contains(words), "\(words)")
+        }
+        for old in ["sidebar", "name or ID", "press Return"] {
+            #expect(!steps.contains(old), "\(old)")
         }
         #expect(help.popover?.behavior == .transient && help.popover?.isShown == false)
         pane.closeHelp()

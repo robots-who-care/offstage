@@ -11,7 +11,10 @@
 //     and writes its result to *response as a NUL-terminated UTF-8 JSON object that the bridge allocated.
 //   - The return value is an opbridge_status. OPBRIDGE_OK: *response holds the result. Any other status:
 //     *response holds {"error": {"code": "<word>", "message": "<text>"}}. *response is always set, never NULL,
-//     after a call that takes one.
+//     after a call that takes one. An error that came from the SDK also carries "detail": space-separated key=value
+//     tokens that describe it without its text (the step that failed, a vault by position, the Go types of the
+//     error, the IPC library's return code, which of a fixed list of words the message contains), so a failure can
+//     be told apart in logs that must not name items, vaults, accounts or websites.
 //   - Explicit free: release every string the bridge returns with opbridge_free_string, exactly once. The bridge
 //     zeroes it first (opbridge_item_secret and opbridge_item_totp responses carry secrets). A pointer that is not a
 //     live bridge string is refused, never freed, so a double free cannot corrupt the heap.
@@ -44,7 +47,8 @@
 
 /// The version of this API. Bumped on any change to a signature or to the JSON of an existing call;
 /// opbridge_api_version() returns the value the archive was built with. 2: the client and item calls (ofs-57v.2).
-#define OPBRIDGE_API_VERSION 2
+/// 3: an SDK error's object carries "detail" (ofs-cel).
+#define OPBRIDGE_API_VERSION 3
 
 /// The result of a call. *response holds the error object for every status but OPBRIDGE_OK.
 typedef int32_t opbridge_status;

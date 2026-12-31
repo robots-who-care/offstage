@@ -21,8 +21,11 @@ enum SettingsPasswordsWiring {
                 try stateDirectory.write(data, named: CredentialsConfigFile.fileName)
             },
             state: { account in
-                let status = provider.accountStatuses().first { $0.account.account == account }
-                return state(status?.state ?? provider.state())
+                if let status = provider.accountStatuses().first(where: { $0.account.account == account }) { return state(status.state) }
+                // An account the provider does not list (the file cannot be used as it is): the provider's own state, but
+                // never ready, since no call for this account has succeeded.
+                let overall = provider.state()
+                return state(overall == .ready ? OnePasswordProvider.noApprovalYet : overall)
             },
             check: { account in
                 do throws(CredentialError) {
@@ -45,9 +48,14 @@ enum SettingsPasswordsWiring {
         OnePasswordAccounts.Row(account: account.account, label: account.label, fileIndex: account.fileIndex)
     }
 
-    /// A provider state in the pane's words: not set up, needs approval, ready, locked or unavailable, with the detail.
+    /// What the pane says for an account no call has succeeded for yet in this run.
+    static let notChecked = SettingsPasswords.State(kind: .notChecked, detail: "click Check")
+
+    /// A provider state in the pane's words: not set up, not checked yet (no call has succeeded for the account in this
+    /// run), needs approval, ready, locked or unavailable, with the detail.
     static func state(_ state: CredentialProviderState) -> SettingsPasswords.State {
-        switch state {
+        if state == OnePasswordProvider.noApprovalYet { return notChecked }
+        return switch state {
         case .notConfigured(let text): SettingsPasswords.State(kind: .notSetUp, detail: text)
         case .needsApproval(let text): SettingsPasswords.State(kind: .needsApproval, detail: text)
         case .ready: SettingsPasswords.State(kind: .ready)

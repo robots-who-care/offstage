@@ -42,11 +42,13 @@ const sdkModulePath = "github.com/1password/onepassword-sdk-go"
 
 func main() {}
 
-// bridgeError is the error object every failed call returns: {"error": {"code": ..., "message": ...}}.
+// bridgeError is the error object every failed call returns: {"error": {"code": ..., "message": ...}}, plus "detail"
+// when the error came from the SDK (client.go's errorDetail: the step, the error's types, never its text).
 type bridgeError struct {
 	status  C.opbridge_status
 	code    string
 	message string
+	detail  string
 }
 
 func (e *bridgeError) Error() string { return e.code + ": " + e.message }
@@ -90,13 +92,17 @@ func respond(response **C.char, body func() (any, error)) (status C.opbridge_sta
 			*response = newCString(encoded)
 		}
 	}
-	errorObject := func(code, message string) any {
-		return map[string]any{"error": map[string]string{"code": code, "message": message}}
+	errorObject := func(code, message, detail string) any {
+		fields := map[string]string{"code": code, "message": message}
+		if detail != "" {
+			fields["detail"] = detail
+		}
+		return map[string]any{"error": fields}
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			status = C.OPBRIDGE_PANIC
-			write(errorObject("panic", fmt.Sprint(recovered)))
+			write(errorObject("panic", fmt.Sprint(recovered), ""))
 		}
 	}()
 	result, err := body()
@@ -106,7 +112,7 @@ func respond(response **C.char, body func() (any, error)) (status C.opbridge_sta
 			failed = failure(C.OPBRIDGE_FAILED, "failed", "%v", err)
 		}
 		status = failed.status
-		write(errorObject(failed.code, failed.message))
+		write(errorObject(failed.code, failed.message, failed.detail))
 		return status
 	}
 	status = C.OPBRIDGE_OK

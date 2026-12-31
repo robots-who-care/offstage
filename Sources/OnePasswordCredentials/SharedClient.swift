@@ -22,6 +22,13 @@ enum CallFailure: Error, Equatable {
 ///   away, is retired: the next call creates a new one (and 1Password asks again). A retired client is released when
 ///   its last call returns, so a stuck call keeps its client until it finally comes back, and its late result is
 ///   dropped without being delivered or logged.
+/// - **Ready only after an answer.** The state is `ready` only once a call on the live client has succeeded: a client
+///   that was created but has not answered yet (its first call running, or failed) is not reported ready.
+/// - **A gate for some calls.** A call can pass through a `CallGate` shared with other accounts' clients (the
+///   provider's item lists); the time it waits there counts against its deadline, and it holds the gate until its
+///   caller stops waiting for the bridge call.
+/// - **Failures noted.** A call that fails with `failed` leaves the bridge's scrubbed detail in `FailureNotes` and one
+///   line in the events (never the message).
 final class SharedClient: Sendable {
     /// A call's hold on the client.
     struct Lease: Equatable, Sendable {
@@ -40,6 +47,8 @@ final class SharedClient: Sendable {
         var retired: Set<UInt64> = []
         var creation: Task<Result<Void, CallFailure>, Never>?
         var lastSuccess: Duration?
+        /// Whether a call on the live client has succeeded since it was created.
+        var answered = false
         /// What the last failed call or creation left for `state()`; cleared by a success.
         var problem: CredentialProviderState?
         var created = 0
@@ -54,14 +63,19 @@ final class SharedClient: Sendable {
     private let clock: any CredentialClock
     private let possibleLapseAfter: Duration
     private let events: @Sendable (String) -> Void
+    private let notes: FailureNotes
+    /// What this client's notes are kept under: its account's token, never the account.
+    private let noteKey: String
 
     init(account: String, bridge: any OnePasswordBridging, runner: DeadlineRunner, clock: any CredentialClock, possibleLapseAfter: Duration,
-         events: @escaping @Sendable (String) -> Void) {
+         notes: FailureNotes = FailureNotes(), noteKey: String = "", events: @escaping @Sendable (String) -> Void) {
         self.account = account
         self.bridge = bridge
         self.runner = runner
         self.clock = clock
         self.possibleLapseAfter = possibleLapseAfter
+        self.notes = notes
+        self.noteKey = noteKey
         self.events = events
     }
 
@@ -69,9 +83,10 @@ final class SharedClient: Sendable {
 
     /// Runs `operation` on the shared client, creating it first if there is none (within `approvalEnd`), under the
     /// read deadline, or under what is left of the approval window when 1Password may ask again inside the call.
-    /// `check` runs before every bridge call that could reach 1Password (the provider's lock check).
+    /// `check` runs before every bridge call that could reach 1Password (the provider's lock check). With a `gate`,
+    /// the bridge call waits for it first, within the same deadline.
     func call<Value: Sendable>(
-        approvalEnd: Duration, readDeadline: Duration,
+        approvalEnd: Duration, readDeadline: Duration, gate: CallGate? = nil,
         check: @Sendable () throws(CredentialError) -> Void,
         _ operation: @escaping @Sendable (_ client: UInt64, _ deadline: Duration) -> Result<Value, BridgeFailure>
     ) async throws(CallFailure) -> Value {
@@ -82,16 +97,20 @@ final class SharedClient: Sendable {
             complete(lease.handle, retire: false, succeeded: false)
             throw .failed(error)
         }
-        let deadline: Duration
+        let allowed: Duration
         if lease.mayPrompt {
-            deadline = approvalEnd - clock.now()
-            guard deadline > .zero else {
+            allowed = approvalEnd - clock.now()
+            guard allowed > .zero else {
                 complete(lease.handle, retire: false, succeeded: false)
                 throw .failed(.approvalRequired(OnePasswordProvider.approvalMessage))
             }
         } else {
-            deadline = readDeadline
+            allowed = readDeadline
         }
+        let deadline = if let gate { try await pass(gate, lease: lease, deadline: allowed, check: check) } else { allowed }
+        // The gate is held for as long as the caller waits for the bridge call: until it answers, its deadline passes
+        // or the caller is canceled. A stuck call does not hold it past that, so it cannot block every later call.
+        defer { gate?.leave() }
         let handle = lease.handle
         let outcome = await runner.run(deadline: deadline, { operation(handle, deadline) }, late: { [weak self] result in
             // Dropped, not delivered and not logged: only the lease is settled.
@@ -114,6 +133,39 @@ final class SharedClient: Sendable {
         case .canceled:
             throw .failed(.canceled)
         }
+    }
+
+    /// Waits for `gate` within `deadline`, then checks the lock again. Returns what is left of the deadline for the
+    /// bridge call. On giving up the lease is ended (the client is not retired: nothing reached it) and the gate is not
+    /// held.
+    private func pass(_ gate: CallGate, lease: Lease, deadline: Duration,
+                      check: @Sendable () throws(CredentialError) -> Void) async throws(CallFailure) -> Duration {
+        let end = clock.now() + deadline
+        guard await gate.enter(until: end) else {
+            complete(lease.handle, retire: false, succeeded: false)
+            if Task.isCancelled { throw .failed(.canceled) }
+            events("a 1Password call waited \(Self.seconds(deadline)) for another account's item list and gave up")
+            throw .failed(.timedOut(Self.gateTimeout(deadline)))
+        }
+        let left = end - clock.now()
+        do {
+            try check()
+        } catch {
+            gate.leave()
+            complete(lease.handle, retire: false, succeeded: false)
+            throw .failed(error)
+        }
+        guard left > .zero else {
+            gate.leave()
+            complete(lease.handle, retire: false, succeeded: false)
+            throw .failed(.timedOut(Self.gateTimeout(deadline)))
+        }
+        return left
+    }
+
+    /// What a call fails with when another account's item list held the gate past its deadline.
+    static func gateTimeout(_ deadline: Duration) -> String {
+        "another 1Password account's item list did not finish within \(seconds(deadline)); try again"
     }
 
     /// Takes a lease on the live client, waiting for or starting its creation.
@@ -180,6 +232,7 @@ final class SharedClient: Sendable {
                 state.live = handle
                 state.inFlight[handle] = 0
                 state.lastSuccess = now
+                state.answered = false
                 state.problem = nil
                 return true
             }
@@ -190,7 +243,7 @@ final class SharedClient: Sendable {
             events("1Password approved a new client in \(Self.seconds(now - started))")
             return .success(())
         case .finished(.failure(let failure)):
-            result = .failure(.failed(Self.creationError(failure)))
+            result = .failure(.failed(creationError(failure)))
         case .timedOut:
             events("1Password's approval did not come within \(Self.seconds(deadline))")
             result = .failure(.failed(.approvalRequired(OnePasswordProvider.approvalMessage)))
@@ -210,15 +263,25 @@ final class SharedClient: Sendable {
     }
 
     /// The error of a creation that 1Password answered with a failure.
-    private static func creationError(_ failure: BridgeFailure) -> CredentialError {
+    private func creationError(_ failure: BridgeFailure) -> CredentialError {
         switch failure.code {
-        case BridgeFailure.needsApproval, BridgeFailure.timeout: .approvalRequired(OnePasswordProvider.approvalMessage)
-        case BridgeFailure.unavailable: .unavailable("1Password is not available: \(failure.message)")
-        case BridgeFailure.rateLimited: .rateLimited("1Password refused for too many requests: \(failure.message)")
-        default: failure.isBadRequest
-            ? .failed("the 1Password bridge refused the client request: \(failure.message)")
-            : .failed("1Password could not create a client: \(failure.message)")
+        case BridgeFailure.needsApproval, BridgeFailure.timeout: return .approvalRequired(OnePasswordProvider.approvalMessage)
+        case BridgeFailure.unavailable: return .unavailable("1Password is not available: \(failure.message)")
+        case BridgeFailure.rateLimited: return .rateLimited("1Password refused for too many requests: \(failure.message)")
+        default:
+            return noted(failure.isBadRequest
+                ? .failed("the 1Password bridge refused the client request: \(failure.message)")
+                : .failed("1Password could not create a client: \(failure.message)"), failure)
         }
+    }
+
+    /// Notes `error`, a `failed` error from `failure`, with the bridge's scrubbed detail, and logs the detail (never the
+    /// message). Returns `error`.
+    private func noted(_ error: CredentialError, _ failure: BridgeFailure) -> CredentialError {
+        let detail = failure.scrubbedDetail
+        notes.record(error, detail: detail, key: noteKey)
+        events("a 1Password call failed (\(detail))")
+        return error
     }
 
     /// The failure a finished call's bridge error becomes.
@@ -238,10 +301,10 @@ final class SharedClient: Sendable {
             return .failed(.unavailable(text))
         case BridgeFailure.notFound: return .failed(.notFound(failure.message))
         case BridgeFailure.rateLimited: return .failed(.rateLimited("1Password refused for too many requests: \(failure.message)"))
-        case BridgeFailure.totpFailed: return .failed(.failed(failure.message))
+        case BridgeFailure.totpFailed: return .failed(noted(.failed(failure.message), failure))
         default:
-            return .failed(.failed(failure.isBadRequest ? "the 1Password bridge refused the request: \(failure.message)"
-                : "1Password failed: \(failure.message)"))
+            return .failed(noted(.failed(failure.isBadRequest ? "the 1Password bridge refused the request: \(failure.message)"
+                : "1Password failed: \(failure.message)"), failure))
         }
     }
 
@@ -254,6 +317,7 @@ final class SharedClient: Sendable {
             state.inFlight[handle, default: 1] -= 1
             if succeeded, state.live == handle {
                 state.lastSuccess = now
+                state.answered = true
                 state.problem = nil
             }
             if retire { Self.retire(handle, in: &state) }
@@ -312,14 +376,19 @@ final class SharedClient: Sendable {
 
     // MARK: State
 
-    /// The approval part of `state()`: never creates a client or calls the bridge.
+    /// The approval part of `state()`: never creates a client or calls the bridge. `ready` only once a call on the live
+    /// client has succeeded; before that, a call in flight is waiting for approval, and otherwise there is no approval
+    /// yet.
     func approvalState() -> CredentialProviderState {
         let now = clock.now()
         return state.withLock { state in
             if state.closed { return .unavailable(Self.removedAccount) }
-            if state.creation != nil { return .needsApproval("waiting for approval in 1Password") }
+            if state.creation != nil { return .needsApproval(Self.waitingForApproval) }
             if let problem = state.problem { return problem }
-            guard state.live != nil, let last = state.lastSuccess else { return Self.noApprovalYet }
+            guard let live = state.live, let last = state.lastSuccess else { return Self.noApprovalYet }
+            guard state.answered else {
+                return state.inFlight[live, default: 0] > 0 ? .needsApproval(Self.waitingForApproval) : Self.noApprovalYet
+            }
             let idle = now - last
             if idle >= possibleLapseAfter {
                 return .needsApproval("unused for \(idle.components.seconds / 60) minutes; 1Password asks again after 10 idle minutes")
@@ -340,11 +409,15 @@ final class SharedClient: Sendable {
         state.withLock { ($0.created, $0.live, $0.inFlight.filter { $0.value > 0 }, $0.released) }
     }
 
-    /// The state of an account with no client yet, and of one whose client never came.
+    /// The state of an account with no client yet, of one whose client never came, and of one whose client has not
+    /// answered a call yet.
     static let noApprovalYet = CredentialProviderState.needsApproval("no 1Password approval yet in this run of Offstage; the first call asks for one")
 
+    /// The detail while a client is being created, or its first call runs: 1Password may be asking the person.
+    static let waitingForApproval = "waiting for approval in 1Password"
+
     /// What a call on a closed instance fails with: its account was taken off the list while the call ran.
-    static let removedAccount = "this 1Password account was taken off the list in Offstage Settings > General > Passwords"
+    static let removedAccount = "this 1Password account was taken off the list in \(OnePasswordProvider.settingsPlace)"
 
     static func seconds(_ duration: Duration) -> String {
         let value = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18

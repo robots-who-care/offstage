@@ -541,7 +541,7 @@ struct OnePasswordProviderTests {
     @Test("no credentials.json, no 1password section or no account is not configured, points at Settings, and calls nothing")
     func notConfigured() async throws {
         let fixture = Fixture(config: nil)
-        let expected = "1Password is not set up: add your 1Password account in Offstage Settings > General > Passwords"
+        let expected = "1Password is not set up: add your 1Password account in Offstage Settings > General > 1Password"
         #expect(OnePasswordProvider.notSetUp == expected)
         #expect(fixture.provider.state() == .notConfigured(expected))
         #expect(await outcome { try await fixture.provider.resolve(passwordRequest) }.failure == .notConfigured(expected))
@@ -614,7 +614,7 @@ struct OnePasswordProviderTests {
         #expect(fixture.bridge.createdAccounts == [placeholderAccount, "another-placeholder"])
         #expect(fixture.bridge.released == [1], "the first account's client is released at the next use")
         #expect(await outcome { try await fixture.provider.resolve(passwordRequest) }.failure
-            == .notFound("the item's 1Password account is no longer listed in Offstage Settings > General > Passwords"))
+            == .notFound("the item's 1Password account is no longer listed in Offstage Settings > General > 1Password"))
         #expect(fixture.provider.state() == .ready)
         #expect(!fixture.events.all.joined(separator: "\n").contains("placeholder"), "accounts are logged by position only")
     }

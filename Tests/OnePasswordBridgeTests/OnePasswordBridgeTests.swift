@@ -94,7 +94,7 @@ struct OnePasswordBridgeTests {
 
     @Test func archiveAPIVersionMatchesTheHeader() {
         #expect(OnePasswordBridge.archiveAPIVersion == OnePasswordBridge.headerAPIVersion)
-        #expect(OnePasswordBridge.headerAPIVersion == 2)
+        #expect(OnePasswordBridge.headerAPIVersion == 3)
     }
 
     @Test func sdkVersionIsTheOneGoSumPins() throws {

@@ -84,13 +84,29 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
             guard let self, self.pane == .about else { return }
             self.fitWindow()
         }
+        // Quitting need not close the window, so a typed value is also written when the app is about to end.
+        NotificationCenter.default.addObserver(self, selector: #selector(appWillTerminate(_:)),
+                                               name: NSApplication.willTerminateNotification, object: nil)
         show(source.store.current.lastPane ?? .general, remember: false)
     }
 
-    /// Shows `pane`: selects its toolbar item, titles the window after it, reads its contents again, fits the window to
-    /// it (keeping the top edge where it is) and stores it as the pane to restore.
+    @objc func appWillTerminate(_ notification: Notification) {
+        content(pane).commitEdits()
+    }
+
+    /// Losing key status (another window or app takes the focus) writes a field still being edited.
+    func windowDidResignKey(_ notification: Notification) {
+        content(pane).commitEdits()
+    }
+
+    /// Shows `pane`: writes what the pane shown before was editing, selects the new pane's toolbar item, titles the
+    /// window after it, reads its contents again, fits the window to it (keeping the top edge where it is) and stores it
+    /// as the pane to restore.
     func show(_ pane: SettingsPane, remember: Bool = true) {
-        if pane != self.pane { content(self.pane).closeHelp() }
+        if pane != self.pane {
+            content(self.pane).commitEdits()
+            content(self.pane).closeHelp()
+        }
         self.pane = pane
         toolbar.selectedItemIdentifier = Self.itemIdentifier(pane)
         window.title = pane.title
@@ -138,6 +154,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     // MARK: Window
 
     func windowWillClose(_ notification: Notification) {
+        content(pane).commitEdits()
         content(pane).closeHelp()
         undoManager.removeAllActions()
         onClose()
