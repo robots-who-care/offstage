@@ -87,6 +87,10 @@ Format (version 1):
 
 The provider reads the file again on every call, from the checkout the dev build was compiled in, so an edit applies to the running app at once. Add an item only for a case that needs one, and keep it on loopback.
 
+### One-time code pages
+
+`pages/totp-single.html` (one `autocomplete="one-time-code"` field), `pages/totp-six-box.html` (six adjacent single-digit boxes) and `pages/totp-frame.html` (the single field in a frame) are fill_totp's fixtures, for the `totp` item on `http://localhost:*`. A submit asks the fixture server (`POST /api/totp-check`, `{code}`), which compares the code with the `totp` item's for this period and its two neighbors (RFC 6238 in `server.py`, never echoing or logging the code); right goes to `<page>?verified=1`. A page test sets `window.__totpExpect` to answer locally instead. `?auto` submits at the sixth digit and `?reject` clears the field at the sixth. Each page records its key events, pastes and submits in `window.__totp` and in `sessionStorage` (`totp-record`), which a case reads after the page loads another document.
+
 ## Adding a case
 
 1. Add or extend a page in `pages/` (load `/fixture-config.js` and `/common.js`; give controls unique `aria-label`s so the SPI can address them; record outcomes with `__fixture.set()` or `liveState`).

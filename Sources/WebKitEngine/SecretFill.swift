@@ -86,8 +86,13 @@ extension WebKitTab {
             ref = found.ref
         }
         let binding = try await bindSecret(to: ref, timeout: try left())
-        let value = try await Self.resolveSecret(SecretRequest(item: request.item, field: request.field, origin: binding.origin),
+        let value: SecretValue
+        if request.oneTimeCode {
+            value = try await Self.resolveOneTimeCode(item: request.item, origin: binding.origin, from: provider, timeout: try left())
+        } else {
+            value = try await Self.resolveSecret(SecretRequest(item: request.item, field: request.field, origin: binding.origin),
                                                  from: provider, timeout: try left())
+        }
         guard !value.isEmpty else { throw .actionFailed(SecretActionFailure.itemNotFound.message) }
         // The provider may have taken a while (an approval): the page must not have moved on meanwhile.
         try await binding.confirm(timeout: try left())
@@ -127,9 +132,22 @@ extension WebKitTab {
     /// cancellation gives up on is canceled, and its late answer dropped.
     static func resolveSecret(_ request: SecretRequest, from provider: any CredentialProvider,
                               timeout: Duration) async throws(EngineError) -> SecretValue {
+        try await resolveSecret(timeout: timeout) { () async throws(CredentialError) -> SecretValue in try await provider.resolve(request) }
+    }
+
+    /// The item's current one-time code for `origin` (the same bounds as `resolveSecret`; the period is the caller's business).
+    static func resolveOneTimeCode(item: CredentialItemID, origin: CredentialOrigin, from provider: any CredentialProvider,
+                                   timeout: Duration) async throws(EngineError) -> SecretValue {
+        try await resolveSecret(timeout: timeout) { () async throws(CredentialError) -> SecretValue in
+            try await provider.oneTimeCode(for: item, boundTo: origin).code
+        }
+    }
+
+    private static func resolveSecret(timeout: Duration,
+                                      _ ask: @escaping @Sendable () async throws(CredentialError) -> SecretValue) async throws(EngineError) -> SecretValue {
         let call = Task { () async -> Result<SecretValue, CredentialError> in
             do throws(CredentialError) {
-                return .success(try await provider.resolve(request))
+                return .success(try await ask())
             } catch {
                 return .failure(error)
             }

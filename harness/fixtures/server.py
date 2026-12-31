@@ -3,7 +3,10 @@
 Run through serve.zsh. Serves pages/ on two origins that differ only in host
 name (127.0.0.1 and localhost), so they are cross-origin and cookie-isolated.
 """
+import base64
 import collections
+import hashlib
+import hmac
 import json
 import secrets
 import select
@@ -26,6 +29,17 @@ TOKEN = "tok_offstage_fixture_0001"
 SESSION = "sess_offstage_fixture_0001"
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8", ".json": "application/json"}
+
+
+def totp_code(spec, at):
+    """The RFC 6238 code of a creds.json `totp` entry ({secret, algorithm, digits, period}) at the Unix time `at`."""
+    secret = spec["secret"].upper().replace(" ", "")
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    counter = int(at // int(spec.get("period", 30)))
+    digest = hmac.new(key, counter.to_bytes(8, "big"), getattr(hashlib, spec.get("algorithm", "SHA1").lower())).digest()
+    offset = digest[-1] & 0x0F
+    number = int.from_bytes(digest[offset:offset + 4], "big") & 0x7FFFFFFF
+    return str(number % 10 ** int(spec.get("digits", 6))).zfill(int(spec.get("digits", 6)))
 
 
 class OpenRequests:
@@ -286,6 +300,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.record_mark(query)
         if urlparse(self.path).path == "/api/sign-in":
             return self.check_sign_in(body)
+        if urlparse(self.path).path == "/api/totp-check":
+            return self.check_totp(body)
         if urlparse(self.path).path == "/api/login":
             creds = json.loads(body or b"{}")
             if creds.get("username") == "fixture-user" and creds.get("password") == "correct horse":
@@ -314,6 +330,24 @@ class Handler(BaseHTTPRequestHandler):
         match = next((item.get("id") for item in items
                       if item.get("username") == username and item.get("password") == password), None)
         return self.send_json(200, {"ok": True, "item": f"fixture/{match}" if match else None})
+
+    def check_totp(self, body):
+        """/api/totp-check, POST JSON {code}, for totp-single.html and totp-six-box.html (ofs-57v.9): {"ok": true} when the
+        code is the creds.json item `totp`'s code for this period or a neighboring one (the fixture provider's clock and
+        this one agree to the second; a neighbor covers a code that rolled over while it was typed), else {"ok": false}. 400
+        for no code. The code is compared, never echoed or logged."""
+        try:
+            code = str(json.loads(body or b"{}").get("code") or "")
+            items = json.loads(CREDS.read_text()).get("items", [])
+        except (OSError, ValueError):
+            return self.send_json(400, {"ok": False})
+        item = next((entry for entry in items if entry.get("id") == "totp" and entry.get("totp")), None)
+        if not code or item is None:
+            return self.send_json(400, {"ok": False})
+        now = time.time()
+        period = int(item["totp"].get("period", 30))
+        right = any(hmac.compare_digest(totp_code(item["totp"], now + step * period), code) for step in (-1, 0, 1))
+        return self.send_json(200, {"ok": right})
 
     def serve_page(self, route):
         name = "index.html" if route == "/" else route.lstrip("/")

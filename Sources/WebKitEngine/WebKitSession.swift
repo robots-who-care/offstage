@@ -1,3 +1,4 @@
+import Credentials
 import Foundation
 import OffstageEngine
 import SPIGuard
@@ -29,6 +30,9 @@ final class WebKitSession: TabLifecycleHandling {
     let downloadsFolder: URL?
     /// The most bytes one download may be.
     let downloadByteLimit: Int64
+    /// Answers the `navigator.credentials` passkey calls of the session's pages, popups included (ofs-0y0.18,
+    /// `PasskeyShim`); nil installs no shim.
+    let passkeys: PasskeyAuthenticator?
     /// How the session's tabs, popups included, route input (ofs-vhe.10). A dev pin replaces it (`setInputRouter`).
     private(set) var inputRouter: InputRouter
     /// The dev pin the router came from (ofs-5uz.3), or nil for the engine's own routing.
@@ -63,8 +67,9 @@ final class WebKitSession: TabLifecycleHandling {
          cookieChangeFlush: CookieFlushPlan.Schedule? = nil,
          isCookieFlushUsable: @escaping @MainActor () -> Bool = { SPIRegistry.isUsable(.cookieFlush) },
          redactor: @escaping @Sendable (String) -> String = { $0 },
-         downloadsFolder: URL? = nil, downloadByteLimit: Int64 = DownloadPolicy.maximumBytes) {
+         downloadsFolder: URL? = nil, downloadByteLimit: Int64 = DownloadPolicy.maximumBytes, passkeys: PasskeyAuthenticator? = nil) {
         self.id = id
+        self.passkeys = passkeys
         self.downloadsFolder = downloadsFolder
         self.downloadByteLimit = downloadByteLimit
         self.abandonedCallGrace = abandonedCallGrace
@@ -142,6 +147,7 @@ final class WebKitSession: TabLifecycleHandling {
                                 sessionWindow: sessionWindow, emit: eventSink)
         tab.inputRouter = inputRouter
         tab.actionabilityCap = actionabilityCap
+        if let passkeys { PasskeyShim.install(on: tab.webView, authenticator: passkeys) }
         register(tab)
         return tab
     }
@@ -171,6 +177,8 @@ final class WebKitSession: TabLifecycleHandling {
               let webView = try? WebViewFactory.makePopupWebView(configuration: configuration, startsMuted: isAudioMuted,
                                                                  domPasteGate: domPasteGate)
         else { return nil }
+        // The factory gave the popup a fresh user content controller, so the shim goes on again before its first load.
+        if let passkeys { PasskeyShim.install(on: webView, authenticator: passkeys) }
         let tab = WebKitTab(id: Self.newTabID(), webView: webView, hosting: self.tab(opener)?.hostingMode ?? .hidden, lifecycle: self,
                             openedBy: opener, dialogHoldLimit: dialogHoldLimit, sessionWindow: sessionWindow, emit: eventSink)
         tab.inputRouter = inputRouter

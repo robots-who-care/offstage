@@ -1,3 +1,4 @@
+import Credentials
 import Foundation
 import OffstageEngine
 import SPIGuard
@@ -34,6 +35,12 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// after it is set. The app sets it to `downloads` in its state folder; an engine with none refuses every download, and
     /// a navigation to one is `EngineError.downloadBlocked`.
     public var downloadsRoot: URL?
+
+    /// The agent-owned passkey authenticator a new session's pages answer `navigator.credentials` from (ofs-0y0.18,
+    /// `PasskeyShim`), asked once per session as it is created, with the session's storage, so a profile can have its own
+    /// store. Nil, the default, or a nil answer installs no shim: the session's pages keep WebKit's own WebAuthn, which
+    /// refuses an app without Apple's browser entitlement.
+    public var passkeys: (@MainActor (SessionOptions.Storage) -> PasskeyAuthenticator?)?
 
     /// The most bytes one download may be, for sessions created after it is set (`DownloadPolicy.maximumBytes`).
     var downloadByteLimit: Int64 = DownloadPolicy.maximumBytes
@@ -109,7 +116,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
                                      abandonedCallGrace: abandonedCallGrace, cookieChangeFlush: cookieChangeFlush,
                                      isCookieFlushUsable: { [weak self] in self?.isCookieFlushUsable() ?? false }, redactor: redactor,
                                      downloadsFolder: downloadsRoot.map { DownloadPolicy.sessionFolder(in: $0, for: id) },
-                                     downloadByteLimit: downloadByteLimit)
+                                     downloadByteLimit: downloadByteLimit, passkeys: passkeys?(options.storage))
         return id
     }
 

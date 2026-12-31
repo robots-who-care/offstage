@@ -526,7 +526,12 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         }
         let value: SecretValue
         do {
-            value = try await provider.resolve(SecretRequest(item: request.item, field: request.field, origin: form.origin))
+            if request.oneTimeCode {
+                // fill_totp (ofs-57v.9): the code for the frame's origin, typed per key, never pasted.
+                value = try await provider.oneTimeCode(for: request.item, boundTo: form.origin).code
+            } else {
+                value = try await provider.resolve(SecretRequest(item: request.item, field: request.field, origin: form.origin))
+            }
         } catch {
             secretFills.append(call)
             throw .actionFailed(Self.category(of: error).message)
@@ -535,6 +540,10 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         secretFills.append(call)
         guard call.resolvedLength > 0 else { throw .actionFailed(SecretActionFailure.itemNotFound.message) }
         if !secretFillFailures.isEmpty, let failure = secretFillFailures.removeFirst() { throw SecretActionFailure.reduced(failure) }
+        if request.oneTimeCode {
+            return ActionOutcome(summary: ActionOutcome.filledSummary, route: .spi,
+                                 textEntry: TextEntryReport(entry: .perKey, target: .oneTimeCodeField, verified: true, fieldKind: .input))
+        }
         return ActionOutcome(summary: ActionOutcome.filledSummary, route: .spi,
                              textEntry: TextEntryReport(entry: .pasteStyle, verified: true, fieldKind: .input))
     }

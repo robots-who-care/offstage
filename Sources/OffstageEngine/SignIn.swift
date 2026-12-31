@@ -15,12 +15,23 @@ public struct SecretFillRequest: Sendable, Equatable {
     public var item: CredentialItemID
     public var field: SecretField
     public var entry: TextEntryMode
+    /// Whether the value is the item's current one-time code (`CredentialProvider.oneTimeCode`, bound to the frame's origin
+    /// as a field is) and not a field; then `field` is ignored. Built by `oneTimeCode(target:item:)`, which types per key.
+    public var oneTimeCode = false
 
     public init(target: ElementTarget, item: CredentialItemID, field: SecretField, entry: TextEntryMode = .automatic) {
         self.target = target
         self.item = item
         self.field = field
         self.entry = entry
+    }
+
+    /// A fill of the item's one-time code (fill_totp, ofs-57v.9): typed per key, one trusted key press per digit, and never
+    /// pasted: with no key-press route, or for a field inside a frame, it fails as an input route that is not there.
+    public static func oneTimeCode(target: ElementTarget, item: CredentialItemID) -> SecretFillRequest {
+        var request = SecretFillRequest(target: target, item: item, field: .password, entry: .perKey)
+        request.oneTimeCode = true
+        return request
     }
 }
 

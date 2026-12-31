@@ -13,8 +13,8 @@ public struct ToolRouter: ToolRunning {
     }
 
     /// The runners of the tools that exist so far: `navigate`, `read`, `click`, `dialog`, `upload`, `fill`, `press`, `wait`,
-    /// `evaluate`, `tabs`, `screenshot`, `console` and `pdf`, and `sign_in` when there is a credential provider (the app's,
-    /// ofs-57v.8).
+    /// `evaluate`, `tabs`, `screenshot`, `console` and `pdf`, and `sign_in` and `fill_totp` when there is a credential provider (the app's,
+    /// ofs-57v.8, .9).
     /// The session registry is `tabs`: it finds tabs, names sessions and resolves each caller's profile policy.
     public static func standard(engine: any BrowserEngine, tabs: any TabManaging & SessionNaming & ProfilePolicyResolving,
                                 credentials: (any CredentialProvider)? = nil,
@@ -34,7 +34,10 @@ public struct ToolRouter: ToolRunning {
             .console: ConsoleTool(engine: engine, tabs: tabs),
             .pdf: PDFTool(engine: engine, tabs: tabs),
         ]
-        if let credentials { runners[.signIn] = SignInTool(engine: engine, tabs: tabs, provider: credentials) }
+        if let credentials {
+            runners[.signIn] = SignInTool(engine: engine, tabs: tabs, provider: credentials)
+            runners[.fillTotp] = TotpTool(engine: engine, tabs: tabs, provider: credentials)
+        }
         return ToolRouter(runners)
     }
 

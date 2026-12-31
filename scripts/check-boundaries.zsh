@@ -30,7 +30,10 @@ set -uo pipefail
 root=${0:A:h:h}
 cd $root
 app=build/swiftpm/release/Offstage
-outside_spi=(--glob '*.swift' --glob '*.h' --glob '*.m' --glob '!Sources/OffstageSPI/**' --glob '!Sources/SPIGuard/**')
+# Opt-in spike measurements (`*SpikeTests.swift`, run only with their spike's switch, e.g. spike 12's OFFSTAGE_SPIKE_WRITES)
+# reach WebKit's private names directly by design, as the spikes under spikes/ do; product code and the other tests may not.
+outside_spi=(--glob '*.swift' --glob '*.h' --glob '*.m' --glob '!Sources/OffstageSPI/**' --glob '!Sources/SPIGuard/**'
+  --glob '!Tests/**/*SpikeTests.swift')
 failures=0
 
 report_violation() {
@@ -145,8 +148,8 @@ hits=$(rg -n -i '1password|one[-_ ]?password' Sources/Credentials -g '!PublicSuf
 hits=$(rg -n '^\s*(@_exported\s+)?(@testable\s+)?import\s+FixtureCredentials\b' Sources Tests Plugins --glob '*.swift' \
   --glob '!Sources/Offstage/**' --glob '!Tests/FixtureCredentialsTests/**' --glob '!Tests/WebKitEngineTests/SecretFillTests.swift' \
   --glob '!Tests/WebKitEngineTests/SecretRedactionTests.swift' --glob '!Tests/WebKitEngineTests/FillLockReadTests.swift' \
-  --glob '!Tests/WebKitEngineTests/SignInTests.swift')
-[[ -n $hits ]] && report_violation "FixtureCredentials imported outside the app, its own tests and the engine's secret fill, redaction, fill-lock and sign-in tests" "$hits"
+  --glob '!Tests/WebKitEngineTests/SignInTests.swift' --glob '!Tests/WebKitEngineTests/TotpFillTests.swift')
+[[ -n $hits ]] && report_violation "FixtureCredentials imported outside the app, its own tests and the engine's secret fill, redaction, fill-lock, sign-in and one-time-code tests" "$hits"
 hits=$(awk 'FNR == 1 { previous = "" } /^[[:space:]]*(@_exported[[:space:]]+)?import[[:space:]]+FixtureCredentials([^[:alnum:]_]|$)/ && previous !~ /^#if DevFixtureProvider$/ { print FILENAME ":" FNR ": " $0 } { previous = $0 }' Sources/Offstage/*.swift)
 [[ -n $hits ]] && report_violation "the app imports FixtureCredentials outside a line-above #if DevFixtureProvider" "$hits"
 hits=$(rg -n '^\s*import\s+(OnePassword\w*|COnePasswordBridge)\b' Sources/FixtureCredentials)

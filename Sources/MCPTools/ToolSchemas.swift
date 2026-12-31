@@ -207,10 +207,14 @@ enum ToolSchemas {
         "tab": tab,
     ])
 
+    /// The fill_totp tool (ofs-57v.9). No `timeoutMs`: the provider bounds its own calls, then the settle every action gets.
     private static let fillTotp = object([
-        "ref": ref,
+        "ref": string("The code field's ref (any box of a split code), from a snapshot read."),
+        "item": string("Login id from this tool's list."),
+        "submit": boolean("Press Enter after typing. Default true."),
+        "submitRef": string("Button to click to submit."),
         "tab": tab,
-    ])
+    ], required: ["ref"])
 
     private static let requestHuman = object([
         "reason": string("What the person needs to do, in one sentence."),

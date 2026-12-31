@@ -174,7 +174,9 @@ extension ReaderBridge {
             summary = Self.perKeySentence(typed, target: plan.target)
             check = try await afterPerKey(typed, place: place, refs: refs, judgment: judgment, text: text, replacing: replacing,
                                           secret: secret, deadline: deadline)
-            if !check.match, plan.retriesPerKey, typed.focusLeftAfter == nil, !typed.notCleared {
+            // A field that could not be read back (the page left the document, or replaced the field) is not typed again: there is
+            // nothing left to type into, and a one-time code that auto-submitted must not be tried twice.
+            if !check.match, check.unreadable == nil, plan.retriesPerKey, typed.focusLeftAfter == nil, !typed.notCleared {
                 attempts = 2
                 let again = try await typePerKey(place, refs: refs, text: text, replacing: true, deadline: deadline)
                 summary = (summary.map { $0 + " " } ?? "") + Self.againSentence(again)

@@ -211,14 +211,16 @@ let package = Package(
         /// script, `Settle/offstage-dom-quiet.js`, the DOM-quiet script, `Reader/offstage-script-input.js`,
         /// the script input route's dispatcher, `Reader/offstage-text-entry.js`, text entry's private-world half,
         /// `Reader/offstage-dom-reader.js`, the DOM reader fallback (ofs-xqd.23), and `Reader/offstage-markdown.js`, the
-        /// read tool's markdown converter (ofs-5uz.5), are compiled in by ReaderScriptPlugin rather than built as sources.
+        /// read tool's markdown converter (ofs-5uz.5), and `Passkeys/offstage-passkey-page.js` and `offstage-passkey-world.js`,
+        /// the passkey shim's two halves (ofs-0y0.18), are compiled in by ReaderScriptPlugin rather than built as sources.
         /// Credentials for the provider-resolved secret fill (ofs-57v.5), which binds the provider's answer to the target
         /// frame's origin: the interface only, no provider.
         .target(
             name: "WebKitEngine",
             dependencies: ["OffstageEngine", "SPIGuard", "Credentials"],
             exclude: ["Reader/offstage-reader.js", "Settle/offstage-dom-quiet.js", "Reader/offstage-script-input.js", "Reader/offstage-text-entry.js",
-                      "Reader/offstage-dom-reader.js", "Reader/offstage-markdown.js"],
+                      "Reader/offstage-dom-reader.js", "Reader/offstage-markdown.js",
+                      "Passkeys/offstage-passkey-page.js", "Passkeys/offstage-passkey-world.js"],
             plugins: ["ReaderScriptPlugin"]
         ),
         /// Writes a JavaScript file into a Swift string constant. Used by ReaderScriptPlugin.

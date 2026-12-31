@@ -1,0 +1,60 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}input{font:20px -apple-system,sans-serif;margin:4px;width:36px;height:40px;text-align:center}button{display:block;margin:6px 0;height:34px;font-size:16px}</style><title>Fixture one-time code, six boxes</title></head><body>
+<!-- fill_totp's split-code fixture (ofs-57v.9): six adjacent single-digit boxes in one form, as many sign-in pages show. The
+     page moves the focus to the next box on each digit, and goes back one box on Backspace. A submit asks whether the digits
+     are right as totp-single.html does (window.__totpExpect, else /api/totp-check); right goes to <page>?verified=1, wrong
+     shows fx-bad-code and keeps the boxes.
+       ?auto    submits itself at the sixth digit
+       ?reject  rejects at the sixth digit by clearing every box
+     window.__totp records every keydown and keyup on a box (type, key, box, isTrusted), pastes and submits. -->
+<form id="verify-form" action="#" onsubmit="return false">
+<div role="group" aria-label="Verification code">
+<input id="b0" maxlength="1" inputmode="numeric" autocomplete="one-time-code" aria-label="Digit 1"><input id="b1" maxlength="1" inputmode="numeric" aria-label="Digit 2"><input id="b2" maxlength="1" inputmode="numeric" aria-label="Digit 3"><input id="b3" maxlength="1" inputmode="numeric" aria-label="Digit 4"><input id="b4" maxlength="1" inputmode="numeric" aria-label="Digit 5"><input id="b5" maxlength="1" inputmode="numeric" aria-label="Digit 6">
+</div>
+<button id="verify" type="submit">Verify</button></form>
+<p id="msg" role="status"></p>
+<script>
+const params = new URLSearchParams(location.search);
+const boxes = [...document.querySelectorAll('#verify-form input')];
+const message = document.getElementById('msg');
+window.__totp = { keys: [], pastes: 0, submits: 0 };
+// Kept for the page that follows a submit: a fill leaves the page fill-locked, so a test reads the record after it loads another one.
+const keep = () => sessionStorage.setItem('totp-record', JSON.stringify(window.__totp));
+boxes.forEach((box, index) => {
+  for (const type of ['keydown', 'keyup']) {
+    box.addEventListener(type, event => { window.__totp.keys.push({ type, key: event.key, box: index, isTrusted: event.isTrusted }); keep(); });
+  }
+  box.addEventListener('paste', () => { window.__totp.pastes += 1; keep(); });
+  box.addEventListener('beforeinput', event => { if (event.inputType.startsWith('insertFromPaste')) { window.__totp.pastes += 1; keep(); } });
+  box.addEventListener('input', () => {
+    if (box.value && boxes[index + 1]) boxes[index + 1].focus();
+    const code = boxes.map(each => each.value).join('');
+    if (code.length < 6) return;
+    if (params.has('reject')) { boxes.forEach(each => { each.value = ''; }); boxes[0].focus(); message.textContent = 'fx-rejected'; return; }
+    if (params.has('auto')) verify();
+  });
+  box.addEventListener('keydown', event => {
+    if (event.key === 'Backspace' && !box.value && boxes[index - 1]) boxes[index - 1].focus();
+  });
+});
+async function isRight(code) {
+  if (window.__totpExpect !== undefined) return window.__totpExpect === code;
+  const answer = await fetch('/api/totp-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+  return answer.ok && (await answer.json()).ok === true;
+}
+async function verify() {
+  window.__totp.submits += 1;
+  keep();
+  if (await isRight(boxes.map(each => each.value).join(''))) {
+    location.href = location.pathname + '?verified=1';
+  } else {
+    message.textContent = 'fx-bad-code';
+  }
+}
+document.getElementById('verify-form').addEventListener('submit', event => { event.preventDefault(); verify(); });
+if (params.has('verified')) {
+  document.title = 'Fixture verified';
+  document.getElementById('verify-form').remove();
+  message.textContent = 'fx-verified';
+}
+</script>
+</body></html>

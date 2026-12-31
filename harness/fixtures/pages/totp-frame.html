@@ -1,0 +1,7 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><title>Fixture one-time code in a frame</title></head><body>
+<!-- fill_totp's frame fixture (ofs-57v.9): totp-single.html in a frame of the same origin. WebKit's key press goes to the main
+     frame's document, so a code field in a frame cannot be typed per key: fill_totp fails as an input that is not there,
+     and never pastes the code. -->
+<h1>Verification</h1>
+<iframe id="code-frame" src="totp-single.html" title="Code frame" width="500" height="200"></iframe>
+</body></html>

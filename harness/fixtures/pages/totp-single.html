@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input{display:block;margin:6px 0;height:34px;font-size:16px;min-width:300px}</style><title>Fixture one-time code</title></head><body>
+<!-- fill_totp's single-field fixture (ofs-57v.9): one code field (autocomplete one-time-code, maxlength 6), a Verify button and a form that Enter submits.
+     A submit asks whether the code is right: the page's own `window.__totpExpect` (a test sets it) when it exists, else the
+     fixture server's /api/totp-check, which compares with the creds.json item `totp` at the server's clock (this period and
+     its neighbors). Right: the page goes to <page>?verified=1. Wrong: it shows fx-bad-code and keeps the field, as a wrong
+     code does.
+       ?auto    submits itself at the sixth digit, as many code widgets do (the page then leaves the document)
+       ?reject  rejects at the sixth digit by clearing the field, before any submit
+     The page records every keydown and keyup on the field (window.__totp.keys: type, key, isTrusted), every paste, and every
+     submit, so a test can count one trusted key press per digit and no paste. -->
+<form id="verify-form" action="#" onsubmit="return false">
+<label for="code">Verification code</label><input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+<button id="verify" type="submit">Verify</button></form>
+<p id="msg" role="status"></p>
+<script>
+const params = new URLSearchParams(location.search);
+const field = document.getElementById('code');
+const message = document.getElementById('msg');
+window.__totp = { keys: [], pastes: 0, submits: 0 };
+// Kept for the page that follows a submit: a fill leaves the page fill-locked, so a test reads the record after it loads another one.
+const keep = () => sessionStorage.setItem('totp-record', JSON.stringify(window.__totp));
+for (const type of ['keydown', 'keyup']) {
+  field.addEventListener(type, event => { window.__totp.keys.push({ type, key: event.key, isTrusted: event.isTrusted }); keep(); });
+}
+field.addEventListener('paste', () => { window.__totp.pastes += 1; keep(); });
+field.addEventListener('beforeinput', event => { if (event.inputType.startsWith('insertFromPaste')) { window.__totp.pastes += 1; keep(); } });
+async function isRight(code) {
+  if (window.__totpExpect !== undefined) return window.__totpExpect === code;
+  const answer = await fetch('/api/totp-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+  return answer.ok && (await answer.json()).ok === true;
+}
+async function verify() {
+  window.__totp.submits += 1;
+  keep();
+  if (await isRight(field.value)) {
+    location.href = location.pathname + '?verified=1';
+  } else {
+    message.textContent = 'fx-bad-code';
+  }
+}
+field.addEventListener('input', () => {
+  if (field.value.length < 6) return;
+  if (params.has('reject')) { field.value = ''; message.textContent = 'fx-rejected'; return; }
+  if (params.has('auto')) verify();
+});
+document.getElementById('verify-form').addEventListener('submit', event => { event.preventDefault(); verify(); });
+if (params.has('verified')) {
+  document.title = 'Fixture verified';
+  document.getElementById('verify-form').remove();
+  message.textContent = 'fx-verified';
+}
+</script>
+</body></html>

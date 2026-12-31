@@ -45,7 +45,7 @@ enum ToolText {
         case .signIn:
             "Fill and submit the page's sign-in form from the password manager. Lists the logins when several match. Passwords are never shown."
         case .fillTotp:
-            "Fill the one-time code for the current site from the password manager. The code is never shown to you."
+            "Type the one-time code for the current site from the password manager, key by key, and submit it. The code is never shown to you."
         case .requestHuman:
             "Ask the person to step in, for a captcha or a decision only they can make. Blocks until they hand the page back."
         case .close:

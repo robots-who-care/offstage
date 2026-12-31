@@ -6,7 +6,8 @@
 // Copied (trimmed) from WebKit tag WebKit-7625.1.29.11.27 (Safari 27.0), the
 // public tag closest to the system WebKit on the development Mac
 // (22625.1.29.11.28). Headers: WKWebViewPrivate.h, WKPreferencesPrivate.h,
-// WKWebViewConfigurationPrivate.h, WKProcessPoolPrivate.h, _WKTextExtraction.h.
+// WKWebViewConfigurationPrivate.h, WKProcessPoolPrivate.h, _WKTextExtraction.h,
+// _WKContentRuleListAction.h, WKNavigationDelegatePrivate.h, WKNavigationActionPrivate.h.
 //
 // Rule for callers: check every selector with respondsToSelector: (and every
 // class with NSClassFromString) before use, so a missing SPI degrades a
@@ -105,6 +106,37 @@ typedef NS_ENUM(NSInteger, _WKTextExtractionAction) {
 
 @interface WKWebViewConfiguration (OffstageSPI)
 @property (nonatomic, setter=_setBackgroundTextExtractionEnabled:) BOOL _backgroundTextExtractionEnabled;
+@end
+
+#pragma mark - Content rule list reports and redirect asks (write blocking, ofs-5uz.31)
+
+// What a content rule list did to one load, as WebKit reports it to the navigation delegate
+// (_WKContentRuleListAction.h and WKNavigationDelegatePrivate.h). The write-blocking measurements
+// (Tests/WebKitEngineTests/WriteBlockingSpikeTests.swift) implement the callback by its selector and
+// read these properties by key, each behind respondsToSelector:. The resource-load delegate those
+// measurements also use is the product's (Sources/OffstageSPI), reached through SPIGuard's
+// ResourceLoadObserver; it only reports loads and cannot refuse one.
+@interface _WKContentRuleListAction : NSObject
+@property (nonatomic, readonly) BOOL blockedLoad;
+@property (nonatomic, readonly) BOOL blockedCookies;
+@property (nonatomic, readonly) BOOL madeHTTPS;
+@property (nonatomic, readonly) BOOL redirected;
+@property (nonatomic, readonly) BOOL modifiedHeaders;
+@property (nonatomic, readonly, copy) NSArray<NSString *> *notifications;
+@end
+
+// Mirrors the optional WKNavigationDelegatePrivate method; a navigation delegate that responds to it
+// hears every rule list action, a blocked load included.
+@protocol OffstageContentRuleListReporting <NSObject>
+@optional
+- (void)_webView:(WKWebView *)webView contentRuleListWithIdentifier:(NSString *)identifier
+    performedAction:(_WKContentRuleListAction *)action forURL:(NSURL *)url;
+@end
+
+@interface WKNavigationAction (OffstageSPI)
+// True on the second policy ask a server redirect of a navigation makes (the request then carries the
+// method the redirect leaves: GET after 301, 302 or 303 from a POST; POST kept after 307 or 308).
+@property (nonatomic, readonly) BOOL _isRedirect;
 @end
 
 #pragma mark - Process info (macOS 14.5+)
