@@ -92,11 +92,13 @@ class AppBench(IdleScenarios):
         """One step. With `cpu_before_status` the CPU is read before the status request, so the
         request's own cost stays out of an idle CPU delta."""
         known_pids = probe.attributed_pids(self.last_status) if self.last_status else []
-        early_cpu = probe.cpu_seconds(known_pids) if cpu_before_status else None
+        kinds = probe.kind_by_pid(self.last_status) if self.last_status else {}
+        early_cpu = probe.cpu_per_pid(known_pids) if cpu_before_status else None
         status = self.status()
         pids = probe.attributed_pids(status)
-        cpu = early_cpu if early_cpu is not None and set(pids) <= set(known_pids) else probe.cpu_seconds(pids)
-        step = probe.measurement(label, status, cpu)
+        per_pid = early_cpu if early_cpu is not None and set(pids) <= set(known_pids) else probe.cpu_per_pid(pids)
+        step = probe.measurement(label, status, sum(per_pid.values()))
+        step["cpuByKind"] = probe.cpu_by_kind(per_pid, {**kinds, **probe.kind_by_pid(status)})
         self.steps.append(step)
         return step
 
@@ -136,7 +138,12 @@ class AppBench(IdleScenarios):
         self.start_session()
         self.extras["coldStartToHandshakeMs"] = int((time.monotonic() - started) * 1000)
         self.last_launch_time = started
-        self.extras["launchMs"] = self.status()["app"].get("launch_ms")
+        status = self.status()
+        self.extras["launchMs"] = status["app"].get("launch_ms")
+        # The pause lives in settings.json, so it outlives the app: a paused app refuses every call and the rep measures
+        # nothing (a person's pause mid-run on 2026-12-31). Stop at once and say how to resume.
+        if (status["app"].get("pause") or {}).get("paused"):
+            raise SystemExit("bench_app: every session is paused (Pause All Sessions); resume from the menu, then rerun")
 
     def call(self, helper: relay.Helper, tool: str, arguments: dict) -> float:
         """Calls a tool, records a failure in `errors`, returns the call's duration in ms."""

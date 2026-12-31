@@ -52,6 +52,7 @@ class StandInApp:
         self.deleted = []
         self.quits = 0
         self.network = False
+        self.paused = False
 
     def session(self, sid):
         return self.sessions.setdefault(sid, {"pid": None, "touched": 0.0, "store": None, "route": "auto", "hosting": "hidden",
@@ -79,7 +80,8 @@ class StandInApp:
         return {"app": {"pid": 1, "version": "t", "launch_ms": 150.0, "counters": {"activations": 0}, "suppression": {"alert_beeps": 0},
                         "footprint": {"host_mb": 20.0, "total_footprint_mb": 20.0 + sum(p["footprint_mb"] for p in responsible),
                                       "responsible_processes": responsible},
-                        "shared_processes": [{"pid": 50, "role": "networking"}] if self.network else []},
+                        "shared_processes": [{"pid": 50, "role": "networking"}] if self.network else [],
+                        "pause": {"paused": self.paused}},
                 "sessions": sessions}
 
     def call(self, sid, tool, arguments):
@@ -211,6 +213,7 @@ def stand_in_quit(timeout=30):
 host_probe.read_status = lambda timeout=45: APP.status()
 host_probe.quit_app = stand_in_quit
 host_probe.cpu_seconds = lambda pids: 0.0
+host_probe.cpu_per_pid = lambda pids: {}
 host_probe.load_average = lambda: "{ 1.00 1.00 1.00 }"
 host_probe.external_connections = lambda pids: {"external": [], "socketsSeen": 0}
 host_probe.WindowWatch = StandInWindowWatch
@@ -347,6 +350,21 @@ class RowScenarioTests(unittest.TestCase):
         self.assertNotIn("storesMade", row)
         self.assertEqual(app.deleted, [])
         self.assertEqual(next(step for step in row["steps"] if step["label"] == "5tabs")["savedLogins"], [False])
+
+
+class PauseTests(unittest.TestCase):
+    def test_a_paused_app_stops_the_run_before_any_page(self):
+        APP.reset()
+        APP.paused = True
+        bench = bench_app.AppBench(PAGES, "http://blank.localhost:18770/__corpus/blank", 200, True)
+        try:
+            with self.assertRaises(SystemExit) as raised:
+                bench.run("five_idle")
+            self.assertIn("paused", str(raised.exception))
+            self.assertNotIn("navigate", [what for _, what in APP.events])
+        finally:
+            bench.close()
+            APP.paused = False
 
 
 class ArgumentTests(unittest.TestCase):

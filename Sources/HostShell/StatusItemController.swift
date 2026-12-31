@@ -39,6 +39,10 @@ public final class StatusItemController {
     private let renderer: StatusIconRenderer?
     private let defaultsLookup: (String) -> Any?
     private var iconState = StatusIconState.noSessions
+    /// The state whose image the button carries, nil before the first `show`. The shell refreshes once a second, and
+    /// setting the button's image and label each time cost about 2% of a core at idle on macOS 27.3.1 (the status item
+    /// is drawn out of process), so an unchanged state leaves the button alone.
+    private var shownState: StatusIconState?
     private let menuTracker = MenuOpenTracker()
 
     /// Puts the item in the menubar. `glyph` nil falls back to the app's name as text, so the item
@@ -63,6 +67,8 @@ public final class StatusItemController {
 
     /// Switches the button's icon to `state`. Without the bundled glyphs the plain glyph stays.
     public func show(_ state: StatusIconState) {
+        guard state != shownState else { return }
+        shownState = state
         iconState = state
         describe(state)
         guard let renderer, let button = statusItem.button else { return }

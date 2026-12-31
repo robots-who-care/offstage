@@ -54,11 +54,17 @@ if (!target) {
   target.id = "%(id)s";
   target.type = "button";
   target.textContent = "%(name)s";
-  target.setAttribute("style", "position: fixed !important; top: 4px !important; left: 4px !important; " +
+  target.setAttribute("style", "position: fixed !important; inset: auto !important; top: 4px !important; left: 4px !important; " +
     "z-index: 2147483647 !important; width: 180px !important; height: 40px !important; margin: 0 !important; " +
     "display: block !important; visibility: visible !important; opacity: 1 !important; pointer-events: auto !important;");
   target.addEventListener("click", (event) => event.preventDefault());
+  // A manual popover sits in the top layer, above a page's own banners and dialogs there, which no z-index can beat
+  // (a consent banner covered the plain fixed button on a news page). Shown again each time, so it is the newest.
+  target.setAttribute("popover", "manual");
   document.body.prepend(target);
+}
+if (target.showPopover) {
+  try { if (target.matches(":popover-open")) target.hidePopover(); target.showPopover(); } catch (error) {}
 }
 window.__offstageWake.first = {};
 window.__offstageWake.count = 0;

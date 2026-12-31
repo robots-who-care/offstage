@@ -88,12 +88,39 @@ def parse_cpu_time(text: str) -> float:
     return seconds
 
 
+def cpu_per_pid(pids: list[int]) -> dict[int, float]:
+    """User plus system CPU seconds of each pid that still exists, from one ps call."""
+    if not pids:
+        return {}
+    output = run_text(["/bin/ps", "-o", "pid=,time=", "-p", ",".join(map(str, pids))], 10)
+    seconds = {}
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) == 2:
+            seconds[int(fields[0])] = parse_cpu_time(fields[1])
+    return seconds
+
+
 def cpu_seconds(pids: list[int]) -> float:
     """User plus system CPU seconds of the pids that still exist, from one ps call."""
-    if not pids:
-        return 0.0
-    output = run_text(["/bin/ps", "-o", "time=", "-p", ",".join(map(str, pids))], 10)
-    return sum(parse_cpu_time(line) for line in output.splitlines() if line.strip())
+    return sum(cpu_per_pid(pids).values())
+
+
+def kind_by_pid(status: dict) -> dict[int, str]:
+    """Each attributed pid's role, as process_kinds names it."""
+    kinds = {status["app"]["pid"]: "host"}
+    for process in status["app"]["footprint"]["responsible_processes"]:
+        kinds[process["pid"]] = KIND_BY_PROCESS_NAME.get(process["name"], f"other:{process['name']}")
+    return kinds
+
+
+def cpu_by_kind(per_pid: dict[int, float], kinds: dict[int, str]) -> dict[str, float]:
+    """CPU seconds summed by role, so an idle delta shows which process spent it."""
+    totals: dict[str, float] = {}
+    for pid, seconds in per_pid.items():
+        kind = kinds.get(pid, "unknown")
+        totals[kind] = round(totals.get(kind, 0.0) + seconds, 2)
+    return totals
 
 
 def process_kinds(status: dict) -> dict[str, int]:
