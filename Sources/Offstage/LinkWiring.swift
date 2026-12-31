@@ -11,10 +11,10 @@ import OffstageIdentity
 /// |---|---|
 /// | `offstage://reveal?session=<id or name>` | choosing the session's row in the status menu |
 /// | `offstage://settings`, `offstage://settings?pane=general\|profiles\|advanced\|about` | Settings… (at that pane) |
-/// | `offstage://pause` | Pause All Sessions |
+/// | `offstage://pause` | Pause Agents |
 ///
 /// No link resumes. Any local process can open a link, an agent's shell included, so a link may stop every agent but never
-/// let them act again: only the person's Resume All Sessions ends a pause. `offstage://resume`, in any form, is ignored
+/// let them act again: only the person's Resume Agents ends a pause. `offstage://resume`, in any form, is ignored
 /// with a reason that says so.
 ///
 /// A link is read strictly: the scheme and action are compared ignoring case, the action may be written as the host
@@ -36,7 +36,7 @@ enum OffstageLink: Equatable, Sendable {
     static let longestSessionValue = 200
 
     /// Why `offstage://resume`, in any form, does nothing.
-    static let noResume = "no link resumes sessions: any app or script can open a link, so only Resume All Sessions in "
+    static let noResume = "no link resumes sessions: any app or script can open a link, so only Resume Agents in "
         + "Offstage's menu ends a pause"
 
     static func read(_ url: URL) -> Reading {
@@ -151,7 +151,7 @@ final class AppLinks {
         var reveal: @MainActor (_ claudeSessionID: String) async -> Void
         /// Settings…, at a pane when the link names one.
         var showSettings: @MainActor (_ pane: SettingsPane?) -> Void
-        /// Pause All Sessions. There is no resume: no link lifts a pause.
+        /// Pause Agents. There is no resume: no link lifts a pause.
         var pauseAll: @MainActor () -> Void
         /// Opens and closes the person-initiated span around one link (`HostShell.beginLink`, `endLink`).
         var beginPersonAction: @MainActor () -> Void

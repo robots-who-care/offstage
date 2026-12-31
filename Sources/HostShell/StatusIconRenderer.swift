@@ -50,6 +50,45 @@ public struct StatusIconRenderer {
         }
     }
 
+    // MARK: Beam frames
+
+    /// The beam's three rays on the 24 unit glyph grid (y down), from the bottom one up: the regions the sweep dims.
+    nonisolated static let beamRays: [NSRect] = [
+        NSRect(x: 14.0, y: 18.0, width: 4.0, height: 5.2),
+        NSRect(x: 15.7, y: 14.8, width: 5.9, height: 4.3),
+        NSRect(x: 17.5, y: 9.5, width: 5.0, height: 4.7),
+    ]
+    /// Which rays are lit in each sweep frame, in order: the beam travels up the rays and back down.
+    nonisolated static let beamSweep: [Int] = [0, 1, 2, 1]
+    /// How much of an unlit ray's ink is taken away.
+    nonisolated static let dimmedRayAlpha: CGFloat = 0.7
+
+    /// The acting state's sweep: the filled glyph with one ray lit and the other two dimmed, one template image per
+    /// step of `beamSweep`. Dimming changes the alpha only, so the frames stay template images. Each frame draws when
+    /// AppKit first asks for it; the animator builds the list once.
+    public func actingFrames() -> [StatusIcon] {
+        Self.beamSweep.map { lit in
+            StatusIcon(image: template(draw: drawBeamFrame(lit: lit)), appearsDisabled: false)
+        }
+    }
+
+    private func drawBeamFrame(lit: Int) -> @Sendable (NSRect) -> Void {
+        let glyph = filled
+        return { rect in
+            glyph.image.draw(in: rect)
+            guard let context = NSGraphicsContext.current else { return }
+            context.saveGraphicsState()
+            context.compositingOperation = .destinationOut
+            NSColor.black.withAlphaComponent(Self.dimmedRayAlpha).setFill()
+            let scale = rect.width / 24
+            for (index, ray) in Self.beamRays.enumerated() where index != lit {
+                NSRect(x: rect.minX + ray.minX * scale, y: rect.minY + (24 - ray.maxY) * scale,
+                       width: ray.width * scale, height: ray.height * scale).fill()
+            }
+            context.restoreGraphicsState()
+        }
+    }
+
     // MARK: Drawing
 
     private func template(draw: @escaping @Sendable (NSRect) -> Void) -> NSImage {

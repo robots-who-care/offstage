@@ -34,7 +34,7 @@
 #
 # The pause of every session (ofs-ml8.13) is stored in the app's settings.json, so at the start of every run the runner
 # turns it off through the dev hook `offstage-mcp --dev-pause off` and puts the app's answer in the report (pause_reset).
-# A build without dev hooks that is paused stops the run (exit 2) until the person chooses Resume All Sessions. The act
+# A build without dev hooks that is paused stops the run (exit 2) until the person chooses Resume Agents. The act
 # suite's pause-all-sessions case pauses every session of the app under test for a few seconds and turns the pause off
 # however it ends.
 #

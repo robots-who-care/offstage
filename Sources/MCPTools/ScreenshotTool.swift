@@ -140,6 +140,8 @@ public struct ScreenshotTool: ToolRunning {
         return line
     }
 
+    /// A fill lock's refusal reads exactly as read's and evaluate's (`EngineToolCall.message`), so every tool the lock refuses
+    /// answers with the same words (ofs-5uz.12).
     static func reply(for error: EngineError, target: ScreenshotTarget, timeout: Duration) -> ToolReply {
         switch error {
         case .targetRefused(let ref, let reason):
@@ -150,8 +152,6 @@ public struct ScreenshotTool: ToolRunning {
             default: why = reason.description
             }
             return .failure("No screenshot of ref \(ref): \(why). \(EngineToolCall.hint(forRefusal: reason))")
-        case .fillLocked:
-            return .failure("No screenshot was saved: " + EngineToolCall.message(for: error))
         case .timedOut:
             let seconds = Int(timeout.components.seconds)
             return .failure("The screenshot did not finish within \(seconds) seconds, so nothing was saved. The page may be busy; "

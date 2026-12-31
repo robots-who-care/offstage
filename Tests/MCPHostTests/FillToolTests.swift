@@ -517,6 +517,52 @@ struct FillToolTests {
         #expect(await rig.engine.performs.map(\.sensitivity) == [.ordinary, .carriesSecret, .ordinary])
     }
 
+    @Test("a submit that does not move on with a secret field still held: the call clears the secret fields only, and the lock lifts")
+    func secretSubmitClears() async throws {
+        let (rig, tab) = try await rig()
+        await rig.engine.script([Self.success(Self.filled()), Self.success(Self.filled(secret: true)), Self.success(Self.pressed()),
+                                 Self.success(Self.filled())])
+        await rig.engine.queueFillLocks([FillLock(tab: tab), nil])
+        let reply = try await rig.call(["fields": [Self.field(["ref": "12"], "fx-user"), Self.field(["ref": "13"], Self.secret, secret: true)],
+                                        "submit": true])
+        #expect(reply.outcome.hasSuffix("The page still held the filled secret fields after the submit and loaded no new page, so Offstage "
+            + "cleared them; read the page to see what it says."), "\(reply.outcome)")
+        #expect(reply.details.contains("cleared: the secret fields (ref 13), so the fill lock lifted"), "\(reply.details)")
+        #expect(await rig.engine.performs.map(\.action) == [
+            Self.fill(.ref("12"), "fx-user"), Self.fill(.ref("13"), Self.secret), .press(keys: "Enter", target: .ref("13")),
+            .fill(.ref("13"), text: "", replacing: true),
+        ])
+        #expect(!"\(reply)".contains(Self.secret))
+    }
+
+    @Test("Enter that cannot be pressed after a secret field: the secret field is cleared and the reply says to fill it again and click")
+    func secretSubmitFailsClears() async throws {
+        let (rig, tab) = try await rig()
+        await rig.engine.script([Self.success(Self.filled(secret: true)), Self.failure(.timedOut(operation: "key press")), Self.success(Self.filled())])
+        await rig.engine.queueFillLocks([FillLock(tab: tab), FillLock(tab: tab)])
+        let reply = try await rig.call(["fields": [Self.field(["ref": "13"], Self.secret, secret: true)], "submit": true])
+        #expect(reply.isError)
+        #expect(reply.outcome.hasSuffix("Nothing is on the way to submit the filled secret fields, so Offstage cleared them, but the page is "
+            + "still fill-locked (see the cleared line)."), "\(reply.outcome)")
+        #expect(reply.details.contains { $0.hasPrefix("cleared: not every secret field could be cleared, so the fill lock holds") }, "\(reply.details)")
+        #expect(await rig.engine.performs.last?.action == .fill(.ref("13"), text: "", replacing: true))
+    }
+
+    @Test("a secret submit the page let go of (no lock held), and a submit without a secret field, clear nothing")
+    func secretSubmitNothingToClear() async throws {
+        let (rig, _) = try await rig()
+        await rig.engine.script([Self.success(Self.filled(secret: true)), Self.success(Self.pressed())])
+        let released = try await rig.call(["fields": [Self.field(["ref": "13"], Self.secret, secret: true)], "submit": true])
+        #expect(!released.details.contains { $0.hasPrefix("cleared:") }, "\(released.details)")
+        #expect(await rig.engine.performs.count == 2)
+        #expect(await rig.engine.fillLockQueries == 1)
+
+        await rig.engine.script([Self.success(Self.filled()), Self.success(Self.pressed())])
+        _ = try await rig.call(["fields": [Self.field(["ref": "12"], "fx-user")], "submit": true])
+        #expect(await rig.engine.performs.count == 4)
+        #expect(await rig.engine.fillLockQueries == 1, "no secret went in, so the lock is not asked")
+    }
+
     @Test("a secret the field did not keep fails 'fill failed: value not accepted'; one that could not be read back is filled, not verified")
     func secretOutcomes() async throws {
         let (rig, _) = try await rig()
@@ -662,6 +708,75 @@ struct FillToolTests {
         let sent = try await rig.call(["fields": [Self.field(["ref": "12"], "fx-name")], "submit": true])
         #expect(!sent.isError && sent.outcome == "Filled the field at ref 12, not verified. Pressed Enter in it to submit.", "\(sent.outcome)")
         #expect(await rig.engine.performs.last?.action == .press(keys: "Enter", target: .ref("12")))
+    }
+
+    // MARK: Short values (ofs-03s)
+
+    @Test("a field known to hold less than its value (shorter read back, or typing that stopped) is not submitted; a longer one is")
+    func shortValueNotSubmitted() async throws {
+        let (rig, _) = try await rig()
+        // Read back with a character fewer than the text: no Enter, and the call says why.
+        let dropped = ActionOutcome(summary: "filled", route: .spi, textEntry: TextEntryReport(
+            entry: .perKey, verified: false, mismatch: TextEntryMismatch(shownValue: "fx-passwrd", expectedLength: 11), fieldKind: .input))
+        await rig.engine.script([Self.success(Self.filled()), Self.success(dropped)])
+        let short = try await rig.call(["fields": [Self.field(["ref": "12"], "fx-user"), Self.field(["ref": "13"], "fx-password")], "submit": true])
+        #expect(short.isError)
+        #expect(short.outcome == "Filled 2 fields; field 2 is not verified. Did not submit: field 2 holds fewer characters than its value "
+            + "(see the verified line); read the page and fill it again, then press Enter in it with press or click the form's submit button.",
+                "\(short.outcome)")
+        #expect(short.details.contains("submit: not sent: field 2's value is short of the text, and a form submitted with a short value "
+            + "(a password missing a character) is worse than one submitted after a check"), "\(short.details)")
+        #expect(short.details.contains("field 2 verified: no, the field shows 10 characters where the fill should have produced 11: the page "
+            + "reformatted, rejected or ignored some of the input (a mask, a formatter, or a field that checks keys or refuses pastes)"), "\(short.details)")
+        #expect(!(await rig.engine.performs.contains { if case .press = $0.action { true } else { false } }))
+
+        // An earlier field that is short stops the submit in a later one too.
+        await rig.engine.script([Self.success(dropped), Self.success(Self.filled())])
+        let earlier = try await rig.call(["fields": [Self.field(["ref": "13"], "fx-password"), Self.field(["ref": "12"], "fx-user")], "submit": true])
+        #expect(earlier.isError && earlier.outcome.contains("Did not submit: field 1 holds fewer characters than its value"), "\(earlier.outcome)")
+
+        // Per-key typing that stopped before the field was replaced: the field holds at most the keys that went in.
+        let stopped = ActionOutcome(summary: "filled", route: .spi, textEntry: TextEntryReport(
+            entry: .perKey, verified: false, unreadable: .replaced, fieldKind: .input, stopped: TextEntryReport.Stopped(typed: 3, characters: 11)))
+        await rig.engine.script([Self.success(stopped)])
+        let cut = try await rig.call(["fields": [Self.field(["ref": "13"], "fx-password")], "submit": true])
+        #expect(cut.isError && cut.outcome.hasSuffix("Did not submit: the field holds fewer characters than its value (see the verified line); "
+            + "read the page and fill it again, then press Enter in it with press or click the form's submit button."), "\(cut.outcome)")
+        #expect(cut.details.contains("verified: no, Offstage stopped typing after 3 of the text's 11 characters, and could not read the field's "
+            + "value back afterward (the page replaced or removed the field after the input); the field holds at most those 3, so read the page "
+            + "and fill it again"), "\(cut.details)")
+        #expect(!(await rig.engine.performs.contains { if case .press = $0.action { true } else { false } }))
+
+        // A value read back longer than the text (a mask's punctuation) and an unreadable field with every key in still submit.
+        let masked = ActionOutcome(summary: "filled", route: .spi, textEntry: TextEntryReport(
+            entry: .pasteStyle, verified: false, mismatch: TextEntryMismatch(shownValue: "(555) 010-0999", expectedLength: 10), fieldKind: .input))
+        let replaced = ActionOutcome(summary: "filled", route: .spi,
+                                     textEntry: TextEntryReport(entry: .perKey, verified: false, unreadable: .replaced, fieldKind: .input))
+        await rig.engine.script([Self.success(masked), Self.success(replaced), Self.success(Self.pressed())])
+        let sent = try await rig.call(["fields": [Self.field(["ref": "22"], "5550100999"), Self.field(["ref": "23"], "fx-name")], "submit": true])
+        #expect(!sent.isError && sent.outcome.hasSuffix("Pressed Enter in field 2 to submit."), "\(sent.outcome)")
+    }
+
+    @Test("isShort: stopped typing, focus left and not cleared are short whatever the lengths; a read-back is short only when it has fewer characters")
+    func isShortRule() {
+        func report(_ mismatch: TextEntryMismatch?, stopped: TextEntryReport.Stopped? = nil) -> TextEntryReport {
+            TextEntryReport(entry: .perKey, verified: false, mismatch: mismatch, unreadable: stopped == nil ? nil : .replaced, stopped: stopped)
+        }
+        #expect(report(nil, stopped: TextEntryReport.Stopped(typed: 1, characters: 5)).isShort)
+        #expect(report(TextEntryMismatch(shownValue: "abcdef", expectedLength: 5, cause: .focusLeft(afterKeys: 4))).isShort)
+        #expect(report(TextEntryMismatch(shownValue: "abcde", expectedLength: 5, cause: .notCleared)).isShort)
+        #expect(report(TextEntryMismatch(shownValue: "abc", expectedLength: 5, cause: .maxLength(kept: 3))).isShort)
+        #expect(report(TextEntryMismatch(shownValue: "abcd", expectedLength: 5)).isShort)
+        #expect(!report(TextEntryMismatch(shownValue: "ABCDE", expectedLength: 5)).isShort)
+        #expect(!report(TextEntryMismatch(shownValue: "(555) 0", expectedLength: 4)).isShort)
+        #expect(!TextEntryReport(entry: .pasteStyle, verified: true).isShort)
+        #expect(!TextEntryReport(entry: .pasteStyle, verified: false, unreadable: .replaced).isShort)
+    }
+
+    @Test("isShort: a maxlength shorter than the text is short, so fill does not press Enter after it")
+    func maxLengthIsShort() {
+        let cut = TextEntryMismatch(shownValue: "abc", expectedLength: 5, cause: .maxLength(kept: 3))
+        #expect(TextEntryReport(entry: .perKey, verified: false, mismatch: cut).isShort)
     }
 
     // MARK: Short secrets (ofs-if3)

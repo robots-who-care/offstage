@@ -253,6 +253,30 @@ struct TotpFillTests {
         }
     }
 
+    @Test("an empty fill into one box of six that hold a filled code clears every box and lets go of the lock; a group holding no secret loses only that box",
+          .runLimit(.minutes(2)))
+    func sixBoxesCleared() async throws {
+        try await exclusive {
+            let rig = try await rig("totp-six-box.html")
+            try await rig.type(at: "Digit 1")
+            let joined = "return [...document.querySelectorAll('#verify-form input')].map(b => b.value).join('').length"
+            #expect(try await rig.page(joined) as? Int == 6)
+            // The clear names box 4 only, as fill_totp's does when the agent gave that box (ofs-5uz.12).
+            let cleared = try await rig.engine.perform(.fill(.ref(try rig.ref("Digit 4")), text: "", replacing: true), in: rig.tab,
+                                                       timeout: .seconds(20))
+            #expect(cleared.textEntry?.target == .oneTimeCodeGroup(boxes: 6), "\(String(describing: cleared.textEntry))")
+            #expect(try await rig.page(joined) as? Int == 0, "every box is empty")
+            #expect(try await rig.engine.fillLock(blocking: rig.tab) == nil, "nothing holds the lock")
+
+            // Digits a person typed (no secret): an empty fill clears the one box, as before.
+            _ = try await rig.page("document.querySelectorAll('#verify-form input').forEach((b, i) => { b.value = String(i); })")
+            try await rig.read()
+            _ = try await rig.engine.perform(.fill(.ref(try rig.ref("Digit 4")), text: "", replacing: true), in: rig.tab, timeout: .seconds(20))
+            #expect(try await rig.page("return [...document.querySelectorAll('#verify-form input')].map(b => b.value).join('')") as? String == "01245")
+            await rig.stop()
+        }
+    }
+
     // MARK: No key press
 
     @Test("with no key-press route the fill fails as input unavailable, and the code is never pasted", .runLimit(.minutes(2)))

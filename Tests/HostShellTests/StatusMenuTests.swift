@@ -23,15 +23,15 @@ private func commandKey(_ key: String, keyCode: UInt16) throws -> NSEvent {
 @MainActor
 @Suite("Status menu: no name or version, Settings and Quit as an icon row (ofs-ml8.29)")
 struct StatusMenuLayoutTests {
-    @Test("the menu is the sessions, a separator, Pause All Sessions, a separator, the icon row, then the hidden Settings… and Quit Offstage")
+    @Test("the menu is the sessions, a separator, Pause Agents, a separator, the icon row, then the hidden Settings… and Quit Offstage")
     func layout() throws {
         let menu = StatusMenu()
-        #expect(menu.titles == ["No sessions", "-", "Pause All Sessions", "-", StatusMenuActionRow.itemTitle, "Settings…", "Quit Offstage"])
+        #expect(menu.titles == ["No sessions", "-", "Pause Agents", "-", StatusMenuActionRow.itemTitle, "Settings…", "Quit Offstage"])
         menu.showSessions([
             SessionMenuRow(title: "Checkout", subtitle: nil, badge: .idle),
             SessionMenuRow(title: "Docs", subtitle: "Guide", badge: .driving),
         ])
-        #expect(menu.titles == ["Checkout", "Docs", "-", "Pause All Sessions", "-", StatusMenuActionRow.itemTitle, "Settings…", "Quit Offstage"])
+        #expect(menu.titles == ["Checkout", "Docs", "-", "Pause Agents", "-", StatusMenuActionRow.itemTitle, "Settings…", "Quit Offstage"])
         #expect(!menu.titles.contains { $0.hasPrefix("Offstage") }, "no app name or version heading")
         let rowItem = try #require(menu.menu.items.first { $0.view != nil })
         #expect(rowItem.view === menu.actionRow)
@@ -162,16 +162,16 @@ struct StatusMenuLayoutTests {
         withExtendedLifetime(stand) {}
     }
 
-    @Test("the fallback window has no name or version, shows Pause All Sessions, Settings… and Quit as buttons, and no control for the row")
+    @Test("the fallback window has no name or version, shows Pause Agents, Settings… and Quit as buttons, and no control for the row")
     func fallbackEntries() throws {
         let menu = StatusMenu()
         let entries = StatusMenuEntry.entries(of: menu.menu)
-        #expect(entries.map(\.title) == [SessionMenuItems.emptyTitle, "", "Pause All Sessions", "", "Settings…", "Quit Offstage"])
+        #expect(entries.map(\.title) == [SessionMenuItems.emptyTitle, "", "Pause Agents", "", "Settings…", "Quit Offstage"])
         #expect(entries.map(\.kind) == [.text, .separator, .action, .separator, .action, .action])
         #expect(!entries.contains { $0.title == StatusMenuActionRow.itemTitle || $0.title.hasPrefix("Offstage") })
         let controller = FallbackMenuWindowController(menu: menu.menu) {}
         #expect(controller.shownEntries() == entries)
-        #expect(controller.actionButtons.map(\.title) == ["Pause All Sessions", "Settings…", "Quit Offstage"])
+        #expect(controller.actionButtons.map(\.title) == ["Pause Agents", "Settings…", "Quit Offstage"])
         #expect(controller.actionButtons.allSatisfy { !$0.isHidden && $0.isEnabled })
         var pending = [try #require(controller.window.contentView)]
         while let view = pending.popLast() {
@@ -183,24 +183,24 @@ struct StatusMenuLayoutTests {
 }
 
 @MainActor
-@Suite("Status menu: Pause All Sessions (ofs-ml8.13)")
+@Suite("Status menu: Pause Agents (ofs-ml8.13)")
 struct PauseMenuTests {
-    @Test("one changeable item: Pause All Sessions, then Resume All Sessions while paused, its VoiceOver label and tooltip following the title")
+    @Test("one changeable item: Pause Agents, then Resume Agents while paused, its VoiceOver label and tooltip following the title")
     func titleAndLabel() throws {
         let menu = StatusMenu()
         let item = menu.pauseItem
         #expect(!menu.showsPaused)
-        #expect(item.title == "Pause All Sessions" && item.accessibilityLabel() == "Pause All Sessions")
-        #expect(item.toolTip == "Stop every agent from clicking, typing, navigating or running scripts until you resume. Agents can still read pages.")
+        #expect(item.title == "Pause Agents" && item.accessibilityLabel() == "Pause Agents")
+        #expect(item.toolTip == "Stop every agent, including ones that connect later, from clicking, typing, navigating or running scripts until you resume. Agents can still read pages. The pause stays on if Offstage restarts.")
         #expect(item.isEnabled && !item.isHidden && item.keyEquivalent.isEmpty && item.image == nil, "no shortcut and no icon in a group of one")
         menu.showPaused(true)
         #expect(menu.showsPaused)
-        #expect(item.title == "Resume All Sessions" && item.accessibilityLabel() == "Resume All Sessions")
-        #expect(item.toolTip == "Let every agent act on its pages again.")
-        #expect(menu.titles.filter { $0.hasSuffix("All Sessions") } == ["Resume All Sessions"], "one item whose title changes, never two")
+        #expect(item.title == "Resume Agents" && item.accessibilityLabel() == "Resume Agents")
+        #expect(item.toolTip == "Let agents act on pages again, in every session.")
+        #expect(menu.titles.filter { ["Pause Agents", "Resume Agents"].contains($0) } == ["Resume Agents"], "one item whose title changes, never two")
         menu.showPaused(false)
-        #expect(item.title == "Pause All Sessions" && item.accessibilityLabel() == "Pause All Sessions")
-        #expect(StatusMenu.pauseTitle == "Pause All Sessions" && StatusMenu.resumeTitle == "Resume All Sessions")
+        #expect(item.title == "Pause Agents" && item.accessibilityLabel() == "Pause Agents")
+        #expect(StatusMenu.pauseTitle == "Pause Agents" && StatusMenu.resumeTitle == "Resume Agents")
     }
 
     @Test("it sits in a group of its own between the sessions and the icon row, and keeps that place as the sessions change")
@@ -242,14 +242,14 @@ struct PauseMenuTests {
         var asked: [Bool] = []
         menu.onSetPaused = { asked.append($0) }
         let controller = FallbackMenuWindowController(menu: menu.menu) {}
-        let pause = try #require(controller.actionButtons.first { $0.title == "Pause All Sessions" })
+        let pause = try #require(controller.actionButtons.first { $0.title == "Pause Agents" })
         #expect(NSApplication.shared.sendAction(try #require(pause.action), to: pause.target, from: pause))
         #expect(asked == [true])
         menu.showPaused(true)
         controller.update(menu: menu.menu)
         #expect(controller.shownEntries() == StatusMenuEntry.entries(of: menu.menu))
-        let resume = try #require(controller.actionButtons.first { $0.title == "Resume All Sessions" })
-        #expect(resume.toolTip == "Let every agent act on its pages again.")
+        let resume = try #require(controller.actionButtons.first { $0.title == "Resume Agents" })
+        #expect(resume.toolTip == "Let agents act on pages again, in every session.")
         #expect(NSApplication.shared.sendAction(try #require(resume.action), to: resume.target, from: resume))
         #expect(asked == [true, false])
         #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)

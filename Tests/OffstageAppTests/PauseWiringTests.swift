@@ -51,7 +51,7 @@ struct AppPauseTests {
         #expect(relaunchLog.all.isEmpty, "nothing is read until something asks")
         #expect(second.pause.isPaused)
         #expect(second.status().paused)
-        #expect(relaunchLog.all == ["pause: every session is still paused, as stored in settings.json; only Resume All Sessions ends it"])
+        #expect(relaunchLog.all == ["pause: every session is still paused, as stored in settings.json; only Resume Agents ends it"])
         #expect(second.setPaused(false, from: .menu).changed == true)
         #expect(!AppPause(settings: SettingsStore(stateDirectory: state), log: LogLines().write).pause.isPaused)
     }
@@ -95,7 +95,7 @@ struct AppPauseTests {
             #expect(pause.pause.refuses(call(.click, ["role": "button", "name": "Save"])))
             #expect(!pause.pause.refuses(call(.read)))
             #expect(pause.status() == PauseStatus(paused: true, refusedCalls: 1, refusedSincePaused: 1, refusedByTool: ["click": 1]))
-            #expect(log.errors == ["pause: every session is paused, since the stored pause cannot be read: \(problem); only Resume All Sessions ends it"],
+            #expect(log.errors == ["pause: every session is paused, since the stored pause cannot be read: \(problem); only Resume Agents ends it"],
                     "\(contents)")
             #expect(log.all.count == 1, "logged once, not at every read")
 
@@ -103,7 +103,7 @@ struct AppPauseTests {
             try state.write(Data(#"{"version": 1, "allSessionsPaused": false}"#.utf8), named: SettingsStore.fileName)
             #expect(pause.pause.isPaused)
 
-            // Resume All Sessions ends it and stores the resume, so a relaunch starts unpaused.
+            // Resume Agents ends it and stores the resume, so a relaunch starts unpaused.
             try state.write(Data(contents.utf8), named: SettingsStore.fileName)
             #expect(pause.setPaused(false, from: .menu).changed == true)
             #expect(!pause.pause.isPaused)

@@ -75,10 +75,10 @@ public struct PDFTool: ToolRunning {
                          image: image)
     }
 
+    /// A fill lock's refusal reads exactly as read's and evaluate's (`EngineToolCall.message`), so every tool the lock refuses
+    /// answers with the same words (ofs-5uz.12).
     static func reply(for error: EngineError, timeout: Duration) -> ToolReply {
         switch error {
-        case .fillLocked:
-            return .failure("No PDF was saved: " + EngineToolCall.message(for: error))
         case .timedOut:
             return .failure("The PDF did not finish within \(Int(timeout.components.seconds)) seconds, so nothing was saved. The page may be "
                 + "busy or very large; read it to see its state, then try again, or try area viewport.")

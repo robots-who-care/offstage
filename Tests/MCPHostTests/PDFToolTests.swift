@@ -121,7 +121,7 @@ struct PDFToolTests {
         try await rig.open()
         await rig.engine.answerPDF(with: .failure(.fillLocked(FillLock(tab: TabID("t")))))
         let locked = try await rig.pdf([:])
-        #expect(locked.isError && locked.outcome.hasPrefix("No PDF was saved: fill-locked:"), "\(locked.outcome)")
+        #expect(locked.isError && locked.outcome == EngineToolCall.message(for: .fillLocked(FillLock(tab: TabID("t")))), "\(locked.outcome)")
         await rig.engine.answerPDF(with: .failure(.timedOut(operation: "making the PDF")))
         let slow = try await rig.pdf([:])
         #expect(slow.isError && slow.outcome.hasPrefix("The PDF did not finish within 30 seconds, so nothing was saved."), "\(slow.outcome)")

@@ -156,6 +156,36 @@ struct ReadToolTests {
         #expect(try await rig.read().details.isEmpty, "a read taken once says nothing of a retry")
     }
 
+    @Test("a hidden page waiting on rendering: the rendering line last among the details, in every mode, with the counts only (ofs-od0)")
+    func renderingWaitLine() async throws {
+        let rig = Rig()
+        let snapshot = PageSnapshot(lines: [PageSnapshot.Line(depth: 0, role: "heading", name: "Enter code", ref: nil,
+                                                              box: PageSnapshot.Box(x: 10, y: 10, width: 80, height: 20))],
+                                    frames: [PageSnapshot.Frame(url: page.url, path: [], isCrossOrigin: false)],
+                                    viewport: PageSnapshot.Box(x: 0, y: 0, width: 1280, height: 800))
+        await rig.engine.serve(PageEngine.Page(url: page.url, title: "One", text: "Enter code", snapshot: snapshot,
+                                               readAgainAfterNavigation: true,
+                                               renderingWait: RenderingWait(framesAsked: 1, heldAnimations: 0)))
+        try await rig.open("https://a.test/one")
+        let line = "rendering: this tab is hidden, and a hidden tab runs no animation frames and holds animations at their start; "
+            + "the page asked for 1 animation frame, so what it shows after them is not on the page yet, and waiting will not bring it"
+        for mode in ["text", "markdown", "snapshot"] {
+            let reply = try await rig.read(["mode": .string(mode)])
+            #expect(!reply.isError, "\(mode)")
+            #expect(reply.details.first == ReadTool.readAgainLine, "\(mode): \(reply.details)")
+            #expect(reply.details.last == line, "\(mode): \(reply.details)")
+        }
+
+        #expect(RenderingWaitReply.line(for: RenderingWait(framesAsked: 0, heldAnimations: 1)).contains(
+            "; the page has 1 animation waiting to end, so what it shows"))
+        #expect(RenderingWaitReply.line(for: RenderingWait(framesAsked: 3, heldAnimations: 2)).contains(
+            "; the page asked for 3 animation frames and has 2 animations waiting to end, so what it shows"))
+
+        await rig.engine.serve(PageEngine.Page(url: URL(string: "https://a.test/two")!, title: "Two", text: "plain"))
+        try await rig.open("https://a.test/two")
+        #expect(try await rig.read().details.isEmpty, "a page that waits on nothing has no rendering line")
+    }
+
     @Test("a page that kept navigating fails the read with Offstage's line and what to do")
     func keptNavigating() async throws {
         let rig = Rig()

@@ -324,7 +324,7 @@ public final class HostShell {
         refreshStatusIcon()
     }
 
-    /// The person's Pause All Sessions (true) or Resume All Sessions (false), from the status menu or the reopen fallback
+    /// The person's Pause Agents (true) or Resume Agents (false), from the status menu or the reopen fallback
     /// window's copy of it. The icon and the menu show the result at once. Without a pause switch it does nothing.
     public func setAllSessionsPaused(_ paused: Bool) {
         guard let pauseSwitch else { return }

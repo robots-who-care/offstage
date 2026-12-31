@@ -233,8 +233,8 @@ struct FirstFillApprovalTests {
             (.timedOut(.seconds(120)), "approval_timed_out: the person did not answer Offstage's request to use the saved login \"Login A\" on "
                 + "\(Self.origin) within 2 minutes; nothing was filled. Ask them to choose Allow for This Session under this session in "
                 + "Offstage's menu bar menu, then call sign_in again."),
-            (.paused, "paused: the person paused every session from Offstage's menu bar icon while this call waited for their approval of "
-                + "the saved login \"Login A\" on \(Self.origin); nothing was filled. Wait for them to choose Resume All Sessions, or ask "
+            (.paused, "paused: the person paused agents from Offstage's menu bar icon while this call waited for their approval of "
+                + "the saved login \"Login A\" on \(Self.origin); nothing was filled. Wait for them to choose Resume Agents, or ask "
                 + "them; retrying gets the same answer until then."),
             (.sessionEnded, "session_ended: this Offstage session ended while the call waited for the person's approval; nothing was filled."),
             (.canceled, "canceled: the call was canceled while it waited for the person's approval; nothing was filled."),

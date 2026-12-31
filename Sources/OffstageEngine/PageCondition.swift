@@ -133,9 +133,13 @@ public struct ConditionOutcome: Sendable, Equatable {
     public var framesOmitted: Int
     /// Why the page's text could not be read at the end, in Offstage's words; nil when it could, or no text part was asked.
     public var textReadFailure: String?
+    /// For a condition that timed out on a hidden tab: the rendering the page is waiting on, which a hidden tab never does
+    /// (ofs-od0); nil otherwise.
+    public var renderingWait: RenderingWait?
 
     public init(end: End, elapsed: Duration, textFound: Bool? = nil, textGoneAbsent: Bool? = nil, urlMatched: Bool? = nil,
-                url: String? = nil, title: String? = nil, framesRead: Int = 0, framesOmitted: Int = 0, textReadFailure: String? = nil) {
+                url: String? = nil, title: String? = nil, framesRead: Int = 0, framesOmitted: Int = 0, textReadFailure: String? = nil,
+                renderingWait: RenderingWait? = nil) {
         self.end = end
         self.elapsed = elapsed
         self.textFound = textFound
@@ -146,6 +150,7 @@ public struct ConditionOutcome: Sendable, Equatable {
         self.framesRead = framesRead
         self.framesOmitted = framesOmitted
         self.textReadFailure = textReadFailure
+        self.renderingWait = renderingWait
     }
 }
 

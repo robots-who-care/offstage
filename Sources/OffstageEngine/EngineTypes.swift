@@ -111,13 +111,18 @@ public struct PageContent: Sendable, Equatable {
     /// The page loaded another document during the read, so the engine read it again, once, in the document that replaced
     /// it (ofs-5uz.4): everything here is the new document's.
     public var readAgainAfterNavigation: Bool
+    /// The tab is hidden and the page is waiting on rendering a hidden tab never does, so what it adds after that is not
+    /// in this read (ofs-od0); nil otherwise.
+    public var renderingWait: RenderingWait?
 
-    public init(url: URL?, title: String?, body: String, snapshot: PageSnapshot? = nil, readAgainAfterNavigation: Bool = false) {
+    public init(url: URL?, title: String?, body: String, snapshot: PageSnapshot? = nil, readAgainAfterNavigation: Bool = false,
+                renderingWait: RenderingWait? = nil) {
         self.url = url
         self.title = title
         self.body = body
         self.snapshot = snapshot
         self.readAgainAfterNavigation = readAgainAfterNavigation
+        self.renderingWait = renderingWait
     }
 }
 

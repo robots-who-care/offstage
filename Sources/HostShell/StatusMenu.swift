@@ -1,6 +1,6 @@
 import AppKit
 
-/// The status item's menu (ofs-ml8.29): the session list, a separator, Pause All Sessions (ofs-ml8.13), another
+/// The status item's menu (ofs-ml8.29): the session list, a separator, Pause Agents (ofs-ml8.13), another
 /// separator, and one row of icon buttons for Settings… and Quit Offstage. It shows no app name or version; those live in
 /// Settings.
 ///
@@ -8,7 +8,7 @@ import AppKit
 /// the window forward when it is already shown. A row whose session has no page yet is dimmed. A question a session's call
 /// waits on (ofs-ml8.8) follows its row, indented, with its answers (`onAnswerApproval`).
 ///
-/// Pause All Sessions is one item whose title changes: it reads Resume All Sessions while every session is paused, and
+/// Pause Agents is one item whose title changes: it reads Resume Agents while every session is paused, and
 /// its VoiceOver label and tooltip follow the title. Choosing it asks for the state its title names (`onSetPaused`), so a
 /// title that has not caught up yet never turns into the opposite of what the person read.
 ///
@@ -31,11 +31,11 @@ public final class StatusMenu {
     static let settingsTitle = "Settings…"
     static let quitTitle = "Quit Offstage"
     /// The pause item's title while the sessions run, and while they are paused (ofs-ml8.13).
-    public static let pauseTitle = "Pause All Sessions"
-    public static let resumeTitle = "Resume All Sessions"
+    public static let pauseTitle = "Pause Agents"
+    public static let resumeTitle = "Resume Agents"
     /// The pause item's tooltip in each state: what choosing it does.
-    static let pauseToolTip = "Stop every agent from clicking, typing, navigating or running scripts until you resume. Agents can still read pages."
-    static let resumeToolTip = "Let every agent act on its pages again."
+    static let pauseToolTip = "Stop every agent, including ones that connect later, from clicking, typing, navigating or running scripts until you resume. Agents can still read pages. The pause stays on if Offstage restarts."
+    static let resumeToolTip = "Let agents act on pages again, in every session."
 
     /// The session list starts at the top of the menu.
     private static let firstSessionIndex = 0
@@ -47,7 +47,7 @@ public final class StatusMenu {
     public let menu: NSMenu
     /// The row of icon buttons at the bottom of the menu.
     let actionRow: StatusMenuActionRow
-    /// Pause All Sessions, or Resume All Sessions while paused (ofs-ml8.13).
+    /// Pause Agents, or Resume Agents while paused (ofs-ml8.13).
     let pauseItem: NSMenuItem
     /// The item whose view is the icon row, hidden while VoiceOver runs (ofs-t1w).
     let rowItem: NSMenuItem
@@ -58,7 +58,7 @@ public final class StatusMenu {
     /// Whether the plain Settings… and Quit Offstage items show instead of the icon row (VoiceOver is running).
     public private(set) var showsPlainItems = false
     private var sessionRows: [SessionMenuRow]?
-    /// Whether the pause item shows the paused state (Resume All Sessions).
+    /// Whether the pause item shows the paused state (Resume Agents).
     public private(set) var showsPaused = false
     /// The targets of Settings…, Quit Offstage and the pause item; menu items hold their targets weakly.
     private let settingsAction = MenuClosureAction()
@@ -78,7 +78,7 @@ public final class StatusMenu {
         menu.autoenablesItems = false
         // The session items go here, above the separator.
         menu.addItem(.separator())
-        // Pause All Sessions in a group of its own, between the sessions and the icon row.
+        // Pause Agents in a group of its own, between the sessions and the icon row.
         // The item keeps its target alive, as Settings… does, so the fallback window's button can send its action.
         pauseItem = NSMenuItem(title: Self.pauseTitle, action: #selector(MenuClosureAction.runClosureAction(_:)), keyEquivalent: "")
         pauseItem.target = pauseAction
@@ -126,13 +126,13 @@ public final class StatusMenu {
     }
 
     /// What choosing the pause item does: `HostShell` points it at the app's pause, with the state the item's title
-    /// named (true for Pause All Sessions, false for Resume All Sessions). Unset, the item does nothing.
+    /// named (true for Pause Agents, false for Resume Agents). Unset, the item does nothing.
     public var onSetPaused: (@MainActor (Bool) -> Void)? {
         get { setPaused }
         set { setPaused = newValue }
     }
 
-    /// Shows whether every session is paused: the item reads Resume All Sessions while they are, else Pause All Sessions.
+    /// Shows whether every session is paused: the item reads Resume Agents while they are, else Pause Agents.
     /// The same state leaves the item alone, so an open menu does not flicker at the once-a-second refresh.
     public func showPaused(_ paused: Bool) {
         guard paused != showsPaused else { return }
@@ -296,7 +296,7 @@ public struct StatusMenuEntry: Sendable, Equatable {
         case separator
         /// An item with no action and no submenu: a session row, "No sessions".
         case text
-        /// An item that does something when chosen (Pause All Sessions; Settings… and Quit Offstage, hidden in the menu
+        /// An item that does something when chosen (Pause Agents; Settings… and Quit Offstage, hidden in the menu
         /// behind the icon row).
         case action
         /// An item that opens a submenu. The status menu has none since ofs-ml8.19; the fallback window still mirrors one.

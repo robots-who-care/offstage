@@ -18,7 +18,8 @@
 #   - `swift test` loads the swift-testing macro plugin explicitly. Without it, about half of
 #     the incremental test builds that reuse the on-disk build description fail with "plugin
 #     for module 'TestingMacros' not found" (6 of 13 runs); with it, 6 of 6 passed.
-# SWIFTPM_JOBS sets -j (default 2, so builds stay light while measurements run).
+# SWIFTPM_JOBS sets -j (default 4: three worktree streams building at once stay near the 10 cores; set 8 for a lone
+# build, and never build while a measurement runs).
 #
 # The sound guard (test only, 2026-12-26): every test process runs with the sound interposer
 # (harness/lib/c/SoundInterposer.c) loaded, so no test can play the system alert on the user's Mac,
@@ -42,7 +43,7 @@ toolchain=${$(xcode-select -p)}
 # The dev configuration's trait; one scratch path keeps one configuration, so a build without it would rebuild every
 # module and replace the dev binaries.
 dev_traits=(--traits DevFixtureProvider)
-common=(--package-path $root --scratch-path $root/build/swiftpm -j ${SWIFTPM_JOBS:-2} $dev_traits)
+common=(--package-path $root --scratch-path $root/build/swiftpm -j ${SWIFTPM_JOBS:-4} $dev_traits)
 testing_macros=$toolchain/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib
 
 run_tests() {

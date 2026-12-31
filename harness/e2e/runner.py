@@ -248,15 +248,15 @@ def reset_pause(scenarios):
     """Turns off the pause of every session (ofs-ml8.13) at the start of a run: the app stores it in settings.json, so a
     pause left by an earlier, killed run, or set from the status menu, would refuse every action. Returns the app's answer
     to `--dev-pause off` and a problem, empty unless the app stays paused (a build without dev hooks cannot be resumed by
-    the runner: the person chooses Resume All Sessions)."""
+    the runner: the person chooses Resume Agents)."""
     answer = scenarios.dev_pause("off")
     if "error" not in answer:
         return answer, "" if answer.get("paused") is False else f"--dev-pause off left the app paused: {answer}"
     report = scenarios.status_report(windows=False) or {}
     pause = (report.get("app") or {}).get("pause") or {}
     if pause.get("paused") is True:
-        return answer, ("every session is paused in the app (Pause All Sessions) and the runner cannot resume it "
-                        f"({answer['error']}); choose Resume All Sessions in Offstage's menu, then run again")
+        return answer, ("every session is paused in the app (Pause Agents) and the runner cannot resume it "
+                        f"({answer['error']}); choose Resume Agents in Offstage's menu, then run again")
     return answer, ""
 
 

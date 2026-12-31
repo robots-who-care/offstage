@@ -1,0 +1,128 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:320px}</style><title>Fixture typing handlers</title></head><body>
+<!--
+  Text fields whose input handlers do what sign-in pages do on each key (ofs-03s): a value typed key by key must arrive
+  whole whatever the handler does, or the loss must be reported. Every handler below keeps the characters it is given,
+  except the stale write-back field, which has the page bug that loses characters typed faster than 40 ms apart.
+    plain        no handler (the control)
+    reformat     the input handler sets the value again (empty, then the value), which moves the caret to the end
+    debounce     120 ms after the last input: validation (aria-invalid, a hint re-rendered) and the value trimmed
+    caret        the input handler sets the value again, then puts the caret back where the input left it on a timer
+    rerender     the input handler replaces the field with a copy (value, focus and caret kept), synchronously
+    rerender-async  the same on a timer (0 ms)
+    focus-blip   on a timer after each input the field loses the focus for 10 ms, then takes it back
+    stale        the input handler writes the value it saw back 40 ms later (a controlled field with a stale closure)
+    bounce       the third key's keydown handler moves the focus to the bounce target, and a timer moves it back 10 ms later
+                 (the key reaches the target unless something cancels it)
+    swap         the input handler replaces the field with a new one under another id and name, focused, with the value: a
+                 different field, not a copy, so typing into it is no longer typing into the field the fill targeted
+  window.__th: { reset(), value(name), events(name), point(name) }; each field's input events are counted. Nothing is submitted.
+-->
+<form id="form" onsubmit="return false" autocomplete="off">
+  <div id="slot-plain"><input id="plain" name="plain" aria-label="Plain field" autocomplete="off"></div>
+  <div id="slot-reformat"><input id="reformat" name="reformat" aria-label="Reformat field" autocomplete="off"></div>
+  <div id="slot-debounce"><input id="debounce" name="debounce" aria-label="Debounce field" autocomplete="off"><span id="debounce-hint"></span></div>
+  <div id="slot-caret"><input id="caret" name="caret" aria-label="Caret field" autocomplete="off"></div>
+  <div id="slot-rerender"><input id="rerender" name="rerender" aria-label="Rerender field" autocomplete="off"></div>
+  <div id="slot-rerender-async"><input id="rerender-async" name="rerender-async" aria-label="Async rerender field" autocomplete="off"></div>
+  <div id="slot-focus-blip"><input id="focus-blip" name="focus-blip" aria-label="Focus blip field" autocomplete="off"></div>
+  <div id="slot-stale"><input id="stale" name="stale" aria-label="Stale write-back field" autocomplete="off"></div>
+  <div id="slot-bounce"><input id="bounce" name="bounce" aria-label="Bounce field" autocomplete="off"><input id="bounce-target" aria-label="Bounce target" autocomplete="off"></div>
+  <div id="slot-swap"><input id="swap" name="swap" data-field="swap" aria-label="Swap field" autocomplete="off"></div>
+</form>
+<script>
+const counts = {};
+const field = name => (name === 'swap' ? document.querySelector('[data-field="swap"]') : document.getElementById(name));
+let swaps = 0;
+const count = name => { counts[name] = (counts[name] || 0) + 1; };
+const setAgain = el => { const v = el.value; el.value = ''; el.value = v; };
+
+/** Replaces the field with a copy carrying its value, focus and caret, wired the same way. */
+const replaceField = (name, wire) => {
+  const old = field(name);
+  const copy = old.cloneNode(false);
+  copy.value = old.value;
+  const caret = old.selectionStart;
+  const focused = document.activeElement === old;
+  old.replaceWith(copy);
+  wire(copy);
+  if (focused) { copy.focus(); copy.setSelectionRange(caret, caret); }
+};
+
+const wiring = {
+  plain: el => el.addEventListener('input', () => count('plain')),
+  reformat: el => el.addEventListener('input', () => { count('reformat'); setAgain(el); }),
+  debounce: el => {
+    let timer = null;
+    el.addEventListener('input', () => {
+      count('debounce');
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        el.setAttribute('aria-invalid', String(!el.value.includes('@')));
+        document.getElementById('debounce-hint').textContent = el.value.length + ' characters';
+        el.value = el.value.trim();
+      }, 120);
+    });
+  },
+  caret: el => el.addEventListener('input', () => {
+    count('caret');
+    const at = el.selectionStart;
+    setAgain(el);
+    setTimeout(() => el.setSelectionRange(at, at), 0);
+  }),
+  rerender: el => el.addEventListener('input', () => { count('rerender'); replaceField('rerender', wiring.rerender); }),
+  'rerender-async': el => el.addEventListener('input', () => {
+    count('rerender-async');
+    setTimeout(() => replaceField('rerender-async', wiring['rerender-async']), 0);
+  }),
+  'focus-blip': el => el.addEventListener('input', () => {
+    count('focus-blip');
+    setTimeout(() => { el.blur(); setTimeout(() => el.focus(), 10); }, 0);
+  }),
+  stale: el => el.addEventListener('input', () => {
+    count('stale');
+    const seen = el.value;
+    setTimeout(() => { el.value = seen; }, 40);
+  }),
+  bounce: el => {
+    let keys = 0;
+    el.addEventListener('input', () => count('bounce'));
+    el.addEventListener('keydown', () => {
+      keys += 1;
+      if (keys !== 3) return;
+      document.getElementById('bounce-target').focus();
+      setTimeout(() => el.focus(), 10);
+    });
+    el.resetKeys = () => { keys = 0; };
+  },
+  swap: el => el.addEventListener('input', () => {
+    count('swap');
+    swaps += 1;
+    const next = document.createElement('input');
+    next.id = 'swap-' + swaps;
+    next.name = 'swap-' + swaps;
+    next.dataset.field = 'swap';
+    next.setAttribute('aria-label', 'Swap field');
+    next.autocomplete = 'off';
+    next.value = el.value;
+    el.replaceWith(next);
+    wiring.swap(next);
+    next.focus();
+  }),
+};
+for (const [name, wire] of Object.entries(wiring)) wire(field(name));
+
+window.__th = {
+  reset() {
+    for (const name of Object.keys(wiring)) { field(name).value = ''; counts[name] = 0; }
+    field('bounce').resetKeys();
+    document.getElementById('bounce-target').value = '';
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    return true;
+  },
+  value: name => field(name).value,
+  events: name => counts[name] || 0,
+  /** The field's center in viewport CSS pixels. */
+  point(name) { const r = field(name).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; },
+};
+</script>
+</body></html>

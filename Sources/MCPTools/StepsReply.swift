@@ -86,7 +86,7 @@ struct StepsReport {
             return "The call was canceled during step \(index + 1) of \(count) (\(planned[index].rawValue))\(rest)."
         case .paused(before: let index):
             let done = index == 0 ? "No step ran" : (index == 1 ? "Step 1 ran and is reported below" : "Steps 1 to \(index) ran and are reported below")
-            return "paused: the person paused every session from Offstage's menu bar icon while this call ran, so it stopped before "
+            return "paused: the person paused agents from Offstage's menu bar icon while this call ran, so it stopped before "
                 + "step \(index + 1) of \(count) (\(planned[index].rawValue)) and \(notRunPhrase(from: index) ?? ""). \(done). "
                 + SessionPause.nextStep
         }

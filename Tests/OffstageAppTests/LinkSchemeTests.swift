@@ -39,7 +39,7 @@ struct OffstageLinkReadingTests {
                      "offstage://RESUME?all=1", "offstage:resume?session=docs"] {
             #expect(read(text) == .ignored(OffstageLink.noResume), "\(text)")
         }
-        #expect(OffstageLink.noResume.contains("only Resume All Sessions"))
+        #expect(OffstageLink.noResume.contains("only Resume Agents"))
     }
 
     @Test("a session value is percent-decoded and trimmed; + stays a plus; a name with any characters is kept whole")
@@ -284,9 +284,9 @@ struct LinkPauseTests {
         #expect(SettingsStore(stateDirectory: state).current.allSessionsPaused)
         #expect(pause.setPaused(false, from: .menu).changed == true)
         #expect(lines.all == ["pause: every session paused from an offstage:// link",
-                              "pause: a resume from an offstage:// link was refused; only Resume All Sessions ends a pause",
+                              "pause: a resume from an offstage:// link was refused; only Resume Agents ends a pause",
                               "pause: every session resumed from the status menu; 0 call(s) refused while paused"])
-        #expect(lines.errors == ["pause: a resume from an offstage:// link was refused; only Resume All Sessions ends a pause"])
+        #expect(lines.errors == ["pause: a resume from an offstage:// link was refused; only Resume Agents ends a pause"])
     }
 }
 

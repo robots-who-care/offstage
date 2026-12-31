@@ -60,7 +60,7 @@ class PauseResetTests(unittest.TestCase):
         self.assertIn("dev hooks are disabled", answer["error"])
         self.assertEqual(runner.reset_pause(FakeApp(hooks=False, status=False))[1], "")
         _, problem = runner.reset_pause(FakeApp(paused=True, hooks=False))
-        self.assertIn("choose Resume All Sessions", problem)
+        self.assertIn("choose Resume Agents", problem)
 
     def test_the_report_carries_the_reset(self):
         arguments = argparse.Namespace(route=None, provider="fixture", suite="act")

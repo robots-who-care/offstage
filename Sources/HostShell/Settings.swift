@@ -88,7 +88,7 @@ public struct OffstageSettings: Sendable, Equatable {
     /// warning's "Don't ask again" turns it off, and the General pane's switch shows and changes it.
     public var warnsBeforeQuitting: Bool
     /// Whether the person has paused every session from the status menu (ofs-ml8.13). Off by default. It is kept here so
-    /// a relaunch, an agent's included, keeps the pause: only the person's Resume All Sessions ends it.
+    /// a relaunch, an agent's included, keeps the pause: only the person's Resume Agents ends it.
     public var allSessionsPaused: Bool
 
     public init(

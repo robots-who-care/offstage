@@ -1,0 +1,96 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input,select{display:block;margin:6px 0;height:34px;font-size:16px;min-width:200px}
+@keyframes fc-slide{from{opacity:0;transform:translateX(40px)}to{opacity:1;transform:none}}
+#pane.animate{animation:fc-slide 200ms ease-out 1 forwards}
+#pane{transition:opacity 200ms linear}
+#pane.fade{opacity:0.5}
+#sentinel,#sized{width:120px;height:20px;background:#ddd}
+</style><title>Fixture frame callbacks</title></head><body>
+<!--
+  A sign-in step whose code input is added only from one kind of callback (ofs-od0): the shape of a page that renders
+  its next control from requestAnimationFrame, a CSS animation's end or an observer. ?variant= picks the callback:
+    timer             setTimeout 50 ms after the load (the control: no rendering involved)
+    raf               requestAnimationFrame after the load
+    raf-after-fetch   requestAnimationFrame after a 150 ms fetch (/api/delay) that the load starts
+    animationend      a 200 ms CSS animation started after the load; the input comes on its animationend
+    transitionend     a 200 ms CSS transition started after the load (in the next task); the input comes on its transitionend
+    waapi             element.animate() (200 ms) after the load; the input comes when its finished promise resolves
+    intersection      an IntersectionObserver on an element in view, observing from the load
+    intersection-early  the same, observing while the document is still parsing
+    resize            a ResizeObserver on an element, observing from the load
+  &loop=1 also runs a requestAnimationFrame loop for the page's life, counting frames in window.__fc.loopFrames.
+  window.__fc: { variant, fired, firedAtMs, visibilityAtStart, visibilityAtFire, steps, loopFrames }; the note field
+  (#note, default "-") is there for a test to change; nothing is ever submitted.
+-->
+<h1>Enter code</h1>
+<p id="prompt">Enter the code displayed in the authenticator app on your mobile device</p>
+<div id="pane"><form id="form" onsubmit="return false"></form></div>
+<div id="sentinel"></div>
+<div id="sized"></div>
+<input id="note" name="note" value="-" aria-label="Note">
+<script>
+const variant = new URLSearchParams(location.search).get('variant') || 'raf';
+const fc = window.__fc = { variant, fired: false, firedAtMs: null, visibilityAtStart: document.visibilityState,
+  visibilityAtFire: null, steps: [] };
+const step = name => fc.steps.push(name + '@' + Math.round(performance.now()));
+fc.loopFrames = 0;
+if (new URLSearchParams(location.search).get('loop') === '1') (function loop() { fc.loopFrames++; requestAnimationFrame(loop); })();
+const addInput = from => {
+  if (fc.fired) return;
+  fc.fired = true;
+  fc.firedAtMs = Math.round(performance.now());
+  fc.visibilityAtFire = document.visibilityState;
+  step('fired:' + from);
+  const label = document.createElement('label');
+  label.htmlFor = 'otc';
+  label.textContent = 'Security digits';
+  const input = document.createElement('input');
+  input.id = 'otc';
+  input.name = 'otc';
+  input.autocomplete = 'one-time-code';
+  input.inputMode = 'numeric';
+  input.setAttribute('aria-label', 'Enter code');
+  document.getElementById('form').append(label, input);
+  __fixture.set('fired', from);
+};
+const observeIntersection = () => {
+  const observer = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); addInput('intersection'); }
+  });
+  observer.observe(document.getElementById('sentinel'));
+  step('observing');
+};
+if (variant === 'intersection-early') observeIntersection();
+window.addEventListener('load', () => {
+  step('load');
+  const pane = document.getElementById('pane');
+  switch (variant) {
+    case 'timer': setTimeout(() => addInput('timer'), 50); break;
+    case 'raf': requestAnimationFrame(() => addInput('raf')); break;
+    case 'raf-after-fetch':
+      fetch('/api/delay?ms=150&tag=fc').then(r => r.text()).then(() => { step('fetched'); requestAnimationFrame(() => addInput('raf-after-fetch')); });
+      break;
+    case 'animationend':
+      pane.addEventListener('animationend', () => addInput('animationend'), { once: true });
+      pane.classList.add('animate');
+      break;
+    case 'transitionend':
+      pane.addEventListener('transitionend', () => addInput('transitionend'), { once: true });
+      // The start value must be computed before the change, or there is no transition.
+      void getComputedStyle(pane).opacity;
+      pane.classList.add('fade');
+      break;
+    case 'waapi':
+      pane.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 }).finished.then(() => addInput('waapi'));
+      break;
+    case 'intersection': observeIntersection(); break;
+    case 'intersection-early': break;
+    case 'resize': {
+      const observer = new ResizeObserver(() => { observer.disconnect(); addInput('resize'); });
+      observer.observe(document.getElementById('sized'));
+      step('observing');
+      break;
+    }
+  }
+});
+</script>
+</body></html>

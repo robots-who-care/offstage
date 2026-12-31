@@ -33,7 +33,10 @@ import Synchronization
 ///   form). Still held after a password went in, the sign-in did not move on (a wrong password, a captcha, an error), so
 ///   the call clears the fields it filled, which lifts the lock and lets the agent read why. After a username alone it
 ///   leaves the field (a form that asks for the password next often sends the username again) and says how to go on. A call
-///   that fails after it filled a field clears what it filled too.
+///   that fails after it filled a field, or whose submit could not be sent, clears what it filled too, and so does the field
+///   that failed when part of the value may have gone into it (ofs-5uz.12).
+/// - **One secret fill at a time** per browser session (`SecretFillGate`, ofs-5uz.12): a call made while another sign_in,
+///   fill_totp or secret fill runs in the session is refused (`fill_busy`) before anything is read or filled.
 /// - **Errors** are categories: the engine's `fill failed: <category>` (`SecretActionFailure`) and the provider's error kind
 ///   (`CredentialError.kind`). The provider's own text is shown only for the kinds whose text is its instruction to the person
 ///   (not set up, the Mac locked, approval needed); an origin mismatch names the frame's origin and the item's websites
@@ -61,14 +64,18 @@ public struct SignInTool: ToolRunning {
     /// Asks the person before a login's first fill in each Claude session (ofs-ml8.8); nil fills without asking (tests of
     /// the fill itself).
     private let approvals: (any PersonApproving)?
+    /// One secret fill at a time per session, shared with fill_totp and the fill tool (ofs-5uz.12).
+    private let gate: SecretFillGate
 
     public init(engine: any BrowserEngine, tabs: any TabResolving, provider: any CredentialProvider,
-                matcher: any OriginMatching = RegistrableDomainMatcher(), approvals: (any PersonApproving)? = nil) {
+                matcher: any OriginMatching = RegistrableDomainMatcher(), approvals: (any PersonApproving)? = nil,
+                gate: SecretFillGate = SecretFillGate()) {
         self.engine = engine
         self.tabs = tabs
         self.provider = provider
         self.matcher = matcher
         self.approvals = approvals
+        self.gate = gate
     }
 
     public func run(_ call: ToolCall) async throws -> ToolReply {
@@ -78,7 +85,12 @@ public struct SignInTool: ToolRunning {
         try await ReadOnlyCheck.refuse(.secretFill, for: call.caller, using: tabs)
         let tab = try await tabs.resolveTab(for: call.caller, requested: request.tab)
         let recorder = ProviderRecorder(provider)
-        let reply = await signIn(request, on: tab, caller: call.caller, recorder: recorder)
+        let reply = switch await gate.withTurn(in: tab.session, tool: "sign_in", tab: tab.tab, {
+            await signIn(request, on: tab, caller: call.caller, recorder: recorder)
+        }) {
+        case .success(let reply): reply
+        case .failure(let busy): busy.reply(for: "sign_in", nothing: "nothing was filled")
+        }
         // A username of one or two characters is not redacted: no page echo of it says anything, and it would rewrite the
         // reply's own words. Offstage's lines are redacted only from an engine error's free text on (`quotedSpans: false`),
         // so an item id or a title quoted in them stays usable; the page's URL, title and body are redacted in full.
@@ -320,15 +332,21 @@ public struct SignInTool: ToolRunning {
         case .pressed?, .clicked?: true
         default: false
         }
+        let submitFailed: Bool = if case .failed? = run.submit { true } else { false }
+        // The fields the call may have put a secret in, in the order they are cleared: the one that failed when part of its value
+        // may have gone in (typed and not kept whole, or the fill ended while typing), then those filled, the password first.
+        var touched: [Field] = run.filled.map(\.field).reversed()
+        if let (field, error) = run.failed, Self.mayHaveTyped(error) { touched.insert(field, at: 0) }
 
-        // The lock: lifted by the page, or cleared by the call when the submit did not move on or the call failed after a fill.
+        // The lock: lifted by the page, or cleared by the call when the submit did not move on, could not be sent, or the call
+        // failed after a fill.
         var lock = LockEnd.notAsked
-        if !run.filled.isEmpty, !loaded, run.dialog == nil {
+        if !touched.isEmpty, !loaded, run.dialog == nil {
             let held = await heldLock(on: tab.tab)
             if !held {
                 lock = .lifted
-            } else if run.failed != nil || (submitted && passwordFilled) {
-                lock = await clear(run.filled.map(\.field).reversed(), on: tab.tab)
+            } else if run.failed != nil || submitFailed || (submitted && passwordFilled) {
+                lock = await clear(touched, on: tab.tab)
             } else {
                 lock = .held
             }
@@ -337,10 +355,8 @@ public struct SignInTool: ToolRunning {
         // A field failed: its category, then what the call did before it.
         if let (field, error) = run.failed {
             var reply = fillFailure(error, field: field, item: item, form: form, recorder: recorder, details: details)
-            if !run.filled.isEmpty {
-                reply.details += Self.lockLines(lock, fields: run.filled.map(\.field))
-                reply = reply.withInput(from: run.filled[0].outcome)
-            }
+            reply.details += Self.lockLines(lock, fields: touched.reversed())
+            if let first = run.filled.first { reply = reply.withInput(from: first.outcome) }
             return reply
         }
 
@@ -364,7 +380,18 @@ public struct SignInTool: ToolRunning {
         case .failed(let error, let clicking)?:
             sentences[0] += "."
             let how = clicking.map { "clicking ref \($0)" } ?? "pressing Enter"
-            sentences.append("Did not submit: \(how) failed (see the submit line); click the form's submit button with click.")
+            // The filled fields are cleared (the cleared line): a page fill-locked with no submit on the way would refuse every
+            // read, the one that finds the submit button included.
+            let again = "call sign_in again with submitRef set to the form's submit button (from a snapshot read)"
+            switch lock {
+            case .cleared(true, _):
+                sentences.append("Did not submit: \(how) failed (see the submit line), so Offstage cleared the filled fields; \(again).")
+            case .cleared(false, _):
+                sentences.append("Did not submit: \(how) failed (see the submit line), and Offstage could not clear every filled field, "
+                    + "so the page is still fill-locked (see the cleared line).")
+            default:
+                sentences.append("Did not submit: \(how) failed (see the submit line); \(again).")
+            }
             details.append("submit: failed: " + EngineToolCall.message(for: error))
             isError = true
         case .paused?:
@@ -402,7 +429,7 @@ public struct SignInTool: ToolRunning {
             }
             details += Self.lockLines(lock, fields: run.filled.map(\.field))
         case .cleared(let lifted, _):
-            if submitted {
+            if submitted, !submitFailed {
                 sentences.append("The sign-in did not move on within the settle time: after the submit the page still held the filled fields and "
                     + "loaded no new page (a wrong password, a captcha, a step on the same page, or a slow sign-in still running), "
                     + "so Offstage cleared them"
@@ -421,6 +448,14 @@ public struct SignInTool: ToolRunning {
         if let settle = run.settle, summary != nil, run.dialog == nil { reply = reply.withSettle(settle) }
         for outcome in run.filled.map(\.outcome) { reply = reply.withClipboardWrites(from: outcome) }
         return reply
+    }
+
+    /// Whether a field's failure may have left part of the value in it: the value went in and was not kept whole (`value not
+    /// accepted`, which also covers a page that moved the focus away mid-typing), or the fill ended while it ran (`timed out`,
+    /// `page rejected the input`). The other categories are refusals before anything was sent.
+    static func mayHaveTyped(_ error: EngineError) -> Bool {
+        guard case .actionFailed(let message) = error else { return false }
+        return [SecretActionFailure.notAccepted, .timedOut, .rejected].contains { $0.message == message }
     }
 
     /// Whether the tab's own fill lock holds now (the engine asks the page whether a filled field still holds a value).
@@ -570,6 +605,9 @@ public struct SignInTool: ToolRunning {
         return ToolReply(outcome: "\(error.kind): \(sentence) (while \(doing)); nothing was filled.", isError: true, details: details)
     }
 
+    /// What the fill lock refuses on the page, as the lock lines name it.
+    static let refusedWhileLocked = "read, evaluate, screenshot, pdf, console and fetch on this page"
+
     /// The lock's lines after the call's own input.
     static func lockLines(_ lock: LockEnd, fields: [Field]) -> [String] {
         let refs = fields.map { "ref \($0.ref)" }.joined(separator: " and ")
@@ -577,12 +615,12 @@ public struct SignInTool: ToolRunning {
         case .notAsked, .lifted:
             return []
         case .held:
-            return ["fill lock: held: read, evaluate and screenshot of this page are refused until it loads another page or the filled "
+            return ["fill lock: held: \(refusedWhileLocked) are refused until it loads another page or the filled "
                 + "fields are cleared (fill \(refs) with an empty value)"]
         case .cleared(true, _):
             return ["cleared: the filled fields (\(refs)), so the fill lock lifted"]
         case .cleared(false, let failures):
-            var line = "cleared: not every filled field could be cleared, so the fill lock holds: read, evaluate and screenshot of this page "
+            var line = "cleared: not every filled field could be cleared, so the fill lock holds: \(refusedWhileLocked) "
                 + "are refused until it loads another page or the fields are cleared"
             if !failures.isEmpty { line += "; " + failures.joined(separator: "; ") }
             return [line]

@@ -244,13 +244,13 @@ public struct FetchTool: ToolRunning {
         String(String.UnicodeScalarView(text.unicodeScalars.map { ResponseContract.breaksLines($0) ? " " : $0 }))
     }
 
+    /// A fill lock's refusal reads exactly as read's and evaluate's (`EngineToolCall.message`), so every tool the lock refuses
+    /// answers with the same words (ofs-5uz.12).
     static func reply(for error: EngineError, request: FetchRequest, timeout: Duration) -> ToolReply {
         switch error {
         case .timedOut:
             return .failure("The \(request.method) request got no complete response within \(Int(timeout.components.seconds)) seconds, "
                 + "so nothing was saved. The server may be slow or holding the request; try again, or ask for less.")
-        case .fillLocked:
-            return .failure("Nothing was fetched: " + EngineToolCall.message(for: error))
         default:
             return .failure(EngineToolCall.message(for: error))
         }

@@ -143,7 +143,7 @@ class AppBench(IdleScenarios):
         # The pause lives in settings.json, so it outlives the app: a paused app refuses every call and the rep measures
         # nothing (a person's pause mid-run on 2026-12-31). Stop at once and say how to resume.
         if (status["app"].get("pause") or {}).get("paused"):
-            raise SystemExit("bench_app: every session is paused (Pause All Sessions); resume from the menu, then rerun")
+            raise SystemExit("bench_app: every session is paused (Pause Agents); resume from the menu, then rerun")
 
     def call(self, helper: relay.Helper, tool: str, arguments: dict) -> float:
         """Calls a tool, records a failure in `errors`, returns the call's duration in ms."""

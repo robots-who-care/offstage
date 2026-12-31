@@ -5,7 +5,7 @@ import RelayWire
 import Synchronization
 
 /// The app's pause of every session (ofs-ml8.13): the one `SessionPause` every connection's tool calls read, kept in
-/// settings.json so it survives a relaunch, and changed only by the person's Pause All Sessions and Resume All Sessions
+/// settings.json so it survives a relaunch, and changed only by the person's Pause Agents and Resume Agents
 /// (the status menu, or the reopen fallback window's copy of it), by the `offstage://pause` link (ofs-ml8.28), which only
 /// pauses, and by the dev hook `offstage-mcp --dev-pause`. Any local process can open a link, an agent's shell included,
 /// so no link ever ends a pause.
@@ -15,7 +15,7 @@ import Synchronization
 ///   again finds every session still paused.
 /// - **Fails closed.** A settings.json that cannot be used (unreadable, not a JSON object, another version) cannot say
 ///   whether the pause was on, so every session starts paused and the log says why. A missing file is a first run and
-///   starts unpaused. The pause then stays on even if the file is fixed later: Resume All Sessions ends it and, like any
+///   starts unpaused. The pause then stays on even if the file is fixed later: Resume Agents ends it and, like any
 ///   change of a setting, replaces the unusable file.
 /// - **Stored at each change**, through `SettingsStore` (versioned, 0600, written atomically, keys it does not know kept).
 ///   A write that fails keeps the change in memory until Offstage quits and is logged.
@@ -34,7 +34,7 @@ final class AppPause: Sendable {
     /// Who changes the pause, for the log line.
     enum Origin: String, Sendable {
         case menu = "the status menu"
-        /// `offstage://pause` (ofs-ml8.28), which does what the menu's Pause All Sessions does. A link only pauses:
+        /// `offstage://pause` (ofs-ml8.28), which does what the menu's Pause Agents does. A link only pauses:
         /// `setPaused(false, from: .link)` is refused.
         case link = "an offstage:// link"
         case devHook = "the dev hook"
@@ -55,11 +55,11 @@ final class AppPause: Sendable {
     private static func storedPause(in settings: SettingsStore, log: @Sendable (_ message: String, _ isError: Bool) -> Void) -> Bool {
         let (stored, problem) = settings.snapshot
         if let problem {
-            log("pause: every session is paused, since the stored pause cannot be read: \(problem); only Resume All Sessions ends it", true)
+            log("pause: every session is paused, since the stored pause cannot be read: \(problem); only Resume Agents ends it", true)
             return true
         }
         if stored.allSessionsPaused {
-            log("pause: every session is still paused, as stored in settings.json; only Resume All Sessions ends it", false)
+            log("pause: every session is still paused, as stored in settings.json; only Resume Agents ends it", false)
         }
         return stored.allSessionsPaused
     }
@@ -85,7 +85,7 @@ final class AppPause: Sendable {
     @discardableResult
     func setPaused(_ paused: Bool, from origin: Origin) -> PauseStatus {
         guard paused || origin != .link else {
-            log("pause: a resume from \(origin.rawValue) was refused; only Resume All Sessions ends a pause", true)
+            log("pause: a resume from \(origin.rawValue) was refused; only Resume Agents ends a pause", true)
             return status(changed: false)
         }
         let changed: Bool = changes.withLock { _ in

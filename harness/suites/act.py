@@ -36,8 +36,10 @@ two inputs, a text area, a select by option label and a select by option value, 
 each field's outcome line; input and change events; submit's Enter submits the form; then per key into a six-box code
 with six trusted keydowns), fill-readonly, fill-at-button (refused at once; mid-call it stops the call), fill-enabled-by-
 timer (the waited line), fill-secret-readonly (the category only), fill-phone-mask (the shown value only in the block),
-fill-no-paste, and fill-secret-nowhere (the secret in no reply, trace, helper log or spill file; evaluate and read in
-every mode refused by the fill lock until the filled fields are cleared, ofs-57v.7). They run on the SPI route and on --route js, where per key and the submit's Enter are refused with
+fill-no-paste, fill-secret-nowhere (the secret in no reply, trace, helper log or spill file; evaluate and read in
+every mode refused by the fill lock until the filled fields are cleared, ofs-57v.7), and fill-short-no-submit
+(typing-handlers.html, ofs-03s: per key into a field the page swaps for another stops after one key, the reply says so
+and Enter is not pressed; a field the page replaces with its copy is followed and verified; not on --route js). They run on the SPI route and on --route js, where per key and the submit's Enter are refused with
 the route's reasons (no key press) and selects are chosen by script events. On --route nsevent (ofs-5uz.25) each page is
 made live after it loads (`load`: the dev hook, the window parked at alpha 0 off every display), text goes in per key
 from the start (no paste-style entry), and a select is the route's gap, refused before anything is sent. Options are
@@ -59,10 +61,15 @@ there, each tab made live before its clicks (a session hosts one tab live at a t
 writes the clipboard.
 
 Pause all sessions (ofs-ml8.13): pause-all-sessions. With every session paused through the dev hook (`offstage-mcp
---dev-pause on`, what the status menu's Pause All Sessions does), click, fill, press and navigate on targeting.html are each
+--dev-pause on`, what the status menu's Pause Agents does), click, fill, press and navigate on targeting.html are each
 the paused refusal within 100 ms and the page counts nothing; a read still answers; status shows the slashed icon state
 ("paused by you" first), the refusals counted and the session's menu row saying paused; `--dev-pause off` resumes and the
 click lands once. The pause is turned off however the case ends.
+
+Pages that wait on rendering (ofs-od0): read-rendering-wait. On frame-callbacks.html in the default hidden hosting, a page
+that adds its code input from requestAnimationFrame or on a CSS animation's end lacks it in a read, and the read's reply
+has the rendering line with the count; a wait for the input times out with the same line; a page whose input comes from a
+timer has it and no rendering line. Written with ofs-od0; not yet run against the app.
 """
 
 import json
@@ -1218,6 +1225,35 @@ def fill_no_paste(ctx):
     ctx.expect(page_value(helper, "return window.__te.values().nopaste") == "hello", "the page does not hold the text")
 
 
+def fill_short_no_submit(ctx):
+    """ofs-03s on typing-handlers.html: a per-key fill into a field the page swaps for a different one (another id and name)
+    after the first key stops there; the reply says how many keys went in and that the field holds at most those, and the
+    call does not press Enter, as a short value must not be submitted. A field the page replaces with its copy on each key
+    is followed: per key, all ten characters go in and the fill is verified. The script route has no per-key entry, so the
+    case covers the SPI and NSEvent routes."""
+    check_fill_route(ctx)
+    if on_script_route(ctx):
+        ctx.skip("the script route has no per-key entry")
+    ensure_fixture_server()
+    helper = ctx.helper()
+    load(ctx, helper, "typing-handlers.html")
+    swap = snapshot_ref(ctx, helper, "textbox", "Swap field")
+    reply = fill(helper, [{"ref": swap, "value": "fx-Swap-77", "perKey": True}], submit=True)
+    outside, _ = split(reply.text)
+    ctx.expect(reply.is_error and "Did not submit: the field holds fewer characters than its value (see the verified line)" in reply.outcome,
+               f"outcome {reply.text}")
+    ctx.expect("verified: no, Offstage stopped typing after 1 of the text's 10 characters, and could not read the field's value back "
+               "afterward (the page replaced or removed the field after the input); the field holds at most that one, so read the page "
+               "and fill it again" in outside, f"{outside}")
+    ctx.expect(any(line.startswith("submit: not sent: the field's value is short of the text") for line in outside), f"{outside}")
+    ctx.expect(page_value(helper, "return window.__th.value('swap')") == "f", "a key went into the field the page swapped in")
+    copy = snapshot_ref(ctx, helper, "textbox", "Rerender field")
+    followed = fill(helper, [{"ref": copy, "value": "fx-Copy-42", "perKey": True}])
+    followed_outside, _ = split(followed.text)
+    ctx.expect(not followed.is_error and VERIFIED in followed_outside, f"the copy was not followed: {followed.text}")
+    ctx.expect(page_value(helper, "return window.__th.value('rerender')") == "fx-Copy-42", "the page does not hold the text")
+
+
 def fill_secret_nowhere(ctx):
     """A secret fill into text-entry.html's password field, in a call with an ordinary field: the reply verifies it without
     showing it; the fill lock then refuses evaluate in both worlds and read in every mode until the submit's next page
@@ -1457,6 +1493,42 @@ def wait(helper, **arguments):
     return reply, time.monotonic() - started
 
 
+RENDERING_LINE = re.compile(r"^rendering: this tab is hidden, and a hidden tab runs no animation frames and holds animations at "
+                            r"their start; the page (asked for \d+ animation frames?|has \d+ animations? waiting to end)"
+                            r"( and has \d+ animations? waiting to end)?, so what it shows after them is not on the page yet, "
+                            r"and waiting will not bring it$")
+
+
+def read_rendering_wait(ctx):
+    """ofs-od0 on frame-callbacks.html, in the default hidden hosting (never made live, whatever the route): a page that adds
+    its code input from requestAnimationFrame, or on a CSS animation's end, lacks it in a read, whose reply says the page
+    waits on rendering a hidden tab never does (the frames it asked for, the animations held); a wait for the input's label
+    times out with the same line in place of the advice to wait longer. A page whose input comes from a timer has it, and
+    its read has no rendering line. The counts are Offstage's; no page text is outside the untrusted block."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    for variant, count in (("raf", "asked for 1 animation frame"), ("animationend", "has 1 animation waiting to end")):
+        reply = call(helper, "navigate", url=f"{ORIGIN}/frame-callbacks.html?variant={variant}")
+        ctx.expect(not reply.is_error, f"{variant}: the page did not load: {reply.text}")
+        read = call(helper, "read")
+        outside, inside = split(read.text)
+        lines = [line for line in outside if line.startswith("rendering: ")]
+        ctx.expect(len(lines) == 1 and RENDERING_LINE.match(lines[0]) and f"the page {count}," in lines[0],
+                   f"{variant}: no rendering line: {outside}")
+        ctx.expect(not any("Security digits" in line for line in inside), f"{variant}: the input came in a hidden tab: {inside}")
+        waited, _ = wait(helper, text="Security digits", timeoutMs=1500)
+        waited_outside, _ = split(waited.text)
+        ctx.expect(waited.is_error and waited.outcome.startswith("condition not met after "), f"{variant}: {waited.text}")
+        ctx.expect(any(RENDERING_LINE.match(line) for line in waited_outside), f"{variant}: no rendering line on the wait: {waited_outside}")
+        ctx.expect("Read the page to see what it shows." in waited_outside, f"{variant}: {waited_outside}")
+    reply = call(helper, "navigate", url=f"{ORIGIN}/frame-callbacks.html?variant=timer")
+    ctx.expect(not reply.is_error, f"timer: the page did not load: {reply.text}")
+    read = call(helper, "read")
+    outside, inside = split(read.text)
+    ctx.expect(not any(line.startswith("rendering: ") for line in outside), f"timer: a rendering line: {outside}")
+    ctx.expect(any("Security digits" in line for line in inside), f"timer: the input is missing: {inside}")
+
+
 def wait_4_conditions(ctx):
     """ofs-vhe.20's wait acceptance on wait-conditions.html: text that appears, text that disappears and the address by
     pushState, each made by a page timer about 1.5 s after a click (longer than the click's settle, so the click comes back
@@ -1517,14 +1589,14 @@ def wait_4_conditions(ctx):
 
 # Pause all sessions (ofs-ml8.13).
 
-PAUSED_REFUSAL = ("paused: the person paused every session from Offstage's menu bar icon. Nothing was done. "
-                  "Wait for them to choose Resume All Sessions, or ask them; retrying gets the same answer until then.")
+PAUSED_REFUSAL = ("paused: the person paused agents from Offstage's menu bar icon. Nothing was done. "
+                  "Wait for them to choose Resume Agents, or ask them; retrying gets the same answer until then.")
 # Each action is refused within this, timed around the whole tools/call through the helper.
 PAUSE_REFUSAL_SECONDS = 0.1
 
 
 def dev_pause(ctx, state):
-    """`--dev-pause <state>`: the status menu's Pause All Sessions (on) or Resume All Sessions (off), or the pause alone
+    """`--dev-pause <state>`: the status menu's Pause Agents (on) or Resume Agents (off), or the pause alone
     (status). Skips the case when the app is not signed for development."""
     answer = ctx.scenarios.dev_pause(state)
     if "dev hooks are disabled" in answer.get("error", ""):
@@ -1544,7 +1616,7 @@ def pause_tally(helper):
 
 def pause_all_sessions(ctx):
     """ofs-ml8.13's acceptance, through the real helper and app: with every session paused (the dev hook does what the status
-    menu's Pause All Sessions does), click, fill, press and navigate each come back as the paused refusal within 100 ms and
+    menu's Pause Agents does), click, fill, press and navigate each come back as the paused refusal within 100 ms and
     the page sees none of them (its click count, its field and its input events unchanged, still at its address); a read
     still answers; status shows the slashed icon state with "paused by you" first, the refusals counted, and the session's
     menu row saying paused. Resumed, the same click lands. The pause is turned off however the case ends, since it is stored
@@ -1636,9 +1708,11 @@ CASES = {
     "fill-enabled-by-timer": fill_enabled_by_timer,
     "fill-secret-readonly": fill_secret_readonly,
     "fill-phone-mask": fill_phone_mask,
+    "fill-short-no-submit": fill_short_no_submit,
     "fill-no-paste": fill_no_paste,
     "fill-secret-nowhere": fill_secret_nowhere,
     "press-chord": press_chord,
     "wait-4-conditions": wait_4_conditions,
+    "read-rendering-wait": read_rendering_wait,
     "pause-all-sessions": pause_all_sessions,
 }

@@ -120,7 +120,7 @@ struct LoginApproval: Sendable {
                 + "\(Self.spoken(limit)); \(purpose.nothing). Ask them to choose Allow for This Session under this session in Offstage's "
                 + "menu bar menu, then call \(purpose.tool) again.", isError: true, details: details))
         case .paused:
-            return .refuse(ToolReply(outcome: "paused: the person paused every session from Offstage's menu bar icon while this call "
+            return .refuse(ToolReply(outcome: "paused: the person paused agents from Offstage's menu bar icon while this call "
                 + "waited for their approval of \(login); \(purpose.nothing). " + SessionPause.nextStep, isError: true, details: details))
         case .sessionEnded:
             return .refuse(ToolReply(outcome: "session_ended: this Offstage session ended while the call waited for the person's approval; "

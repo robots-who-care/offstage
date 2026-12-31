@@ -17,8 +17,10 @@ import OffstageEngine
 ///   engine's wait and releases its observers.
 /// - **Not an action.** No input, no `input:` line, no `pageChanged`, no settle.
 /// - **Replies.** Met: `condition met after N s: <what held>`. Not met: an error whose first line is
-///   `condition not met after N s: <what stayed unmet>`, then what did hold. A fixed time: `waited N s`. The address and
-///   title go in the untrusted block; the text and pattern the agent gave are never repeated (the agent has them).
+///   `condition not met after N s: <what stayed unmet>`, then what did hold, and on a hidden tab whose page waits on
+///   rendering a hidden tab never does, the rendering line (`RenderingWaitReply`, ofs-od0) in place of the advice to wait
+///   longer. A fixed time: `waited N s`. The address and title go in the untrusted block; the text and pattern the agent
+///   gave are never repeated (the agent has them).
 /// - **Status.** A fixed-time wait is counted under `wait_fixed` instead of `wait` (`ToolCallCount`), so the session's
 ///   `tool_calls_total` still counts each call once and the dogfood harness can read fixed waits apart.
 public struct WaitTool: ToolRunning {
@@ -130,7 +132,13 @@ public struct WaitTool: ToolRunning {
             reply = .failure("condition not met after \(after): " + unmet.joined(separator: "; "))
             let held = heldParts(outcome, condition)
             if !held.isEmpty { reply.details.append("held at the end: " + listing(held)) }
-            reply.details.append("Read the page to see what it shows, or wait again with a longer timeoutMs.")
+            if let rendering = outcome.renderingWait {
+                // A longer wait cannot help: the page waits on rendering the hidden tab will not do (ofs-od0).
+                reply.details.append(RenderingWaitReply.line(for: rendering))
+                reply.details.append("Read the page to see what it shows.")
+            } else {
+                reply.details.append("Read the page to see what it shows, or wait again with a longer timeoutMs.")
+            }
         case .tabClosed:
             reply = .failure("condition not met after \(after): the tab closed during the wait")
         case .heldDialog(let dialog):

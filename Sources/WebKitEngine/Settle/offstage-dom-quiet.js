@@ -14,11 +14,25 @@
 // attached to an element already in the page, with nothing else changing, is missed until something under it is
 // added again. A change inside a cross-origin frame is that frame's own document: Swift reads every frame.
 //
+// Rendering waits (ofs-od0, version 2): `rendering()` says what a hidden page is waiting on that a hidden tab never does.
+// A hidden tab runs no animation frames and holds every animation at its start (pending, its end events never fired),
+// while timers, IntersectionObserver and ResizeObserver callbacks still run (measured on macOS 27.3). Two counts, read
+// without touching the page:
+//   - frames asked: the document's frame-request counter is shared by every world, so a request made here and canceled
+//     at once returns the next id, and the ids before it that were not this script's are the page's requests. Only
+//     requests made while the document is hidden count: the count restarts whenever the document goes hidden. A
+//     request the page canceled itself still counts. The page sees one id skipped per reading; the request is canceled
+//     before anything could run it, and a hidden page's process still suspends as before (4.4 s against 4.1 s).
+//   - held animations: `document.getAnimations()` (CSS animations, CSS transitions, script animations) that are pending
+//     or running with a finite end, so an end event or a finished promise waits on them. Endless ones (a spinner) are
+//     left out: nothing waits for their end.
+// While the document is visible both counts are 0 and nothing is requested.
+//
 // Loading: one expression statement, like the reader script; it installs `offstageDOMQuiet` on this world's global
 // object and evaluates to the version. The same version is kept, any other replaced.
 (() => {
   'use strict';
-  const VERSION = 1;
+  const VERSION = 2;
   const installed = globalThis.offstageDOMQuiet;
   if (installed && installed.version === VERSION) return VERSION;
 
@@ -81,8 +95,46 @@
   watch(document);
   if (document.documentElement) scan(document.documentElement, INSTALL_SCAN_BUDGET);
 
+  const frameRequests = { own: 0, before: 0 };
+  const noFrame = () => {};
+  /** The page's frame requests in this document so far: the counter's next id less this script's own requests. */
+  const pageFrameRequests = () => {
+    const id = requestAnimationFrame(noFrame);
+    cancelAnimationFrame(id);
+    frameRequests.own += 1;
+    return id - frameRequests.own;
+  };
+  // On the window in the capture phase, so no page listener can stop it first.
+  window.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') frameRequests.before = pageFrameRequests();
+  }, true);
+
+  /** Animations that are pending or running and will end: an end event or a finished promise waits on each. */
+  const heldAnimations = () => {
+    if (typeof document.getAnimations !== 'function') return 0;
+    let held = 0;
+    for (const animation of document.getAnimations()) {
+      if (!animation.pending && animation.playState !== 'running') continue;
+      if (animation.playbackRate === 0) continue;
+      const effect = animation.effect;
+      const timing = effect && typeof effect.getComputedTiming === 'function' ? effect.getComputedTiming() : null;
+      if (timing && Number.isFinite(timing.endTime)) held += 1;
+    }
+    return held;
+  };
+
   const api = {
     version: VERSION,
+    /**
+     * `{hidden, framesAsked, heldAnimations}`: whether the document is hidden, the animation frames the page asked for
+     * since it last went hidden (or since it began, if it began hidden), and the animations held at their start that will
+     * end. Both counts are 0 while it is visible.
+     */
+    rendering: () => {
+      const hidden = document.visibilityState === 'hidden';
+      if (!hidden) return { hidden, framesAsked: 0, heldAnimations: 0 };
+      return { hidden, framesAsked: Math.max(0, pageFrameRequests() - frameRequests.before), heldAnimations: heldAnimations() };
+    },
     /**
      * `{sinceMs, changes, roots, ageMs}`: milliseconds since the last change (since installation when there was
      * none), the changes counted, the roots watched, and how long ago this script was installed in this document.

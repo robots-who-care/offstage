@@ -18,6 +18,15 @@ public enum TextEntryReply {
         var lines = [entry]
         if report.verified {
             lines.append("verified: yes, the field's value read back is what the fill should have produced")
+        } else if let unreadable = report.unreadable, let stopped = report.stopped {
+            let holds = switch stopped.typed {
+            case 0: "the field holds none of the text"
+            case 1: "the field holds at most that one"
+            default: "the field holds at most those \(stopped.typed)"
+            }
+            lines.append("verified: no, Offstage stopped typing after \(stopped.typed) of the text's \(stopped.characters) character"
+                + "\(stopped.characters == 1 ? "" : "s"), and could not read the field's value back afterward (\(unreadable.rawValue)); "
+                + holds + ", so read the page and fill it again")
         } else if let unreadable = report.unreadable {
             lines.append("verified: no, Offstage could not read the field's value back (\(unreadable.rawValue)); read the page to check it")
         } else if let mismatch = report.mismatch {

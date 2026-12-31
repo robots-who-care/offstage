@@ -29,7 +29,10 @@ import Synchronization
 /// - **Submit** (`submit`, on by default): Enter in the field (any box of a split code), or a click at `submitRef`; only when
 ///   the page still holds the filled field afterward (a page that moved on by itself has been left alone).
 /// - **The lock.** As sign_in's: a submit whose page loads another document releases it; still held after the submit means the
-///   code did not take (a wrong code, a step on the same page), so the call clears the field and lets the agent read why.
+///   code did not take (a wrong code, a step on the same page), so the call clears the field and lets the agent read why. A
+///   fill that failed after typing, and a submit that could not be sent, clear it too.
+/// - **One secret fill at a time** per browser session (`SecretFillGate`, ofs-5uz.12): a call made while another fill_totp,
+///   sign_in or secret fill runs in the session is refused (`fill_busy`) before anything is read or typed.
 /// - **Reply.** Never the code: the process-wide redaction set holds every code the app's provider resolves for its retention
 ///   (ofs-57v.6), and the codes of this call are redacted from the reply as well. The input line says the key presses' route.
 public struct TotpTool: ToolRunning {
@@ -54,16 +57,19 @@ public struct TotpTool: ToolRunning {
     /// Asks the person before a login's first fill in each Claude session (ofs-ml8.8); nil fills without asking (tests of
     /// the fill itself).
     private let approvals: (any PersonApproving)?
+    /// One secret fill at a time per session, shared with sign_in and the fill tool (ofs-5uz.12).
+    private let gate: SecretFillGate
 
     public init(engine: any BrowserEngine, tabs: any TabResolving, provider: any CredentialProvider,
                 matcher: any OriginMatching = RegistrableDomainMatcher(), clock: any CredentialClock = SystemCredentialClock(),
-                approvals: (any PersonApproving)? = nil) {
+                approvals: (any PersonApproving)? = nil, gate: SecretFillGate = SecretFillGate()) {
         self.engine = engine
         self.tabs = tabs
         self.provider = provider
         self.matcher = matcher
         self.clock = clock
         self.approvals = approvals
+        self.gate = gate
     }
 
     public func run(_ call: ToolCall) async throws -> ToolReply {
@@ -72,7 +78,12 @@ public struct TotpTool: ToolRunning {
         try await ReadOnlyCheck.refuse(.secretFill, for: call.caller, using: tabs)
         let tab = try await tabs.resolveTab(for: call.caller, requested: request.tab)
         let recorder = CodeProvider(provider, clock: clock)
-        let reply = await fillCode(request, on: tab, caller: call.caller, recorder: recorder)
+        let reply = switch await gate.withTurn(in: tab.session, tool: "fill_totp", tab: tab.tab, {
+            await fillCode(request, on: tab, caller: call.caller, recorder: recorder)
+        }) {
+        case .success(let reply): reply
+        case .failure(let busy): busy.reply(for: "fill_totp", nothing: "nothing was typed")
+        }
         let codes = recorder.codes
         return await reply.withPageNotices(from: engine, for: tab).redacting(codes, quotedSpans: false)
     }
@@ -294,6 +305,7 @@ public struct TotpTool: ToolRunning {
             return reply
         }
 
+        let submitFailed: Bool = if case .failed? = run.submit { true } else { false }
         var sentences = ["Typed the one-time code of the saved login" + (candidate.map { " \"\(SignInTool.quoted($0.title))\"" } ?? "")]
         var isError = false
         switch run.submit {
@@ -309,7 +321,15 @@ public struct TotpTool: ToolRunning {
         case .failed(let error, let clicking)?:
             sentences[0] += "."
             let how = clicking.map { "clicking ref \($0)" } ?? "pressing Enter"
-            sentences.append("Did not submit: \(how) failed (see the submit line); click the form's submit button with click.")
+            // The field is cleared (the cleared line): a page fill-locked with no submit on the way would refuse every read, the
+            // one that finds the submit button included.
+            let again = "call fill_totp again with submitRef set to the form's submit button (from a snapshot read)"
+            switch cleared?.lifted {
+            case true?: sentences.append("Did not submit: \(how) failed (see the submit line), so Offstage cleared the code field; \(again).")
+            case false?: sentences.append("Did not submit: \(how) failed (see the submit line), and Offstage could not clear the code field, "
+                + "so the page is still fill-locked (see the cleared line).")
+            case nil: sentences.append("Did not submit: \(how) failed (see the submit line); \(again).")
+            }
             details.append("submit: failed: " + EngineToolCall.message(for: error))
             isError = true
         case .skipped?:
@@ -331,12 +351,12 @@ public struct TotpTool: ToolRunning {
                 sentences.append("The page then opened a \(dialog.kind.rawValue) (dialog \(dialog.id)\(place)), which pauses it until it is answered.")
             }
         }
-        if let cleared {
+        if let cleared, !submitFailed {
             sentences.append("The code did not take within the settle time: the page still held the field and loaded no new page (a wrong or "
                 + "expired code, or a step on the same page), so Offstage cleared it"
                 + (cleared.lifted ? "; read the page to see what it says." : ", but the page is still fill-locked (see the cleared line)."))
-            details += cleared.lines
         }
+        if let cleared { details += cleared.lines }
         var page: PageContent?
         if let summary { page = PageContent(url: summary.url?.absoluteString, title: summary.title?.isEmpty == false ? summary.title : nil) }
         if !body.isEmpty {
@@ -357,7 +377,7 @@ public struct TotpTool: ToolRunning {
 
         var lines: [String] {
             if lifted { return ["cleared: the code field (ref \(refText)), so the fill lock lifted"] }
-            return ["cleared: the code field could not be cleared, so the fill lock holds: read, evaluate and screenshot of this page are "
+            return ["cleared: the code field could not be cleared, so the fill lock holds: \(SignInTool.refusedWhileLocked) are "
                 + "refused until it loads another page or the field is cleared" + (failure.map { "; \($0)" } ?? "")]
         }
 

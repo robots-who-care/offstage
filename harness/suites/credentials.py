@@ -860,7 +860,7 @@ def first_fill_approval_ends(ctx):
     finally:
         ctx.scenarios.dev_pause("off")
     ctx.expect(ended.is_error and ended.outcome.startswith(
-        "paused: the person paused every session from Offstage's menu bar icon while this call waited for their approval of the "
+        "paused: the person paused agents from Offstage's menu bar icon while this call waited for their approval of the "
         f'saved login "{quoted(second_title)}" on {ORIGIN}; nothing was filled.'), f"{ended.text}")
     ctx.expect(ctx.scenarios.dev_approval(helper.session, "list").get("pending") == [], "the question outlived the pause")
 

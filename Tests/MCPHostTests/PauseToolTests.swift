@@ -56,7 +56,7 @@ struct PauseToolTests {
         ]
     }
 
-    /// Runs one step's tool, then turns the pause on as it returns, as if the person chose Pause All Sessions while the
+    /// Runs one step's tool, then turns the pause on as it returns, as if the person chose Pause Agents while the
     /// call ran.
     private struct PausingRunner: ToolRunning {
         let inner: any ToolRunning
@@ -178,8 +178,8 @@ struct PauseToolTests {
 
     @Test("the refusal begins with its kind, says nothing was done, and tells the agent not to retry until the person resumes")
     func refusalText() {
-        #expect(SessionPause.refusal == "paused: the person paused every session from Offstage's menu bar icon. Nothing was done. "
-            + "Wait for them to choose Resume All Sessions, or ask them; retrying gets the same answer until then.")
+        #expect(SessionPause.refusal == "paused: the person paused agents from Offstage's menu bar icon. Nothing was done. "
+            + "Wait for them to choose Resume Agents, or ask them; retrying gets the same answer until then.")
     }
 
     // MARK: Every tool while paused
@@ -274,9 +274,9 @@ struct PauseToolTests {
         let (text, isError) = try await rig.call(.steps, ["steps": [click, Self.step("read"), click], "tab": .string(tab.rawValue)])
         let lines = text.components(separatedBy: "\n")
         #expect(isError)
-        #expect(lines.first == "paused: the person paused every session from Offstage's menu bar icon while this call ran, so it stopped "
+        #expect(lines.first == "paused: the person paused agents from Offstage's menu bar icon while this call ran, so it stopped "
             + "before step 2 of 3 (read) and steps 2 and 3 were not run. Step 1 ran and is reported below. Wait for them to choose "
-            + "Resume All Sessions, or ask them; retrying gets the same answer until then.", "\(text)")
+            + "Resume Agents, or ask them; retrying gets the same answer until then.", "\(text)")
         #expect(lines.filter { $0.firstMatch(of: #/^step \d+ of \d+: /#) != nil } == ["step 1 of 3: click"], "only step 1 ran, and not as a failure")
         #expect(lines.last == "not run: step 2 (read), step 3 (click)")
         #expect(await rig.engine.performs.count == 1, "the second click never reached the page")
@@ -288,9 +288,9 @@ struct PauseToolTests {
         var report = StepsReport(planned: [.click, .read])
         report.stop = .paused(before: 0)
         #expect(report.isError)
-        #expect(report.outcome == "paused: the person paused every session from Offstage's menu bar icon while this call ran, so it "
-            + "stopped before step 1 of 2 (click) and steps 1 and 2 were not run. No step ran. Wait for them to choose Resume All "
-            + "Sessions, or ask them; retrying gets the same answer until then.")
+        #expect(report.outcome == "paused: the person paused agents from Offstage's menu bar icon while this call ran, so it "
+            + "stopped before step 1 of 2 (click) and steps 1 and 2 were not run. No step ran. Wait for them to choose Resume "
+            + "Agents, or ask them; retrying gets the same answer until then.")
         #expect(report.notRunLine == "not run: step 1 (click), step 2 (read)")
         var later = StepsReport(planned: [.click, .read, .fill, .press])
         later.stop = .paused(before: 3)

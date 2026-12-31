@@ -80,8 +80,8 @@ func printUsage() -> Never {
            offstage-mcp --counters     print the app's invisibility counters as JSON
            offstage-mcp --dev-icon-state <state|auto>  force the menubar icon (dev builds only)
            offstage-mcp --dev-gate <command>  dev-gate-status or dev-gate-run=<json>: the input gate inside the app (dev builds only)
-           offstage-mcp --dev-pause <on|off|status>  pause or resume every session as the menu's Pause All Sessions and
-                                                Resume All Sessions do, or only read the pause; answers it as JSON (dev builds only)
+           offstage-mcp --dev-pause <on|off|status>  pause or resume every session as the menu's Pause Agents and
+                                                Resume Agents do, or only read the pause; answers it as JSON (dev builds only)
            offstage-mcp --dev-approval <list|allow|allow-once|deny>  answer the oldest pending approval of
                                                 $CLAUDE_CODE_SESSION_ID as the menu's Allow for This Session, Allow Once
                                                 or Deny would, or only list them (dev builds only)

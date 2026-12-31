@@ -138,7 +138,7 @@ struct SessionMenuActionTests {
         let menu = StatusMenu(voiceOver: ManualVoiceOverMonitor(isRunning: true))
         #expect(menu.showsPlainItems)
         let visible = menu.menu.items.filter { !$0.isHidden }.map { $0.isSeparatorItem ? "-" : $0.title }
-        #expect(visible == ["No sessions", "-", "Pause All Sessions", "-", "Settings…", "Quit Offstage"])
+        #expect(visible == ["No sessions", "-", "Pause Agents", "-", "Settings…", "Quit Offstage"])
         #expect(menu.titles.suffix(2) == ["Settings…", "Quit Offstage"])
         let settings = try #require(menu.menu.items.first { $0.title == "Settings…" })
         let quit = try #require(menu.menu.items.last)
@@ -181,7 +181,7 @@ struct SessionMenuActionTests {
         menu.showSessions([row()])
         monitor.set(true)
         #expect(menu.sessionTitles == ["Checkout"])
-        #expect(menu.pauseItem.title == "Pause All Sessions")
+        #expect(menu.pauseItem.title == "Pause Agents")
     }
 
     @Test("the system monitor reads NSWorkspace's state")

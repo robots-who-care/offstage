@@ -223,7 +223,7 @@ struct SignInToolTests {
         #expect(!unsent.isError, "\(unsent)")
         #expect(unsent.outcome == "Filled the username and the password of the saved login \"Login A\". Not submitted (submit false): "
             + "submit the form yourself (click its button or press Enter in a filled field).")
-        #expect(unsent.details.contains { $0.hasPrefix("fill lock: held: read, evaluate and screenshot of this page are refused") && $0.contains("ref 14 and ref 15") })
+        #expect(unsent.details.contains { $0.hasPrefix("fill lock: held: read, evaluate, screenshot, pdf, console and fetch on this page are refused") && $0.contains("ref 14 and ref 15") })
         #expect(await rig.engine.performs.count == 1, "no key and no click without submit")
     }
 
@@ -437,17 +437,56 @@ struct SignInToolTests {
         #expect(await rig.engine.performs.isEmpty)
     }
 
-    @Test("a password the field does not keep, after the username went in: the category, and the username is cleared so the lock lifts")
+    @Test("a password the field does not keep, after the username went in: the category, and both fields are cleared, the password (which may hold part of the value) first, so the lock lifts")
     func passwordFailsAfterUsername() async throws {
         let (rig, tab) = try await rig([Self.item("stand-in/a", title: "Login A")])
         await rig.engine.failSecretFills([nil, .actionFailed(SecretActionFailure.notAccepted.message)])
-        await rig.engine.script([PageEngine.ScriptedAction(result: .success(Self.cleared()))])
+        await rig.engine.script([PageEngine.ScriptedAction(result: .success(Self.cleared())), PageEngine.ScriptedAction(result: .success(Self.cleared()))])
         await rig.engine.queueFillLocks([FillLock(tab: tab), nil])
         let reply = try await rig.call()
         #expect(reply.isError && reply.outcome == "fill failed: value not accepted.", "\(reply)")
         #expect(reply.details.contains("password field: failed"))
-        #expect(reply.details.contains("cleared: the filled fields (ref 14), so the fill lock lifted"))
-        #expect(await rig.engine.performs.map(\.action) == [.fill(.ref("14"), text: "", replacing: true)], "no submit; the username cleared")
+        #expect(reply.details.contains("cleared: the filled fields (ref 14 and ref 15), so the fill lock lifted"), "\(reply.details)")
+        #expect(await rig.engine.performs.map(\.action) == [.fill(.ref("15"), text: "", replacing: true), .fill(.ref("14"), text: "", replacing: true)],
+                "no submit; the failed password field, then the username, cleared")
+    }
+
+    @Test("a field that failed before anything was sent (the provider refused it) is not cleared; only what went in is")
+    func refusedFieldNotCleared() async throws {
+        let (rig, tab) = try await rig([Self.item("stand-in/a", title: "Login A")])
+        await rig.engine.failSecretFills([nil, .actionFailed(SecretActionFailure.frameChanged.message)])
+        await rig.engine.script([PageEngine.ScriptedAction(result: .success(Self.cleared()))])
+        await rig.engine.queueFillLocks([FillLock(tab: tab), nil])
+        let reply = try await rig.call()
+        #expect(reply.isError && reply.outcome == "fill failed: the frame changed before the fill.", "\(reply)")
+        #expect(reply.details.contains("cleared: the filled fields (ref 14), so the fill lock lifted"), "\(reply.details)")
+        #expect(await rig.engine.performs.map(\.action) == [.fill(.ref("14"), text: "", replacing: true)])
+    }
+
+    @Test("a submit that could not be sent (Enter failed) clears the filled fields, password first, and says to call again with submitRef")
+    func submitFailsClears() async throws {
+        let (rig, tab) = try await rig([Self.item("stand-in/a", title: "Login A")])
+        await rig.engine.script([PageEngine.ScriptedAction(result: .failure(.timedOut(operation: "key press"))),
+                                 PageEngine.ScriptedAction(result: .success(Self.cleared())), PageEngine.ScriptedAction(result: .success(Self.cleared()))])
+        await rig.engine.queueFillLocks([FillLock(tab: tab), nil])
+        let reply = try await rig.call()
+        #expect(reply.isError, "\(reply)")
+        #expect(reply.outcome == "Filled the username and the password of the saved login \"Login A\". Did not submit: pressing Enter failed (see "
+            + "the submit line), so Offstage cleared the filled fields; call sign_in again with submitRef set to the form's submit button "
+            + "(from a snapshot read).", "\(reply.outcome)")
+        #expect(reply.details.contains("cleared: the filled fields (ref 14 and ref 15), so the fill lock lifted"), "\(reply.details)")
+        #expect(await rig.engine.performs.map(\.action) == [
+            .press(keys: "Enter", target: .ref("15")),
+            .fill(.ref("15"), text: "", replacing: true), .fill(.ref("14"), text: "", replacing: true),
+        ])
+
+        // A click at submitRef that fails does the same.
+        await rig.engine.script([PageEngine.ScriptedAction(result: .failure(.notActionable(NotActionable(ref: "16", finding: .disabled, waited: .seconds(5), attempts: 12)))),
+                                 PageEngine.ScriptedAction(result: .success(Self.cleared())), PageEngine.ScriptedAction(result: .success(Self.cleared()))])
+        await rig.engine.queueFillLocks([FillLock(tab: tab), nil])
+        let clicked = try await rig.call(["submitRef": "16"])
+        #expect(clicked.isError && clicked.outcome.contains("Did not submit: clicking ref 16 failed (see the submit line), so Offstage cleared "
+            + "the filled fields"), "\(clicked.outcome)")
     }
 
     @Test("the password and the resolved username are in no reply, even where the next page shows them")

@@ -173,6 +173,24 @@ struct WaitToolTests {
         #expect(unread.outcome == "condition not met after 2 s: the page's text could not be read (the page did not answer a read of its text in time (busy in a long script, or suspended))")
     }
 
+    @Test("not met on a hidden page waiting on rendering: the rendering line in place of the advice to wait longer (ofs-od0)")
+    func notMetWaitingOnRendering() async throws {
+        let (rig, _) = try await rig()
+        var waiting = outcome(.timedOut, after: 3_000, text: false)
+        waiting.renderingWait = RenderingWait(framesAsked: 2, heldAnimations: 1)
+        await rig.engine.queueConditions([.success(waiting)])
+        let (text, isError) = try await rig.rendered(["text": "Enter code", "timeoutMs": 3_000])
+        #expect(isError)
+        let (outside, _) = split(text)
+        #expect(outside == [
+            "condition not met after 3 s: the text is not on the page",
+            "rendering: this tab is hidden, and a hidden tab runs no animation frames and holds animations at their start; "
+                + "the page asked for 2 animation frames and has 1 animation waiting to end, so what it shows after them is not on "
+                + "the page yet, and waiting will not bring it",
+            "Read the page to see what it shows.",
+        ])
+    }
+
     @Test("a closed tab and a dialog end the wait early, not met; the dialog is named as the settle line names it, and its notice follows")
     func endedEarly() async throws {
         let (rig, tab) = try await rig()

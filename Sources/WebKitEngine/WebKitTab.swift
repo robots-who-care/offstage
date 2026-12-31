@@ -546,12 +546,29 @@ final class WebKitTab {
     /// document that replaced it, within the same timeout (`readingAcrossNavigation`, ofs-5uz.4); the content says so
     /// (`PageContent.readAgainAfterNavigation`).
     func read(as mode: ReadMode, timeout: Duration) async throws(EngineError) -> PageContent {
+        let clock = ContinuousClock()
+        let started = clock.now
         var (content, readAgain) = try await readingAcrossNavigation("read", timeout: timeout) {
             (left: Duration) async throws(EngineError) -> PageContent in
             try await readOnce(as: mode, timeout: left)
         }
         content.readAgainAfterNavigation = readAgain
+        // The rendering read is bounded by what is left of the read's own timeout (and its own limit), so a busy page cannot
+        // stretch a read past it.
+        let left = timeout - started.duration(to: clock.now)
+        if left > .zero { content.renderingWait = await renderingWait(within: min(Self.renderingReadLimit, left)) }
         return content
+    }
+
+    /// How long the rendering read after a read or a wait may take (ofs-od0).
+    static let renderingReadLimit: Duration = .seconds(1)
+
+    /// What the page is waiting on that a hidden tab never does: animation frames it asked for and animations held at their
+    /// start (ofs-od0, `RenderingWait`). Nil for a live tab, when nothing waits, and when the main frame did not answer in
+    /// time. It reads in Offstage's own world only and changes nothing on the page but one skipped frame-request id.
+    func renderingWait(within limit: Duration = renderingReadLimit) async -> RenderingWait? {
+        guard hostingMode == .hidden, !isClosed else { return nil }
+        return await DOMQuietReader(webView: webView, frameTimeout: limit).renderingWait(within: limit)?.wait
     }
 
     /// One attempt of `read(as:timeout:)`.

@@ -340,7 +340,8 @@ struct FetchToolTests {
 
         await rig.engine.answerFetch(with: .failure(.fillLocked(FillLock(tab: TabID("tab-1")))))
         let (locked, _) = try await rig.call(["url": "/api/me"])
-        #expect(locked.hasPrefix("Nothing was fetched: fill-locked: a secret filled on tab tab-1 has not been submitted yet"), "\(locked)")
+        #expect(locked.hasPrefix(EngineToolCall.message(for: .fillLocked(FillLock(tab: TabID("tab-1"))))), "\(locked)")
+        #expect(locked.hasPrefix("fill-locked: a secret filled on tab tab-1 has not been submitted yet"), "\(locked)")
 
         await rig.engine.answerFetch(with: .failure(.requestFailed("no response: Could not connect to the server. (NSURLErrorDomain -1004)")))
         let (failed, _) = try await rig.call(["url": "/api/me"])

@@ -20,6 +20,8 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         /// Every read of it comes back as one the engine took a second time, after the page loaded another document
         /// during the first (`PageContent.readAgainAfterNavigation`, ofs-5uz.4).
         var readAgainAfterNavigation = false
+        /// Every read of it reports the page waiting on rendering a hidden tab never does (ofs-od0).
+        var renderingWait: RenderingWait?
     }
 
     private(set) var pages: [URL: Page] = [:]
@@ -247,10 +249,11 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         guard let page = current(of: tab) else { throw .invalidRequest("blank tab") }
         reads.append(mode)
         guard mode == .snapshot else {
-            return PageContent(url: page.url, title: page.title, body: page.text, readAgainAfterNavigation: page.readAgainAfterNavigation)
+            return PageContent(url: page.url, title: page.title, body: page.text, readAgainAfterNavigation: page.readAgainAfterNavigation,
+                               renderingWait: page.renderingWait)
         }
         return PageContent(url: page.url, title: page.title, body: page.text, snapshot: page.snapshot,
-                           readAgainAfterNavigation: page.readAgainAfterNavigation)
+                           readAgainAfterNavigation: page.readAgainAfterNavigation, renderingWait: page.renderingWait)
     }
 
     // MARK: Actions (the click tool, ofs-vhe.18)

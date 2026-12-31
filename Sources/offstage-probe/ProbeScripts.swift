@@ -21,6 +21,19 @@ enum ProbeScripts {
 
     static let innerText = "return document.body ? document.body.innerText : '';"
 
+    /// After `type`, once the page's handlers have had two turns (ofs-03s): whether the focused element takes text, its
+    /// length in characters and whether its value ends with the typed `text`. Never the value itself.
+    static let typedReadBack = """
+        await new Promise(resolve => setTimeout(resolve, 0));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        let active = document.activeElement;
+        while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+        if (!active || active === document.body) return { field: false };
+        const value = typeof active.value === 'string' ? active.value : active.isContentEditable ? active.innerText : null;
+        if (value === null) return { field: false, tag: active.localName };
+        return { field: true, tag: active.localName, characters: Array.from(value).length, endsWithText: value.endsWith(text) };
+        """
+
     /// What the page reports about itself; nothing here changes it.
     static let pageState = """
         const navigation = performance.getEntriesByType('navigation')[0];

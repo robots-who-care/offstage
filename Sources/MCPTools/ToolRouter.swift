@@ -21,13 +21,15 @@ public struct ToolRouter: ToolRunning {
     public static func standard(engine: any BrowserEngine, tabs: any TabManaging & SessionNaming & ProfilePolicyResolving,
                                 credentials: (any CredentialProvider)? = nil, approvals: (any PersonApproving)? = nil,
                                 extraUploadRoots: @escaping @Sendable (SessionID) -> [String] = { _ in [] }) -> ToolRouter {
+        // One secret fill at a time per session, across sign_in, fill_totp and the fill tool's secret fields (ofs-5uz.12).
+        let secretFills = SecretFillGate()
         var runners: [V1Tool: any ToolRunning] = [
             .navigate: NavigateTool(engine: engine, tabs: tabs),
             .read: ReadTool(engine: engine, tabs: tabs),
             .click: ClickTool(engine: engine, tabs: tabs),
             .dialog: DialogTool(engine: engine, tabs: tabs),
             .upload: UploadTool(engine: engine, tabs: tabs, extraRoots: extraUploadRoots),
-            .fill: FillTool(engine: engine, tabs: tabs),
+            .fill: FillTool(engine: engine, tabs: tabs, gate: secretFills),
             .press: PressTool(engine: engine, tabs: tabs),
             .wait: WaitTool(engine: engine, tabs: tabs),
             .evaluate: EvaluateTool(engine: engine, tabs: tabs, policies: tabs),
@@ -38,8 +40,8 @@ public struct ToolRouter: ToolRunning {
             .fetch: FetchTool(engine: engine, tabs: tabs),
         ]
         if let credentials {
-            runners[.signIn] = SignInTool(engine: engine, tabs: tabs, provider: credentials, approvals: approvals)
-            runners[.fillTotp] = TotpTool(engine: engine, tabs: tabs, provider: credentials, approvals: approvals)
+            runners[.signIn] = SignInTool(engine: engine, tabs: tabs, provider: credentials, approvals: approvals, gate: secretFills)
+            runners[.fillTotp] = TotpTool(engine: engine, tabs: tabs, provider: credentials, approvals: approvals, gate: secretFills)
         }
         return ToolRouter(runners)
     }

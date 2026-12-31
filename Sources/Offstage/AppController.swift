@@ -83,7 +83,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         // The status menu row's action, the same reveal (`AppReveal.show`).
         reveal: { [weak self] claudeSessionID in await self?.reveal?.show(claudeSessionID) },
         showSettings: { [weak self] pane in self?.shell?.showSettings(pane: pane) },
-        // What the menu's Pause All Sessions does, logged as coming from a link. No link resumes.
+        // What the menu's Pause Agents does, logged as coming from a link. No link resumes.
         pauseAll: { [weak self] in
             guard let self else { return }
             self.pause.setPaused(true, from: .link)
@@ -508,7 +508,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             approvals.answer(id, with: ApprovalWiring.approvalChoice(choice))
             shell?.refreshStatusIcon()
         }
-        // The menu's Pause All Sessions and Resume All Sessions (ofs-ml8.13); the icon above shows the pause over every
+        // The menu's Pause Agents and Resume Agents (ofs-ml8.13); the icon above shows the pause over every
         // other state.
         shell?.setPauseSwitch(HostShell.PauseSwitch(
             isPaused: { pause.pause.isPaused }, setPaused: { pause.setPaused($0, from: .menu) }))

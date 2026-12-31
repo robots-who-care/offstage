@@ -552,7 +552,11 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
                 wait.end(abortingSlices: false)
                 return .success(wait.outcome(endingWith: .heldDialog(dialog)))
             }) { () async throws(EngineError) in
-                await wait.run()
+                var outcome = await wait.run()
+                // A condition still unmet on a hidden page: say whether the page waits on rendering that will not come while
+                // the tab stays hidden (ofs-od0).
+                if outcome.end == .timedOut, !condition.isEmpty { outcome.renderingWait = await page.renderingWait() }
+                return outcome
             }
         } catch .blockedByDialog(let dialog) {
             return wait.outcome(endingWith: .heldDialog(dialog))

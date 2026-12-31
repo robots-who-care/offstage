@@ -237,7 +237,7 @@ def dev_credential_provider(name, binary=HELPER):
 
 
 def dev_pause(state, binary=HELPER):
-    """Pauses (on) or resumes (off) every session as the status menu's Pause All Sessions and Resume All Sessions do, or only
+    """Pauses (on) or resumes (off) every session as the status menu's Pause Agents and Resume Agents do, or only
     reads the pause (status), in a dev-signed app, through `offstage-mcp --dev-pause` (ofs-ml8.13). The pause is stored in the
     app's settings.json, so it outlives the app process. Returns the app's JSON answer (`paused`, `refused_calls`,
     `refused_since_paused`, `refused_by_tool`, and `changed` for on and off), or {"error": ...}."""

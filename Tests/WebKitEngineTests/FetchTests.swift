@@ -343,7 +343,7 @@ struct FetchTests {
 
         try rig.engine.engageFillLock(on: tab)
         let (locked, isError) = try await rig.call(.fetch, ["url": "/whoami"])
-        #expect(isError && locked.hasPrefix("Nothing was fetched: fill-locked: a secret filled on tab \(tab.rawValue)"), "\(locked)")
+        #expect(isError && locked.hasPrefix("fill-locked: a secret filled on tab \(tab.rawValue)"), "\(locked)")
         let before = rig.seen("/whoami").count
         #expect(before == 0, "a locked fetch reached the server")
         try rig.engine.releaseFillLock(on: tab)

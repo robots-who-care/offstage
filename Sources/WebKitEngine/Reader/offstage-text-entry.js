@@ -16,6 +16,12 @@
 //   - verify: reads the value back after the page's own handlers have had two turns, and compares it with what the fill
 //     should have produced.
 //
+// A field the page replaces with a copy of itself as it is typed into (a framework that renders the input again on each
+// key) is followed (ofs-03s): once a field this script has looked up is out of the document, the focused element takes its
+// place when it is the page's copy of it (`isSuccessor`: the same tag, type, id and name, at least one of the two set, in the
+// same document, taking text), for the focus check, the key guard and the read-back. Anything else that takes the focus is
+// still another element: no key goes to it, and the guard cancels any that does.
+//
 // The text of a fill arrives as a call argument only. For a secret, nothing here returns, logs or stores it, or any value
 // read back: `verify` answers only whether the value matches.
 //
@@ -27,9 +33,11 @@
 // WebKit's text extraction leaves an autofilled field's text out. An ordinary fill into a field that still holds a
 // filled secret is answered as a secret fill is: `judge` returns no old value for it (`held`), `verify` only whether
 // the value matches; when such a fill replaces the value and matches, the field leaves the registry and loses the mark.
+// An empty fill into one box of a one-time-code group whose boxes hold a filled secret clears the whole group (ofs-5uz.12):
+// clearing one box alone would leave the rest of the code in the others, and the page fill-locked.
 (() => {
   'use strict';
-  const VERSION = 3;
+  const VERSION = 4;
   const installed = globalThis.offstageTextEntry;
   if (installed && installed.version === VERSION) return VERSION;
   const reader = globalThis.offstageReader;
@@ -69,6 +77,52 @@
     let active = doc.activeElement;
     while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
     return active;
+  };
+
+  /**
+   * Whether `candidate` is the page's copy of `original`, which the page took out of the document: the same tag (and type
+   * for an input), the same id and name with at least one of them set, connected in the same document, taking text the same
+   * way, and neither disabled nor read-only. A password field the page turns into a text field is not its copy.
+   */
+  const isSuccessor = (original, candidate) => {
+    if (!original || !candidate || original === candidate || original.isConnected || !candidate.isConnected) return false;
+    if (candidate.ownerDocument !== original.ownerDocument || candidate.localName !== original.localName) return false;
+    if (candidate.localName === 'input' && candidate.type !== original.type) return false;
+    const id = original.id || '';
+    const name = original.getAttribute('name') || '';
+    if (!id && !name) return false;
+    if ((candidate.id || '') !== id || (candidate.getAttribute('name') || '') !== name) return false;
+    return kindOf(candidate) === kindOf(original) && !reader.isDisabled(candidate) && !reader.isReadOnly(candidate);
+  };
+
+  /** The element each ref was last found as, the page's copy once it replaced the field; at most FOLLOW_LIMIT refs, held
+   *  weakly so a field the page dropped is not kept alive. */
+  const FOLLOW_LIMIT = 64;
+  const followed = new Map();
+  const remember = (ref, el) => {
+    followed.delete(ref);
+    followed.set(ref, new WeakRef(el));
+    while (followed.size > FOLLOW_LIMIT) followed.delete(followed.keys().next().value);
+  };
+  const remembered = ref => (followed.has(ref) ? followed.get(ref).deref() : undefined);
+
+  /** As `lookup`, following a field the page replaced with its copy: the copy it was followed to before, or the focused
+   *  element when that is the copy of the element the ref was last found as. A document that changed is never followed. */
+  const lookupFollowing = ref => {
+    const target = lookup(ref);
+    if (target.element) {
+      remember(ref, target.element);
+      return target;
+    }
+    if (target.found.reason === 'document') return target;
+    const known = remembered(ref);
+    if (known && known.isConnected) return { element: known, followed: true };
+    const active = deepActive(document);
+    if (isSuccessor(known, active)) {
+      remember(ref, active);
+      return { element: active, followed: true };
+    }
+    return target;
   };
 
   /** 'value' (an input or text area that takes typed text), 'fixed' (a date, time, color or range input), 'editable'
@@ -147,15 +201,21 @@
    * What the ref's element is, for the fill: `{status: 'ok', kind, tag, maxLength, old, oldLength, oneTimeCode, held,
    * group?}` or its stale state. `old` is the value now (page text), empty when the field (or a box of its group) still
    * holds a filled secret (`held`); `group` (`{refs, index, count}`, the boxes' script refs in order) only when replacing
-   * with a text of at least two characters. With `secret`, the field and its group's boxes join the secret field registry
-   * here, before anything is sent.
+   * with a text of at least two characters, or when an ordinary fill empties a box of a group that holds a filled secret
+   * (the whole group is cleared). With `secret`, the field and its group's boxes join the secret field registry here,
+   * before anything is sent.
    */
   const judge = (ref, length, replacing, secret) => {
     const target = lookup(ref);
     if (!target.element) return target.found;
     const el = target.element;
+    remember(ref, el);
     const kind = kindOf(el);
-    const group = replacing && length >= 2 ? groupOf(el) : null;
+    let group = replacing && length >= 2 ? groupOf(el) : null;
+    if (!group && replacing && length === 0 && !secret) {
+      const boxes = groupOf(el);
+      if (boxes && boxes.some(box => secretFields.holds(box))) group = boxes;
+    }
     const held = secretFields.holds(el) || (group ? group.some(box => secretFields.holds(box)) : false);
     const value = kind === 'value' || kind === 'fixed' || kind === 'editable' ? valueOf(el) : '';
     const out = {
@@ -212,7 +272,7 @@
 
   /** `{status: 'ok', focused}` after focusing the ref's element with the caret at `caret`, or its stale state. */
   const focus = (ref, caret) => {
-    const target = lookup(ref);
+    const target = lookupFollowing(ref);
     if (!target.element) return target.found;
     return { status: 'ok', focused: focusField(target.element, caret) };
   };
@@ -244,21 +304,33 @@
     return guard.stopped;
   };
 
-  const startGuard = elements => {
+  const startGuard = (elements, refs) => {
     stopGuard();
     const allowed = [];
-    for (const el of elements) {
+    const allow = el => {
       allowed.push(el);
       const host = reader.editingHostOf(el);
       if (host) allowed.push(host);
       for (let root = el.getRootNode(); root && root.host; root = root.host.getRootNode()) allowed.push(root.host);
-    }
+    };
+    const current = elements.slice();
+    for (const el of current) allow(el);
+    /** The page's copy of one of the entry's fields, which the page took out of the document: now that field. */
+    const adopt = target => {
+      const index = current.findIndex(el => isSuccessor(el, target));
+      if (index < 0) return false;
+      current[index] = target;
+      remember(refs[index], target);
+      allow(target);
+      return true;
+    };
     const guard = { view: viewOf(elements[0]), stopped: 0, keyStopped: false, until: performance.now() + GUARD_TTL };
     guard.handler = event => {
       if (keyGuard !== guard) return;
       if (performance.now() > guard.until) { stopGuard(); return; }
       if (!event.isTrusted) return;
-      const ok = allowed.includes(event.composedPath()[0] || event.target);
+      const target = event.composedPath()[0] || event.target;
+      const ok = allowed.includes(target) || adopt(target);
       // One key is a keydown, then keypress and beforeinput at the focus as it is after the keydown, then keyup: count each
       // key once, at the first of its events that is canceled.
       if (event.type === 'keydown') guard.keyStopped = false;
@@ -279,52 +351,57 @@
   const begin = refs => {
     const elements = [];
     for (const ref of refs) {
-      const target = lookup(ref);
+      const target = lookupFollowing(ref);
       if (!target.element) return target.found;
       elements.push(target.element);
     }
     if (!focusField(elements[0], 'end')) return { status: 'ok', focused: false };
-    startGuard(elements);
+    startGuard(elements, refs);
     return { status: 'ok', focused: true };
   };
 
   /** Ends a per-key entry: the key guard off. `{status: 'ok', stopped}`, the keys it canceled. */
   const end = () => ({ status: 'ok', stopped: stopGuard() });
 
-  /** Where the focus is among `refs` (a field, or a group's boxes in order): `{status: 'ok', index, full}`, index -1 when it is
-   *  on none of them (or in another frame), `full` when that element holds as many characters as its maxlength allows (for a
-   *  group's box, one character when it has no maxlength). */
+  /** Where the focus is among `refs` (a field, or a group's boxes in order, each followed to the page's copy when the page
+   *  replaced it): `{status: 'ok', index, full, canceled}`, index -1 when it is on none of them (or in another frame), `full`
+   *  when that element holds as many characters as its maxlength allows (for a group's box, one character when it has no
+   *  maxlength), `canceled` the keys the key guard has canceled so far. */
   const focusState = (refs, group) => {
     if (keyGuard) keyGuard.until = performance.now() + GUARD_TTL;
+    const canceled = keyGuard ? keyGuard.stopped : 0;
     const active = deepActive(document);
     for (let index = 0; index < refs.length; index++) {
-      const target = lookup(refs[index]);
+      const target = lookupFollowing(refs[index]);
       if (!target.element) continue;
       const host = reader.editingHostOf(target.element) || target.element;
       if (active === host) {
         const max = maxLengthOf(target.element);
         const limit = group ? Math.max(1, max) : max;
-        return { status: 'ok', index, full: limit >= 0 && graphemes(valueOf(target.element)).length >= limit };
+        return { status: 'ok', index, full: limit >= 0 && graphemes(valueOf(target.element)).length >= limit, canceled };
       }
     }
-    return { status: 'ok', index: -1, full: false };
+    return { status: 'ok', index: -1, full: false, canceled };
   };
 
   /** Empties each of `refs` that holds anything: focus, select its contents, WebKit's editing command `delete`. Then
-   *  `{status: 'ok', empty}` (every one reads empty), or a stale state. Never a paste, never the pasteboard. */
+   *  `{status: 'ok', empty, deleted}` (every one reads empty; how many it emptied, 0 when all were empty already, which
+   *  sends nothing), or a stale state. Never a paste, never the pasteboard. */
   const clear = refs => {
     const elements = [];
     for (const ref of refs) {
-      const target = lookup(ref);
+      const target = lookupFollowing(ref);
       if (!target.element) return target.found;
       elements.push(target.element);
     }
+    let deleted = 0;
     for (const el of elements) {
       if (valueOf(el) === '') continue;
-      if (!focusField(el, 'all')) return { status: 'ok', empty: false };
+      if (!focusField(el, 'all')) return { status: 'ok', empty: false, deleted };
       el.ownerDocument.execCommand('delete');
+      deleted += 1;
     }
-    return { status: 'ok', empty: elements.every(el => valueOf(el) === '') };
+    return { status: 'ok', empty: elements.every(el => valueOf(el) === ''), deleted };
   };
 
   /**
@@ -380,7 +457,7 @@
     await turn();
     const elements = [];
     for (const ref of refs) {
-      const target = lookup(ref);
+      const target = lookupFollowing(ref);
       if (!target.element) return target.found;
       elements.push(target.element);
     }

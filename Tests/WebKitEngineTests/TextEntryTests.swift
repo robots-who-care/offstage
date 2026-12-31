@@ -201,6 +201,12 @@ struct TextEntryTests {
         #expect(try plan(group, "123456") == ReaderBridge.EntryPlan(first: .perKey, target: .oneTimeCodeGroup(boxes: 6),
                                                                     groupRefs: (0..<6).map { "s1.\($0)" }, noRetry: nil, retriesPerKey: false))
         #expect(try plan(Self.judgment(maxLength: 1, boxes: 3), "123").target == .field, "three boxes are no group")
+        // An empty fill gets a group only to clear a filled code: emptied per key where keys reach the group, else the one box.
+        #expect(try plan(group, "") == ReaderBridge.EntryPlan(first: .perKey, target: .oneTimeCodeGroup(boxes: 6),
+                                                              groupRefs: (0..<6).map { "s1.\($0)" }, noRetry: nil, retriesPerKey: false))
+        #expect(try plan(group, "", keyPress: false).groupRefs == nil && (try plan(group, "", route: .script).groupRefs) == nil)
+        #expect(try ReaderBridge.plan(try #require(group), text: "", replacing: true, mode: .automatic, keyPress: true, route: .spi,
+                                      inFrame: true).groupRefs == nil)
         // Editable content appended to on the SPI route is typed per key after its content.
         #expect(try plan(Self.judgment("editable"), " more", replacing: false).first == .perKey)
         // Refused before anything is sent.

@@ -31,8 +31,10 @@ extension Probe {
     }
 
     /// `type --text T | --secret NAME [--selector CSS | --target-text VISIBLE] [--frame N]`:
-    /// clicks the target to focus it, then sends real key presses through the SPI key route.
-    /// Neither the reply nor the action log carries the text.
+    /// clicks the target to focus it, then sends real key presses through the SPI key route, with no focus check between
+    /// keys. `readBack` then says whether the focused element (in the main frame) still ends with the text, and its length
+    /// (ofs-03s): a page that took the focus away or wrote a stale value back as the keys went in shows there, where it
+    /// would otherwise pass for a whole value. Neither the reply nor the action log carries the text.
     func type(_ arguments: ProbeArguments) async throws -> [String: Any] {
         let session = try session(arguments)
         let text = try typedText(arguments)
@@ -44,6 +46,9 @@ extension Probe {
             reply["focused"] = target.json(fullURLs: options.showsFullURLs)
         }
         _ = try await session.engine.perform(.press(keys: text, target: nil), in: session.tabID, timeout: .seconds(30))
+        if let readBack = try? await FrameScripting(webView: try session.webView).run(ProbeScripts.typedReadBack, ["text": text], in: nil) {
+            reply["readBack"] = readBack
+        }
         reply["after"] = try await settleAfterAction(arguments, on: session)
         return reply
     }

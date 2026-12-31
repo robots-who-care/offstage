@@ -52,17 +52,17 @@ public enum PauseClass: String, Sendable, Equatable, CaseIterable {
 /// or any tool runs, with `refusal`, and a running steps call stops before its next step. A call that was already
 /// running when the pause began finishes as it would have.
 ///
-/// The app owns it: it reads the stored pause once (the first time anything asks), and the person's Pause All Sessions
-/// and Resume All Sessions, or the dev hook, change it and store it (`settings.json`), so a relaunch keeps it.
+/// The app owns it: it reads the stored pause once (the first time anything asks), and the person's Pause Agents
+/// and Resume Agents, or the dev hook, change it and store it (`settings.json`), so a relaunch keeps it.
 /// Refusals are counted for `offstage-mcp status`, by tool and with nothing of the call's arguments.
 public final class SessionPause: Sendable {
     /// What a refused call answers: the kind first, as every refusal of Offstage's begins, then what was done (nothing),
     /// what will change it, and that calling again will not.
-    public static let refusal = "paused: the person paused every session from Offstage's menu bar icon. Nothing was done. "
+    public static let refusal = "paused: the person paused agents from Offstage's menu bar icon. Nothing was done. "
         + nextStep
 
     /// The guidance every pause refusal ends with, the steps call's included.
-    static let nextStep = "Wait for them to choose Resume All Sessions, or ask them; retrying gets the same answer until then."
+    static let nextStep = "Wait for them to choose Resume Agents, or ask them; retrying gets the same answer until then."
 
     /// The pause and its refusals, as `status` reports them.
     public struct Snapshot: Sendable, Equatable {

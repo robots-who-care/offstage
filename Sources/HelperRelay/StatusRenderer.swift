@@ -67,7 +67,7 @@ public enum StatusRenderer {
     /// Whether every session is paused (ofs-ml8.13) and how many calls the pause refused.
     static func pauseLine(_ pause: PauseStatus) -> String {
         let state = pause.paused
-            ? "every session paused from the menu bar icon, \(pause.refusedSincePaused) call(s) refused since"
+            ? "agents paused from the menu bar icon, \(pause.refusedSincePaused) call(s) refused since"
             : "off"
         return "Pause: \(state); \(pause.refusedCalls) call(s) refused since launch"
     }

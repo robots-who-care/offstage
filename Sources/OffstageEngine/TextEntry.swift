@@ -89,6 +89,20 @@ public struct TextEntryReport: Sendable, Equatable {
         case pageLeft = "the page left the document after the input (it navigated, perhaps submitting the form)"
     }
 
+    /// Per-key typing that ended before the whole text went in, when the field could not be read back afterward (ofs-03s):
+    /// the page moved the focus away and replaced the field, so neither the shown value nor a mismatch can say what it holds.
+    public struct Stopped: Sendable, Equatable {
+        /// The keys that went into the field (keys the key guard canceled left out).
+        public let typed: Int
+        /// The characters of the text.
+        public let characters: Int
+
+        public init(typed: Int, characters: Int) {
+            self.typed = typed
+            self.characters = characters
+        }
+    }
+
     public let entry: Entry
     public let target: Target
     /// How many entries the fill made: 2 when it cleared the field and typed again (`pasteStyleThenPerKey`, or a per-key fill
@@ -111,9 +125,12 @@ public struct TextEntryReport: Sendable, Equatable {
     /// kind the read itself gives (ofs-ci7). Nil for a field of no text kind (a date or color input), and when neither the
     /// private world nor the read could tell.
     public let fieldKind: FieldKind?
+    /// With `unreadable`: the per-key typing had already stopped short of the text, so the field holds at most `typed` of its
+    /// characters. Nil when every key went in, and whenever the value was read back (a short value read back is a mismatch).
+    public let stopped: Stopped?
 
     public init(entry: Entry, target: Target = .field, attempts: Int = 1, verified: Bool, mismatch: TextEntryMismatch? = nil,
-                noRetry: NoRetry? = nil, unreadable: Unreadable? = nil, fieldKind: FieldKind? = nil) {
+                noRetry: NoRetry? = nil, unreadable: Unreadable? = nil, fieldKind: FieldKind? = nil, stopped: Stopped? = nil) {
         self.entry = entry
         self.target = target
         self.attempts = attempts
@@ -122,6 +139,22 @@ public struct TextEntryReport: Sendable, Equatable {
         self.noRetry = noRetry
         self.unreadable = unreadable
         self.fieldKind = fieldKind
+        self.stopped = stopped
+    }
+
+    /// Whether the field is known to hold less than the fill should have produced (ofs-03s): the typing stopped before the
+    /// whole text went in (the focus left, the field could not be emptied, or `stopped`), or the value read back has fewer
+    /// characters than it should (a maxlength, a page that dropped or stripped some). The fill tool does not submit after
+    /// such a field: a form sent with a short value (a password missing a character, a cut address) is worse than one the
+    /// agent submits knowingly. A field whose maxlength is shorter than the text counts too, deliberate or not: Offstage
+    /// cannot tell a page that truncates by design from one that cuts a password, and the agent can press Enter itself. A longer or reformatted value (a mask's punctuation) is not short.
+    public var isShort: Bool {
+        if stopped != nil { return true }
+        guard let mismatch else { return false }
+        switch mismatch.cause {
+        case .focusLeft, .notCleared: return true
+        case .pageChanged, .maxLength: return mismatch.shownLength < mismatch.expectedLength
+        }
     }
 }
 

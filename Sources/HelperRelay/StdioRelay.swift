@@ -56,7 +56,7 @@ public enum HelperCommands {
     }
 
     /// `--dev-pause on|off|status`: in a dev-signed app, pauses every session, resumes them, or only reads the pause, as the
-    /// status menu's Pause All Sessions and Resume All Sessions do (ofs-ml8.13): stored, logged and shown on the icon. The
+    /// status menu's Pause Agents and Resume Agents do (ofs-ml8.13): stored, logged and shown on the icon. The
     /// e2e runner turns it off at the start of a run, and the act suite's pause case on and off. Prints the app's answer as
     /// JSON (`PauseStatus`).
     public static func pauseForTests(_ state: String) -> Int32 {

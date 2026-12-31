@@ -10,7 +10,7 @@ import WebKit
 @MainActor
 enum DOMQuietScript {
     /// The script's `VERSION`. A test checks that the two agree.
-    static let version = 1
+    static let version = 2
     static let globalName = "offstageDOMQuiet"
     static var source: String { DOMQuietScriptSource.text }
 
@@ -31,6 +31,36 @@ enum DOMQuietScript {
           return Object.assign({ quietWasPresent, frames: offstageReader.frames() }, \(globalName).read());
         })()
         """
+
+    /// An expression for `ReaderScript.body(returning:)`: installs the script as `readExpression` does, then returns the
+    /// frame's rendering waits (`rendering()`, ofs-od0) and its child frames' windows. A script without `rendering` (an
+    /// older copy a test put in its place) answers no counts.
+    static let renderingExpression = """
+        (() => {
+          if (!globalThis.\(globalName) || globalThis.\(globalName).version !== \(version)) {
+        \(DOMQuietScriptSource.text)
+          }
+          const quiet = globalThis.\(globalName);
+          const counts = typeof quiet.rendering === 'function' ? quiet.rendering() : {};
+          return Object.assign({ frames: offstageReader.frames() }, counts);
+        })()
+        """
+}
+
+/// What the frames of a hidden page that answered are waiting on that a hidden tab never does (ofs-od0): animation
+/// frames the page asked for, and animations held at their start that will end.
+struct RenderingWaitReading: Equatable {
+    var framesAsked = 0
+    var heldAnimations = 0
+    /// Frames that answered, and frames with a window that did not (past the reader's bounds, or not answering).
+    var framesRead = 0
+    var framesOmitted = 0
+
+    /// The engine's report: nil when nothing waits.
+    var wait: RenderingWait? {
+        guard framesAsked > 0 || heldAnimations > 0 else { return nil }
+        return RenderingWait(framesAsked: framesAsked, heldAnimations: heldAnimations, framesRead: framesRead)
+    }
 }
 
 /// One read of every frame's DOM-quiet state.
@@ -71,6 +101,48 @@ struct DOMQuietReader {
     var world: WKContentWorld = WebViewFactory.agentWorld
     /// One frame's call at most.
     var frameTimeout: Duration = .seconds(2)
+
+    /// Every answering frame's rendering waits, summed (ofs-od0); nil when the main frame did not answer.
+    func renderingWait(within timeout: Duration) async -> RenderingWaitReading? {
+        let deadline = ContinuousClock.now + max(timeout, .milliseconds(50))
+        var reading = RenderingWaitReading()
+        func add(_ reply: [String: Any]) {
+            reading.framesAsked += (reply["framesAsked"] as? NSNumber)?.intValue ?? 0
+            reading.heldAnimations += (reply["heldAnimations"] as? NSNumber)?.intValue ?? 0
+        }
+        guard let main = try? await call(DOMQuietScript.renderingExpression, in: nil, deadline: deadline) else { return nil }
+        add(main)
+        var queue: [(depth: Int, children: [WKJSHandle?])] = [(0, Self.children(of: main))]
+        reading.framesRead = 1
+        while !queue.isEmpty {
+            let (depth, children) = queue.removeFirst()
+            for handle in children {
+                guard let handle else { continue }
+                guard depth < ReaderFrames.maximumDepth, reading.framesRead - 1 < ReaderFrames.maximumSubframes, ContinuousClock.now < deadline,
+                      let info = await Self.frameInfo(for: handle),
+                      let reply = try? await call(DOMQuietScript.renderingExpression, in: info, deadline: deadline) else {
+                    reading.framesOmitted += 1
+                    continue
+                }
+                reading.framesRead += 1
+                add(reply)
+                queue.append((depth + 1, Self.children(of: reply)))
+            }
+        }
+        return reading
+    }
+
+    private func call(_ expression: String, in frame: WKFrameInfo?, deadline: ContinuousClock.Instant) async throws(EngineError) -> [String: Any] {
+        let remaining = ContinuousClock.now.duration(to: deadline)
+        guard remaining > .zero else { throw .timedOut(operation: "rendering read") }
+        let value = try await ReaderScript.call(expression, in: webView, frame: frame, world: world, timeout: min(remaining, frameTimeout))
+        guard let reply = value as? [String: Any] else { throw .scriptFailed("the rendering reading was not an object") }
+        return reply
+    }
+
+    private static func children(of reply: [String: Any]) -> [WKJSHandle?] {
+        (reply["frames"] as? [Any] ?? []).map { $0 as? WKJSHandle }
+    }
 
     func read(within timeout: Duration) async -> DOMQuietReading {
         let began = ContinuousClock.now

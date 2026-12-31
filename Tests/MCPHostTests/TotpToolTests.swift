@@ -425,6 +425,20 @@ struct TotpToolTests {
         #expect(await rig.engine.performs.map(\.action) == [.press(keys: "Enter", target: .ref("21")), .fill(.ref("21"), text: "", replacing: true)])
     }
 
+    @Test("a submit that could not be sent (Enter failed) clears the field and says to call again with submitRef")
+    func submitFailsClears() async throws {
+        let (rig, tab) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        await rig.engine.queueFillLocks([FillLock(tab: tab), FillLock(tab: tab), nil])
+        await rig.engine.script([PageEngine.ScriptedAction(result: .failure(.timedOut(operation: "key press"))),
+                                 PageEngine.ScriptedAction(result: .success(Self.cleared()))])
+        let reply = try await rig.call()
+        #expect(reply.isError && reply.outcome.hasSuffix("Did not submit: pressing Enter failed (see the submit line), so Offstage cleared the "
+            + "code field; call fill_totp again with submitRef set to the form's submit button (from a snapshot read)."), "\(reply)")
+        #expect(!reply.outcome.contains("did not take"))
+        #expect(reply.details.contains("cleared: the code field (ref 21), so the fill lock lifted"), "\(reply.details)")
+        #expect(await rig.engine.performs.map(\.action) == [.press(keys: "Enter", target: .ref("21")), .fill(.ref("21"), text: "", replacing: true)])
+    }
+
     // MARK: Wiring
 
     @Test("the router runs fill_totp only with a credential provider")

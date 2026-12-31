@@ -329,20 +329,32 @@ struct FillToolPageTests {
 
     // MARK: Secrets and failures
 
-    @Test("a secret field: typed, Enter pressed in it, the page holds it, and the reply never shows it", .runLimit(.minutes(2)))
+    @Test("a secret field: typed and held, then Enter pressed in it; the page handles the submit in place, so the call clears the secret field, and the reply never shows it",
+          .runLimit(.minutes(2)))
     func secretField() async throws {
         let rig = try await rig()
         await rig.reset()
+        let filled = try await rig.fill([
+            Self.field(["role": "textbox", "name": "Full name"], "Fx Person"),
+            Self.field(["role": "textbox", "name": "Profile password"], Self.secret, secret: true),
+        ])
+        #expect(!filled.isError && filled.outcome == "Filled 2 fields.", "\(filled)")
+        let check = try #require(try await rig.value("__ff.secretCheck('password')") as? [String: Any])
+        #expect(check["length"] as? Int == Self.secret.count)
+
+        // The form's submit is the page's own script, which loads nothing and keeps the field: the secret is cleared (ofs-5uz.12).
         let reply = try await rig.fill([
             Self.field(["role": "textbox", "name": "Full name"], "Fx Person"),
             Self.field(["role": "textbox", "name": "Profile password"], Self.secret, secret: true),
         ], submit: true)
         #expect(!reply.isError, "\(reply)")
-        #expect(reply.outcome == "Filled 2 fields. Pressed Enter in field 2 to submit.")
+        #expect(reply.outcome == "Filled 2 fields. Pressed Enter in field 2 to submit. The page still held the filled secret fields after the "
+            + "submit and loaded no new page, so Offstage cleared them; read the page to see what it says.", "\(reply.outcome)")
+        #expect(reply.details.contains { $0.hasPrefix("cleared: the secret fields (ref ") && $0.hasSuffix("), so the fill lock lifted") },
+                "\(reply.details)")
         #expect(!String(describing: reply).contains(Self.secret), "the secret is in the reply")
-        let check = try #require(try await rig.value("__ff.secretCheck('password')") as? [String: Any])
-        #expect(check["length"] as? Int == Self.secret.count)
         #expect(try await rig.state()["submit_profile"] as? Int == 1)
+        #expect(try await rig.state()["passwordLength"] as? Int == 0, "the secret field was cleared")
 
         // The read-only password field: the category only, after the actionability wait.
         let locked = try await rig.fill([Self.field(["role": "textbox", "name": "Locked password"], Self.secret, secret: true)])

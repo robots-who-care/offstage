@@ -146,7 +146,7 @@ struct StatusReportTests {
                 "\(json)")
         #expect(!json.contains("changed"), "status leaves the dev hook's changed out")
         #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
-        #expect(StatusRenderer.render(report).contains("Pause: every session paused from the menu bar icon, 3 call(s) refused since; 5 call(s) refused since launch"))
+        #expect(StatusRenderer.render(report).contains("Pause: agents paused from the menu bar icon, 3 call(s) refused since; 5 call(s) refused since launch"))
         report.app.pause = PauseStatus(paused: false, refusedCalls: 5, refusedSincePaused: 0, refusedByTool: ["click": 2, "navigate": 3])
         #expect(StatusRenderer.render(report).contains("Pause: off; 5 call(s) refused since launch"))
         #expect(!sampleReport().jsonString().contains("pause"), "an app that predates the pause reports none")

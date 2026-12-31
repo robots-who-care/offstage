@@ -244,7 +244,8 @@ struct ScreenshotToolTests {
                 + "or empty), so there is nothing to capture. " + EngineToolCall.hint(forRefusal: .noBox)),
             (.targetRefused("179", reason: .outOfView), "No screenshot of ref 179: no part of the element could be brought into the viewport, "
                 + "even after scrolling it into view. " + EngineToolCall.hint(forRefusal: .outOfView)),
-            (.fillLocked(FillLock(tab: tab)), "No screenshot was saved: " + EngineToolCall.message(for: .fillLocked(FillLock(tab: tab)))),
+            // A fill lock reads exactly as it does for read (ofs-5uz.12).
+            (.fillLocked(FillLock(tab: tab)), EngineToolCall.message(for: .fillLocked(FillLock(tab: tab)))),
             (.timedOut(operation: "taking the screenshot"), "The screenshot did not finish within 20 seconds, so nothing was saved. The page "
                 + "may be busy; read it to see its state, then try again."),
         ]

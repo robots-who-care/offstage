@@ -134,7 +134,7 @@ struct ConsoleToolTests {
         let lock = FillLock(tab: TabID("t"))
         await rig.engine.answerConsole(with: .failure(.fillLocked(lock)))
         let locked = try await rig.console([:])
-        #expect(locked.isError && locked.outcome.hasPrefix("The console was not read: fill-locked:"), "\(locked.outcome)")
+        #expect(locked.isError && locked.outcome == EngineToolCall.message(for: .fillLocked(lock)), "\(locked.outcome)")
         await rig.engine.answerConsole(with: .failure(.capabilityUnavailable("this engine cannot read the console")))
         let unavailable = try await rig.console([:])
         #expect(unavailable.isError)

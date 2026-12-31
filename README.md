@@ -69,7 +69,7 @@ Offstage works with the Shortcuts app through links and commands. Native Shortcu
 |---|---|
 | `offstage://reveal?session=<name or id>` | Shows that session's page in a window, as choosing its row in the menu does. The value is the session's name, its full id, or the 6-character id the menu shows. A value that matches no session, or more than one, does nothing. |
 | `offstage://settings` | Opens Settings. Add `?pane=general`, `profiles`, `advanced` or `about` to open a pane. |
-| `offstage://pause` | Pause All Sessions. |
+| `offstage://pause` | Pause Agents. |
 
 Write a space in a name as `%20`: `offstage://reveal?session=Docs%20research`. A link Offstage does not recognize does nothing.
 
@@ -93,7 +93,7 @@ These only read. Each one starts Offstage if it isn't running.
 4. URL Encode the chosen item
 5. Open URL: `offstage://reveal?session=` followed by the URL Encoded Text
 
-Links and commands aren't a lock: any app or script on your Mac can open a link or run a command, an agent's shell included. That's why no link resumes: a link can pause every session, but only Resume All Sessions in the menu ends a pause, so an agent can't lift it. `offstage://resume` does nothing, and Offstage's log names the app or process that opened it.
+Links and commands aren't a lock: any app or script on your Mac can open a link or run a command, an agent's shell included. That's why no link resumes: a link can pause agents, but only Resume Agents in the menu ends a pause, so an agent can't lift it. `offstage://resume` does nothing, and Offstage's log names the app or process that opened it.
 
 ## Private WebKit API
 

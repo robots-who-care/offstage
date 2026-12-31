@@ -32,14 +32,21 @@ import OffstageEngine
 ///   implicit submission, as a person's Enter. Never in a select (it would open its native menu), a text area or
 ///   editable content (a line break); with no such field the submit is refused, before any key, and when a field's kind
 ///   could not be told (the reader could not reach it, ofs-ci7), the refusal says so. The script route has no key press,
-///   so there the submit fails with the route's refusal.
+///   so there the submit fails with the route's refusal. Nor is Enter pressed when a field the call filled is known to hold
+///   less than its value (`TextEntryReport.isShort`, ofs-03s: the typing stopped before the whole text went in, or the value
+///   read back has fewer characters): a form sent with a short value, a password missing a character, is worse than one the
+///   agent submits after checking. A reformatted value that is as long or longer (a mask's punctuation) still submits.
 /// - **Secrets.** A field with `secret` goes to the engine as `.carriesSecret`: its value crosses as an argument only, it
 ///   is never put in the reply (the engine's summaries and errors for it are fixed categories, and the field never has a
 ///   shown value: a value it did not keep fails "fill failed: value not accepted", and one that could not be read back
 ///   succeeds "not verified"), its failures say only their category (`SecretActionFailure`), and the reply is redacted of
 ///   it in page text and in the spans of Offstage's lines that quote page or agent text, never in refs, field numbers or
 ///   timings (`CallSecretRedaction`, ofs-if3). The helper's debug trace writes its length only (`HelperRelay.TraceRedaction`). A secret field is
-///   never treated as a select.
+///   never treated as a select. A call with a secret field takes the session's one turn for secret fills (`SecretFillGate`,
+///   ofs-5uz.12), shared with sign_in and fill_totp: while another runs, it is refused (`fill_busy`) and nothing is filled.
+///   When such a call submits and the page neither loads another document nor lets go of the filled values (the submit did
+///   not move on, or Enter could not be pressed), the call clears its secret fields, as sign_in does, so the page is not left
+///   fill-locked with nothing on the way to release it.
 /// - **Settle.** After the last field, or after the submit, the tab settles like every action (`SettleAfterAction`,
 ///   ofs-vhe.15), inside the load watch around the whole call (`watchingNextLoad`), so the reply can say the call loaded a
 ///   new page. Nothing is settled when no field went in (the first failed) or a dialog paused the page.
@@ -60,21 +67,36 @@ public struct FillTool: ToolRunning {
     /// How long each read of the page's text that decides `pageChanged` may take.
     static let textReadTimeout: Duration = .seconds(5)
 
+    /// How long clearing one secret field after a submit that did not move on may take.
+    static let clearTimeout: Duration = .seconds(10)
+
     private let engine: any BrowserEngine
     private let tabs: any TabResolving
     private let fieldTimeout: Duration
+    /// One secret fill at a time per session, shared with sign_in and fill_totp (ofs-5uz.12).
+    private let gate: SecretFillGate
 
-    public init(engine: any BrowserEngine, tabs: any TabResolving, fieldTimeout: Duration = FillTool.fieldTimeout) {
+    public init(engine: any BrowserEngine, tabs: any TabResolving, fieldTimeout: Duration = FillTool.fieldTimeout,
+                gate: SecretFillGate = SecretFillGate()) {
         self.engine = engine
         self.tabs = tabs
         self.fieldTimeout = fieldTimeout
+        self.gate = gate
     }
 
     public func run(_ call: ToolCall) async throws -> ToolReply {
         // Checked before the tab is resolved: a bad request takes no page notices.
         let request = try Request.parse(call.arguments)
         let tab = try await tabs.resolveTab(for: call.caller, requested: request.tab)
-        let reply = await fill(request, on: tab)
+        let reply: ToolReply
+        if request.fields.contains(where: \.secret) {
+            reply = switch await gate.withTurn(in: tab.session, tool: "fill", tab: tab.tab, { await fill(request, on: tab) }) {
+            case .success(let filled): filled
+            case .failure(let busy): busy.reply(for: "fill", nothing: "nothing was filled")
+            }
+        } else {
+            reply = await fill(request, on: tab)
+        }
         // Dialogs held or answered in advance, alerts accepted, permissions refused and clipboard writes no outcome carried.
         return await reply.withPageNotices(from: engine, for: tab).redacting(request.fields.filter(\.secret).map(\.value))
     }
@@ -188,6 +210,8 @@ public struct FillTool: ToolRunning {
             /// The call filled no field known to be a single-line input, and field N's kind could not be told: the reader could
             /// not reach it after the fill, and the read did not say either (ofs-ci7).
             case kindUnknown(field: Int)
+            /// Field N (the first such) is known to hold less than its value (`TextEntryReport.isShort`, ofs-03s).
+            case shortValue(field: Int)
         }
 
         var outcome: ActionOutcome? {
@@ -235,7 +259,70 @@ public struct FillTool: ToolRunning {
             pageChanged = textAfter != textBefore
         }
         let opened = (tabsAfter ?? []).filter { summary in !tabsBefore.contains { $0.tab == summary.tab } }.map(\.tab)
-        return Self.reply(for: run, request: request, tab: tab.tab, after: after, pageChanged: pageChanged, newTabs: opened)
+        let cleared = await clearSecrets(after: run, request: request, in: tab.tab)
+        var reply = Self.reply(for: run, request: request, tab: tab.tab, after: after, pageChanged: pageChanged, newTabs: opened)
+        if let cleared {
+            reply.outcome += " " + cleared.sentence
+            reply.details.append(cleared.line)
+        }
+        return reply
+    }
+
+    /// What clearing the secret fields after the submit did.
+    struct SecretClear: Equatable {
+        /// The refs cleared (or tried), in the order the fields came.
+        var refs: [String]
+        /// Enter went in (false: pressing it failed).
+        var pressed: Bool
+        /// The lock lifted afterward.
+        var lifted: Bool
+        var failures: [String] = []
+
+        var sentence: String {
+            let what = pressed ? "The page still held the filled secret fields after the submit and loaded no new page, so Offstage cleared them"
+                : "Nothing is on the way to submit the filled secret fields, so Offstage cleared them"
+            guard lifted else { return what + ", but the page is still fill-locked (see the cleared line)." }
+            return what + (pressed ? "; read the page to see what it says."
+                : "; read the page for its submit button, fill them again and click it.")
+        }
+
+        var line: String {
+            let list = refs.map { "ref \($0)" }.joined(separator: " and ")
+            if lifted { return "cleared: the secret fields (\(list)), so the fill lock lifted" }
+            return "cleared: not every secret field could be cleared, so the fill lock holds: \(SignInTool.refusedWhileLocked) are refused "
+                + "until it loads another page or the fields are cleared" + (failures.isEmpty ? "" : "; " + failures.joined(separator: "; "))
+        }
+    }
+
+    /// After a submit (pressed, or a press that failed) that loaded nothing, with the tab's own lock still held: clears every
+    /// secret field the call filled, the last first, with an ordinary fill of an empty value, then asks the lock again. Nil when
+    /// there was nothing to clear: no submit, no secret went in, the page loaded or let go of the values, or a dialog paused it.
+    private func clearSecrets(after run: Run, request: Request, in tab: TabID) async -> SecretClear? {
+        let pressed: Bool
+        switch run.submit {
+        case .pressed?: pressed = true
+        case .failed?: pressed = false
+        default: return nil
+        }
+        guard case .none = run.load, Self.pausingDialog(run) == nil else { return nil }
+        let targets: [(ref: String?, target: ElementTarget)] = run.results.indices.compactMap { index in
+            let field = request.fields[index]
+            guard field.secret, let outcome = run.results[index].outcome else { return nil }
+            if let ref = outcome.resolvedTarget?.ref { return (ref, .ref(ref)) }
+            if case .ref(let given) = field.target { return (given, field.target) }
+            return (nil, field.target)
+        }
+        guard !targets.isEmpty, (try? await engine.fillLock(blocking: tab))?.tab == tab else { return nil }
+        var failures: [String] = []
+        for (ref, target) in targets.reversed() {
+            do {
+                _ = try await engine.perform(.fill(target, text: "", replacing: true), in: tab, timeout: Self.clearTimeout)
+            } catch {
+                failures.append("the field" + (ref.map { " at ref \($0)" } ?? "") + ": " + SecretActionFailure.message(for: error))
+            }
+        }
+        let lifted = (try? await engine.fillLock(blocking: tab))?.tab != tab
+        return SecretClear(refs: targets.compactMap(\.ref), pressed: pressed, lifted: lifted, failures: failures)
     }
 
     /// The fields in order, stopping at the first that fails or pauses the page, then the submit, then the settle.
@@ -292,9 +379,10 @@ public struct FillTool: ToolRunning {
     /// The snapshot roles of a `<select>`: a menu is a combobox, a list box (`size` or `multiple`) a listbox.
     static let selectRoles: Set<String> = ["combobox", "listbox"]
 
-    /// Enter in the last single-line input the call filled, unless the page left the document after it. With none, a field
-    /// whose kind could not be told (`TextEntryReport.Unreadable.unreachable` with no field kind, ofs-ci7) refuses the submit
-    /// for that reason, not as if no text input had been filled.
+    /// Enter in the last single-line input the call filled, unless the page left the document after it, or a field the call
+    /// filled holds less than its value (ofs-03s). With no such input, a field whose kind could not be told
+    /// (`TextEntryReport.Unreadable.unreachable` with no field kind, ofs-ci7) refuses the submit for that reason, not as if no
+    /// text input had been filled.
     static func submit(after results: [FieldResult], fields: [Field], in tab: TabID, using engine: any BrowserEngine) async -> SubmitResult {
         func report(_ index: Int) -> TextEntryReport? {
             guard case .done(let outcome, .text) = results[index] else { return nil }
@@ -306,6 +394,7 @@ public struct FillTool: ToolRunning {
             return .notSent(unknown.map { .kindUnknown(field: $0 + 1) } ?? .noInput)
         }
         if outcome.textEntry?.unreadable == .pageLeft { return .notSent(.pageLeft(field: index + 1)) }
+        if let short = results.indices.first(where: { report($0)?.isShort == true }) { return .notSent(.shortValue(field: short + 1)) }
         // The ref the field resolved to; else the field's own target, resolved again for the key.
         var ref = outcome.resolvedTarget?.ref
         if ref == nil, case .ref(let given) = fields[index].target { ref = given }
@@ -422,6 +511,13 @@ public struct FillTool: ToolRunning {
                 + "is a single-line text input; press Enter in it with press, or click the form's submit button.")
             submitDetails.append("submit: not sent: Enter goes only into a single-line input, where it submits the form; in a text area "
                 + "or editable content it adds a line break, and the reader could not reach \(single ? "the field" : "field \(field)") to tell")
+            isError = true
+        case .notSent(.shortValue(let field))?:
+            let subject = single ? "the field holds" : "field \(field) holds"
+            sentences.append("Did not submit: \(subject) fewer characters than its value (see the verified line); read the page and fill "
+                + "it again, then press Enter in it with press or click the form's submit button.")
+            submitDetails.append("submit: not sent: \(single ? "the field's" : "field \(field)'s") value is short of the text, and a form "
+                + "submitted with a short value (a password missing a character) is worse than one submitted after a check")
             isError = true
         }
         var body: [String] = []

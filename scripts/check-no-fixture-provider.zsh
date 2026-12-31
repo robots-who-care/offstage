@@ -15,7 +15,7 @@
 #   build (scripts/swiftpm.zsh) passes --traits DevFixtureProvider, which links Sources/FixtureCredentials into the app.
 #   Here that build runs in build/swiftpm-formula, never in the dev build's build/swiftpm (one scratch path holds one
 #   configuration), seeded with clones of build/swiftpm's resolved package checkouts so it runs offline. The first
-#   build takes a few minutes; later ones are incremental. SWIFTPM_JOBS sets -j (default 2), as for scripts/swiftpm.zsh.
+#   build takes a few minutes; later ones are incremental. SWIFTPM_JOBS sets -j (default 4), as for scripts/swiftpm.zsh.
 #
 # The search: `rg -a` (binaries read as text) for `FixtureCredentialProvider` (the provider's type), `FixtureCredentials`
 # (its module, in every mangled name of its code) and the `marker` of harness/fixtures/creds.json, over Offstage,
@@ -139,7 +139,7 @@ build_formula_configuration() {
   for product in Offstage offstage-mcp; do
     print -u2 "check-no-fixture-provider.zsh: building the formula configuration's $product (no --traits) in build/swiftpm-formula"
     nice -n 15 swift build --configuration release --disable-sandbox --package-path $root --scratch-path $scratch \
-      --disable-automatic-resolution -j ${SWIFTPM_JOBS:-2} --product $product >&2 \
+      --disable-automatic-resolution -j ${SWIFTPM_JOBS:-4} --product $product >&2 \
       || fail 2 "the formula configuration did not build ($product)"
   done
 }

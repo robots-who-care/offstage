@@ -17,6 +17,10 @@ import OffstageEngine
 /// In every mode, a read during which the page loads another document is read again, once, in the new one, and the reply
 /// says so first among its details (`readAgainLine`); a page that loads yet another during the second read fails the call
 /// as one that kept navigating (`EngineError.pageKeptNavigating`, ofs-5uz.4).
+///
+/// On a hidden tab whose page waits on rendering a hidden tab never does (animation frames it asked for, animations held at
+/// their start), the reply's last detail says so (`RenderingWaitReply`, ofs-od0): what the page adds after them is not in
+/// the read.
 public struct ReadTool: ToolRunning {
     /// How long a read may take when the call gives no `timeoutMs`.
     public static let defaultTimeout: Duration = .seconds(15)
@@ -40,16 +44,18 @@ public struct ReadTool: ToolRunning {
                 let content = try await engine.read(tab.tab, as: .snapshot, timeout: Self.defaultTimeout)
                 guard let snapshot = content.snapshot else { throw EngineError.capabilityUnavailable("this engine returned no snapshot") }
                 reply = SnapshotReply.make(content, snapshot: snapshot).readAgain(content.readAgainAfterNavigation)
+                    .withRenderingWait(content.renderingWait)
             case .markdown:
                 let content = try await engine.read(tab.tab, as: .markdown, timeout: Self.defaultTimeout)
                 var markdown = ToolReply.content(Self.sentence(for: content.body, as: "markdown"), url: content.url?.absoluteString,
                                                  title: content.title, body: content.body)
                 if !content.body.isEmpty { markdown.details = [Self.linkTargetsLine] }
-                reply = markdown.readAgain(content.readAgainAfterNavigation)
+                reply = markdown.readAgain(content.readAgainAfterNavigation).withRenderingWait(content.renderingWait)
             case .text:
                 let content = try await engine.read(tab.tab, as: .text, timeout: Self.defaultTimeout)
                 reply = ToolReply.content(Self.sentence(for: content.body), url: content.url?.absoluteString,
                                           title: content.title, body: content.body).readAgain(content.readAgainAfterNavigation)
+                    .withRenderingWait(content.renderingWait)
             }
         } catch {
             reply = .failure(EngineToolCall.message(for: error))

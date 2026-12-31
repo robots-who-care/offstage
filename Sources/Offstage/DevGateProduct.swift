@@ -313,6 +313,7 @@ final class DevGateProduct {
             "entry": report.entry.rawValue, "target": target, "attempts": report.attempts, "verified": report.verified,
             "noRetry": report.noRetry?.rawValue ?? NSNull(), "unreadable": report.unreadable?.rawValue ?? NSNull(),
             "mismatch": report.mismatch.map { ["shownLength": $0.shownLength, "expectedLength": $0.expectedLength, "cause": $0.causeText] as [String: Any] } ?? NSNull(),
+            "stopped": report.stopped.map { ["typed": $0.typed, "characters": $0.characters] } ?? NSNull(), "short": report.isShort,
         ]
     }
 

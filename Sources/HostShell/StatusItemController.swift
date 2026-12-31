@@ -1,6 +1,6 @@
 import AppKit
 
-/// The menubar status item: the spotlight glyph, and a menu of the session list, Pause All Sessions and the Settings…
+/// The menubar status item: the spotlight glyph, and a menu of the session list, Pause Agents and the Settings…
 /// and Quit buttons.
 ///
 /// The glyph shows one of the five `StatusIconState`s. The menu is a `StatusMenu`: the session list sits at the top,
@@ -44,6 +44,9 @@ public final class StatusItemController {
     /// is drawn out of process), so an unchanged state leaves the button alone.
     private var shownState: StatusIconState?
     private let menuTracker = MenuOpenTracker()
+    /// The acting state's beam sweep (ofs-ml8.23); nil without the bundled glyphs.
+    private var beam: StatusBeamAnimator?
+    private var motionObserver: NSObjectProtocol?
 
     /// Puts the item in the menubar. `glyph` nil falls back to the app's name as text, so the item
     /// is never invisible. `renderer` nil leaves the plain glyph for every state. `defaultsLookup` reads the app's own
@@ -51,7 +54,9 @@ public final class StatusItemController {
     public init(
         glyph: NSImage? = StatusGlyph.load(), renderer: StatusIconRenderer? = StatusIconRenderer.bundled(),
         defaultsLookup: @escaping (String) -> Any? = { UserDefaults.standard.object(forKey: $0) },
-        voiceOver: any VoiceOverMonitoring = SystemVoiceOverMonitor()
+        voiceOver: any VoiceOverMonitoring = SystemVoiceOverMonitor(),
+        reducesMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
+        beamScheduler: any BeamScheduling = RunLoopBeamScheduler()
     ) {
         self.glyph = glyph
         self.renderer = renderer
@@ -60,6 +65,7 @@ public final class StatusItemController {
         statusItem = NSStatusBar.system.statusItem(withLength: glyph == nil ? NSStatusItem.variableLength : NSStatusItem.squareLength)
         statusItem.autosaveName = Self.autosaveName
         configureButton()
+        configureBeam(reducesMotion: reducesMotion, scheduler: beamScheduler)
         menuTracker.follow(statusMenu.menu)
         statusItem.menu = statusMenu.menu
         show(.noSessions)
@@ -71,12 +77,44 @@ public final class StatusItemController {
         shownState = state
         iconState = state
         describe(state)
+        // A sweep ends before the new image is set, so no tick can set a frame after the state changed.
+        if state != .acting { beam?.setActing(false) }
         guard let renderer, let button = statusItem.button else { return }
         let icon = renderer.icon(for: state)
         icon.image.accessibilityDescription = state.accessibilityDescription
         button.image = icon.image
         button.appearsDisabled = icon.appearsDisabled
+        if state == .acting { beam?.setActing(true) }
     }
+
+    /// Makes the beam animator and follows Reduce Motion. The sweep needs the bundled glyphs; without them the item
+    /// has no animator, no observer and no timer.
+    private func configureBeam(reducesMotion: @escaping () -> Bool, scheduler: any BeamScheduling) {
+        guard let renderer else { return }
+        let description = StatusIconState.acting.accessibilityDescription
+        let animator = StatusBeamAnimator(
+            makeFrames: { renderer.actingFrames().map(\.image) },
+            apply: { [weak self] image in
+                image.accessibilityDescription = description
+                self?.statusItem.button?.image = image
+            },
+            restoreStatic: { [weak self] in
+                guard let self, let button = statusItem.button else { return }
+                let icon = renderer.icon(for: .acting)
+                icon.image.accessibilityDescription = description
+                button.image = icon.image
+            },
+            reducesMotion: reducesMotion, scheduler: scheduler)
+        beam = animator
+        motionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak animator] _ in
+            MainActor.assumeIsolated { animator?.motionSettingChanged() }
+        }
+    }
+
+    /// Whether the beam's timer exists now, for the shell report and the tests.
+    public var beamIsSweeping: Bool { beam?.isRunning ?? false }
 
     private func describe(_ state: StatusIconState) {
         guard let button = statusItem.button else { return }
@@ -108,7 +146,7 @@ public final class StatusItemController {
         set { statusMenu.onQuit = newValue }
     }
 
-    /// What choosing Pause All Sessions or Resume All Sessions does, with the state the item named (ofs-ml8.13; set by
+    /// What choosing Pause Agents or Resume Agents does, with the state the item named (ofs-ml8.13; set by
     /// `HostShell`).
     public var onSetPaused: (@MainActor (Bool) -> Void)? {
         get { statusMenu.onSetPaused }
@@ -188,6 +226,9 @@ public final class StatusItemController {
     /// Removes the item from the menubar.
     public func remove() {
         menuTracker.stopFollowing()
+        beam?.setActing(false)
+        if let motionObserver { NSWorkspace.shared.notificationCenter.removeObserver(motionObserver) }
+        motionObserver = nil
         NSStatusBar.system.removeStatusItem(statusItem)
     }
 
