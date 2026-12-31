@@ -135,9 +135,29 @@ public final class HostShell {
     /// Decides whether this launch shows the first run (ofs-ml8.18), from who started it and `first-run.json` in the
     /// state folder; on `.show` the record says `shown` from now on. Call `presentPendingFirstRun()` to show it.
     /// Before `start()` it decides nothing.
+    /// `openedByLink`: Launch Services started the app for an `offstage://` link (ofs-ml8.28); a later launch's answer is
+    /// then the link's action, not a reopen (`finishLinkLaunch()` once the links have run).
     @discardableResult
-    public func prepareFirstRun(origin: LaunchOrigin) -> FirstRunDecision {
-        personWindows?.prepareFirstRun(origin: origin, stateProblem: stateProblem) ?? .skip("the shell has not started")
+    public func prepareFirstRun(origin: LaunchOrigin, openedByLink: Bool = false) -> FirstRunDecision {
+        personWindows?.prepareFirstRun(origin: origin, stateProblem: stateProblem, openedByLink: openedByLink)
+            ?? .skip("the shell has not started")
+    }
+
+    /// The links that started the app have run (ofs-ml8.28): the launch's span ends, giving activation back when they
+    /// showed nothing.
+    public func finishLinkLaunch() {
+        personWindows?.finishLinkLaunch()
+    }
+
+    /// An `offstage://` link a person opened is being handled (ofs-ml8.28): the person-initiated span holds until
+    /// `endLink()`. Before `start()` both do nothing.
+    public func beginLink() {
+        personWindows?.beginLink()
+    }
+
+    /// The link's action has run; with nothing of the person's open, activation goes back to the app they were using.
+    public func endLink() {
+        personWindows?.endLink()
     }
 
     /// Shows the first run `prepareFirstRun` decided on, if any.
@@ -145,10 +165,10 @@ public final class HostShell {
         personWindows?.presentPendingFirstRun()
     }
 
-    /// Opens the Settings window, or brings it forward (Settings… in the status menu, ofs-ml8.19). Before `start()` it
-    /// does nothing.
-    public func showSettings() {
-        personWindows?.showSettings()
+    /// Opens the Settings window, or brings it forward (Settings… in the status menu, ofs-ml8.19), at `pane` when one is
+    /// given (an `offstage://settings?pane=` link, ofs-ml8.28). Before `start()` it does nothing.
+    public func showSettings(pane: SettingsPane? = nil) {
+        personWindows?.showSettings(pane: pane)
     }
 
     /// The person's Quit (ofs-aua): the status menu's Quit, the fallback window's and ⌘Q in a window of Offstage's. It

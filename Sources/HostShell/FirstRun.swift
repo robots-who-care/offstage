@@ -3,7 +3,8 @@ import Foundation
 /// Who started this process, as the first run needs to know (ofs-ml8.18). The app classifies its launch
 /// (`LaunchOrigin.classify` in the Offstage target); the shell only acts on the answer.
 public enum LaunchOrigin: String, Sendable, Equatable, CaseIterable {
-    /// A person opened the app: Finder, Spotlight, the Dock, `open -a`, a double-click.
+    /// A person opened the app: Finder, Spotlight, the Dock, `open -a`, a double-click, or an `offstage://` link that
+    /// Launch Services started the app for (ofs-ml8.28; `prepareFirstRun(openedByLink:)` says which).
     case person
     /// launchd started it on demand through the agent's Mach service, for a helper: every agent-driven path (the e2e
     /// suites, the gate, `--register`'s launch check).

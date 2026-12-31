@@ -207,6 +207,24 @@ final class NavigationTracker: NSObject, WKNavigationDelegate {
     // is not kept, so its finish is never reported as a 4xx or 5xx failure; the only such load
     // seen is about:blank, which has no status.
 
+    /// The schemes of the navigations refused because WebKit cannot load them (`NavigationSchemePolicy`), oldest first, at
+    /// most `refusedSchemeLimit`; for tests and diagnostics, never an address.
+    private(set) var refusedSchemes: [String] = []
+    static let refusedSchemeLimit = 32
+
+    /// Every navigation of the tab, its frames and the new windows it asks for: what WebKit loads goes ahead as WebKit's
+    /// default would let it, and an address WebKit cannot load (another app's link, `offstage:`) is refused here, so it
+    /// never reaches `NSWorkspace` and Launch Services (`NavigationSchemePolicy`).
+    @objc(webView:decidePolicyForNavigationAction:decisionHandler:)
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        let decision = NavigationSchemePolicy.decide(navigationAction, in: webView)
+        if decision == .refuse, refusedSchemes.count < Self.refusedSchemeLimit {
+            refusedSchemes.append(navigationAction.request.url?.scheme?.lowercased() ?? "")
+        }
+        decisionHandler(NavigationSchemePolicy.policy(decision))
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard let navigation else {
             // A response that follows belongs to this load, not to an earlier navigation's record.
@@ -438,10 +456,18 @@ enum HTTPAuthenticationPolicy {
 /// The navigation delegate a closed tab's web view keeps until it is released (ofs-5uz.15). `WebKitTab.close` stops the
 /// page's loads first, but a challenge already on its way would otherwise meet no delegate and get WebKit's default
 /// handling, the path that may consult stored credentials. This one answers as `HTTPAuthenticationPolicy` does and reports
-/// nothing, since the tab is gone. One shared instance: WebKit holds its navigation delegate weakly.
+/// nothing, since the tab is gone. It answers the navigation policy too, so a script still running in the closed page
+/// cannot hand an address to another app through WebKit's default (`NavigationSchemePolicy`, ofs-ml8.28). One shared
+/// instance: WebKit holds its navigation delegate weakly.
 @MainActor
 final class ClosedTabNavigationDelegate: NSObject, WKNavigationDelegate {
     static let shared = ClosedTabNavigationDelegate()
+
+    @objc(webView:decidePolicyForNavigationAction:decisionHandler:)
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(NavigationSchemePolicy.policy(NavigationSchemePolicy.decide(navigationAction, in: webView)))
+    }
 
     @objc(webView:didReceiveAuthenticationChallenge:completionHandler:)
     func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,

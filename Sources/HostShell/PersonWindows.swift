@@ -108,6 +108,11 @@ public final class PersonWindowCoordinator {
     private var isFirstRunPending = false
     /// A person's launch that is not the first run: after the launch checks it is answered as a reopen.
     private var isLaunchReopenPending = false
+    /// A person's launch that a link started (ofs-ml8.28): its span opens at launch, and the link's action answers it,
+    /// not a reopen; `finishLinkLaunch()` lets go.
+    private var isLaunchLinkHeld = false
+    /// The links being handled now, each holding the span (`beginLink`, `endLink`).
+    private var linkHolds = 0
     /// Why the state folder is unusable, from the launch; the first-run record is then treated as unreadable.
     private var stateProblem: String?
     /// True from asking for the menu until it closes, fails to open, or outlasts `menuHoldLimit`.
@@ -257,12 +262,15 @@ public final class PersonWindowCoordinator {
 
     // MARK: Settings
 
-    /// Opens the Settings window, or brings the open one forward (ofs-ml8.19). Only a person gets here: Settings… in the
-    /// status menu or the fallback window, or ⌘, in a window of Offstage's while it is the key window. The window is
+    /// Opens the Settings window, or brings the open one forward (ofs-ml8.19), showing `pane` when one is given (the
+    /// `offstage://settings?pane=` link, ofs-ml8.28; it is then stored as the last pane, as a click on its toolbar item
+    /// would store it) and otherwise the last pane. Only a person gets here: Settings… in the status menu or the fallback
+    /// window, ⌘, in a window of Offstage's while it is the key window, or an `offstage://settings` link. The window is
     /// attributed and holds the person-initiated span like the others; closing it gives activation back.
-    public func showSettings() {
+    public func showSettings(pane: SettingsPane? = nil) {
         if let settings {
             log("settings: bringing the open window forward")
+            if let pane { settings.show(pane) }
             presenter.bringForward(settings.window)
             return
         }
@@ -274,6 +282,7 @@ public final class PersonWindowCoordinator {
         let controller = SettingsWindowController(source: settingsSource, log: log) { [weak self] in
             self?.settingsDidClose()
         }
+        if let pane { controller.show(pane) }
         settings = controller
         present(controller.window)
     }
@@ -442,11 +451,21 @@ public final class PersonWindowCoordinator {
     /// writes the `shown` record at once (if that fails, the first run is skipped: it could not be kept to once) and
     /// opens the person-initiated span, so the activation macOS gives a launch from Finder is attributed. The window
     /// itself comes with `presentPendingFirstRun()`, after the launch checks.
+    ///
+    /// `openedByLink`: Launch Services started the app to open an `offstage://` link (ofs-ml8.28). The launch is still a
+    /// person's (the first run shows on the first one), but a later one is answered by the link's action, not as a reopen:
+    /// the span opens now all the same, and `finishLinkLaunch()` lets go once the link has run.
     @discardableResult
-    public func prepareFirstRun(origin: LaunchOrigin, stateProblem: String? = nil) -> FirstRunDecision {
+    public func prepareFirstRun(origin: LaunchOrigin, stateProblem: String? = nil, openedByLink: Bool = false) -> FirstRunDecision {
         self.stateProblem = stateProblem
         let decision = beginFirstRun(origin: origin, stored: storedFirstRun())
-        if decision != .show { prepareLaunchReopen(origin: origin) }
+        if decision != .show {
+            if openedByLink {
+                prepareLaunchLink(origin: origin)
+            } else {
+                prepareLaunchReopen(origin: origin)
+            }
+        }
         return decision
     }
 
@@ -477,6 +496,40 @@ public final class PersonWindowCoordinator {
         guard origin == .person, !isLaunchReopenPending else { return }
         isLaunchReopenPending = true
         hold()
+    }
+
+    /// A person's launch that a link started, after the first run: the span opens now, so the activation macOS gives the
+    /// launch is attributed, and the link's action (run after the launch checks) is the answer.
+    private func prepareLaunchLink(origin: LaunchOrigin) {
+        guard origin == .person, !isLaunchLinkHeld else { return }
+        isLaunchLinkHeld = true
+        hold()
+    }
+
+    /// The links that came with a launch have run: lets go of the launch's span (`prepareFirstRun(openedByLink: true)`),
+    /// which gives activation back when the links showed nothing. Does nothing for any other launch.
+    public func finishLinkLaunch() {
+        guard isLaunchLinkHeld else { return }
+        isLaunchLinkHeld = false
+        log("launch: a link opened the app; its action answered the launch")
+        release()
+    }
+
+    // MARK: Links (ofs-ml8.28)
+
+    /// An `offstage://` link a person opened is being handled: holds the person-initiated span until `endLink()`, so what
+    /// the link shows is the person's and the activation macOS gives it is attributed.
+    public func beginLink() {
+        linkHolds += 1
+        hold()
+    }
+
+    /// The link's action has run: lets go of its hold. With nothing of the person's open (the link paused every session,
+    /// or was ignored), activation goes back to the app the person was using. Does nothing without a matching `beginLink()`.
+    public func endLink() {
+        guard linkHolds > 0 else { return }
+        linkHolds -= 1
+        release()
     }
 
     /// Shows the first run decided by `prepareFirstRun`, if any, or answers a person's later cold launch as a reopen.

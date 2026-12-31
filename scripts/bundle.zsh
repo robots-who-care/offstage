@@ -17,7 +17,8 @@
 #
 # Contents of the bundle:
 #   Contents/MacOS/Offstage, Contents/MacOS/offstage-mcp   the app and the relay helper
-#   Contents/Info.plist                                    LSUIElement, NSLocalNetworkUsageDescription, NSAppTransportSecurity (web content may load http pages)
+#   Contents/Info.plist                                    LSUIElement, NSLocalNetworkUsageDescription, NSAppTransportSecurity (web content may load http pages),
+#                                                          CFBundleURLTypes (the offstage:// link scheme); from scripts/lib/info-plist.jq
 #   Contents/Library/LaunchAgents/<label>.plist            the agent with MachServices
 #   Contents/Resources/Acknowledgments.txt                ISC notices, the public suffix list's MPL-2.0 notice, dependency licenses
 #                                                          and the 1Password bridge's Go notices
@@ -69,23 +70,10 @@ signing_identity() {
   esac
 }
 
-# Writes the Info.plist from the identifiers.
+# Writes the Info.plist from the identifiers, through the template scripts/lib/info-plist.jq.
 write_info_plist() {
-  jq -n --arg id $bundle_id --arg exe $app_executable --arg version $version --arg build $build_number '{
-    CFBundleIdentifier: $id,
-    CFBundleName: "Offstage",
-    CFBundleDisplayName: "Offstage",
-    CFBundleExecutable: $exe,
-    CFBundleIconFile: "AppIcon",
-    CFBundlePackageType: "APPL",
-    CFBundleInfoDictionaryVersion: "6.0",
-    CFBundleShortVersionString: $version,
-    CFBundleVersion: $build,
-    LSMinimumSystemVersion: "27.0",
-    LSUIElement: true,
-    NSLocalNetworkUsageDescription: "Offstage reaches devices on your local network when an agent opens a local address in a browser session.",
-    NSAppTransportSecurity: {NSAllowsArbitraryLoadsInWebContent: true}
-  }' | plutil -convert xml1 -o $contents/Info.plist -- -
+  jq -n --arg id $bundle_id --arg exe $app_executable --arg scheme $url_scheme --arg version $version \
+        --arg build $build_number -f $root/scripts/lib/info-plist.jq | plutil -convert xml1 -o $contents/Info.plist -- -
 }
 
 # Writes the LaunchAgent plist: on-demand launch through the Mach service, as in spike 5a.
@@ -202,6 +190,8 @@ agent_label=$(jq -r .launchAgentLabel <<< $identifiers)
 agent_plist_name=$(jq -r .launchAgentPlistName <<< $identifiers)
 app_executable=$(jq -r .appExecutableName <<< $identifiers)
 helper_executable=$(jq -r .helperExecutableName <<< $identifiers)
+url_scheme=$(jq -r .urlScheme <<< $identifiers)
+[[ $url_scheme =~ '^[a-z]+$' ]] || fail "offstage-mcp --identifiers gave no usable urlScheme ('$url_scheme')"
 
 rm -rf $app
 mkdir -p $contents/MacOS $contents/Library/LaunchAgents $contents/Resources

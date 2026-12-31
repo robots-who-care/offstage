@@ -9,13 +9,22 @@ import AppKit
 // MARK: Help
 
 /// What a help button shows: an optional heading over wrapping paragraphs, as a popover's content.
+///
+/// Every label, the heading included, wraps at a fixed width that a required constraint holds, and the content's width
+/// is required too, so its height follows from the text alone. A popover sizes itself from its content's constraints when
+/// it shows; with only a preferred wrapping width and no width constraint, the real popover laid the content out narrower
+/// than its text was measured at, which clipped a long heading at both sides and cut paragraphs off after a few lines.
 @MainActor
 final class SettingsHelpViewController: NSViewController {
-    /// The width the paragraphs wrap at, in points.
+    /// The width the heading and the paragraphs wrap at, in points.
     static let textWidth: CGFloat = 320
+    /// The space around the text, in points.
+    static let inset: CGFloat = 14
 
     let heading: String?
     let paragraphs: [String]
+    /// The column of labels: the heading, then each paragraph.
+    private(set) var stack = NSStackView()
 
     init(heading: String?, paragraphs: [String]) {
         self.heading = heading
@@ -29,25 +38,59 @@ final class SettingsHelpViewController: NSViewController {
     }
 
     override func loadView() {
-        var views: [NSView] = heading.map { [PersonWindowLayout.heading($0)] } ?? []
+        var labels: [NSTextField] = []
+        if let heading {
+            let field = NSTextField(wrappingLabelWithString: heading)
+            field.font = .preferredFont(forTextStyle: .headline)
+            field.setAccessibilityRole(.staticText)
+            labels.append(field)
+        }
         for paragraph in paragraphs {
             let field = NSTextField(wrappingLabelWithString: paragraph)
-            field.preferredMaxLayoutWidth = Self.textWidth
             field.font = .preferredFont(forTextStyle: .body)
-            field.textColor = .labelColor
-            views.append(field)
+            labels.append(field)
         }
-        let stack = NSStackView(views: views)
+        for field in labels {
+            field.textColor = .labelColor
+            field.preferredMaxLayoutWidth = Self.textWidth
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.widthAnchor.constraint(equalToConstant: Self.textWidth).isActive = true
+            field.setContentCompressionResistancePriority(.required, for: .vertical)
+            field.setContentHuggingPriority(.required, for: .vertical)
+        }
+        stack = NSStackView(views: labels)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
-        view = stack
+        stack.edgeInsets = NSEdgeInsets(top: Self.inset, left: Self.inset, bottom: Self.inset, right: Self.inset)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.setHuggingPriority(.required, for: .vertical)
+
+        let container = NSView()
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: container.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            container.widthAnchor.constraint(equalToConstant: Self.textWidth + 2 * Self.inset),
+        ])
+        view = container
+        let size = container.fittingSize
+        container.frame = NSRect(origin: .zero, size: size)
+        container.layoutSubtreeIfNeeded()
+        preferredContentSize = size
+    }
+
+    /// The labels, top to bottom: the heading, then each paragraph.
+    var labels: [NSTextField] {
+        _ = view
+        return stack.arrangedSubviews.compactMap { $0 as? NSTextField }
     }
 
     /// The texts the content shows, top to bottom: the heading, then each paragraph.
     var texts: [String] {
-        (view as? NSStackView)?.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue } ?? []
+        labels.map(\.stringValue)
     }
 }
 
@@ -112,7 +155,8 @@ final class SettingsHelpButton: NSButton {
         let popover = NSPopover()
         popover.behavior = .transient
         popover.contentViewController = controller
-        popover.contentSize = controller.view.fittingSize
+        _ = controller.view  // loading the view measures the text and sets preferredContentSize
+        popover.contentSize = controller.preferredContentSize
         return popover
     }
 }

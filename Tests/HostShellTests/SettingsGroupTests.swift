@@ -151,12 +151,59 @@ struct SettingsGroupTests {
         #expect(!popover.isShown, "the stand-in showed nothing")
         let controller = try #require(help.helpController)
         #expect(controller.texts == ["About examples", "First.", "Second."])
-        let body = try #require((controller.view as? NSStackView)?.arrangedSubviews.last as? NSTextField)
+        let body = try #require(controller.labels.last)
         #expect(body.preferredMaxLayoutWidth == SettingsHelpViewController.textWidth, "the paragraphs wrap")
+        #expect(popover.contentSize == controller.preferredContentSize, "the popover takes the measured size")
         #expect(popover.contentSize.width > 0 && popover.contentSize.height > 0)
         help.showHelp(nil)
         #expect(presented.count == 2 && presented[1].0 === popover, "the same popover each time")
         help.closeHelp()
+    }
+
+    /// Every help the panes show, plus a long heading and paragraph that need several lines.
+    private static let allHelp: [(heading: String?, paragraphs: [String])] = [
+        (GeneralSettingsPane.keepHelpHeading, GeneralSettingsPane.keepHelpParagraphs),
+        (GeneralSettingsPane.quitWarningHelpHeading, GeneralSettingsPane.quitWarningHelpParagraphs),
+        (PasswordsSettingsGroup.helpHeading, PasswordsSettingsGroup.helpParagraphs),
+        (ProfilesSettingsPane.foldersHelpHeading, ProfilesSettingsPane.foldersHelpParagraphs),
+        (ProfilesSettingsPane.toolsHelpHeading, ProfilesSettingsPane.toolsHelpParagraphs),
+        ("A heading long enough that it has to wrap onto a second line at the popover's width",
+         [String(repeating: "A paragraph that runs on for a while. ", count: 12), "Short."]),
+        (nil, ["No heading, one paragraph."]),
+    ]
+
+    @Test("every help popover holds its whole heading and every paragraph: fixed widths, wrapping heading, nothing clipped (ofs-xmo)")
+    func helpNeverClips() throws {
+        let width = SettingsHelpViewController.textWidth
+        let inset = SettingsHelpViewController.inset
+        for help in Self.allHelp {
+            let controller = SettingsHelpViewController(heading: help.heading, paragraphs: help.paragraphs)
+            let content = controller.view
+            let size = controller.preferredContentSize
+            #expect(size.width == width + 2 * inset, "the content is exactly the text width plus the insets")
+            #expect(content.constraints.contains {
+                $0.firstItem === content && $0.firstAttribute == .width && $0.priority == .required && $0.constant == size.width
+            }, "a required width, so the popover cannot lay the text out narrower than it was measured")
+            #expect(content.fittingSize == size, "the constraints alone give the measured size")
+            #expect(controller.labels.count == help.paragraphs.count + (help.heading == nil ? 0 : 1))
+            // Lay out at the size the popover is given, then check every label against its text.
+            content.frame = NSRect(origin: .zero, size: size)
+            content.layoutSubtreeIfNeeded()
+            for label in controller.labels {
+                let frame = label.convert(label.bounds, to: content)
+                // The width constraint holds the alignment rectangle; a label's frame adds its cell's small side insets.
+                let aligned = label.alignmentRect(forFrame: label.frame)
+                #expect(abs(aligned.width - width) < 0.5, "\(label.stringValue.prefix(30)): wraps at the text width")
+                #expect(content.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(label.stringValue.prefix(30)): inside the content")
+                let cell = try #require(label.cell)
+                let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: frame.width, height: .greatestFiniteMagnitude)).height
+                #expect(needed <= frame.height + 0.5, "\(label.stringValue.prefix(30)): every line shows (needs \(needed), has \(frame.height))")
+            }
+            if let heading = help.heading {
+                let field = try #require(controller.labels.first)
+                #expect(field.stringValue == heading && field.lineBreakMode == .byWordWrapping, "the heading wraps too")
+            }
+        }
     }
 }
 

@@ -92,6 +92,7 @@ public enum StatusRenderer {
         } else if let problem = session.profileProblem {
             lines.append("  profile refused" + (session.profileSource.map { " (\($0))" } ?? "") + ": \(problem)")
         }
+        if let peers = session.profilePeers { lines.append("  shares its profile with: \(peers.joined(separator: ", "))") }
         let calls = session.toolCalls.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
         lines.append("  tool calls: \(session.toolCallsTotal)" + (calls.isEmpty ? "" : " (\(calls))"))
         let modes = Dictionary(session.toolCallsByMode.values.flatMap { $0 }, uniquingKeysWith: +)

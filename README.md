@@ -30,6 +30,42 @@ scripts/swiftpm.zsh test --filter ReaderBridgeTests
 
 The tests open hidden web views and serve fixture pages on loopback. They show no window and make no sound, and a full run takes several minutes. Tests that replay the recorded corpus (`harness/corpus/data`, third-party pages that are not published) are skipped. `harness/corpus/record.zsh` records the corpus again. The other scripts in `scripts/` and `harness/` are described in `docs/architecture.md` and in each script's header.
 
+## Shortcuts
+
+Offstage works with the Shortcuts app through links and commands. Native Shortcuts actions will come with a later, prebuilt release.
+
+**Links**, for Shortcuts' Open URL action (or `open` in Terminal). Each one does what the matching item in Offstage's menu bar menu does:
+
+| Link | What it does |
+|---|---|
+| `offstage://reveal?session=<name or id>` | Shows that session's page in a window, as choosing its row in the menu does. The value is the session's name, its full id, or the 6-character id the menu shows. A value that matches no session, or more than one, does nothing. |
+| `offstage://settings` | Opens Settings. Add `?pane=general`, `profiles`, `advanced` or `about` to open a pane. |
+| `offstage://pause` | Pause All Sessions. |
+
+Write a space in a name as `%20`: `offstage://reveal?session=Docs%20research`. A link Offstage does not recognize does nothing.
+
+**Commands**, for Shortcuts' Run Shell Script action. Run Shell Script doesn't search Homebrew's folder, so use the full path:
+
+```zsh
+/opt/homebrew/bin/offstage-mcp sessions          # one line per session: id, name, profile and state, separated by tabs
+/opt/homebrew/bin/offstage-mcp sessions --json   # the same, as a JSON array
+/opt/homebrew/bin/offstage-mcp status --json     # everything Offstage reports, as JSON
+```
+
+These only read. Each one starts Offstage if it isn't running.
+
+**Example: reveal a session in one step.** A Shortcut with a single action, Open URL, set to `offstage://reveal?session=Docs%20research`. Give it a keyboard shortcut, or pin it to the menu bar.
+
+**Example: pick a session from a list.**
+
+1. Run Shell Script: `/opt/homebrew/bin/offstage-mcp sessions | cut -f2 | grep .` (the names of the named sessions)
+2. Split Text, by New Lines
+3. Choose from List
+4. URL Encode the chosen item
+5. Open URL: `offstage://reveal?session=` followed by the URL Encoded Text
+
+Links and commands aren't a lock: any app or script on your Mac can open a link or run a command, an agent's shell included. That's why no link resumes: a link can pause every session, but only Resume All Sessions in the menu ends a pause, so an agent can't lift it. `offstage://resume` does nothing, and Offstage's log names the app or process that opened it.
+
 ## Private WebKit API
 
 Offstage is distributed outside the Mac App Store, so it uses private WebKit API (SPI) where the public API has no route, such as text extraction, trusted input and process control. The SPI is declared in one module (`Sources/OffstageSPI`), every call goes through guards in `Sources/SPIGuard`, and each has a public fallback or reports a missing capability. A WebKit update can still change or remove any of it.

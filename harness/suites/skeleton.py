@@ -441,6 +441,56 @@ def menu_session_badges(ctx):
         ctx.expect(after.get(key) == before.get(key), f"{key} changed during the case: {before.get(key)} -> {after.get(key)}")
 
 
+def sessions_command(ctx):
+    """ofs-ml8.28: `offstage-mcp sessions` and `sessions --json` list the session a helper attached with the id, name,
+    profile and state `status --json` gives it, and nothing else; the bundle's Info.plist registers the offstage link
+    scheme. Read-only: no link is opened (a link would go to whichever copy of the app Launch Services picks)."""
+    import json
+    import subprocess
+
+    helper_path = str(ctx.scenarios.HELPER)
+    info = json.loads(subprocess.check_output(
+        ["/usr/bin/plutil", "-convert", "json", "-o", "-", str(ctx.scenarios.BUNDLE / "Contents/Info.plist")]))
+    url_types = info.get("CFBundleURLTypes") or []
+    ctx.expect(url_types == [{"CFBundleURLName": info.get("CFBundleIdentifier"), "CFBundleURLSchemes": ["offstage"],
+                              "CFBundleTypeRole": "Viewer"}], f"Info.plist registers {url_types}")
+
+    ensure_fixture_server()
+    helper = ctx.helper()
+    target = f"{ORIGIN}/nav-target.html"
+    expect_page(ctx, navigate(ctx, helper, url=target, session_name="E2E sessions"), target, TARGET_TITLE, True)
+
+    def run(*arguments):
+        result = subprocess.run([helper_path, *arguments], capture_output=True, text=True, timeout=60)
+        ctx.expect(result.returncode == 0, f"{' '.join(arguments)} exited {result.returncode}: {result.stderr.strip()}")
+        return result.stdout
+
+    report = json.loads(run("status", "--json"))
+    record = next((s for s in report.get("sessions", []) if s.get("claude_session_id") == helper.session), None)
+    ctx.expect(record is not None, f"status --json does not list {helper.session}")
+    wanted = {"id": helper.session, "name": record.get("session_name"), "profile": record.get("profile"),
+              "state": record.get("state")}
+    ctx.expect(wanted["name"] == "E2E sessions", f"the session's name is {wanted['name']!r}")
+    ctx.expect(wanted["state"] == "attached", f"the session's state is {wanted['state']!r}")
+
+    entries = json.loads(run("sessions", "--json"))
+    ctx.expect(isinstance(entries, list), f"sessions --json printed {type(entries).__name__}")
+    ctx.expect(all(set(entry) == {"id", "name", "profile", "state"} for entry in entries), f"keys: {entries}")
+    ctx.expect(wanted in entries, f"sessions --json lacks {wanted}: {entries}")
+    ctx.expect([entry["id"] for entry in entries] == [s["claude_session_id"] for s in report["sessions"]],
+               "sessions --json is not in the status report's order")
+
+    lines = run("sessions").splitlines()
+    fields = [line.split("\t") for line in lines]
+    ctx.expect(all(len(row) == 4 for row in fields), f"a line without four fields: {lines}")
+    ctx.expect([helper.session, "E2E sessions", wanted["profile"] or "", "attached"] in fields,
+               f"sessions lacks the session: {lines}")
+    ctx.expect(target not in "\n".join(lines) and TARGET_TITLE not in "\n".join(lines),
+               "sessions printed the page's address or title")
+    refused = subprocess.run([helper_path, "sessions", "--all"], capture_output=True, text=True, timeout=60)
+    ctx.expect(refused.returncode != 0, "sessions accepted an unknown option")
+
+
 CASES = {
     "nav-url": nav_url,
     "nav-back": nav_back,
@@ -452,4 +502,5 @@ CASES = {
     "reattach-same-id": reattach_same_id,
     "status-icon-states": status_icon_states,
     "menu-session-badges": menu_session_badges,
+    "sessions-command": sessions_command,
 }

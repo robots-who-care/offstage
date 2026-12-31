@@ -77,6 +77,11 @@ extension SessionRegistry: TabResolving {
 }
 
 extension SessionRegistry: TabManaging {
+    public func profilePeers(for caller: CallerIdentity) async -> [ProfilePeer] {
+        guard let claudeSessionID = caller.claudeSessionID else { return [] }
+        return ledger.profilePeers(of: claudeSessionID)
+    }
+
     public func listTabs(for caller: CallerIdentity) async throws(EngineError) -> [TabEntry] {
         do {
             return try await tabEntries(for: caller)

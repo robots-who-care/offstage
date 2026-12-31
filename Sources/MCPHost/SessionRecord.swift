@@ -70,6 +70,9 @@ extension AttachmentLedger {
         var profileChoice: ProfileChoice? = nil
         /// Offstage's own lines the session's next reply carries once (a browser closed because the profile changed).
         var notices: [String] = []
+        /// The ids of the other sessions on its profile that the session's replies last told it about (ofs-5mq.17); nil
+        /// until one was said. A change in who is on the profile is said again, in the next reply.
+        var announcedPeers: [String]? = nil
     }
 
     /// The profile part of a hello and the profile chosen from it.
@@ -90,6 +93,9 @@ extension AttachmentLedger {
 }
 
 extension AttachmentLedger.SessionRecord {
+    /// Whether the session's browser keeps no logins and shares none (a test harness's session, `OFFSTAGE_TEST_EPHEMERAL=1`).
+    var sharesNothing: Bool { profileChoice?.request.testEphemeral == true }
+
     /// How many open tabs the agent opened (`TabRecord.openedByAgent`); popups are left out.
     var agentTabCount: Int { tabs.count(where: \.openedByAgent) }
 

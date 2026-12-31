@@ -51,7 +51,8 @@ struct StatusReporter: Sendable {
             profileSource: record.profileChoice?.resolution.source.rawValue,
             profileProblem: record.profileChoice?.resolution.problem?.message,
             savedLogins: record.engineSessionID == nil ? nil : record.isPersistent,
-            endsAt: record.state == .detached ? record.keepUntil : nil)
+            endsAt: record.state == .detached ? record.keepUntil : nil,
+            profilePeers: Optional(ledger.peerIDs(of: record)).flatMap { $0.isEmpty ? nil : $0 })
     }
 
     private func browser(of record: AttachmentLedger.SessionRecord) async -> (SessionStatus.Browser?, String?) {

@@ -52,6 +52,25 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var sigtermHandler: SIGTERMHandler?
     /// True once the SIGTERM path has written the stores and asks AppKit to terminate, for the terminate line.
     private var terminateAskedBySIGTERM = false
+    /// The `offstage://` links a person opens (ofs-ml8.28): each does what its menu item does. Made on first use, which
+    /// can be the link that started the app, before `applicationDidFinishLaunching`.
+    private lazy var links = AppLinks(seams: AppLinks.Seams(
+        sessions: { [weak self] in
+            self?.serviceListener.activity().sessions.map {
+                LinkSessionCandidate(claudeSessionID: $0.claudeSessionID, sessionName: $0.sessionName)
+            } ?? []
+        },
+        // The status menu row's action, the same reveal (`AppReveal.show`).
+        reveal: { [weak self] claudeSessionID in await self?.reveal?.show(claudeSessionID) },
+        showSettings: { [weak self] pane in self?.shell?.showSettings(pane: pane) },
+        // What the menu's Pause All Sessions does, logged as coming from a link. No link resumes.
+        pauseAll: { [weak self] in
+            guard let self else { return }
+            self.pause.setPaused(true, from: .link)
+            self.shell?.refreshStatusIcon()
+        },
+        beginPersonAction: { [weak self] in self?.shell?.beginLink() },
+        endPersonAction: { [weak self] in self?.shell?.endLink() }))
 
     /// How long a quit waits for the persistent stores to reach disk. The cookie flush takes about
     /// a millisecond (26 ms with 250 cookies), so the limit matters only when WebKit does not
@@ -170,7 +189,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         followRegistryWithIcon()
         refreshOnActivityChanges()
         LaunchClock.mark("activity followed")
-        prepareFirstRun()
+        prepareFirstRun(openedByLink: launchedForLink())
         LaunchClock.mark("first run decided")
         // Listening comes first so that the message that woke the app is consumed at once. The
         // report runs and manual launches are not the agent's process and never listen.
@@ -184,14 +203,39 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// Decides the first run before anything else runs on the main thread, so that the activation macOS gives a launch a
     /// person started lands inside the person-initiated span it opens (ofs-ml8.18). A launchd launch, a command-line mode
     /// and a suppressed launch skip it, and nothing at all is shown for them. The window comes after the launch checks.
-    private func prepareFirstRun() {
+    ///
+    /// A launch Launch Services made to open an `offstage://` link (`openedByLink`, ofs-ml8.28) is still a person's: the
+    /// first run shows on the first one, and a later one is answered by the link's action instead of a reopen.
+    private func prepareFirstRun(openedByLink: Bool) {
         guard let shell else { return }
         let origin = LaunchOrigin.classify(
             options, isLaunchedByAgent: AgentRegistrar.isLaunchedByAgent, environment: ProcessInfo.processInfo.environment)
-        switch shell.prepareFirstRun(origin: origin) {
-        case .show: logger.notice("first run: showing it after the launch checks (launch origin \(origin.rawValue, privacy: .public))")
-        case .skip(let reason): logger.info("first run: not shown: \(reason, privacy: .public)")
+        let link = openedByLink && origin == .person ? ", opened by a link" : ""
+        switch shell.prepareFirstRun(origin: origin, openedByLink: openedByLink) {
+        case .show: logger.notice("first run: showing it after the launch checks (launch origin \(origin.rawValue, privacy: .public)\(link, privacy: .public))")
+        case .skip(let reason): logger.info("first run: not shown: \(reason, privacy: .public)\(link, privacy: .public)")
         }
+    }
+
+    /// Whether Launch Services started the app to open a link (ofs-ml8.28): AppKit has delivered one already, since it
+    /// handles a launch's open event between `applicationWillFinishLaunching` and this point, as it does a launch's
+    /// documents. `NSApplicationLaunchIsDefaultLaunchKey` is not used: it is also false when AppKit has saved window
+    /// state, and a launch from Finder must still be answered as a reopen then.
+    private func launchedForLink() -> Bool {
+        options == .app && links.hasPending
+    }
+
+    /// Launch Services hands the app its `offstage://` links here (`kAEGetURL`, ofs-ml8.28): a Shortcut's Open URL, a link a
+    /// person clicked in another app, `open offstage://...`. When the app is running, the running copy gets them (the
+    /// launchd one included, as a reopen does); otherwise Launch Services starts the app first, as a person's launch. Only
+    /// the app itself acts on them; the report runs ignore them. Pages cannot send one: no web view hands an address to
+    /// Launch Services (`NavigationSchemePolicy` in the engine).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard options == .app else {
+            logger.notice("link ignored: \(urls.count, privacy: .public) link(s) sent to a report run")
+            return
+        }
+        links.receive(urls, sender: LinkSender.current())
     }
 
     /// A person opened the app again from Finder, Spotlight or `open -a` while it runs: show the status menu, or the
@@ -495,6 +539,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         case .app:
             log(report)
             shell?.presentPendingFirstRun()
+            // The links that started the app (or came while it launched) run now, then the launch's span ends.
+            links.launchFinished()
+            shell?.finishLinkLaunch()
             registerLaunchAgentIfNeeded()
         case .shellReport(let seconds, let forcesActivation):
             await printShellReportAndExit(afterSeconds: seconds, forcingActivation: forcesActivation)

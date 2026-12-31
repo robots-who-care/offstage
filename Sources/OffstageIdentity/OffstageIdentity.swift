@@ -28,6 +28,10 @@ public enum OffstageIdentity {
     /// The unified-logging subsystem for both executables.
     public static let logSubsystem = bundleIdentifier
 
+    /// The link scheme the app registers (`CFBundleURLTypes` in Info.plist): `offstage://reveal?session=...`,
+    /// `offstage://settings` and `offstage://pause`, for Shortcuts' Open URL action and the like. No link resumes.
+    public static let urlScheme = "offstage"
+
     /// All of the above by name, for `offstage-mcp --identifiers` and the docs.
     public static let all: KeyValuePairs<String, String> = [
         "bundleIdentifier": bundleIdentifier,
@@ -38,5 +42,6 @@ public enum OffstageIdentity {
         "appExecutableName": appExecutableName,
         "helperExecutableName": helperExecutableName,
         "logSubsystem": logSubsystem,
+        "urlScheme": urlScheme,
     ]
 }

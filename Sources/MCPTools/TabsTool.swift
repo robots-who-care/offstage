@@ -35,7 +35,11 @@ public struct TabsTool: ToolRunning {
 
     private func list(for caller: CallerIdentity) async throws -> ToolReply {
         let entries = try await tabs.listTabs(for: caller)
-        let named = try await tabs.sessionName(for: caller).map { " Session name: \"\($0)\"." } ?? ""
+        let peers = await tabs.profilePeers(for: caller)
+        let ownName = try await tabs.sessionName(for: caller).map { " Session name: \"\($0)\"." } ?? ""
+        let others = peers.isEmpty ? ""
+            : " Other sessions on this profile: \(peers.map(\.words).joined(separator: ", "))." + ProfilePeer.namesNote(for: peers)
+        let named = ownName + others
         guard !entries.isEmpty else { return .note("There are no open tabs. Navigate, or open one with action new." + named) }
         let current = entries.first(where: \.isCurrent)?.id
         let outcome = "\(entries.count) open tab\(entries.count == 1 ? "" : "s")."

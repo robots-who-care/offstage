@@ -6,7 +6,9 @@ import Synchronization
 
 /// The app's pause of every session (ofs-ml8.13): the one `SessionPause` every connection's tool calls read, kept in
 /// settings.json so it survives a relaunch, and changed only by the person's Pause All Sessions and Resume All Sessions
-/// (the status menu, or the reopen fallback window's copy of it) and by the dev hook `offstage-mcp --dev-pause`.
+/// (the status menu, or the reopen fallback window's copy of it), by the `offstage://pause` link (ofs-ml8.28), which only
+/// pauses, and by the dev hook `offstage-mcp --dev-pause`. Any local process can open a link, an agent's shell included,
+/// so no link ever ends a pause.
 ///
 /// - **Read at launch.** The stored pause is read the first time anything asks: the icon's first refresh, as the shell
 ///   starts, or the first tool call. A stored pause stays on, so an agent that quits Offstage and lets launchd start it
@@ -30,6 +32,9 @@ final class AppPause: Sendable {
     /// Who changes the pause, for the log line.
     enum Origin: String, Sendable {
         case menu = "the status menu"
+        /// `offstage://pause` (ofs-ml8.28), which does what the menu's Pause All Sessions does. A link only pauses:
+        /// `setPaused(false, from: .link)` is refused.
+        case link = "an offstage:// link"
         case devHook = "the dev hook"
     }
 
@@ -68,9 +73,14 @@ final class AppPause: Sendable {
     }
 
     /// Pauses (true) or resumes (false) every session, stores it and logs it. Asking for the state already in force
-    /// changes, stores and logs nothing. Returns the pause as `status` reports it, with whether this changed it.
+    /// changes, stores and logs nothing. A resume from a link changes nothing and logs an error line, since any local
+    /// process can open a link. Returns the pause as `status` reports it, with whether this changed it.
     @discardableResult
     func setPaused(_ paused: Bool, from origin: Origin) -> PauseStatus {
+        guard paused || origin != .link else {
+            log("pause: a resume from \(origin.rawValue) was refused; only Resume All Sessions ends a pause", true)
+            return status(changed: false)
+        }
         let changed: Bool = changes.withLock { _ in
             let (before, changed) = pause.set(paused)
             guard changed else { return false }

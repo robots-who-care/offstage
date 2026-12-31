@@ -508,6 +508,9 @@ public struct SessionStatus: Codable, Equatable, Sendable {
     /// Whether the session's browser keeps logins on disk (ofs-5mq.2): true on its profile's persistent store, false on a
     /// non-persistent one (a test harness's session, or a store map Offstage could not use); nil before it has a browser.
     public var savedLogins: Bool?
+    /// The ids of the other sessions on the same profile, which share its saved logins live (ofs-5mq.17); nil when there
+    /// are none (a session alone, or a test session, which keeps no logins).
+    public var profilePeers: [String]?
     /// When a detached session will be ended (its detach time plus the keep time, or a later extension), as an ISO 8601
     /// date; nil while attached. A session shown in a window is ended after it is hidden, once this has passed.
     public var endsAt: Date?
@@ -531,8 +534,9 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         toolCallsInSteps: [String: Int]? = nil,
         tabs: [Tab], browser: Browser?, browserProblem: String?, sessionName: String? = nil,
         profileSource: String? = nil, profileProblem: String? = nil, savedLogins: Bool? = nil,
-        endsAt: Date? = nil
+        endsAt: Date? = nil, profilePeers: [String]? = nil
     ) {
+        self.profilePeers = profilePeers
         self.endsAt = endsAt
         self.savedLogins = savedLogins
         self.toolCallsInSteps = toolCallsInSteps
@@ -568,6 +572,7 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         case profileSource = "profile_source"
         case profileProblem = "profile_problem"
         case savedLogins = "saved_logins"
+        case profilePeers = "profile_peers"
         case endsAt = "ends_at"
     }
 }

@@ -8,3 +8,4 @@ read-snapshot-corpus
 reattach-same-id
 menu-session-badges
 status-icon-states
+sessions-command

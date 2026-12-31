@@ -85,6 +85,8 @@ final class LoopbackServer: Sendable {
         case "/file": download(disposition: "attachment; filename=\"report.bin\"")
         case "/inline-file": download(disposition: nil)
         case "/cookie-page": page(200, title: "Cookies", body: "<p>cookies</p>")
+        // A redirect to Offstage's own link scheme, which no page may hand to another app (ExternalSchemeTests).
+        case "/redirect-to-link": redirect(to: "offstage://resume")
         default:
             if path.hasPrefix("/hop/"), let remaining = Int(path.dropFirst(5)) {
                 redirect(to: remaining <= 1 ? "/final" : "/hop/\(remaining - 1)")

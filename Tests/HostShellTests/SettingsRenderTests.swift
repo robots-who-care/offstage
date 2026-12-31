@@ -135,6 +135,7 @@ struct SettingsRenderTests {
         let about = AboutSettingsPane(source: SettingsAboutSource())
         let help = SettingsHelpViewController(heading: PasswordsSettingsGroup.helpHeading, paragraphs: PasswordsSettingsGroup.helpParagraphs)
         let profilesHelp = SettingsHelpViewController(heading: ProfilesSettingsPane.foldersHelpHeading, paragraphs: ProfilesSettingsPane.foldersHelpParagraphs)
+        let keepHelp = SettingsHelpViewController(heading: GeneralSettingsPane.keepHelpHeading, paragraphs: GeneralSettingsPane.keepHelpParagraphs)
         // A second About pane with both disclosures open, and an Advanced pane with a list long enough to scroll.
         let aboutOpen = AboutSettingsPane(source: SettingsAboutSource(licenseText: "MIT License\n\nPermission is hereby granted.", notices: "Notices\n\nThird-party texts."))
         aboutOpen.showLicenseText(true)
@@ -144,9 +145,9 @@ struct SettingsRenderTests {
         let panes: [(name: String, view: NSView)] = [
             ("general", general.view), ("profiles", profilesPane.view), ("advanced", advanced.view), ("about", about.view),
             ("about-open", aboutOpen.view), ("advanced-long", advancedLong.view),
-            ("general-help", help.view), ("profiles-help", profilesHelp.view),
+            ("general-help", help.view), ("profiles-help", profilesHelp.view), ("keep-help", keepHelp.view),
         ]
-        defer { withExtendedLifetime((general, profilesPane, advanced, about, help, profilesHelp, aboutOpen, advancedLong)) {} }
+        defer { withExtendedLifetime((general, profilesPane, advanced, about, help, profilesHelp, keepHelp, aboutOpen, advancedLong)) {} }
         for (name, view) in panes {
             for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 let url = output.appending(path: "\(name)-\(suffix).png")

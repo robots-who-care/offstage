@@ -7,6 +7,7 @@
 //                                          or the project folder's own profile)
 //        offstage-mcp session-event the Claude Code SessionStart hook: tell the app the session id on stdin
 //        offstage-mcp status [--json] [--windows]   per-session processes, footprint, state, counters and icon
+//        offstage-mcp sessions [--json]   one line per session (id, name, profile, state, tab-separated), for Shortcuts
 //        offstage-mcp profile [--profile <name>] [--json]   which profile a relay started here would get, and why
 //        offstage-mcp --status      print the app's session listing as JSON
 //        offstage-mcp --identifiers print every Offstage identifier as JSON
@@ -57,6 +58,8 @@ func printUsage() -> Never {
     usage: offstage-mcp [--profile <name>]  relay MCP over stdio to the Offstage app (Claude Code runs this)
            offstage-mcp session-event  Claude Code SessionStart hook: reads the hook JSON on stdin
            offstage-mcp status [--json] [--windows]  per-session processes, footprint and counters; --windows adds the window list
+           offstage-mcp sessions [--json]  one line per session: id, name, profile and state, separated by tabs (empty
+                                       when unnamed or without a profile); --json prints them as an array of objects
            offstage-mcp profile [--profile <name>] [--json]  which browser profile a relay started here would get, and from
                                        which step (read-only; exit 1 when Offstage would refuse the session)
 
@@ -127,6 +130,9 @@ case ["session-event"]:
 case _ where arguments.first == "status":
     guard let options = StatusCommand.parse(Array(arguments.dropFirst())) else { printUsage() }
     exit(StatusCommand.run(options))
+case _ where arguments.first == "sessions":
+    guard let options = SessionsCommand.parse(Array(arguments.dropFirst())) else { printUsage() }
+    exit(SessionsCommand.run(options))
 case _ where arguments.count == 2 && arguments[0] == "--dev-icon-state":
     exit(HelperCommands.setIconStateForTests(arguments[1]))
 case _ where arguments.count == 2 && arguments[0] == "--dev-gate":

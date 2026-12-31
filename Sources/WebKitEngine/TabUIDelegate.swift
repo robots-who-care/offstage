@@ -65,7 +65,10 @@ final class TabUIDelegate: HiddenUIDelegate {
     @objc(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:)
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        lifecycle?.tab(tab, wantsPopupWith: configuration)
+        // `window.open` with an address WebKit cannot load (another app's link, `offstage:`) opens nothing: WebKit asks for
+        // the window before it asks the policy, and the new tab could only stay empty (ofs-ml8.28).
+        guard NavigationSchemePolicy.decide(navigationAction, in: webView) != .refuse else { return nil }
+        return lifecycle?.tab(tab, wantsPopupWith: configuration)
     }
 
     @objc(webViewDidClose:)

@@ -196,12 +196,13 @@ struct RevealWiringTests {
         #expect(seen.requests.count == 1 && reveals.isRevealed("claude-a") && pause.isPaused)
     }
 
-    @Test("only the menu's row reveals: the host commands and their dev hooks name no reveal, and the shell's handler is the one way in")
+    @Test("only the person reveals: the menu's row and its offstage://reveal link; the host commands and their dev hooks name no reveal")
     func onlyTheMenu() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "Sources")
-        // Every call of the reveal in the app's modules, outside its own definitions: the app controller's menu handler and
-        // the controller's own engine call, nothing else. (The probe, a separate dev tool, has its own sitting reveal.)
+        // Every call of the reveal in the app's modules, outside its own definitions: the app controller's menu handler, its
+        // offstage://reveal link (ofs-ml8.28, which does what choosing the row does) and the controller's own engine call,
+        // nothing else. (The probe, a separate dev tool, has its own sitting reveal.)
         var callers: [String] = []
         let modules = ["Offstage", "MCPHost", "MCPTools", "MCPHostService", "HostShell", "WebKitEngine", "OffstageEngine", "RelayWire"]
         let files = modules.flatMap { module -> [URL] in
@@ -219,8 +220,10 @@ struct RevealWiringTests {
                 callers.append("\(file.lastPathComponent): \(line.trimmingCharacters(in: .whitespaces))")
             }
         }
-        #expect(callers.count == 2, "\(callers)")
+        #expect(callers.count == 3, "\(callers)")
         #expect(callers.contains { $0.hasPrefix("AppController.swift:") && $0.contains("setRevealHandler") }, "\(callers)")
+        #expect(callers.contains { $0.hasPrefix("AppController.swift:") && $0.contains("reveal: {") && $0.contains("reveal?.show(") },
+                "\(callers)")
         #expect(callers.contains { $0.hasPrefix("RevealWiring.swift:") && $0.contains("engine.reveal(") }, "\(callers)")
         // No host command reveals a session: no command's name mentions it, and the file calls none of the ways in (the
         // engine's reveal and conceal, the coordinator's window, the app's reveal controller, the revealed edit). Reading
