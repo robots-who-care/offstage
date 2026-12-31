@@ -533,6 +533,9 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
     /// The session is read-only (ofs-5uz.32), and the call is one read-only refuses before it starts (`ReadOnlyRefusal`).
     /// Only the person turns read-only off.
     case readOnly(ReadOnlyRefusal)
+    /// An HTTP request the fetch tool sent got no response (ofs-5uz.9): the connection failed, the page refused it (CORS),
+    /// or the address does not resolve. `message` is Offstage's words and the system's reason, never a cookie or a body.
+    case requestFailed(String)
 
     public var description: String {
         switch self {
@@ -594,6 +597,7 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
                 + "the new one, so no result came back; what the script did in each document stays done"
         case .humanActive: "human active: the person is using this session in a window they opened from Offstage's menu bar icon"
         case .readOnly(let refusal): "read-only: this session is read-only, and read-only refuses \(refusal.rawValue); nothing was done"
+        case .requestFailed(let message): "request failed: \(message)"
         }
     }
 
@@ -940,7 +944,8 @@ public enum SecretActionFailure: String, Sendable, CaseIterable {
         case .invalidRequest, .humanActive, .readOnly: .invalidRequest
         case .unknownTab, .unknownSession, .staleRef, .targetNotFound: .targetNotFound
         case .ambiguousTarget: .ambiguousTarget
-        case .actionFailed, .scriptFailed, .scriptException, .navigationFailed, .httpStatus, .downloadBlocked, .optionMismatch: .rejected
+        case .actionFailed, .scriptFailed, .scriptException, .navigationFailed, .httpStatus, .downloadBlocked, .optionMismatch,
+             .requestFailed: .rejected
         case .blockedByDialog: .dialogOpen
         case .targetRefused, .notActionable: .notActionable
         case .fillLocked: .fillLocked

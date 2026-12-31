@@ -310,8 +310,9 @@ struct SpillAgeOutTests {
 struct SpillNameTests {
     @Test("every name the store builds is one the pruner recognizes")
     func storeNamesRecognized() throws {
-        for label in ["read", "read-snapshot", "screenshot", "clipboard", "steps", "../odd label!", "", String(repeating: "x", count: 90)] {
-            for fileExtension in ["txt", "png"] {
+        for label in ["read", "read-snapshot", "screenshot", "clipboard", "steps", "fetch", "../odd label!", "", String(repeating: "x", count: 90)] {
+            // The fetch tool's binary bodies (ofs-5uz.9) add jpg, gif, webp and bin.
+            for fileExtension in ["txt", "png", "pdf", "jpg", "gif", "webp", "bin"] {
                 let name = StateSpillStore.fileName(label: label, fileExtension: fileExtension)
                 #expect(StateSpillStore.isFileName(name), "\(name)")
             }
@@ -323,7 +324,7 @@ struct SpillNameTests {
 
     @Test("names the store does not build are refused")
     func foreignNamesRefused() {
-        for name in ["read-1-abcdef01.json", "read-1-abcdef01.TXT", "read-abcdef01.txt", "read-1-ABCDEF01.txt", "read-1-abcdef0.txt",
+        for name in ["read-1-abcdef01.json", "fetch-1-abcdef01.exe", "read-1-abcdef01.TXT", "read-abcdef01.txt", "read-1-ABCDEF01.txt", "read-1-abcdef0.txt",
                      "read-1-abcdef012.txt", "-1-abcdef01.txt", "read.x-1-abcdef01.txt", ".read-1-abcdef01.txt",
                      "read-1-abcdef01.txt.bak", "read-12345678901234567-abcdef01.txt", "read--abcdef01.txt", "read-1x-abcdef01.txt",
                      "../read-1-abcdef01.txt", "a/read-1-abcdef01.txt", "read-1-abcdeg01.txt", "notes.txt", "", ".", ".."] {

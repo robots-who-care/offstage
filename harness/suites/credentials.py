@@ -22,6 +22,11 @@ and session-cookie-nowhere (a fixture login sets the HttpOnly sid cookie; whoami
 the replies, the helper's trace, log and received lines and the spill folder itself; a fault case also checks the app's
 log line that says the fault fired, and pins its session to the SPI route whatever --route says.
 
+fetch-session-cookie-nowhere (ofs-5uz.9) logs in with the fetch tool's POST from the page, fetches /api/whoami from the page
+and, from a tab on localhost, through Offstage's own connection with copied cookies (127.0.0.1's cookie answers there, and
+localhost's own whoami answers 401), then checks read-only refusing a POST; the sid cookie's and the login token's values
+are nowhere, for harness/leaks.zsh as well.
+
 Each call answers its own question: before a login's first fill in a Claude session the app asks the person (ofs-ml8.8),
 so `sign_in` and `fill_totp` here answer through the dev hook (`offstage-mcp --dev-approval`) while the call runs, as
 the menu's Allow for This Session does. sign-in-first-fill-approval and first-fill-approval-ends check the question
@@ -602,6 +607,66 @@ def session_cookie_nowhere(ctx):
     ctx.record(cookie_scan="done", spill_files_checked=spilled)
 
 
+def fetched(ctx, helper, arguments, error=False):
+    """fetch's reply for `arguments`; a case expects it to succeed unless `error`."""
+    reply = Reply(helper.call("fetch", arguments, timeout=60))
+    ctx.expect(reply.is_error == error, f"fetch {arguments.get('url')!r}: {reply.text[:400]!r}")
+    return reply
+
+
+def fetch_session_cookie_nowhere(ctx):
+    """The fetch tool (ofs-5uz.9) through the session's login. On 127.0.0.1, fetch posts the fixture login from the page:
+    /api/login sets the HttpOnly sid cookie in the session's store, and the reply shows no Set-Cookie (a page's fetch never
+    sees one) and no token (the body's token field is redacted). fetch of /api/whoami then answers 200 for fixture-user from
+    the page. From a tab on localhost, fetch of 127.0.0.1's /api/whoami goes on Offstage's own connection with copies of the
+    session's 127.0.0.1 cookies and answers 200, and fetch of localhost's own /api/whoami answers 401: the cookie is
+    127.0.0.1's. After navigate turns read-only on, a POST is refused and says so, and a GET still answers. The cookie's and
+    the token's values are in no reply, the helper's trace or log, or the spill folder."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    server = fixture_server()
+    replies = [navigate(ctx, helper, f"{ORIGIN}/login.html")]
+    login = fetched(ctx, helper, {"url": "/api/login", "method": "POST", "headers": {"Content-Type": "application/json"},
+                                  "body": json.dumps({"username": "fixture-user", "password": "correct horse"})})
+    replies.append(login)
+    ctx.expect(login.outcome.startswith("Fetched with POST: status 200"), f"the fixture login failed: {login.text[:400]!r}")
+    ctx.expect("route: from the tab's page" in login.text, f"want the page's route: {login.text[:400]!r}")
+    ctx.expect('"token":"[redacted]"' in login.text.replace(" ", ""), f"want the token field redacted: {login.text[:600]!r}")
+    ctx.expect("set-cookie" not in login.text.lower(), f"a page's fetch shows no Set-Cookie: {login.text[:600]!r}")
+    _, cookie = evaluated(helper, "return document.cookie")
+    ctx.expect(isinstance(cookie, str) and "logged_in=1" in cookie and "sid=" not in cookie,
+               f"want the readable logged_in cookie and not the HttpOnly sid: {cookie!r}")
+
+    whoami = fetched(ctx, helper, {"url": "/api/whoami"})
+    replies.append(whoami)
+    ctx.expect(whoami.outcome.startswith("Fetched with GET: status 200") and "fixture-user" in whoami.text,
+               f"the session cookie did not go with the page's fetch: {whoami.text[:400]!r}")
+
+    replies.append(navigate(ctx, helper, f"{LOCAL_ORIGIN}/{PAGE}"))
+    copied = fetched(ctx, helper, {"url": f"{ORIGIN}/api/whoami"})
+    replies.append(copied)
+    ctx.expect(copied.outcome.startswith("Fetched with GET: status 200") and "fixture-user" in copied.text,
+               f"the copied cookie did not reach 127.0.0.1: {copied.text[:400]!r}")
+    ctx.expect("route: Offstage's own connection" in copied.text, f"want Offstage's own connection: {copied.text[:400]!r}")
+    other = fetched(ctx, helper, {"url": f"{LOCAL_ORIGIN}/api/whoami"})
+    replies.append(other)
+    ctx.expect(other.outcome.startswith("Fetched with GET: status 401"), f"127.0.0.1's cookie reached localhost: {other.text[:400]!r}")
+
+    replies.append(Reply(helper.call("navigate", {"url": f"{ORIGIN}/login.html", "read_only": True}, timeout=60)))
+    ctx.expect(not replies[-1].is_error, f"read-only did not turn on: {replies[-1].text[:300]!r}")
+    refused = fetched(ctx, helper, {"url": "/api/login", "method": "POST", "body": "{}"}, error=True)
+    replies.append(refused)
+    ctx.expect("read-only refuses fetch requests that write" in refused.text, f"want the read-only refusal: {refused.text[:400]!r}")
+    still = fetched(ctx, helper, {"url": "/api/whoami"})
+    replies.append(still)
+    ctx.expect("status 200" in still.outcome, f"a GET in read-only: {still.text[:400]!r}")
+
+    pattern = re.compile("|".join(re.escape(value) for value in (server.SESSION, server.TOKEN)))
+    spilled = expect_nowhere(ctx, helper, replies, pattern, "the fixture session cookie or token")
+    ctx.expect(spilled >= 4, f"want the fetched bodies in the spill folder, found {spilled} files")
+    ctx.record(cookie_scan="done", spill_files_checked=spilled)
+
+
 # The person's approval of a login's first fill in each Claude session (ofs-ml8.8).
 
 SIGN_IN_DETAIL = "An agent wants to sign in with it. It never sees the password."
@@ -910,6 +975,8 @@ CASES = {
     "sign-in-password-retry": sign_in_password_retry,
     "totp-invalid-key-press": totp_invalid_key_press,
     "session-cookie-nowhere": session_cookie_nowhere,
+    # The fetch tool through the session's login (ofs-5uz.9).
+    "fetch-session-cookie-nowhere": fetch_session_cookie_nowhere,
     # The person's approval of a login's first fill (ofs-ml8.8).
     "sign-in-first-fill-approval": sign_in_first_fill_approval,
     "first-fill-approval-ends": first_fill_approval_ends,

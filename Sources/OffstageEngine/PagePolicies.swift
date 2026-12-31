@@ -266,6 +266,51 @@ public enum PageNotice: Sendable, Equatable {
     /// The session is read-only and a page's write was refused, or went out despite it (ofs-5uz.32). A refusal repeated
     /// before the next reply is counted on the queued notice (`WriteRefusal.count`).
     case writeRefused(WriteRefusal)
+    /// A page's passkey request waits for the person's approval, or ended (ofs-5uz.34). A request that ends before the
+    /// reply replaces its own waiting notice, so each request and each outcome is said once.
+    case passkey(PasskeyNotice)
+}
+
+/// One step of a page's passkey request, for the agent's next reply (ofs-5uz.34). Names the site (the relying party ID) and
+/// never a credential ID, a user handle or a key.
+public struct PasskeyNotice: Sendable, Equatable {
+    public enum Action: String, Sendable, Equatable { case create, signIn = "sign-in" }
+    public enum Phase: Sendable, Equatable {
+        /// Waiting for the person's answer in the menu bar menu.
+        case waiting
+        case ended(Result)
+    }
+    public enum Result: String, Sendable, Equatable {
+        case created
+        case signedIn = "signed-in"
+        case denied
+        case timedOut = "timed-out"
+        case paused
+        case noPasskey = "no-passkey"
+        case noSession = "no-session"
+        case canceled
+        case failed
+    }
+
+    public var tab: TabID
+    /// The page's own token for the request, unique within the tab's page: pairs an outcome with its waiting notice.
+    public var request: String
+    public var relyingPartyID: String
+    public var action: Action
+    public var phase: Phase
+
+    public init(tab: TabID, request: String, relyingPartyID: String, action: Action, phase: Phase) {
+        self.tab = tab
+        self.request = request
+        self.relyingPartyID = relyingPartyID
+        self.action = action
+        self.phase = phase
+    }
+
+    /// True when `other` is this request's earlier step.
+    public func isStep(of other: PasskeyNotice) -> Bool {
+        tab == other.tab && request == other.request
+    }
 }
 
 /// Why Offstage loaded a tab's page again on its own (`PageNotice.pageReloaded`).

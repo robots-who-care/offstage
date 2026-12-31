@@ -53,6 +53,7 @@ public enum EngineToolCall {
         case .scriptKeptNavigating: "Wait for the page it is going to (wait, with urlMatches or text), and read it before running the script again."
         case .humanActive: "Nothing was done. " + SessionReveals.nextStep
         case .readOnly: ReadOnlyText.offHint
+        case .requestFailed: "Check the address and try again; reading the tab's page may show whether the site is reachable."
         }
     }
 

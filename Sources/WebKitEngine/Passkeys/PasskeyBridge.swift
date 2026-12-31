@@ -47,8 +47,9 @@ final class PasskeyBridge: NSObject, WKScriptMessageHandlerWithReply {
         let frame = message.frameInfo
         let webView = message.webView
         let request = Request(kind: kind, options: body["options"] as? String, context: Context(body["context"]))
+        let observer = Self.observer(token: token, reporter: webView.flatMap { SurfaceReports.reporter(for: $0) })
         let task = Task { @MainActor [authenticator] in
-            Self.json(await Self.answer(request, frame: frame, webView: webView, authenticator: authenticator))
+            Self.json(await Self.answer(request, frame: frame, webView: webView, authenticator: authenticator, observer: observer))
         }
         inFlight[token] = task
         Task { @MainActor in
@@ -96,8 +97,26 @@ final class PasskeyBridge: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
+    /// The authenticator's progress as notices on the tab's session (ofs-5uz.34). The authenticator runs off the main actor,
+    /// so each step goes to the main queue, which keeps their order.
+    static func observer(token: String, reporter: SurfaceReports.Reporter?) -> PasskeyObserver? {
+        guard let reporter else { return nil }
+        let tab = reporter.tab
+        return { progress in
+            let step: PasskeyNotice
+            switch progress {
+            case .waiting(let kind, let site):
+                step = PasskeyNotice(tab: tab, request: token, relyingPartyID: site, action: .init(kind), phase: .waiting)
+            case .finished(let kind, let site, let outcome):
+                step = PasskeyNotice(tab: tab, request: token, relyingPartyID: site, action: .init(kind),
+                                     phase: .ended(PasskeyNotice.Result(rawValue: outcome.rawValue) ?? .failed))
+            }
+            DispatchQueue.main.async { MainActor.assumeIsolated { reporter.report(step) } }
+        }
+    }
+
     static func answer(_ request: Request, frame: WKFrameInfo, webView: WKWebView?,
-                       authenticator: PasskeyAuthenticator) async -> [String: Any] {
+                       authenticator: PasskeyAuthenticator, observer: PasskeyObserver? = nil) async -> [String: Any] {
         do throws(PasskeyError) {
             let isCreate: Bool
             switch request.kind {
@@ -108,9 +127,9 @@ final class PasskeyBridge: NSObject, WKScriptMessageHandlerWithReply {
             let caller = try await caller(isCreate: isCreate, context: request.context, frame: frame, webView: webView)
             let options = try options(request.options)
             if isCreate {
-                return reply(try await authenticator.register(PasskeyCreationOptions(json: options), caller: caller))
+                return reply(try await authenticator.register(PasskeyCreationOptions(json: options), caller: caller, observer: observer))
             }
-            return reply(try await authenticator.authenticate(PasskeyRequestOptions(json: options), caller: caller))
+            return reply(try await authenticator.authenticate(PasskeyRequestOptions(json: options), caller: caller, observer: observer))
         } catch {
             return reply(error)
         }
@@ -273,5 +292,11 @@ private struct ContainerOutcome: @unchecked Sendable {
 
     init(_ result: Result<Any, any Error>) {
         fields = (try? result.get()) as? [String: Any]
+    }
+}
+
+private extension PasskeyNotice.Action {
+    init(_ kind: PasskeyProgress.Kind) {
+        self = kind == .create ? .create : .signIn
     }
 }

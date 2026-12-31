@@ -51,10 +51,23 @@ struct NavigationRetryTests {
 
         /// Has the page load its next document by its own `__navRetry.go()` (`location.assign`, a form or a meta refresh, as
         /// the page's `via` says), then waits for that document to commit: true when it did.
-        func loadNext() async -> Bool {
+        /// A document's commit is seen before its script has run, so a call made at once (the text mode's second attempt,
+        /// right after a commit) can find no `__navRetry` yet or a page being replaced: it is repeated until the page took
+        /// it, as `go()` loads only once per call that ran (ofs-mnb).
+        func loadNext(limit: Duration = .seconds(6)) async -> Bool {
+            let started = ContinuousClock.now
             let commits = webKitTab.mainFrameCommits
-            _ = try? await pageScript("window.__navRetry.go()")
-            return await waitForCommit(after: commits)
+            var called = false
+            while !called, started.duration(to: .now) < limit {
+                do {
+                    _ = try await pageScript("return window.__navRetry.go()")
+                    called = true
+                } catch {
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+            guard called else { return false }
+            return await waitForCommit(after: commits, limit: max(.milliseconds(500), limit - started.duration(to: .now)))
         }
 
         /// Waits up to `limit` for a main-frame load that has begun and not committed: true when there is one.

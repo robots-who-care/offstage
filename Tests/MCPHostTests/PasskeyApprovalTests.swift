@@ -174,6 +174,24 @@ struct PasskeyApprovalTests {
         #expect(logged.count == 1 && !logged.joined().contains("example.com"), "\(logged)")
     }
 
+    @Test("decide says why a request was refused: denied, timed out, paused, no session, ended (ofs-5uz.34)")
+    func decisions() async throws {
+        let approvals = PersonApprovals()
+        async let denied = Self.approval(approvals).decide(Self.signIn())
+        approvals.answer(try #require(await Self.pending(approvals)).id, with: .deny)
+        #expect(await denied == .denied)
+        async let allowed = Self.approval(approvals).decide(Self.signIn())
+        approvals.answer(try #require(await Self.pending(approvals)).id, with: .allowOnce)
+        #expect(await allowed == .allowed)
+        #expect(await Self.approval(PersonApprovals(timeLimit: .milliseconds(100))).decide(Self.signIn()) == .timedOut)
+        #expect(await Self.approval(PersonApprovals(isPaused: { true }), isPaused: { true }).decide(Self.create()) == .paused)
+        #expect(await Self.approval(approvals, session: nil).decide(Self.create()) == .noSession)
+        async let ended = Self.approval(approvals).decide(Self.signIn())
+        _ = await Self.pending(approvals)
+        approvals.endSession("claude-a")
+        #expect(await ended == .canceled)
+    }
+
     @Test("a frame embedded in another site is named with the top-level origin; no question holds an account, an ID or a key")
     func crossOriginAndNoSecrets() {
         let top = CredentialOrigin(scheme: "https", host: "news.test", port: nil)!

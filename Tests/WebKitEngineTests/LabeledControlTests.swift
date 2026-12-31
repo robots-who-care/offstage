@@ -105,15 +105,18 @@ struct LabeledControlTests {
         }
     }
 
-    /// A short cap: the refusals here are asked which cover they name, not how long they wait.
+    /// A short cap: the refusals here are asked which cover they name, not how long they wait. Only for tests that
+    /// expect a refusal: a click that should succeed on its first pass needs the product's cap, because the stable check
+    /// gets only `max(what is left of the cap, StableCheck.leastTime + stableHeadroom)`, and under load the 200 ms of
+    /// headroom is spent before the page samples (the check then times out unsampled: ofs-sxx).
     static let shortCap: Duration = .milliseconds(400)
 
-    private func rig(_ route: Route) async throws -> Rig {
+    private func rig(_ route: Route, cap: Duration = shortCap) async throws -> Rig {
         AppKitPatches.suppressAlertBeeps()
         let server = try await FixtureServer.start()
         let engine = WebKitEngine()
         engine.inputRouter = route.router
-        engine.actionabilityCap = Self.shortCap
+        engine.actionabilityCap = cap
         let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
         let tab = try await engine.openTab(in: session)
         let view = try engine.webView(of: tab)
@@ -155,7 +158,7 @@ struct LabeledControlTests {
           arguments: Route.allCases)
     func throughOwnLabel(_ route: Route) async throws {
         try await exclusive(route) {
-            let rig = try await rig(route)
+            let rig = try await rig(route, cap: ActionabilityLoop.defaultCap)
             for control in Self.underLabels {
                 let ref = try rig.ref(control.role, control.name)
                 try await rig.reset()
@@ -192,7 +195,7 @@ struct LabeledControlTests {
     @Test("a text field under its floating label: the click through the label focuses it", arguments: Route.allCases)
     func floatingLabel(_ route: Route) async throws {
         try await exclusive(route) {
-            let rig = try await rig(route)
+            let rig = try await rig(route, cap: ActionabilityLoop.defaultCap)
             try await rig.reset()
             let outcome = try await rig.click(try rig.ref("textbox", "Home city"))
             #expect(outcome.actionability?.attempts == 1, "\(String(describing: outcome.actionability))")

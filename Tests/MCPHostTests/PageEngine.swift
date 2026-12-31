@@ -586,6 +586,25 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         return try pdfResult.get()
     }
 
+    // MARK: Fetch (the fetch tool, ofs-5uz.9)
+
+    /// One fetch as the engine received it.
+    struct FetchCall: Sendable, Equatable {
+        var request: FetchRequest
+        var tab: TabID
+        var timeout: Duration
+    }
+
+    private var fetchResult: Result<FetchResponse, EngineError> = .failure(.capabilityUnavailable("no fetch answer was set"))
+    private(set) var fetchCalls: [FetchCall] = []
+
+    func answerFetch(with result: Result<FetchResponse, EngineError>) { fetchResult = result }
+
+    func fetch(_ request: FetchRequest, in tab: TabID, timeout: Duration) async throws(EngineError) -> FetchResponse {
+        fetchCalls.append(FetchCall(request: request, tab: tab, timeout: timeout))
+        return try fetchResult.get()
+    }
+
     // MARK: Console (the console tool, ofs-5uz.30)
 
     /// One console call as the engine received it.

@@ -115,9 +115,10 @@ public struct StateSpillStore: SpillStoring {
     /// The most characters `safeName` keeps.
     private static let nameLimit = 64
 
-    /// The file extensions this store writes: `txt` for text, `png` for a screenshot and `pdf` for a PDF (`ReplyImage`). The pruner removes
+    /// The file extensions this store writes: `txt` for text, `png` for a screenshot and `pdf` for a PDF (`ReplyImage`), and for a
+    /// fetched body that is not text `png`, `jpg`, `gif`, `webp`, `pdf` or `bin` (`FetchTool.fileExtension`). The pruner removes
     /// only files with one of them, so a new kind of file must be added here.
-    static let fileExtensions: Set<Substring> = ["txt", "png", "pdf"]
+    static let fileExtensions: Set<Substring> = ["txt", "png", "pdf", "jpg", "gif", "webp", "bin"]
 
     /// Keeps ASCII letters, digits, `-` and `_` (at most 64), so a session id cannot name a path.
     static func safeName(_ raw: String, fallback: String) -> String {

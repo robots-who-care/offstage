@@ -1,13 +1,13 @@
 """The tools-power suite: the power tools through the real helper and app (M5).
 
-Implemented: tool-tabs (ofs-5uz.6), tool-evaluate (ofs-5uz.7; its repeatable retry after a navigation, ofs-5uz.4), tool-screenshot (ofs-5uz.11) and tool-steps (ofs-5uz.10).
-The other required id (fetch) has no function here yet and reports as missing until its task adds one.
+Implemented: tool-tabs (ofs-5uz.6), tool-evaluate (ofs-5uz.7; its repeatable retry after a navigation, ofs-5uz.4), tool-screenshot (ofs-5uz.11), tool-steps (ofs-5uz.10) and tool-fetch (ofs-5uz.9).
 
 While a session has more than one open tab the agent opened, a call that names no tab is refused (ofs-5uz.28), so
 tool-tabs names its tab once it has opened a second one, and checks the refusal on the way.
 """
 
 import json
+import os
 import re
 import struct
 import sys
@@ -589,4 +589,46 @@ def tool_steps(ctx):
     check_steps_counted(ctx, helper)
 
 
-CASES = {"tool-tabs": tool_tabs, "tool-evaluate": tool_evaluate, "tool-screenshot": tool_screenshot, "tool-steps": tool_steps}
+LOCAL_ORIGIN = f"http://localhost:{os.environ.get('FIXTURE_PORT2', '18462')}"
+
+
+def fetch(helper, **arguments):
+    return Reply(helper.call("fetch", arguments, timeout=60))
+
+
+def tool_fetch(ctx):
+    """ofs-5uz.9: fetch of the tab's own origin goes from the page, another origin over Offstage's own connection; status
+    inline, the body in a 0600 file in the session's spill folder with a preview; a 404 is a reply, not an error; a
+    non-HTTP scheme and an agent-supplied Cookie header are refused. (The login, cookie and read-only checks are the
+    credentials suite's fetch-session-cookie-nowhere.)"""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    target = f"{ORIGIN}/nav-target.html"
+    navigate(helper, url=target)
+
+    same = fetch(helper, url=target)
+    ctx.expect(same.outcome.startswith("Fetched with GET: status 200") and not same.is_error, f"same origin: {same.text[:400]!r}")
+    ctx.expect("route: from the tab's page" in same.text, f"same origin did not go from the page: {same.text[:600]!r}")
+    body = Path(same.facts.get("file", ""))
+    ctx.expect(body.parent == spill_folder(helper.session) and body.is_file(), f"the body file {body} is not in the session's spill folder")
+    if body.is_file():
+        ctx.expect(oct(body.stat().st_mode & 0o777) == "0o600", f"the body file's mode is {oct(body.stat().st_mode & 0o777)}")
+        ctx.expect(TARGET_TITLE in body.read_text(errors="replace"), "the body file does not hold the page")
+    ctx.expect(TARGET_TITLE in same.text, "the reply has no preview of the body")
+
+    other = fetch(helper, url=f"{LOCAL_ORIGIN}/nav-target.html")
+    ctx.expect(other.outcome.startswith("Fetched with GET: status 200"), f"other origin: {other.text[:400]!r}")
+    ctx.expect("route: Offstage's own connection" in other.text, f"another origin did not use Offstage's connection: {other.text[:600]!r}")
+
+    missing = fetch(helper, url=f"{ORIGIN}/no-such-page.html")
+    ctx.expect(missing.outcome.startswith("Fetched with GET: status 404") and not missing.is_error, f"a 404: {missing.text[:400]!r}")
+
+    for arguments, what in (({"url": "file:///etc/hosts"}, "a file: address"),
+                            ({"url": target, "headers": {"Cookie": "a=b"}}, "a Cookie header")):
+        refused = fetch(helper, **arguments)
+        ctx.expect(refused.is_error, f"{what} was not refused: {refused.text[:300]!r}")
+        ctx.expect("a=b" not in refused.text, f"the refusal of {what} quotes the header value")
+
+
+CASES = {"tool-tabs": tool_tabs, "tool-evaluate": tool_evaluate, "tool-screenshot": tool_screenshot, "tool-steps": tool_steps,
+         "tool-fetch": tool_fetch}

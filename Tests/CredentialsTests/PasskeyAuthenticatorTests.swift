@@ -308,6 +308,66 @@ struct PasskeyAuthenticatorTests {
         await #expect(throws: PasskeyError.aborted) { try await task.value }
     }
 
+    /// Collects what an authenticator tells its observer.
+    final class Progress: @unchecked Sendable {
+        private let lock = NSLock()
+        private var steps: [PasskeyProgress] = []
+        var observer: PasskeyObserver { { [self] step in lock.withLock { steps.append(step) } } }
+        var all: [PasskeyProgress] { lock.withLock { steps } }
+    }
+
+    @Test("the observer hears waiting, then created and signed in, naming the site only (ofs-5uz.34)")
+    func observerHearsSuccess() async throws {
+        let authenticator = PasskeyAuthenticator(store: InMemoryPasskeyKeyStore(), approval: AutomaticPasskeyApproval())
+        let progress = Progress()
+        let registration = try await authenticator.register(Self.creation(), caller: Self.caller, observer: progress.observer)
+        _ = try await authenticator.authenticate(Self.request(allow: [registration.credentialID]), caller: Self.caller, observer: progress.observer)
+        #expect(progress.all == [
+            .waiting(.create, relyingPartyID: "example.com"), .finished(.create, relyingPartyID: "example.com", .created),
+            .waiting(.signIn, relyingPartyID: "example.com"), .finished(.signIn, relyingPartyID: "example.com", .signedIn),
+        ])
+        #expect(!String(describing: progress.all).contains(WebAuthnEncoding.base64URL(registration.credentialID)))
+    }
+
+    @Test("the observer hears why a request was refused: denied, timed out, paused, no session, ended", arguments: [
+        (PasskeyApprovalDecision.denied, PasskeyOutcome.denied), (.timedOut, .timedOut), (.paused, .paused),
+        (.noSession, .noSession), (.canceled, .canceled),
+    ] as [(PasskeyApprovalDecision, PasskeyOutcome)])
+    func observerHearsRefusal(decision: PasskeyApprovalDecision, outcome: PasskeyOutcome) async throws {
+        let authenticator = PasskeyAuthenticator(store: InMemoryPasskeyKeyStore(), approval: DecidingApproval(decision: decision))
+        let progress = Progress()
+        await #expect(throws: PasskeyError.self) { try await authenticator.register(Self.creation(), caller: Self.caller, observer: progress.observer) }
+        #expect(progress.all == [.waiting(.create, relyingPartyID: "example.com"), .finished(.create, relyingPartyID: "example.com", outcome)])
+    }
+
+    @Test("a sign-in with no passkey for the site is finished as no passkey, without waiting; the page's own time limit is timed out")
+    func observerNoPasskeyAndTimeout() async throws {
+        let authenticator = PasskeyAuthenticator(store: InMemoryPasskeyKeyStore(), approval: AutomaticPasskeyApproval())
+        let progress = Progress()
+        await #expect(throws: PasskeyError.self) { try await authenticator.authenticate(Self.request(), caller: Self.caller, observer: progress.observer) }
+        #expect(progress.all == [.finished(.signIn, relyingPartyID: "example.com", .noPasskey)])
+
+        let slow = PasskeyAuthenticator(store: InMemoryPasskeyKeyStore(), approval: NeverAnswering())
+        let timed = Progress()
+        var options = Self.creation()
+        options.timeoutMilliseconds = 15_000
+        await #expect(throws: PasskeyError.notAllowed("The passkey request timed out waiting for approval.")) {
+            try await slow.register(options, caller: Self.caller, observer: timed.observer)
+        }
+        #expect(timed.all.last == .finished(.create, relyingPartyID: "example.com", .timedOut))
+    }
+
+    @Test("a request whose page aborts while it waits is finished as canceled")
+    func observerHearsAbort() async throws {
+        let authenticator = PasskeyAuthenticator(store: InMemoryPasskeyKeyStore(), approval: NeverAnswering())
+        let progress = Progress()
+        let task = Task { try await authenticator.register(Self.creation(), caller: Self.caller, observer: progress.observer) }
+        try await Task.sleep(for: .milliseconds(100))
+        task.cancel()
+        await #expect(throws: PasskeyError.aborted) { try await task.value }
+        #expect(progress.all.last == .finished(.create, relyingPartyID: "example.com", .canceled))
+    }
+
     @Test("the page's timeout is held between 15 s and 10 min, and defaults to 5 min")
     func timeoutBounds() {
         #expect(PasskeyAuthenticator.timeout(milliseconds: nil) == .seconds(300))
@@ -410,4 +470,11 @@ struct NeverAnswering: PasskeyApproving {
         try? await Task.sleep(for: .seconds(3600))
         return true
     }
+}
+
+/// Answers every request with one decision.
+struct DecidingApproval: PasskeyApproving {
+    let decision: PasskeyApprovalDecision
+    func approve(_ request: PasskeyApprovalRequest) async -> Bool { decision == .allowed }
+    func decide(_ request: PasskeyApprovalRequest) async -> PasskeyApprovalDecision { decision }
 }

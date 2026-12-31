@@ -176,6 +176,9 @@ public enum ReadOnlyRefusal: String, Sendable, Equatable {
     case script = "the agent's scripts"
     /// A sign-in or one-time code from the password manager: both fill a form to submit it, which read-only refuses.
     case secretFill = "password manager fills"
+    /// A fetch with a method that writes (any but GET and HEAD, ofs-5uz.9): it goes out on Offstage's own route, which none
+    /// of the page's layers reaches.
+    case writeFetch = "fetch requests that write (any method but GET and HEAD)"
 }
 
 /// A session's read-only state, as the engine has it.

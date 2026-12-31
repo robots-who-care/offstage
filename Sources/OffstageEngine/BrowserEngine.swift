@@ -128,6 +128,20 @@ public protocol BrowserEngine: AnyObject, Sendable {
     /// - A held dialog refuses it with `blockedByDialog`, like every call that needs the page.
     func pdf(_ area: PDFArea, in tab: TabID, timeout: Duration) async throws(EngineError) -> PDFCapture
 
+    /// One HTTP request through the session's login (`FetchRequest`; docs/architecture.md, "The fetch tool"). A target with
+    /// the tab's page's origin is fetched from that page, in a script world of the engine's own, so the browser attaches the
+    /// page's cookies and no value passes through Offstage (`FetchRoute.page`); any other target (or a tab with no page) on a
+    /// connection of the engine's own with copies of the session's cookies for the target's address, following redirects on
+    /// that host only (`FetchRoute.copiedCookies`). Cookie values and credential header values never leave the engine.
+    ///
+    /// - The request is checked by `FetchRules.check` first (`invalidRequest`).
+    /// - A read-only session refuses a method that writes with `readOnly(.writeFetch)`, before anything is sent.
+    /// - A fill lock on the tab, or on a tab its page can reach, refuses the call with `fillLocked`, and so does a lock that
+    ///   engaged while it ran: a server can echo what a page saved of a filled secret.
+    /// - A held dialog refuses the page route with `blockedByDialog`; the person's window refuses either with `humanActive`.
+    /// - No response is `requestFailed`; `timeout` is `timedOut`.
+    func fetch(_ request: FetchRequest, in tab: TabID, timeout: Duration) async throws(EngineError) -> FetchResponse
+
     // MARK: State and lifetime
 
     /// Captures what is needed to rebuild the session later: cookies and tab URLs.
@@ -293,6 +307,11 @@ extension BrowserEngine {
     /// An engine that renders no pages makes no PDF.
     public func pdf(_ area: PDFArea, in tab: TabID, timeout: Duration) async throws(EngineError) -> PDFCapture {
         throw .capabilityUnavailable("this engine cannot make PDFs")
+    }
+
+    /// An engine without a network route of its own fetches nothing.
+    public func fetch(_ request: FetchRequest, in tab: TabID, timeout: Duration) async throws(EngineError) -> FetchResponse {
+        throw .capabilityUnavailable("this engine cannot fetch")
     }
 
     /// An engine that does not watch its pages has no console.

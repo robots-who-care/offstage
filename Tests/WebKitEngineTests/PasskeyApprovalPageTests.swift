@@ -34,6 +34,7 @@ struct PasskeyApprovalPageTests {
     @MainActor
     struct Rig {
         let engine: WebKitEngine
+        let session: SessionID
         let tab: TabID
         let server: FixtureServer
         let approvals: PersonApprovals
@@ -81,6 +82,19 @@ struct PasskeyApprovalPageTests {
             return (answer, question)
         }
 
+        /// Passkey notices of the session, taken as a reply takes them, until `count` have come or 5 s pass (a step reaches
+        /// the session through the main queue, so it can land just after the page's answer).
+        func passkeyNotices(count: Int = 1) async throws -> [PasskeyNotice] {
+            var found: [PasskeyNotice] = []
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(5)
+            while found.count < count, clock.now < deadline {
+                for case .passkey(let step) in try await engine.takePageNotices(in: session).events { found.append(step) }
+                if found.count < count { try await Task.sleep(for: .milliseconds(10)) }
+            }
+            return found
+        }
+
         func stop(sourceLocation: SourceLocation = #_sourceLocation) async {
             try? await engine.closeTab(tab)
             server.stop()
@@ -105,7 +119,7 @@ struct PasskeyApprovalPageTests {
             let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
             let tab = try await engine.openTab(in: session)
             try engine.webView(of: tab).configuration.userContentController.add(try await ReaderPage.fence())
-            return Rig(engine: engine, tab: tab, server: server, approvals: approvals, items: items, vault: vault)
+            return Rig(engine: engine, session: session, tab: tab, server: server, approvals: approvals, items: items, vault: vault)
         } catch {
             server.stop()
             throw error
@@ -193,6 +207,92 @@ struct PasskeyApprovalPageTests {
         #expect(ContinuousClock.now - started < .seconds(10))
         #expect(rig.approvals.pending().isEmpty)
         #expect(rig.items.items.isEmpty)
+        await rig.stop()
+    }
+
+    // MARK: Notices to the agent (ofs-5uz.34)
+
+    @Test("a request that waits is said once on the next reply, its outcome once after, with the site and nothing of the key",
+          .runLimit(.minutes(1)))
+    func noticesWaitingThenOutcome() async throws {
+        let rig = try await rig()
+        try await rig.load()
+        // Waiting: asked, nobody answered yet.
+        let pending = Task { @MainActor in try JSONSerialization.data(withJSONObject: try await rig.register()) }
+        var question: PendingApproval?
+        for _ in 0..<1000 where question == nil {
+            question = rig.approvals.pending().first
+            if question == nil { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        let waiting = try await rig.passkeyNotices()
+        #expect(waiting.map(\.phase) == [.waiting], "\(waiting)")
+        #expect(waiting.first?.relyingPartyID == "localhost" && waiting.first?.action == .create && waiting.first?.tab == rig.tab)
+        let lines = PageNoticeText.notices(for: PageNotices(events: waiting.map { .passkey($0) }), actingOn: rig.tab)
+        #expect(lines.first?.line.contains("waiting for the person's approval in Offstage's menu bar menu") == true)
+        #expect(lines.first?.pageText?.contains("localhost") == true)
+        // Not repeated: nothing more until the outcome.
+        #expect(try await rig.engine.takePageNotices(in: rig.session).events.isEmpty)
+
+        rig.approvals.answer(try #require(question).id, with: .deny)
+        _ = try await pending.value
+        let denied = try await rig.passkeyNotices()
+        #expect(denied.map(\.phase) == [.ended(.denied)], "\(denied)")
+        #expect(try await rig.passkeyNotices(count: 1).isEmpty, "the outcome is said once")
+        await rig.stop()
+    }
+
+    @Test("an outcome that comes before any reply replaces its waiting notice: created, signed in, denied, timed out, paused, no passkey",
+          .runLimit(.minutes(1)))
+    func noticesOutcomes() async throws {
+        let pause = PasskeyPauseSwitch()
+        let approvals = PersonApprovals(timeLimit: .seconds(2), isPaused: { pause.isOn })
+        let rig = try await rig(approvals: approvals, pause: pause)
+        try await rig.load()
+
+        // No passkey yet: a sign-in is refused before anybody is asked.
+        _ = try await rig.answering(nil, within: .milliseconds(200)) { try await rig.signIn() }
+        #expect(try await rig.passkeyNotices().map(\.phase) == [.ended(.noPasskey)])
+
+        let (registration, _) = try await rig.answering(.allowOnce) { try await rig.register() }
+        #expect(registration["error"] == nil, "\(registration)")
+        #expect(try await rig.passkeyNotices().map(\.phase) == [.ended(.created)], "no waiting notice is left behind")
+
+        let (signIn, _) = try await rig.answering(.allowOnce) { try await rig.signIn() }
+        #expect(signIn["error"] == nil, "\(signIn)")
+        let signed = try await rig.passkeyNotices()
+        #expect(signed.map(\.phase) == [.ended(.signedIn)] && signed.first?.action == .signIn, "\(signed)")
+
+        _ = try await rig.answering(.deny) { try await rig.signIn() }
+        #expect(try await rig.passkeyNotices().map(\.phase) == [.ended(.denied)])
+
+        _ = try await rig.answering(nil, within: .seconds(5)) { try await rig.signIn() }
+        #expect(try await rig.passkeyNotices().map(\.phase) == [.ended(.timedOut)])
+
+        pause.set(true)
+        approvals.pauseBegan()
+        _ = try await rig.answering(nil, within: .milliseconds(200)) { try await rig.signIn() }
+        #expect(try await rig.passkeyNotices().map(\.phase) == [.ended(.paused)])
+
+        // Whatever the notices say, no credential ID, user handle or key is in them.
+        let spelled = String(describing: signed) + String(describing: registration["rawId"] ?? "")
+        #expect(!Self.secretSpellings(rig.items).contains { spelled.contains($0) })
+        await rig.stop()
+    }
+
+    @Test("a click on the loopback fixture page that starts a request shows on the session's next notices, then its outcome",
+          .runLimit(.minutes(1)))
+    func noticesOnFixturePage() async throws {
+        let rig = try await rig()
+        _ = try await rig.engine.navigate(rig.tab, to: .url(URL(string: "\(rig.origin)/passkey.html")!), timeout: .seconds(30))
+        _ = try await rig.page("document.getElementById('register').click(); return {};", [:])
+        var question: PendingApproval?
+        for _ in 0..<1000 where question == nil {
+            question = rig.approvals.pending().first
+            if question == nil { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        #expect(try await rig.passkeyNotices().map(\.phase) == [.waiting])
+        rig.approvals.answer(try #require(question).id, with: .allowOnce)
+        #expect(try await rig.passkeyNotices().map(\.phase) == [.ended(.created)])
         await rig.stop()
     }
 

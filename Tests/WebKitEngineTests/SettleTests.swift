@@ -531,11 +531,17 @@ struct SettleTests {
             </script></body>
             """)
         inline("settle-quiet-parent.html", "<!doctype html><title>quiet parent</title><body><p>static</p><iframe src='http://localhost:\(second.port)/settle-busy-child.html'></iframe></body>")
+        let loadStarted = ContinuousClock.now
         try await load("settle-quiet-parent.html", in: rig)
+        let waitStarted = ContinuousClock.now
         let outcome = try await rig.engine.waitForSettle(in: rig.tab, SettleRequest(signals: [.dom], quietWindow: Self.window, cap: .seconds(10)))
         #expect(outcome.isSettled && outcome.framesRead == 2 && outcome.framesOmitted == 0, "\(outcome)")
-        // Eight changes 200 ms apart, the first 200 ms after load: the frame was busy for about 1.6 s.
-        #expect(outcome.elapsed >= .milliseconds(1400) + Self.window, "settled after \(outcome.elapsed)")
+        // Eight changes 200 ms apart, the first 200 ms after the frame's script ran: the frame was busy for about 1.6 s.
+        // The elapsed time counts from the wait's start, which can come long after the frame's script ran (the load
+        // returns, and the test resumes behind other suites' main-actor work), so the bound counts from before the load
+        // began: the frame cannot have started earlier.
+        let sinceLoadStarted = loadStarted.duration(to: waitStarted) + outcome.elapsed
+        #expect(sinceLoadStarted >= .milliseconds(1400) + Self.window, "settled after \(outcome.elapsed), \(sinceLoadStarted) after the load began")
         await finish(rig)
     }
 

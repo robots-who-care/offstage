@@ -39,6 +39,11 @@ enum SurfaceReports {
                                                             attribution: attribution)))
         }
 
+        /// Queues a passkey request's step for the session's next reply (ofs-5uz.34).
+        func report(_ passkey: PasskeyNotice) {
+            policies?.record(.passkey(passkey))
+        }
+
         /// A call into the tab's page begins (`WebKitSession.whileUnblocked`).
         func pageCallBegan() { openPageCalls += 1 }
 

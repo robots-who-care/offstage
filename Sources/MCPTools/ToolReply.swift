@@ -55,12 +55,17 @@ public struct ReplyAttachment: Sendable, Equatable {
     /// What one line of the inline body is, plural, for the line that says the body was cut
     /// ("interactive elements in view").
     public var inlineItems: String
+    /// When set, the contract ends the inline body with the attachment's first this many characters (Unicode scalars), cut
+    /// from the text after redaction, so a secret cut in two by the preview's end is still replaced (the fetch tool's body
+    /// preview, ofs-5uz.9). Nil: no preview.
+    public var previewLength: Int?
 
-    public init(text: String, label: String, contents: String, inlineItems: String) {
+    public init(text: String, label: String, contents: String, inlineItems: String, previewLength: Int? = nil) {
         self.text = text
         self.label = label
         self.contents = contents
         self.inlineItems = inlineItems
+        self.previewLength = previewLength
     }
 }
 

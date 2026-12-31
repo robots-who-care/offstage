@@ -292,6 +292,12 @@ final class WebKitSession: TabLifecycleHandling {
             notices[index] = .writeRefused(queued)
             return
         }
+        // A passkey request that ended before any reply replaces its waiting notice (ofs-5uz.34).
+        if case .passkey(let step) = notice, case .ended = step.phase {
+            notices.removeAll { queued in
+                if case .passkey(let earlier) = queued, case .waiting = earlier.phase { step.isStep(of: earlier) } else { false }
+            }
+        }
         guard notices.count < Self.maximumNotices else {
             droppedNotices += 1
             return

@@ -41,16 +41,25 @@ public struct PasskeyPersonApproval: PasskeyApproving {
     }
 
     public func approve(_ request: PasskeyApprovalRequest) async -> Bool {
+        await decide(request) == .allowed
+    }
+
+    public func decide(_ request: PasskeyApprovalRequest) async -> PasskeyApprovalDecision {
         if isPaused() {
             log("approval: a passkey request came while every session is paused, so it was refused")
-            return false
+            return .paused
         }
         guard let session = await session() else {
             log("approval: a passkey request came from a browser that belongs to no Claude session, so it was refused")
-            return false
+            return .noSession
         }
-        if case .allowed = await approver.ask(Self.question(for: request, session: session)) { return true }
-        return false
+        switch await approver.ask(Self.question(for: request, session: session)) {
+        case .allowed: return .allowed
+        case .denied: return .denied
+        case .timedOut: return .timedOut
+        case .paused: return .paused
+        case .sessionEnded, .canceled: return .canceled
+        }
     }
 
     /// What an allow for the session covers: signing in to one site. Creation has a subject of its own, never remembered,

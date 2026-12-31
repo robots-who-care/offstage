@@ -150,11 +150,14 @@ enum ToolSchemas {
         "tab": tab,
     ], required: ["script"])
 
+    /// The fetch tool (ofs-5uz.9). No `timeoutMs`: a request gets `FetchTool.timeout`. `method` stays a plain string (any
+    /// case); the tool names the methods it takes when one is wrong.
     private static let fetch = object([
-        "url": string("The address to request."),
-        "method": string("The HTTP method. Defaults to GET."),
-        "headers": ["type": "object", "additionalProperties": ["type": "string"], "description": "Request headers."],
-        "body": string("The request body."),
+        "url": string("An http or https address, or a path on the tab's page (/api/me)."),
+        "method": string("GET (the default), HEAD, POST, PUT, PATCH, DELETE or OPTIONS."),
+        "headers": ["type": "object", "additionalProperties": ["type": "string"],
+                    "description": "Request headers. No Cookie or Authorization: the login comes from the session."],
+        "body": string("The request body, for methods other than GET and HEAD. Give its Content-Type in headers."),
         "tab": tab,
     ], required: ["url"])
 

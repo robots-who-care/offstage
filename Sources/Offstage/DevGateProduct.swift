@@ -331,6 +331,9 @@ final class DevGateProduct {
             case .fileChooserDismissed(let chooser, let reason): ["kind": "fileChooserDismissed", "id": chooser.id, "reason": reason.rawValue]
             case .download(let report): ["kind": "download", "id": report.id]
             case .pageReloaded: ["kind": "pageReloaded"]
+            case .passkey(let step):
+                ["kind": "passkey", "action": step.action.rawValue, "site": step.relyingPartyID,
+                 "phase": { if case .ended(let result) = step.phase { result.rawValue } else { "waiting" } }()]
             case .writeRefused(let refusal):
                 ["kind": "writeRefused", "route": refusal.route.rawValue, "method": refusal.method ?? NSNull(),
                  "layer": refusal.layer.rawValue, "wentOut": refusal.wentOut, "count": refusal.count]

@@ -384,9 +384,10 @@ extension ClipboardTests {
     }
 
     /// A read still counts while it is open, and a read that failed counts as a call that may act: a write another
-    /// session's page makes meanwhile stays withheld from both. The reader's page keeps its main thread busy for 5 s from
+    /// session's page makes meanwhile stays withheld from both. The reader's page keeps its main thread busy for 10 s from
     /// 16.5 s after it loaded (past its navigation's activity window), so a read sent then stays open while the other
-    /// session acts; then a read with a 1 ms timeout fails, leaving its script queued in WebKit.
+    /// session acts, and a read with a 6 s timeout fails at its timeout, whatever the load: the page cannot answer while
+    /// it is busy. The failed read leaves its script queued in WebKit.
     @Test("a write while another session's read is open, or soon after its read failed, is withheld from both",
           .runLimit(.minutes(1)))
     func writeDuringOpenRead() async throws {
@@ -394,42 +395,35 @@ extension ClipboardTests {
         let server = try await ClipboardServer.start()
         let untouched = Untouched()
         let reader = try await Rig.make(engine: engine, server: server, untouched: untouched,
-                                        page: "clipboard-read-window.html?ticker=off&busyAt=16500&busyFor=5000")
+                                        page: "clipboard-read-window.html?ticker=off&busyAt=16500&busyFor=10000")
         let readerNavigated = ContinuousClock.now
         let writer = try await Rig.make(engine: engine, server: server, untouched: untouched, page: "clipboard-read-window.html?ticker=off")
         try await writer.read()
         let copy = try writer.ref("Copy now")
         try await Task.sleep(until: readerNavigated + ClipboardCapture.activityWindow + .seconds(2), clock: .continuous)
 
-        // Open: the read waits for the busy page while the writer acts.
+        // Open: the read waits for the busy page while the writer acts, and fails at its timeout.
         let readStarted = ContinuousClock.now
-        async let pendingRead = reader.engine.read(reader.tab, as: .text, timeout: .seconds(20))
+        async let pendingRead = Self.failure(of: reader.engine, tab: reader.tab, timeout: .seconds(6))
         try await Task.sleep(for: .milliseconds(500))
         let actStarted = ContinuousClock.now
         let whileOpen = try await writer.perform(.click(.ref(copy)))
         let actEnded = ContinuousClock.now
-        _ = try await pendingRead
+        let readFailure = await pendingRead
         let readEnded = ContinuousClock.now
         let readerFirst = try await reader.engine.takePageNotices(in: reader.session)
         let writerFirst = try await writer.engine.takePageNotices(in: writer.session)
         print("CLIPBOARD-RECORD during an open read: read \(Self.milliseconds(readStarted.duration(to: readEnded))) ms, the action from "
             + "\(Self.milliseconds(readStarted.duration(to: actStarted))) to \(Self.milliseconds(readStarted.duration(to: actEnded))) ms into it; "
             + "writer's outcome \(whileOpen.clipboardWrites), withheld: writer \(writerFirst.withheldClipboardWrites), reader \(readerFirst.withheldClipboardWrites)")
+        if case .timedOut = readFailure {} else { Issue.record("the read of a busy page did not time out: \(String(describing: readFailure))") }
         #expect(actEnded < readEnded, "the read ended before the action did, so the write may have come after it")
         #expect(whileOpen.clipboardWrites.isEmpty, "the write was given to the writer while the reader's read was open")
         #expect(writerFirst.clipboardWrites.isEmpty && writerFirst.withheldClipboardWrites == 1)
         #expect(readerFirst.clipboardWrites.isEmpty && readerFirst.withheldClipboardWrites == 1)
 
-        // Failed: a read that gives up at once leaves its script queued; the reader counts as a call that may act.
-        try await Task.sleep(for: ClipboardCapture.readGrace + .milliseconds(500))
-        do {
-            _ = try await reader.engine.read(reader.tab, as: .text, timeout: .milliseconds(1))
-            Issue.record("a read with a 1 ms timeout returned")
-        } catch .timedOut {
-        } catch {
-            Issue.record("the 1 ms read failed otherwise: \(error)")
-        }
-        let failedAt = ContinuousClock.now
+        // Failed: the read that just timed out counts as a call that may act, for the whole activity window.
+        let failedAt = readEnded
         try await Task.sleep(for: ClipboardCapture.readGrace + .milliseconds(500))
         let afterFailed = try await writer.perform(.click(.ref(copy)))
         let readerSecond = try await reader.engine.takePageNotices(in: reader.session)
@@ -441,6 +435,16 @@ extension ClipboardTests {
         await writer.finish()
         await reader.finish()
         server.stop()
+    }
+
+    /// What a text read of `tab` fails with, nil when it returned.
+    static func failure(of engine: WebKitEngine, tab: TabID, timeout: Duration) async -> EngineError? {
+        do {
+            _ = try await engine.read(tab, as: .text, timeout: timeout)
+            return nil
+        } catch {
+            return error
+        }
     }
 
     static func milliseconds(_ duration: Duration) -> Int {

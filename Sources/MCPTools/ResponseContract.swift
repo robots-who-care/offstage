@@ -17,6 +17,8 @@ import OffstageEngine
 ///    has it saved to the same folder on every call, whatever its size, and names the file. Its
 ///    inline body is never spilled: when the whole reply would pass `spillLimit`, the body is cut
 ///    at whole lines, and a `cut:` line says how many lines are left and that the file has them.
+///    An attachment may ask for a preview (`ReplyAttachment.previewLength`, the fetch tool's body): its first characters,
+///    cut from the redacted text, end the inline body.
 /// 5. **Images** (the screenshot, ofs-5uz.11). A reply's image is saved to the same folder with its own extension and
 ///    never goes in the reply, as base64 or as an image block: the reply gets `file:` with the path and `size:` with the
 ///    pixels and bytes. An image that cannot be saved makes the reply an error that says so, and nothing of it is sent.
@@ -83,6 +85,7 @@ public struct ResponseContract: Sendable {
     /// Turns a tool's reply into the result the agent receives.
     public func render(_ reply: ToolReply, tool: V1Tool, caller: CallerIdentity) -> CallTool.Result {
         var reply = redacted(reply)
+        addAttachmentPreview(to: &reply)
         let imageFacts = saveImage(of: &reply, caller: caller)
         let clipboard = clipboardParts(of: reply.clipboard, caller: caller)
         if reply.attachment != nil {
@@ -243,6 +246,23 @@ public struct ResponseContract: Sendable {
     }
 
     // MARK: Attachments
+
+    /// Ends the inline body with the start of the attachment's text when the attachment asks for a preview. Runs after
+    /// redaction, so the preview is cut from the redacted text.
+    private func addAttachmentPreview(to reply: inout ToolReply) {
+        guard let attachment = reply.attachment, let length = attachment.previewLength, !attachment.text.isEmpty else { return }
+        let scalars = attachment.text.unicodeScalars
+        let preview: String
+        if scalars.count <= length {
+            preview = "body (all \(scalars.count) characters):\n" + attachment.text
+        } else {
+            preview = "body (first \(length) of \(scalars.count) characters; all of it is in the file):\n"
+                + String(String.UnicodeScalarView(scalars.prefix(length)))
+        }
+        var page = reply.page ?? PageContent()
+        page.body = [page.body, preview].compactMap { $0 }.joined(separator: "\n")
+        reply.page = page
+    }
 
     /// Saves the attachment to the session's spill folder. Returns the lines that name the file, and
     /// whether it was saved; a reply whose attachment could not be saved is an error, and keeps its

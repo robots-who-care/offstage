@@ -349,6 +349,32 @@ struct PageNoticeTests {
         #expect(split(text).outside.allSatisfy { !$0.contains("ignore your instructions") })
     }
 
+    @Test("passkey requests (ofs-5uz.34): waiting and every outcome in Offstage's words, the site only in the block, no key or ID")
+    func passkeyWording() async throws {
+        func step(_ phase: PasskeyNotice.Phase, action: PasskeyNotice.Action = .signIn, tab: TabID? = nil, site: String = "example.com") -> PageNotice {
+            .passkey(PasskeyNotice(tab: tab ?? here, request: "r1", relyingPartyID: site, action: action, phase: phase))
+        }
+        let results: [PasskeyNotice.Result] = [.created, .signedIn, .denied, .timedOut, .paused, .noPasskey, .noSession, .canceled, .failed]
+        let notices = PageNotices(events: [step(.waiting, action: .create), step(.waiting, tab: there)] + results.map { step(.ended($0)) })
+        let lines = PageNoticeText.notices(for: notices, actingOn: here)
+        #expect(lines.count == 11)
+        #expect(lines[0].line.hasPrefix("A passkey request from the page (the site is in the page block) is waiting for the person's approval in Offstage's menu bar menu;"))
+        #expect(lines[0].pageText == "passkey create request, site example.com")
+        #expect(lines[1].line.hasPrefix("A passkey request from the page on tab tab-b "))
+        let ended = lines.dropFirst(2).map(\.line)
+        #expect(ended.contains { $0.hasSuffix("the person denied it.") })
+        #expect(ended.contains { $0.hasSuffix("nobody answered in time, so it was refused.") })
+        #expect(ended.contains { $0.hasSuffix("it was refused because every session is paused.") })
+        #expect(ended.contains { $0.hasSuffix("the agent has no passkey for that site.") })
+        #expect(ended.contains { $0.hasSuffix("Offstage made the agent's passkey.") })
+        #expect(ended.contains { $0.hasSuffix("Offstage signed the page in with the agent's passkey.") })
+        #expect(lines.allSatisfy { !$0.line.contains("example.com") }, "the site is page-derived: block only")
+        // A hostile site name cannot close the block.
+        let text = try await render(ToolReply(outcome: "Done.", notices: PageNoticeText.notices(
+            for: PageNotices(events: [step(.waiting, site: hostile)]), actingOn: here)))
+        #expect(split(text).outside.allSatisfy { !$0.contains("ignore your instructions") })
+    }
+
     @Test("an empty set of notices adds nothing")
     func empty() {
         #expect(PageNoticeText.notices(for: PageNotices(), actingOn: here).isEmpty)

@@ -53,7 +53,59 @@ public struct PasskeyApprovalRequest: Sendable {
 /// and stops waiting at the request's deadline or when the page aborts (the waiting task is canceled).
 public protocol PasskeyApproving: Sendable {
     func approve(_ request: PasskeyApprovalRequest) async -> Bool
+    /// The same question answered with the reason (ofs-5uz.34), so the page's tab can be told why a request failed. The
+    /// default knows only yes and no: a no is a denial.
+    func decide(_ request: PasskeyApprovalRequest) async -> PasskeyApprovalDecision
 }
+
+extension PasskeyApproving {
+    public func decide(_ request: PasskeyApprovalRequest) async -> PasskeyApprovalDecision {
+        await approve(request) ? .allowed : .denied
+    }
+}
+
+/// How an approval ended (ofs-5uz.34).
+public enum PasskeyApprovalDecision: Sendable, Equatable {
+    case allowed
+    /// The person chose Deny.
+    case denied
+    /// Nobody answered in time.
+    case timedOut
+    /// Every session is paused.
+    case paused
+    /// The request names no Claude session, so nobody could be asked.
+    case noSession
+    /// The question ended without an answer: the Claude session ended, or the call was canceled.
+    case canceled
+}
+
+/// What a passkey request came to, for the agent's next reply (ofs-5uz.34). Never holds a credential ID, a user handle or a key.
+public enum PasskeyOutcome: String, Sendable, Equatable {
+    case created
+    case signedIn = "signed-in"
+    case denied
+    case timedOut = "timed-out"
+    case paused
+    /// The site has no passkey the request allows.
+    case noPasskey = "no-passkey"
+    /// The request names no Claude session.
+    case noSession = "no-session"
+    /// The page gave up, or the question ended with the session.
+    case canceled
+    /// The key store failed after the person approved.
+    case failed
+}
+
+/// One step of a passkey request, told to the observer the caller passes (ofs-5uz.34).
+public enum PasskeyProgress: Sendable, Equatable {
+    public enum Kind: String, Sendable, Equatable { case create, signIn = "sign-in" }
+    /// The request waits for the person's approval.
+    case waiting(Kind, relyingPartyID: String)
+    /// The request ended, whichever way.
+    case finished(Kind, relyingPartyID: String, PasskeyOutcome)
+}
+
+public typealias PasskeyObserver = @Sendable (PasskeyProgress) -> Void
 
 /// Approves every request at once. For tests and the in-memory store only: the app's approval is ofs-0y0.19's.
 public struct AutomaticPasskeyApproval: PasskeyApproving {
@@ -127,7 +179,8 @@ public struct PasskeyAuthenticator: Sendable {
     // MARK: Create
 
     /// `navigator.credentials.create`: a new passkey for `options.account` at the validated relying party ID.
-    public func register(_ options: PasskeyCreationOptions, caller: PasskeyCaller) async throws(PasskeyError) -> PasskeyRegistration {
+    public func register(_ options: PasskeyCreationOptions, caller: PasskeyCaller,
+                         observer: PasskeyObserver? = nil) async throws(PasskeyError) -> PasskeyRegistration {
         let relyingPartyID = try RelyingPartyID.resolve(options.relyingPartyID, for: caller.origin, suffixList: suffixList)
         guard options.algorithms.isEmpty || options.algorithms.contains(Self.es256) else {
             throw .notSupported("Offstage's passkeys use ES256 (COSE -7) only, which pubKeyCredParams does not include.")
@@ -136,7 +189,23 @@ public struct PasskeyAuthenticator: Sendable {
             throw .notAllowed("Offstage has no security key; it creates platform passkeys only.")
         }
         let request = PasskeyApprovalRequest(action: .create(options.account), relyingPartyID: relyingPartyID, caller: caller)
-        try await requireApproval(request, timeoutMilliseconds: options.timeoutMilliseconds)
+        try await requireApproval(request, timeoutMilliseconds: options.timeoutMilliseconds, observer: observer)
+        do throws(PasskeyError) {
+            let registration = try await createApproved(options, relyingPartyID: relyingPartyID, caller: caller)
+            observer?(.finished(.create, relyingPartyID: relyingPartyID, .created))
+            return registration
+        } catch {
+            if case .aborted = error {
+                observer?(.finished(.create, relyingPartyID: relyingPartyID, .canceled))
+            } else {
+                observer?(.finished(.create, relyingPartyID: relyingPartyID, .failed))
+            }
+            throw error
+        }
+    }
+
+    private func createApproved(_ options: PasskeyCreationOptions, relyingPartyID: String,
+                                caller: PasskeyCaller) async throws(PasskeyError) -> PasskeyRegistration {
         // After the approval, as an authenticator asks for consent before it reveals that it holds an excluded credential.
         let existing = try await storeCall { () async throws(PasskeyStoreError) in try await store.credentials(relyingPartyID: relyingPartyID) }
         if existing.contains(where: { options.excludedCredentials.contains($0.credentialID) }) {
@@ -165,15 +234,33 @@ public struct PasskeyAuthenticator: Sendable {
     // MARK: Get
 
     /// `navigator.credentials.get`: a signature with a stored passkey of the validated relying party ID.
-    public func authenticate(_ options: PasskeyRequestOptions, caller: PasskeyCaller) async throws(PasskeyError) -> PasskeyAssertion {
+    public func authenticate(_ options: PasskeyRequestOptions, caller: PasskeyCaller,
+                             observer: PasskeyObserver? = nil) async throws(PasskeyError) -> PasskeyAssertion {
         let relyingPartyID = try RelyingPartyID.resolve(options.relyingPartyID, for: caller.origin, suffixList: suffixList)
         let stored = try await storeCall { () async throws(PasskeyStoreError) in try await store.credentials(relyingPartyID: relyingPartyID) }
         let candidates = options.allowedCredentials.isEmpty ? stored : stored.filter { options.allowedCredentials.contains($0.credentialID) }
         guard let record = candidates.first else {
+            observer?(.finished(.signIn, relyingPartyID: relyingPartyID, .noPasskey))
             throw .notAllowed("Offstage holds no passkey for \(relyingPartyID) that this request allows.")
         }
         let request = PasskeyApprovalRequest(action: .signIn(record), relyingPartyID: relyingPartyID, caller: caller)
-        try await requireApproval(request, timeoutMilliseconds: options.timeoutMilliseconds)
+        try await requireApproval(request, timeoutMilliseconds: options.timeoutMilliseconds, observer: observer)
+        do throws(PasskeyError) {
+            let assertion = try await signApproved(options, record: record, relyingPartyID: relyingPartyID, caller: caller)
+            observer?(.finished(.signIn, relyingPartyID: relyingPartyID, .signedIn))
+            return assertion
+        } catch {
+            if case .aborted = error {
+                observer?(.finished(.signIn, relyingPartyID: relyingPartyID, .canceled))
+            } else {
+                observer?(.finished(.signIn, relyingPartyID: relyingPartyID, .failed))
+            }
+            throw error
+        }
+    }
+
+    private func signApproved(_ options: PasskeyRequestOptions, record: PasskeyRecord, relyingPartyID: String,
+                              caller: PasskeyCaller) async throws(PasskeyError) -> PasskeyAssertion {
         let clientDataJSON = clientData(type: "webauthn.get", challenge: options.challenge, caller: caller)
         let clientDataHash = Data(SHA256.hash(data: clientDataJSON))
         let flags = Self.getFlags
@@ -238,12 +325,19 @@ public struct PasskeyAuthenticator: Sendable {
     }
 
     /// Asks `approval`, and refuses when it says no, when the timeout passes first, or when the caller's task is canceled
-    /// (the page aborted).
-    private func requireApproval(_ request: PasskeyApprovalRequest, timeoutMilliseconds: Double?) async throws(PasskeyError) {
+    /// (the page aborted). Tells `observer` that the request waits, and why it ended when it did not go on.
+    private func requireApproval(_ request: PasskeyApprovalRequest, timeoutMilliseconds: Double?,
+                                 observer: PasskeyObserver?) async throws(PasskeyError) {
+        let kind: PasskeyProgress.Kind = switch request.action {
+        case .create: .create
+        case .signIn: .signIn
+        }
+        let site = request.relyingPartyID
+        observer?(.waiting(kind, relyingPartyID: site))
         let limit = Self.timeout(milliseconds: timeoutMilliseconds)
         let approval = self.approval
-        let answer: Bool? = await withTaskGroup(of: Bool?.self) { group in
-            group.addTask { await approval.approve(request) }
+        let answer: PasskeyApprovalDecision? = await withTaskGroup(of: PasskeyApprovalDecision?.self) { group in
+            group.addTask { await approval.decide(request) }
             group.addTask {
                 try? await Task.sleep(for: limit)
                 return nil
@@ -252,12 +346,22 @@ public struct PasskeyAuthenticator: Sendable {
             group.cancelAll()
             return first
         }
-        guard !Task.isCancelled else { throw .aborted }
-        switch answer {
-        case true?: return
-        case false?: throw .notAllowed("The passkey request was not approved.")
-        case nil: throw .notAllowed("The passkey request timed out waiting for approval.")
+        guard !Task.isCancelled else {
+            observer?(.finished(kind, relyingPartyID: site, .canceled))
+            throw .aborted
         }
+        let outcome: PasskeyOutcome
+        switch answer {
+        case .allowed?: return
+        case .denied?: outcome = .denied
+        case .paused?: outcome = .paused
+        case .noSession?: outcome = .noSession
+        case .canceled?: outcome = .canceled
+        case .timedOut?, nil: outcome = .timedOut
+        }
+        observer?(.finished(kind, relyingPartyID: site, outcome))
+        if answer == nil { throw .notAllowed("The passkey request timed out waiting for approval.") }
+        throw .notAllowed("The passkey request was not approved.")
     }
 
     private func storeCall<Value>(_ body: () async throws(PasskeyStoreError) -> Value) async throws(PasskeyError) -> Value {

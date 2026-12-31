@@ -128,6 +128,8 @@ public enum PageNoticeText {
             return download(report, actingOn: tab)
         case .writeRefused(let refusal):
             return ReadOnlyText.notice(refusal, actingOn: tab)
+        case .passkey(let step):
+            return passkey(step, actingOn: tab)
         case .pageReloaded(let reloaded, .abandonedScriptCall(let seconds)):
             let place = reloaded == tab ? "on this tab" : "on tab \(reloaded)"
             return ReplyNotice(line: "The page \(place) was loaded again: a script call that had timed out was still running in it "
@@ -138,6 +140,36 @@ public enum PageNoticeText {
                 + "repeatable script, and that run's call was still open in the old document \(seconds) s after the navigation "
                 + "and " + reloadedTail)
         }
+    }
+
+    // MARK: Passkey requests (ofs-5uz.34)
+
+    /// A page's passkey request, waiting or ended. Offstage's sentence names no site: the relying party ID is derived from
+    /// the page's origin, so it goes in the page block with the action. Nothing else of the request is named, and no
+    /// credential ID, user handle or key is ever known here.
+    static func passkey(_ step: PasskeyNotice, actingOn tab: TabID?) -> ReplyNotice {
+        let place = step.tab == tab ? "the page" : "the page on tab \(step.tab)"
+        let wants = step.action == .create ? "make a passkey" : "sign in with the agent's passkey"
+        let line: String
+        switch step.phase {
+        case .waiting:
+            line = "A passkey request from \(place) (the site is in the page block) is waiting for the person's approval in Offstage's menu bar menu; "
+                + "the page's own call stays pending until they answer or the request's time limit passes."
+        case .ended(let result):
+            let outcome = switch result {
+            case .created: "Offstage made the agent's passkey."
+            case .signedIn: "Offstage signed the page in with the agent's passkey."
+            case .denied: "the person denied it."
+            case .timedOut: "nobody answered in time, so it was refused."
+            case .paused: "it was refused because every session is paused."
+            case .noPasskey: "the agent has no passkey for that site."
+            case .noSession: "it was refused because this browser belongs to no Claude session."
+            case .canceled: "it ended without an answer (the page gave up or the session ended)."
+            case .failed: "it could not be completed (the passkey store failed)."
+            }
+            line = "A passkey request from \(place) to \(wants) ended: \(outcome)"
+        }
+        return ReplyNotice(line: line, pageText: "passkey \(step.action.rawValue) request, site \(limited(step.relyingPartyID, to: 100))")
     }
 
     /// The end of a reload notice, the same for every cause.
