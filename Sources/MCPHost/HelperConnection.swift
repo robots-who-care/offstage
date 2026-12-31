@@ -23,7 +23,13 @@ struct HostContext: Sendable {
     /// Called with a connection's number after its helper went away and the ledger recorded the detach; the service
     /// passes the registry's `connectionEnded`, which deletes that connection's own spill folder. Must only schedule work.
     var connectionEnded: @Sendable (Int) -> Void = { _ in }
+    /// Takes the hand-over of a person's launch from another copy of the app (ofs-y16), with that copy's process; nil
+    /// when this host takes none, and then every hand-over is refused.
+    var handOver: HandOverHandler?
 }
+
+/// Takes a hand-over and answers it. Called off the listener's queue.
+public typealias HandOverHandler = @Sendable (_ request: HandOverRequest, _ peerProcessID: Int) async -> HandOverAcknowledgment
 
 /// Sends frames to a helper over its XPC connection.
 struct XPCPeerChannel: PeerChannel, @unchecked Sendable {
@@ -75,8 +81,8 @@ final class HelperConnection: @unchecked Sendable {
     }
 
     private func handle(_ message: WireMessage, replyingTo event: xpc_object_t) {
-        guard access == .full || message.isPing else {
-            refuse(replyingTo: event)
+        if let refusal = Self.refusal(of: message, access: access) {
+            refuse(refusal, replyingTo: event)
             return
         }
         switch message {
@@ -85,23 +91,66 @@ final class HelperConnection: @unchecked Sendable {
         case .command(let name): answer(command: name, replyingTo: event)
         case .sessionEvent(let sessionEvent): receive(sessionEvent, replyingTo: event)
         case .goodbye: context.logger.error("goodbye from helper pid \(self.peerPID, privacy: .public) ignored: only the app sends it")
+        case .handOver(let request): receive(request, replyingTo: event)
         }
     }
 
-    /// A ping-only peer (the app's own launch check) asked for more than a ping.
-    private func refuse(replyingTo event: xpc_object_t) {
-        context.logger.error("refused a request beyond ping from ping-only peer pid \(self.peerPID, privacy: .public)")
-        if let reply = WireMessage.jsonReply(to: event, json: WireMessage.encode(["error": "this peer may only ping"])) {
+    /// Why a peer with `access` may not send `message`, or nil when it may. The helper gets everything but the hand-over;
+    /// the app's own identity gets `ping` and the hand-over; a ping-only peer gets `ping`.
+    static func refusal(of message: WireMessage, access: PeerAccess) -> String? {
+        switch access {
+        case .full:
+            return message.isHandOver ? "only Offstage itself hands over a launch" : nil
+        case .ownApp:
+            return message.isPing || message.isHandOver ? nil : "this peer may only ping or hand over a launch"
+        case .pingOnly:
+            return message.isPing ? nil : "this peer may only ping"
+        }
+    }
+
+    /// The peer asked for something its access does not cover.
+    private func refuse(_ refusal: String, replyingTo event: xpc_object_t) {
+        context.logger.error("refused a request from pid \(self.peerPID, privacy: .public): \(refusal, privacy: .public)")
+        if let reply = WireMessage.jsonReply(to: event, json: WireMessage.encode(["error": refusal])) {
             xpc_connection_send_message(peer, reply)
+        }
+    }
+
+    // MARK: Hand-over (ofs-y16)
+
+    /// Another copy of the app, one a person started, hands over what it was launched for. The app's handler decides;
+    /// without one the request is refused, so the other copy keeps running rather than exiting with its launch lost.
+    private func receive(_ request: HandOverRequest, replyingTo event: xpc_object_t) {
+        let peerPID = peerPID
+        guard let handOver = context.handOver else {
+            context.logger.error("hand-over from pid \(peerPID, privacy: .public) refused: this host takes none")
+            let refused = HandOverAcknowledgment(accepted: false, appProcessID: Int(getpid()), reason: "this host takes no hand-over")
+            if let reply = WireMessage.jsonReply(to: event, json: WireMessage.encode(refused)) {
+                xpc_connection_send_message(peer, reply)
+            }
+            return
+        }
+        nonisolated(unsafe) let event = event
+        let peer = peer
+        Task {
+            let acknowledgment = await handOver(request, peerPID)
+            if let reply = WireMessage.jsonReply(to: event, json: WireMessage.encode(acknowledgment)) {
+                xpc_connection_send_message(peer, reply)
+            }
         }
     }
 
     // MARK: Hello
 
-    private func receive(_ hello: HelperHello, replyingTo event: xpc_object_t) {
+    private func receive(_ received: HelperHello, replyingTo event: xpc_object_t) {
         guard attachment == nil else {
             context.logger.error("second hello on connection \(self.attachment?.connectionID ?? 0, privacy: .public) ignored")
             return
+        }
+        // A session id of an unexpected shape (ofs-2yx) is dropped, not logged or stored: the helper attaches anonymously.
+        let (hello, refusedID) = received.checkingSessionID()
+        if let refusedID {
+            context.logger.error("hello from pid \(self.peerPID, privacy: .public): session id refused (\(refusedID, privacy: .public)); attached without one")
         }
         let attachment = context.ledger.attach(hello)
         self.attachment = attachment
@@ -141,6 +190,11 @@ final class HelperConnection: @unchecked Sendable {
 
     /// A `SessionStart` hook reported a session id. Replies with what the app did with it.
     private func receive(_ sessionEvent: SessionStartEvent, replyingTo event: xpc_object_t) {
+        guard ClaudeSessionID.isAcceptable(sessionEvent.sessionID) else {
+            refuse("the session id is not a valid Claude session id (letters, digits, - _ . : and at most \(ClaudeSessionID.maximumLength) characters)",
+                   replyingTo: event)
+            return
+        }
         let (result, switches) = context.ledger.applySessionStartClosingBrowsers(sessionEvent)
         closeBrowsers(switches)
         let source = sessionEvent.source
@@ -304,6 +358,11 @@ final class HelperConnection: @unchecked Sendable {
 private extension WireMessage {
     var isPing: Bool {
         if case .command("ping") = self { return true }
+        return false
+    }
+
+    var isHandOver: Bool {
+        if case .handOver = self { return true }
         return false
     }
 }

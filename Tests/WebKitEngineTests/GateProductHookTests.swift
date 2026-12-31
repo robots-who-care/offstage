@@ -24,7 +24,8 @@ struct GateProductHookTests {
         #expect(try engine.refusedFileChoosers(in: tab) == 0)
         let delegate = try #require(try engine.webView(of: tab).uiDelegate as? TabUIDelegate)
         var answers: [[URL]?] = []
-        delegate.refuseFileChooser { answers.append($0) }
+        delegate.fileChoosers.receive(FileChooserRequest(), frame: nil, reply: TabFileChoosers.Reply { answers.append($0) })
+        delegate.fileChoosers.dismissAll(because: .tabClosed)
         #expect(answers.count == 1 && answers.first == .some(nil))
         #expect(try engine.refusedFileChoosers(in: tab) == 1)
         #expect(throws: EngineError.self) { try engine.refusedFileChoosers(in: TabID("no-such-tab")) }

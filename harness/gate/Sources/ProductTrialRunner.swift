@@ -241,11 +241,16 @@ final class ProductTrialRunner {
         return entry
     }
 
-    /// The file input: the chooser must reach the product's delegate, which cancels it at once and counts it.
+    /// The file input: the chooser must reach the product's delegate, which holds it for the agent and shows no panel
+    /// (ofs-xqd.6); the gate then cancels it through the product's answer path, which counts it, and the page gets no file.
     private func fileChooser() async -> [String: Any] {
         let before = await link.send(["op": "fileChoosers", "tab": tab])["refused"] as? Int
         var entry = await perform("click", "fileInput")
         await pause(milliseconds: 300)
+        let held = await link.send(["op": "fileChoosers", "tab": tab])["held"] as? Int
+        entry["heldFileChoosers"] = held ?? NSNull()
+        entry["cancel"] = await link.send(["op": "cancelFileChooser", "tab": tab])
+        await pause(milliseconds: 100)
         let after = await link.send(["op": "fileChoosers", "tab": tab])["refused"] as? Int
         entry["refusedFileChoosers"] = before.flatMap { first in after.map { $0 - first } } ?? NSNull()
         return entry

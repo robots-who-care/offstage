@@ -57,8 +57,9 @@ extension PersonWindowPresenting {
 /// (`HostCounters.enterPersonSpan()`, the `.humanReveal` scope) from the person's action until the last thing it led to
 /// is gone: the menu closed, every window closed. Every window it shows is marked first
 /// (`HostCounters.attributePersonWindow(_:)`). When the last one goes it gives activation back (`yieldActivation`) and
-/// closes the span `leaveGrace` later, so the resign that follows is the person's too. A launchd launch never reaches
-/// any of this: the app calls `prepareFirstRun` with `.agent` and the decision is skip, and no reopen is sent.
+/// closes the span `leaveGrace` later, so the resign that follows is the person's too. A launchd launch shows nothing by
+/// itself: the app calls `prepareFirstRun` with `.agent` and the decision is skip. Only a person's reopen or link reaches
+/// it, from Launch Services or handed over by a copy a person started (ofs-y16).
 @MainActor
 public final class PersonWindowCoordinator {
     /// How long a reopen waits for the menu to begin tracking before it shows the fallback window instead.
@@ -124,6 +125,13 @@ public final class PersonWindowCoordinator {
     private var isSpanOpen = false
     /// Bumped by every hold and release, so a scheduled close of the span that is no longer the latest does nothing.
     private var spanGeneration = 0
+    /// Called each time the span closes, `leaveGrace` after the last window or menu went (ofs-y16: a copy a person
+    /// started steps aside for launchd's copy only then).
+    public var onIdle: (@MainActor () -> Void)?
+
+    /// True when nothing the coordinator shows or holds for the person is open: no window, no menu it opened, no first
+    /// run waiting, no link running. A menu the person opened with their own click is the status item's to report.
+    public var isIdle: Bool { holds == 0 }
 
     /// What the person's Quit needs from the app (ofs-aua).
     public struct QuitAccess {
@@ -532,6 +540,18 @@ public final class PersonWindowCoordinator {
         release()
     }
 
+    /// Shows the first run when a person has never seen it, as a person's cold launch by a link does (ofs-ml8.28), for a
+    /// link another copy of the app handed over (ofs-y16). True when it is now showing. Nothing happens while the first
+    /// run or the fallback window is already open, or when the record says it was shown.
+    @discardableResult
+    public func presentFirstRunIfNeverShown() -> Bool {
+        guard firstRun == nil, fallback == nil, !isFirstRunPending else { return false }
+        guard beginFirstRun(origin: .person, stored: storedFirstRun()) == .show else { return false }
+        log("first run: a person's first link; showing the first run before it runs")
+        presentPendingFirstRun()
+        return true
+    }
+
     /// Shows the first run decided by `prepareFirstRun`, if any, or answers a person's later cold launch as a reopen.
     public func presentPendingFirstRun() {
         if isLaunchReopenPending {
@@ -608,6 +628,7 @@ public final class PersonWindowCoordinator {
             guard let self, self.spanGeneration == generation, self.holds == 0, self.isSpanOpen else { return }
             self.isSpanOpen = false
             self.counters.leavePersonSpan()
+            self.onIdle?()
         }
     }
 }

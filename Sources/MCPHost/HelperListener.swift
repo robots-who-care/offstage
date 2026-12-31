@@ -12,9 +12,12 @@ import os
 /// earlier hook. Without a requirement (tests only) every peer is accepted.
 /// What an admitted peer may ask for.
 enum PeerAccess: Sendable, Equatable {
-    /// Everything: hello, MCP frames, status, session events.
+    /// The helper: hello, MCP frames, status, session events. Never the hand-over, which only the app itself sends.
     case full
-    /// Only `ping`, the launch check's probe. Anything else is refused with an error reply.
+    /// The app's own signed identity (`AppPeerRequirements.ownApp`): `ping` (`Offstage --check-launch`) and the hand-over
+    /// of a person's launch (ofs-y16). Anything else is refused with an error reply.
+    case ownApp
+    /// Only `ping`. Anything else is refused with an error reply.
     case pingOnly
 }
 

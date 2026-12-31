@@ -8,16 +8,16 @@ import Testing
 
 @Suite("The frozen tool surface")
 struct ToolSurfaceTests {
-    /// The 15 tools fixed for v1, plus `dialog` (16 tools), in the order `tools/list` returns them.
-    /// Changing this list is a deliberate change to the v1 surface.
-    private let frozen = ["navigate", "read", "click", "dialog", "fill", "press", "wait", "evaluate", "fetch", "steps",
-                          "tabs", "screenshot", "sign_in", "fill_totp", "request_human", "close"]
+    /// The 15 tools fixed for v1, plus `dialog`, `upload`, `console` and `pdf` (19 tools), in the order `tools/list` returns
+    /// them. Changing this list is a deliberate change to the v1 surface.
+    private let frozen = ["navigate", "read", "click", "dialog", "upload", "fill", "press", "wait", "evaluate", "fetch", "steps",
+                          "tabs", "screenshot", "console", "pdf", "sign_in", "fill_totp", "request_human", "close"]
 
-    @Test("the surface is exactly the 16 v1 tools, each with a description and an object schema")
+    @Test("the surface is exactly the 19 v1 tools, each with a description and an object schema")
     func surface() {
         let definitions = V1Tool.definitions
         #expect(definitions.map(\.name) == frozen)
-        #expect(Set(definitions.map(\.name)).count == 16)
+        #expect(Set(definitions.map(\.name)).count == 19)
         for definition in definitions {
             #expect(definition.description?.isEmpty == false)
             #expect(definition.inputSchema.objectValue?["type"]?.stringValue == "object")
@@ -25,9 +25,9 @@ struct ToolSurfaceTests {
         }
     }
 
-    @Test("navigate takes an optional session_name with the agreed description; the surface stays at 16 tools")
+    @Test("navigate takes an optional session_name with the agreed description; the surface stays at 19 tools")
     func sessionNameParameter() throws {
-        #expect(V1Tool.definitions.count == 16)
+        #expect(V1Tool.definitions.count == 19)
         let schema = try #require(V1Tool.navigate.definition.inputSchema.objectValue)
         let property = try #require(schema["properties"]?.objectValue?["session_name"]?.objectValue)
         #expect(property["type"]?.stringValue == "string")
@@ -51,6 +51,7 @@ struct ToolSurfaceTests {
         #expect(required(.steps) == ["steps"])
         #expect(required(.requestHuman) == ["reason"])
         #expect(required(.dialog) == ["action"])
+        #expect(required(.upload) == ["paths"])
         #expect(required(.close).isEmpty)
     }
 
@@ -248,7 +249,8 @@ struct ToolSurfaceTests {
     /// deliberate change to the v1 surface anyway. Click (ofs-vhe.18) brought the total to 10,982; fill (ofs-vhe.19), whose
     /// fields each carry the 558-byte target fragment, to 11,526. Press and wait (ofs-vhe.20) refined their descriptions.
     /// Steps (ofs-5uz.10) gained `maxItems`, a call-wide `tab` and a fuller description: 919 bytes, the total 12,586.
-    /// Evaluate's `repeatable` (ofs-5uz.4), one sentence, brought the total to 12,734.
+    /// Evaluate's `repeatable` (ofs-5uz.4), one sentence, brought the total to 12,734. sign_in's five parameters (ofs-57v.8:
+    /// the login's id, the two field refs, submit and the submit button's ref) replaced its placeholder: 13,025.
     @Test("tools/list stays inside its byte budget, and the dialog, fill, press, wait and steps definitions inside their own")
     func definitionSize() throws {
         let encoder = JSONEncoder()
@@ -268,11 +270,13 @@ struct ToolSurfaceTests {
         #expect(steps <= Self.stepsBudget, "the steps definition is \(steps) bytes")
     }
 
-    /// The byte budget of all 16 definitions as JSON (`JSONEncoder`, default options). Raised from 11,000 (a test guard
+    /// The byte budget of all 19 definitions as JSON (`JSONEncoder`, default options). Raised from 11,000 (a test guard
     /// from ofs-vhe.27, not a measured limit) to 13,000 when fill shipped (ofs-vhe.19; noted on that bead
     /// on 2026-12-28): Claude Code defers MCP tool schemas until they are searched for, so the token cost is in
-    /// responses, not tool definitions. The wording stays tight anyway.
-    static let definitionsBudget = 13_000
+    /// responses, not tool definitions. The wording stays tight anyway. Raised to 13,500 when sign_in's parameters shipped
+    /// (ofs-57v.8), and to 16,000 for the console, pdf and upload tools (ofs-5uz.30, ofs-xqd.12, ofs-xqd.6: upload is 1,270
+    /// bytes, 558 of them the target fragment it shares with click), for the same reason.
+    static let definitionsBudget = 16_000
     /// The dialog definition's budget.
     static let dialogBudget = 750
     /// The fill definition's budget: its fields carry the target fragment, as click does.

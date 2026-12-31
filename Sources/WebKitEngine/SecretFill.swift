@@ -5,7 +5,7 @@ import SPIGuard
 import WebKit
 
 // The provider-resolved secret fill (ofs-57v.5; docs/architecture.md, "Secret fill"): the engine half of sign_in (ofs-57v.8),
-// which adds the tool. No tool reaches it yet; the tests call it directly.
+// `BrowserEngine.fillSecret`, which the sign_in tool calls with the app's provider.
 //
 // 1. The target is resolved as an action resolves it (a ref, or a role or text locator read once), and so is its frame.
 // 2. The security origin of that frame, not of the top page, is read twice and must agree: WebKit's
@@ -36,24 +36,6 @@ import WebKit
 // The provider is the caller's. The app's (`AppCredentials.provider`) registers every value it resolves in the process-wide
 // redaction set before it answers (ofs-57v.6), so the engine's redactor and every reply already replace it here.
 
-/// What a provider-resolved secret fill fills (ofs-57v.5): which field, from which item, and how it is typed.
-public struct SecretFillRequest: Sendable, Equatable {
-    /// The field: a ref from a read, or a role or text locator, resolved as an action resolves one. A node id or a point
-    /// is refused: the fill must know the element's frame.
-    public var target: ElementTarget
-    /// The provider's opaque id for the item.
-    public var item: CredentialItemID
-    public var field: SecretField
-    public var entry: TextEntryMode
-
-    public init(target: ElementTarget, item: CredentialItemID, field: SecretField, entry: TextEntryMode = .automatic) {
-        self.target = target
-        self.item = item
-        self.field = field
-        self.entry = entry
-    }
-}
-
 extension WebKitEngine {
     /// Fills `request.field` of `request.item`, resolved by `provider` for the security origin of the frame that holds the
     /// target, into the target, replacing its value (see the notes at the top of this file). Runs like every action that
@@ -61,8 +43,6 @@ extension WebKitEngine {
     /// `ActionOutcome.filledSummary` (or `unverifiedFillSummary` when the field could not be read back); every failure is
     /// `actionFailed("fill failed: <category>")` (`SecretActionFailure`), whatever the provider, WebKit or the page said.
     /// What the page wrote to the clipboard meanwhile comes back as `perform` returns it, the value replaced as well.
-    ///
-    /// Not part of `BrowserEngine` yet: sign_in (ofs-57v.8) lifts it there with its tool.
     public func fillSecret(_ request: SecretFillRequest, from provider: any CredentialProvider, in tab: TabID,
                            timeout: Duration) async throws(EngineError) -> ActionOutcome {
         do {

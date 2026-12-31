@@ -27,7 +27,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// The credential provider (ofs-57v.2): 1Password, the one place the app names it, behind a selection that a dev
     /// build's hook can switch to the fixture provider (ofs-57v.3, `DevCredentialProviders`), and every value it resolves
     /// registered in `RedactionSet.shared` before the caller gets it (ofs-57v.6, `AppCredentials`). Constructing them
-    /// creates no client and reads nothing; the first credential call does (the tools come with ofs-57v.8 and .9).
+    /// creates no client and reads nothing; the first credential call does (sign_in, ofs-57v.8; fill_totp comes with .9).
     private let credentials: AppCredentials
     /// The person's pause of every session (ofs-ml8.13): read by every tool call, changed from the status menu (and the
     /// dev hook), kept in settings.json.
@@ -52,6 +52,22 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var sigtermHandler: SIGTERMHandler?
     /// True once the SIGTERM path has written the stores and asks AppKit to terminate, for the terminate line.
     private var terminateAskedBySIGTERM = false
+    /// The hand-over a copy a person started makes to launchd's copy, at launch or later by stepping aside (ofs-y16); nil
+    /// in launchd's copy and the report runs.
+    private var personHandOver: PersonCopyHandOver?
+    /// launchd's copy's side of the hand-over (ofs-y16); nil in every other copy.
+    private var handOverReceiver: HandOverReceiver?
+    /// The other copies of Offstage running now (ofs-y16).
+    private let copies = WorkspaceCopies()
+    /// launchd's copy shows its icon only once no other copy holds the menu bar (ofs-y16).
+    private lazy var iconGate = IconGate(copies: copies)
+    /// The icon is up, the launch checks have finished, and both: the launch's first run, links and hand-overs then run
+    /// (`runWhenReady`).
+    private var isIconShown = false
+    private var isLaunchFinished = false
+    private var isReady = false
+    /// A reopen Launch Services sent launchd's copy while its icon waited for another copy to quit; answered once it shows.
+    private var isReopenWaiting = false
     /// The `offstage://` links a person opens (ofs-ml8.28): each does what its menu item does. Made on first use, which
     /// can be the link that started the app, before `applicationDidFinishLaunching`.
     private lazy var links = AppLinks(seams: AppLinks.Seams(
@@ -114,13 +130,16 @@ final class AppController: NSObject, NSApplicationDelegate {
         // The stored settings (ofs-ml8.19) are read lazily: nothing touches settings.json until a tool call, a detach,
         // the Settings window or the pause's first read (the icon's first refresh as the shell starts, ofs-ml8.13) needs it.
         let stateDirectory = shell?.stateDirectory ?? .standard()
+        // Each session saves its downloads in a folder of its own here (ofs-xqd.7).
+        engine.downloadsRoot = stateDirectory.downloadsRoot
         let settings = shell?.settings ?? SettingsStore(stateDirectory: stateDirectory)
         let pause = AppPause(settings: settings)
         self.pause = pause
         // A new session name reaches the menu at once, not at the shell's next once-a-second refresh.
         LaunchClock.mark("settings ready")
+        // sign_in fills from the provider that registers every password it resolves for redaction (ofs-57v.6, .8).
         let toolHost = ToolHost(engine: engine, stateDirectory: stateDirectory, settings: settings, pause: pause.pause,
-                                reveals: reveals) { [weak shell] in
+                                reveals: reveals, credentials: appCredentials.provider) { [weak shell] in
             Task { @MainActor in shell?.refreshStatusIcon() }
         }
         LaunchClock.mark("tool host made")
@@ -132,6 +151,14 @@ final class AppController: NSObject, NSApplicationDelegate {
         let spillPruner = toolHost.spillPruner
         if options == .app {
             shell?.addStateMaintenance { spillPruner.ageOut(activeKeys: { registry.activeSpillKeys() }) }
+            // Downloads older than 7 days go the same way (ofs-xqd.7).
+            let downloadsRoot = stateDirectory.downloadsRoot
+            shell?.addStateMaintenance {
+                let result = DownloadsAgeOut.run(root: downloadsRoot)
+                if result.removedFiles > 0 || result.removedFolders > 0 {
+                    HostLog.host.info("downloads: launch age-out removed \(result.removedFiles, privacy: .public) files and \(result.removedFolders, privacy: .public) folders, skipped \(result.skipped, privacy: .public)")
+                }
+            }
             // Detached sessions end when their keep time runs out: every minute, and at once when the General pane's keep
             // time changes. A session the person has open in a reveal window waits until it is hidden. A report run knows
             // no sessions of a running app and ends nothing.
@@ -180,24 +207,133 @@ final class AppController: NSObject, NSApplicationDelegate {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
 
+    /// One Offstage runs at a time, launchd's copy (ofs-y16; `LaunchPlan`). A copy a person started hands its launch to
+    /// launchd's copy and exits before the shell starts, unless launchd cannot start its copy (the first run, or the login
+    /// item off), or the hand-over does not go through; then it runs as the app always has.
     func applicationDidFinishLaunching(_ notification: Notification) {
         LaunchClock.mark("did finish launching")
+        let origin = LaunchOrigin.classify(
+            options, isLaunchedByAgent: AgentRegistrar.isLaunchedByAgent, environment: ProcessInfo.processInfo.environment)
+        let openedByLink = launchedForLink()
+        if options == .app {
+            let isPersonLaunch = origin == .person || origin == .suppressed
+            let agent = isPersonLaunch ? AgentReadiness.current() : .notReady("not a person's launch")
+            switch LaunchPlan.decide(origin: origin, agent: agent, openedByLink: openedByLink) {
+            case .handOver(let action):
+                handOverAtLaunch(action, origin: origin, openedByLink: openedByLink)
+                return
+            case .runHere(let reason) where isPersonLaunch:
+                logger.notice("launch: this copy, which a person started, runs: \(reason, privacy: .public)")
+                makePersonHandOver()
+            case .runHere, .serve:
+                break
+            }
+        }
+        continueLaunch(origin: origin, openedByLink: openedByLink)
+    }
+
+    /// The launch as the app always ran it. launchd's copy listens as soon as its files are private, so that the message
+    /// that woke it is consumed at once, and takes hand-overs; its icon waits while another copy holds the menu bar
+    /// (`IconGate`). The report runs and a person's copy are not the agent's process and never listen.
+    private func continueLaunch(origin: LaunchOrigin, openedByLink: Bool) {
         followPowerOff()
         LaunchClock.mark("power-off followed")
-        shell?.start()
+        shell?.startWithoutStatusItem()
         LaunchClock.mark("shell started")
         followRegistryWithIcon()
         refreshOnActivityChanges()
         LaunchClock.mark("activity followed")
-        prepareFirstRun(openedByLink: launchedForLink())
+        prepareFirstRun(origin: origin, openedByLink: openedByLink)
         LaunchClock.mark("first run decided")
-        // Listening comes first so that the message that woke the app is consumed at once. The
-        // report runs and manual launches are not the agent's process and never listen.
-        if options == .app, AgentRegistrar.isLaunchedByAgent {
+        if options == .app, origin == .agent {
+            serveHandOvers()
             serviceListener.start()
             LaunchClock.markListening()
+            iconGate.whenAlone { [weak self] in self?.showIcon() }
+        } else {
+            showIcon()
         }
         Task { await finishLaunching() }
+    }
+
+    private func showIcon() {
+        shell?.showStatusItem()
+        isIconShown = true
+        runWhenReady()
+    }
+
+    /// Once the icon is up and the launch checks have finished: the first run or the launch's reopen, then the links that
+    /// came with the launch, then a reopen and the hand-overs that waited for the icon (launchd's copy).
+    private func runWhenReady() {
+        guard options == .app, isIconShown, isLaunchFinished, !isReady else { return }
+        isReady = true
+        shell?.presentPendingFirstRun()
+        // The links that started the app (or came while it launched) run now, then the launch's span ends.
+        links.launchFinished()
+        shell?.finishLinkLaunch()
+        if isReopenWaiting {
+            isReopenWaiting = false
+            shell?.handleReopen()
+        }
+        handOverReceiver?.becameReady()
+    }
+
+    // MARK: One copy (ofs-y16)
+
+    /// Hands the launch over to launchd's copy; if that does not go through, the launch goes on here.
+    private func handOverAtLaunch(_ action: HandOverRequest.Action, origin: LaunchOrigin, openedByLink: Bool) {
+        let handOver = makePersonHandOver()
+        let requests = PersonCopyHandOver.requests(for: action, links: links.pendingLinks, processID: Int(getpid()))
+        handOver.handOverAtLaunch(requests) { [weak self] _ in
+            self?.continueLaunch(origin: origin, openedByLink: openedByLink)
+        }
+    }
+
+    /// The hand-over of a copy a person started, and what makes it step aside later: the person done with Offstage's
+    /// windows and menu, another copy starting, the launch agent registered (`registerLaunchAgentIfNeeded`).
+    @discardableResult
+    private func makePersonHandOver() -> PersonCopyHandOver {
+        let shell = shell
+        let handOver = PersonCopyHandOver(seams: PersonCopyHandOver.Seams(
+            channel: XPCHandOverChannel(requirement: serviceListener.ownAppRequirement),
+            agentReadiness: { AgentReadiness.current() },
+            waitUntilActive: { limit, then in ActivationWait.appKit(limit, then) },
+            activate: { ActivationHandBack.System.appKit.activate(pid_t($0)) },
+            exitNow: { exit(0) },
+            quit: { NSApp.terminate(nil) },
+            isPersonIdle: { shell?.isPersonIdle ?? true },
+            uptime: { ProcessInfo.processInfo.systemUptime }))
+        personHandOver = handOver
+        shell?.setPersonIdleHandler { [weak handOver] in
+            handOver?.considerSteppingAside("the person is done with Offstage's windows and menu")
+        }
+        let copies = copies
+        copies.onChange { [weak handOver] in
+            guard !copies.others().isEmpty else { return }
+            handOver?.considerSteppingAside("another copy of Offstage started")
+        }
+        return handOver
+    }
+
+    /// launchd's copy takes the hand-overs of copies a person started: a reopen or links, done here as if Launch Services
+    /// had sent them (`HandOverReceiver`).
+    private func serveHandOvers() {
+        let shell = shell
+        let receiver = HandOverReceiver(seams: HandOverReceiver.Seams(
+            reopen: { shell?.handleReopen() },
+            presentFirstRunIfNeverShown: { shell?.presentFirstRunIfNeverShown() ?? false },
+            openLinks: { [weak self] urls, sender in self?.links.receive(urls, sender: sender) },
+            beginPersonAction: { shell?.beginLink() },
+            endPersonAction: { shell?.endLink() },
+            waitUntilActive: { limit, then in ActivationWait.appKit(limit, then) },
+            uptime: { ProcessInfo.processInfo.systemUptime },
+            after: { delay, body in
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay.asSeconds) { MainActor.assumeIsolated { body() } }
+            }))
+        handOverReceiver = receiver
+        serviceListener.setHandOverHandler { request, pid in
+            await MainActor.run { receiver.take(request, from: pid) }
+        }
     }
 
     /// Decides the first run before anything else runs on the main thread, so that the activation macOS gives a launch a
@@ -206,10 +342,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     ///
     /// A launch Launch Services made to open an `offstage://` link (`openedByLink`, ofs-ml8.28) is still a person's: the
     /// first run shows on the first one, and a later one is answered by the link's action instead of a reopen.
-    private func prepareFirstRun(openedByLink: Bool) {
+    private func prepareFirstRun(origin: LaunchOrigin, openedByLink: Bool) {
         guard let shell else { return }
-        let origin = LaunchOrigin.classify(
-            options, isLaunchedByAgent: AgentRegistrar.isLaunchedByAgent, environment: ProcessInfo.processInfo.environment)
         let link = openedByLink && origin == .person ? ", opened by a link" : ""
         switch shell.prepareFirstRun(origin: origin, openedByLink: openedByLink) {
         case .show: logger.notice("first run: showing it after the launch checks (launch origin \(origin.rawValue, privacy: .public)\(link, privacy: .public))")
@@ -235,7 +369,15 @@ final class AppController: NSObject, NSApplicationDelegate {
             logger.notice("link ignored: \(urls.count, privacy: .public) link(s) sent to a report run")
             return
         }
-        links.receive(urls, sender: LinkSender.current())
+        let sender = LinkSender.current()
+        links.receive(urls, sender: sender)
+        // A copy handing its launch over (ofs-y16) forwards links that come meanwhile as well. They also wait in `links`,
+        // so they run here if the hand-over does not go through.
+        if let personHandOver, personHandOver.phase == .handingOver {
+            for request in PersonCopyHandOver.requests(for: .links, links: urls.map { ($0, sender) }, processID: Int(getpid())) {
+                personHandOver.addDuringHandOver(request)
+            }
+        }
     }
 
     /// A person opened the app again from Finder, Spotlight or `open -a` while it runs: show the status menu, or the
@@ -243,7 +385,17 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// keeps AppKit's own handling (opening an untitled document) out of it. launchd never sends this.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard options == .app, let shell else { return false }
+        // A copy handing its launch over (ofs-y16) forwards the reopen to launchd's copy; its own shell has not started.
+        if let personHandOver, personHandOver.addDuringHandOver(HandOverRequest(action: .reopen, processID: Int(getpid()))) {
+            logger.notice("reopened by a person while handing the launch over; forwarding it")
+            return false
+        }
         logger.notice("reopened by a person (Finder, Spotlight or open -a)")
+        // launchd's copy waiting for another copy to quit has no icon to open the menu from yet (ofs-y16).
+        if AgentRegistrar.isLaunchedByAgent, !isIconShown {
+            isReopenWaiting = true
+            return false
+        }
         shell.handleReopen()
         return false
     }
@@ -538,10 +690,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         switch options {
         case .app:
             log(report)
-            shell?.presentPendingFirstRun()
-            // The links that started the app (or came while it launched) run now, then the launch's span ends.
-            links.launchFinished()
-            shell?.finishLinkLaunch()
+            isLaunchFinished = true
+            runWhenReady()
             registerLaunchAgentIfNeeded()
         case .shellReport(let seconds, let forcesActivation):
             await printShellReportAndExit(afterSeconds: seconds, forcingActivation: forcesActivation)
@@ -553,14 +703,19 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// Registers the launch agent when someone other than launchd started the app, so the next
     /// helper connection can start it from here. A launch through the agent proves it works, so
     /// that case does nothing. The launch check is left to `--register`: it would start a second
-    /// copy of the app.
+    /// copy of the app. Once the agent is enabled, this copy steps aside for launchd's as soon as the
+    /// person is done with it (ofs-y16).
     private func registerLaunchAgentIfNeeded() {
         guard !AgentRegistrar.isLaunchedByAgent else { return }
         let logger = self.logger
-        Task.detached {
+        let handOver = personHandOver
+        Task.detached { [weak handOver] in
             do {
                 let report = try AgentRegistrar.forRunningApp().ensureRegistered(verifyLaunch: false)
                 logger.info("launch agent: \(report.statusAfter.rawValue, privacy: .public)")
+                if report.statusAfter == .enabled {
+                    await MainActor.run { handOver?.considerSteppingAside("the launch agent is registered") }
+                }
             } catch AgentRegistrationError.notInAppBundle(let path) {
                 logger.info("launch agent not registered: \(path, privacy: .public) is not in an app bundle")
             } catch {

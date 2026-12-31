@@ -301,33 +301,71 @@ struct NativeSurfaceTests {
 
     // MARK: File choosers
 
-    @Test("file choosers: a trusted click on each file input and a page's showPicker() and click() are canceled at once and reported, naming multiple and folder selection and the accepted types",
+    @Test("file choosers: a trusted click on each file input and a page's showPicker() and click() are held for the agent, naming multiple, folder and the accepted types, and no panel is made (ofs-xqd.6)",
           .runLimit(.minutes(2)), .runsAlone, arguments: [HostingMode.hidden, .live])
     func fileChoosers(hosting: HostingMode) async throws {
         let rig = try await rig(hosting, label: "file choosers \(hosting)")
+        var requests: [String: FileChooserRequest] = [:]
         for id in ["file-one", "file-many", "file-folder", "open-file-one", "open-file-click"] {
             try await rig.click(id)
             rig.checkNothingShown("click \(id)")
+            // WebKit lets a page have one chooser open at a time: each is held until the agent's answer (here Cancel).
+            var held: [HeldFileChooser] = []
+            let deadline = ContinuousClock.now + .seconds(5)
+            while held.isEmpty, ContinuousClock.now < deadline {
+                held = try await rig.engine.openFileChoosers(in: rig.tab)
+                if held.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+            }
+            let chooser = try #require(held.first, "\(id) held no chooser")
+            #expect(held.count == 1 && chooser.tab == rig.tab && chooser.origin == rig.origin && chooser.isMainFrame, "\(id): \(held)")
+            requests[id] = chooser.request
+            _ = try await rig.engine.answerFileChooser(FileChooserAnswer(files: []), in: rig.tab)
+            #expect(try await rig.engine.openFileChoosers(in: rig.tab).isEmpty)
         }
-        let surfaces = try await rig.surfaces { $0.reduce(0) { $0 + $1.count } >= 5 }
-        print("NATIVE-UI-RECORD file choosers, \(hosting): \(surfaces.map { "\($0.surface) x\($0.count) \($0.origin ?? "-") main \(String(describing: $0.isMainFrame))" })")
-        #expect(try rig.engine.refusedFileChoosers(in: rig.tab) == 5)
-        let requests = surfaces.compactMap { refusal -> (FileChooserRequest, Int)? in
-            if case .fileChooser(let request) = refusal.surface { (request, refusal.count) } else { nil }
-        }
-        #expect(requests.count == surfaces.count, "only file choosers: \(surfaces)")
-        let single = requests.first { !$0.0.allowsMultipleSelection && !$0.0.allowsDirectories }
-        #expect(single?.1 == 2, "the input's click and its showPicker() are one request twice: \(requests)")
+        print("NATIVE-UI-RECORD file choosers, \(hosting): \(requests.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" })")
+        #expect(requests["file-one"]?.allowsMultipleSelection == false && requests["file-one"]?.allowsDirectories == false)
+        #expect(requests["open-file-one"]?.allowsMultipleSelection == false, "showPicker(): \(String(describing: requests["open-file-one"]))")
+        #expect(requests["file-many"]?.allowsMultipleSelection == true && requests["open-file-click"]?.allowsMultipleSelection == true)
+        #expect(requests["file-folder"]?.allowsDirectories == true)
         if SPIRegistry.isUsable(.fileChooserTypes) {
-            #expect(single?.0.acceptedTypes.contains("image/png") == true && single?.0.acceptedTypes.contains { $0.contains("pdf") } == true,
-                    "\(String(describing: single))")
+            let types = requests["file-one"]?.acceptedTypes ?? []
+            #expect(types.contains("image/png") && types.contains { $0.contains("pdf") }, "\(types)")
         }
-        #expect(requests.first { $0.0.allowsMultipleSelection && !$0.0.allowsDirectories }?.1 == 2, "multiple, by click and by a handler's click(): \(requests)")
-        #expect(requests.contains { $0.0.allowsDirectories }, "folder: \(requests)")
-        #expect(surfaces.allSatisfy { $0.tab == rig.tab && $0.origin == rig.origin && $0.isMainFrame == true && $0.attribution == .exact })
+        #expect(try rig.engine.refusedFileChoosers(in: rig.tab) == 5, "each answered with no files")
         let files = try await rig.page("__fixture.liveState().files") ?? ""
         #expect(files == "[0,0,0]", "no file reached the page: \(files)")
-        print("NATIVE-UI-RECORD file chooser page events, \(hosting): cancel \(try await rig.page("['file-one','file-many','file-folder'].map(id => __fixture.get('cancel_' + id))") ?? "nil")")
+        #expect(!NSApp.windows.contains { $0 is NSSavePanel }, "no open panel was made")
+        await rig.stop()
+    }
+
+    @Test("an answered file chooser gives the page the file's name and bytes, with the input and change events, and the page's second chooser is held after the first is answered (ofs-xqd.6)",
+          .runLimit(.minutes(2)), .runsAlone, arguments: [HostingMode.hidden, .live])
+    func fileChooserAnswered(hosting: HostingMode) async throws {
+        let rig = try await rig(hosting, label: "file chooser answered \(hosting)")
+        let file = FileManager.default.temporaryDirectory.appending(path: "offstage-upload-\(UUID().uuidString).txt")
+        try Data("offstage upload fixture".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try await rig.click("file-one")
+        var held: [HeldFileChooser] = []
+        let deadline = ContinuousClock.now + .seconds(5)
+        while held.isEmpty, ContinuousClock.now < deadline {
+            held = try await rig.engine.openFileChoosers(in: rig.tab)
+            if held.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        #expect(held.count == 1)
+        let answered = try await rig.engine.answerFileChooser(FileChooserAnswer(files: [file]), in: rig.tab)
+        #expect(answered.id == held.first?.id)
+        var seen: String?
+        let waitUntil = ContinuousClock.now + .seconds(5)
+        while seen == nil, ContinuousClock.now < waitUntil {
+            seen = try await rig.page("await (async () => { const f = document.getElementById('file-one').files[0]; return f ? { name: f.name, size: f.size, text: await f.text() } : null })()")
+            if seen == "null" { seen = nil; try await Task.sleep(for: .milliseconds(50)) }
+        }
+        print("NATIVE-UI-RECORD file chooser answered, \(hosting): \(seen ?? "nothing")")
+        let fields = try JSONSerialization.jsonObject(with: Data((seen ?? "{}").utf8)) as? [String: Any]
+        #expect(fields?["name"] as? String == file.lastPathComponent && fields?["size"] as? Int == 23 && fields?["text"] as? String == "offstage upload fixture",
+                "\(seen ?? "nil")")
+        #expect(try rig.engine.refusedFileChoosers(in: rig.tab) == 0, "an answered chooser is not canceled")
         #expect(!NSApp.windows.contains { $0 is NSSavePanel }, "no open panel was made")
         await rig.stop()
     }
@@ -411,7 +449,7 @@ struct NativeSurfaceTests {
         print("NATIVE-UI-RECORD script route handlers: \(surfaces.map { "\($0.surface) x\($0.count) \($0.attribution)" }), "
             + "page said color \(try await rig.state("show_picker_color") ?? "nil"), date \(try await rig.state("show_picker_date") ?? "nil")")
         #expect(picker(.color, in: surfaces) != nil && picker(.dateTime, in: surfaces) != nil, "\(surfaces)")
-        #expect(surfaces.contains { if case .fileChooser = $0.surface { true } else { false } }, "\(surfaces)")
+        #expect(try await rig.engine.openFileChoosers(in: rig.tab).count == 1, "the script click's chooser is held")
         if SPIRegistry.isUsable(.printRequests) { #expect(surfaces.contains { $0.surface == .print }, "\(surfaces)") }
         #expect(surfaces.allSatisfy { $0.tab == rig.tab })
         await rig.stop()
@@ -700,9 +738,9 @@ struct NativeSurfaceTests {
         await rig.stop()
     }
 
-    @Test("the file chooser policy cancels a hidden page's chooser and shows the person a panel only for a revealed one (ofs-ml8.3)")
+    @Test("the file chooser policy holds a hidden page's chooser for the agent and shows the person a panel only for a revealed one (ofs-ml8.3, ofs-xqd.6)")
     func fileChooserPolicySeam() {
-        #expect(FileChooserPolicy.decide(isRevealed: false) == .cancel)
+        #expect(FileChooserPolicy.decide(isRevealed: false) == .hold)
         #expect(FileChooserPolicy.decide(isRevealed: true) == .showPanel)
     }
 }

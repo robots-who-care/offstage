@@ -65,6 +65,8 @@ public enum PageNoticeText {
 
     public static func notices(for notices: PageNotices, actingOn tab: TabID?) -> [ReplyNotice] {
         var lines = notices.openDialogs.map { open($0, actingOn: tab) }
+        lines += notices.openFileChoosers.map { openChooser($0, actingOn: tab) }
+        lines += notices.openDownloads.map { openDownload($0, actingOn: tab) }
         lines += notices.events.map { event($0, actingOn: tab) }
         if notices.droppedEvents > 0 {
             let count = notices.droppedEvents
@@ -120,12 +122,98 @@ public enum PageNoticeText {
                                pageText: pageText)
         case .surfaceRefused(let refusal):
             return surface(refusal, actingOn: tab)
+        case .fileChooserDismissed(let chooser, let reason):
+            return dismissedChooser(chooser, reason, actingOn: tab)
+        case .download(let report):
+            return download(report, actingOn: tab)
         case .pageReloaded(let reloaded, .abandonedScriptCall(let seconds)):
             let place = reloaded == tab ? "on this tab" : "on tab \(reloaded)"
             return ReplyNotice(line: "The page \(place) was loaded again: a script call that had timed out was still running in it "
                 + "\(seconds) s after its timeout and kept its process awake, so Offstage replaced the tab's view and restored its "
                 + "history (the same address; the session's logins are kept). What the page held only in memory is gone, the "
                 + "globals your scripts set included, and refs from before are stale: read the page again.")
+        }
+    }
+
+    // MARK: File choosers (ofs-xqd.6)
+
+    private static func chooserWhat(_ request: FileChooserRequest) -> String {
+        request.allowsDirectories ? "a folder" : request.allowsMultipleSelection ? "files (several at once)" : "a file"
+    }
+
+    /// The accepted types and the origin, for the untrusted block: both come from the page.
+    private static func chooserPageText(_ chooser: HeldFileChooser) -> String? {
+        var details: [String] = []
+        let shown = chooser.request.acceptedTypes.prefix(maximumAcceptedTypes).map { limited($0, to: 100) }
+        if !shown.isEmpty {
+            let more = chooser.request.acceptedTypes.count - shown.count
+            details.append("accepts " + shown.joined(separator: ", ") + (more > 0 ? " and \(more) more" : ""))
+        }
+        guard chooser.origin != nil || !details.isEmpty else { return nil }
+        let heading = "file chooser \(chooser.id)" + (chooser.origin.map { " from \($0)" } ?? "")
+        return ([heading] + details).joined(separator: ", ")
+    }
+
+    /// A chooser the page opened and Offstage holds: said in every reply until it is answered or ends.
+    private static func openChooser(_ chooser: HeldFileChooser, actingOn tab: TabID?) -> ReplyNotice {
+        let place = chooser.tab == tab ? "this tab" : "tab \(chooser.tab)"
+        let frame = chooser.isMainFrame ? "" : " (from a frame inside the page)"
+        let tabArgument = chooser.tab == tab ? "" : " and tab \(chooser.tab)"
+        let line = "File chooser \(chooser.id): the page on \(place) is asking to choose \(chooserWhat(chooser.request))\(frame). Offstage shows no panel and "
+            + "holds it; the page keeps running. Answer it with the upload tool (paths\(tabArgument)), or leave it: it is canceled when the page loads "
+            + "a new page, its tab closes, or after \(minutes(HeldFileChooser.holdLimit))."
+        return ReplyNotice(line: line, pageText: chooserPageText(chooser))
+    }
+
+    private static func dismissedChooser(_ chooser: HeldFileChooser, _ reason: FileChooserDismissal, actingOn tab: TabID?) -> ReplyNotice {
+        let place = chooser.tab == tab ? "" : " on tab \(chooser.tab)"
+        return ReplyNotice(line: "File chooser \(chooser.id)\(place): the page's request to choose \(chooserWhat(chooser.request)) was canceled because \(reason.rawValue); the page got no file.",
+                           pageText: chooserPageText(chooser))
+    }
+
+    // MARK: Downloads (ofs-xqd.7)
+
+    /// The most megabytes a refusal names (the limit, a number Offstage chose).
+    private static func megabytes(_ bytes: Int64) -> String { "\(bytes / 1_048_576) MB" }
+
+    /// A download still arriving. Offstage's sentence has no page word; the suggested name is in the block.
+    private static func openDownload(_ progress: DownloadProgress, actingOn tab: TabID?) -> ReplyNotice {
+        let place = progress.tab == tab ? "" : " on tab \(progress.tab)"
+        return ReplyNotice(line: "Download \(progress.id)\(place) is still arriving (\(progress.receivedBytes) bytes so far). Offstage saves it in this session's downloads folder; "
+            + "the reply after it finishes gives its path, size and type. Nothing is opened.",
+                           pageText: progress.suggestedName.isEmpty ? nil : "download \(progress.id): \(limited(progress.suggestedName, to: 200))")
+    }
+
+    /// A finished download. The path (which holds the page's suggested name, made safe), size and type are in the page block:
+    /// the name and the type come from the page or the server, so Offstage's own sentence names none of them.
+    private static func download(_ report: DownloadReport, actingOn tab: TabID?) -> ReplyNotice {
+        let place = report.tab == tab ? "" : " on tab \(report.tab)"
+        let source = report.sourceURL.flatMap { url -> String? in
+            guard let scheme = url.scheme, let host = url.host() else { return url.scheme.map { "\($0):" } }
+            return "\(scheme)://\(host)" + (url.port.map { ":\($0)" } ?? "")
+        }
+        let name = limited(report.suggestedName, to: 200)
+        switch report.result {
+        case .saved(let path, let byteCount):
+            let type = report.mimeType.map { limited($0, to: 100) } ?? "unknown"
+            var parts = ["download \(report.id): saved at \(path)", "\(byteCount) bytes", "type \(type)"]
+            if let source { parts.append("from \(source)") }
+            if !name.isEmpty { parts.append("named \(name) by the page") }
+            return ReplyNotice(line: "Download \(report.id)\(place) finished and is saved in this session's downloads folder; its path, size and type are in the page block. "
+                + "Nothing was opened. Read it with a file tool, or hand it to a page with the upload tool.",
+                               pageText: parts.joined(separator: ", "))
+        case .tooLarge(let limit):
+            return ReplyNotice(line: "Download \(report.id)\(place) was not saved: it is larger than the \(megabytes(limit)) limit, and nothing was kept.",
+                               pageText: name.isEmpty ? nil : "download \(report.id): \(name)" + (source.map { " from \($0)" } ?? ""))
+        case .noFolder:
+            return ReplyNotice(line: "Download \(report.id)\(place) was refused: this Offstage has nowhere to save downloads.",
+                               pageText: name.isEmpty ? nil : "download \(report.id): \(name)")
+        case .failed(let reason):
+            return ReplyNotice(line: "Download \(report.id)\(place) failed (\(reason)); nothing was kept.",
+                               pageText: name.isEmpty ? nil : "download \(report.id): \(name)" + (source.map { " from \($0)" } ?? ""))
+        case .canceled:
+            return ReplyNotice(line: "Download \(report.id)\(place) was canceled because its tab closed; nothing was kept.",
+                               pageText: name.isEmpty ? nil : "download \(report.id): \(name)")
         }
     }
 
@@ -148,7 +236,7 @@ public enum PageNoticeText {
         switch refusal.surface {
         case .fileChooser(let request):
             let what = request.allowsDirectories ? "a folder" : request.allowsMultipleSelection ? "files (several at once)" : "a file"
-            line = "\(subject) asked to choose \(what)\(frame)\(times) and Offstage canceled the chooser, as Cancel would: uploading files is not supported yet, so the page got no file."
+            line = "\(subject) asked to choose \(what)\(frame)\(times) and Offstage canceled the chooser, as Cancel would, so the page got no file."
             heading = "file chooser"
             let shown = request.acceptedTypes.prefix(maximumAcceptedTypes).map { limited($0, to: 100) }
             if !shown.isEmpty {

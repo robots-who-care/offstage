@@ -32,12 +32,18 @@ public final class MCPHostService: @unchecked Sendable {
     ///   - registry: The session registry whose ledger records attaches and detaches. Without one the
     ///     service keeps a ledger of its own, and no engine sessions exist.
     ///   - commands: Answers helper commands that need app state (the counters, dev hooks).
+    ///   - ownAppRequirement: The app's own identity (`AppPeerRequirements.ownApp`). An admitted peer that fails
+    ///     `fullAccessRequirement` and meets this may ping and hand over a person's launch (ofs-y16); one that meets
+    ///     neither may only ping. Nil leaves such a peer ping-only.
+    ///   - handOver: Takes the hand-over of a person's launch; nil refuses every hand-over.
     public init(
         peerRequirement: PeerRequirement?,
         fullAccessRequirement: PeerRequirement? = nil,
         handler: any ToolHandling = NotImplementedToolHandler(),
         registry: SessionRegistry? = nil,
-        commands: (any HostCommandAnswering)? = nil
+        commands: (any HostCommandAnswering)? = nil,
+        ownAppRequirement: PeerRequirement? = nil,
+        handOver: HandOverHandler? = nil
     ) {
         let ledger = registry?.ledger ?? AttachmentLedger()
         let logger = Logger(subsystem: OffstageIdentity.logSubsystem, category: "mcp")
@@ -47,6 +53,7 @@ public final class MCPHostService: @unchecked Sendable {
         var context = HostContext(
             ledger: ledger, servers: servers, logger: logger, commands: commands,
             statusReporter: StatusReporter(ledger: ledger, registry: registry, commands: commands))
+        context.handOver = handOver
         if let registry {
             context.closeBrowsers = { switches in
                 for closed in switches { Task { await registry.retireBrowser(closed) } }
@@ -57,7 +64,9 @@ public final class MCPHostService: @unchecked Sendable {
         self.callActivity = servers.activity
         let classify: PeerClassifier = { pid in
             guard let fullAccessRequirement else { return .full }
-            return fullAccessRequirement.isSatisfied(byProcess: pid) ? .full : .pingOnly
+            if fullAccessRequirement.isSatisfied(byProcess: pid) { return .full }
+            if let ownAppRequirement, ownAppRequirement.isSatisfied(byProcess: pid) { return .ownApp }
+            return .pingOnly
         }
         self.listener = HelperListener(
             requirement: peerRequirement, classify: classify, context: context, queue: queue)

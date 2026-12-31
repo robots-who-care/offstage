@@ -73,7 +73,8 @@ final class AttachmentLedger: Sendable {
     /// Records a hello and returns how to describe it. The profile is chosen here, before the
     /// first call, so the menu and `status --json` show it at once (the file system is read
     /// outside the lock).
-    func attach(_ hello: HelperHello) -> Attachment {
+    func attach(_ received: HelperHello) -> Attachment {
+        let hello = received.checkingSessionID().hello  // the connection checks and logs; this keeps every caller safe
         let request = ProfileRequest(hello)
         let choice = ProfileChoice(request: request, resolution: profiles.resolve(request))
         let attachment = state.withLock { state in

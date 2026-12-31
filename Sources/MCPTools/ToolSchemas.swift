@@ -8,6 +8,7 @@ enum ToolSchemas {
         case .read: read
         case .click: click
         case .dialog: dialog
+        case .upload: upload
         case .fill: fill
         case .press: press
         case .wait: wait
@@ -16,6 +17,8 @@ enum ToolSchemas {
         case .steps: steps
         case .tabs: tabs
         case .screenshot: screenshot
+        case .console: console
+        case .pdf: pdf
         case .signIn: signIn
         case .fillTotp: fillTotp
         case .requestHuman: requestHuman
@@ -92,6 +95,14 @@ enum ToolSchemas {
         "prompt_text": string("The text for a prompt. Omit it to send the prompt's default."),
         "tab": tab,
     ], required: ["action"])
+
+    /// The upload tool (ofs-xqd.6): the files, an optional target to click first, and `tab`. No `timeoutMs`: the wait after
+    /// the answer is the settle every action gets.
+    private static let upload = object(targetProperties.merging([
+        "paths": ["type": "array", "items": ["type": "string"], "minItems": 1, "maxItems": 20,
+                  "description": "Absolute paths of the files to give the chooser, or one folder for a folder chooser. One file unless the input takes several."],
+        "tab": tab,
+    ]) { _, new in new }, required: ["paths"])
 
     /// One field of the fill tool (ofs-vhe.19): the shared target, its value, and two switches. `perKey` sits on the field,
     /// not the call, so a code group types per key beside fields that paste; `secret` keeps a password the agent was given
@@ -174,9 +185,26 @@ enum ToolSchemas {
         "tab": tab,
     ])
 
-    private static let signIn = object([
+    private static let console = object([
+        "since": string("What to return. Defaults to last-read: what is new since this tab's last read.", options: ["last-read", "load"]),
+        "level": string("Return only entries at or above this level.", options: ["debug", "log", "info", "warn", "error"]),
         "tab": tab,
-        "account": string("Which saved login to use when the site has several."),
+    ])
+
+    private static let pdf = object([
+        "area": string("What to save. Defaults to the whole page.", options: ["page", "viewport"]),
+        "tab": tab,
+    ])
+
+    /// The sign_in tool (ofs-57v.8). No `timeoutMs`: the provider bounds its own calls (`SignInTool.fieldTimeout`), then the
+    /// settle every action gets.
+    private static let signIn = object([
+        "item": string("Login id from this tool's list."),
+        "usernameRef": string("Username field, if not found."),
+        "passwordRef": string("Password field, if not found."),
+        "submit": boolean("Submit after filling. Default true."),
+        "submitRef": string("Button to click to submit."),
+        "tab": tab,
     ])
 
     private static let fillTotp = object([

@@ -81,6 +81,9 @@ enum WebViewFactory {
         configuration.userContentController.addUserScript(ReaderScript.userScript())
         // The DOM-quiet settle signal (ofs-vhe.14), in the same world and frames; installed lazily as well.
         configuration.userContentController.addUserScript(DOMQuietScript.userScript())
+        // The console capture (ofs-5uz.30), in the page's own world and the main frame only: the one script of ours the
+        // page world holds, because a page's `console` is not reachable from any other world.
+        configuration.userContentController.addUserScript(ConsoleCapture.userScript())
         configuration.preferences.inactiveSchedulingPolicy = .suspend
         // Like a real browser, refuse window.open without a user gesture (ofs-deg). A trusted click
         // from the input actor is a gesture, so the popups a person would see still open.

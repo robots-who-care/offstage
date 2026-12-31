@@ -173,6 +173,10 @@ final class AppLinks {
     /// Links received before the launch finished, still waiting.
     var hasPending: Bool { !pending.isEmpty }
 
+    /// The links still waiting, in order, with who sent each: what a copy a person started hands to launchd's copy
+    /// (ofs-y16). They stay here, so that they run in this copy if the hand-over does not go through.
+    var pendingLinks: [(url: URL, sender: String?)] { pending }
+
     /// Handles links from Launch Services; `sender` names the process that sent them, for the log.
     func receive(_ urls: [URL], sender: String?) {
         guard isLaunchFinished else {
@@ -223,15 +227,37 @@ final class AppLinks {
     }
 }
 
-/// The process that sent the Apple event AppKit is handling now (the open of a link), as `name (pid N)` for the log; nil
-/// when the event carries no sender.
+/// The process that sent the Apple event AppKit is handling now (the open of a link), for the log; nil when the event
+/// carries no sender. It is read at receipt: `open` usually exits as soon as it has sent the link, so a name that cannot be
+/// found any more means the sender has exited, and the line says so.
 enum LinkSender {
     static func current() -> String? {
-        guard let event = NSAppleEventManager.shared().currentAppleEvent,
-              let pid = event.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value, pid > 0 else {
-            return nil
+        guard let event = NSAppleEventManager.shared().currentAppleEvent, let pid = senderPID(of: event) else { return nil }
+        return describe(pid: pid, name: name(of: pid))
+    }
+
+    /// The log text for a sender: `name (pid N)`, or, when no name could be read, that the process has exited.
+    static func describe(pid: pid_t, name: String?) -> String {
+        if let name, !name.isEmpty { return "\(name) (pid \(pid))" }
+        return "a process that has exited (pid \(pid))"
+    }
+
+    /// The sender's pid: from its audit token (the kernel's record of who sent the event) when the event has one, else
+    /// from the pid attribute.
+    private static func senderPID(of event: NSAppleEventDescriptor) -> pid_t? {
+        if let token = event.attributeDescriptor(forKeyword: AEKeyword(keySenderAuditTokenAttr))?.data,
+           let pid = pid(inAuditToken: token) {
+            return pid
         }
-        return "\(name(of: pid) ?? "a process") (pid \(pid))"
+        guard let pid = event.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value, pid > 0 else { return nil }
+        return pid
+    }
+
+    /// `audit_token_t` is eight 32-bit words; the pid is the sixth (`audit_token_to_pid`).
+    static func pid(inAuditToken data: Data) -> pid_t? {
+        guard data.count == 8 * MemoryLayout<UInt32>.size else { return nil }
+        let pid = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 5 * MemoryLayout<UInt32>.size, as: Int32.self) }
+        return pid > 0 ? pid : nil
     }
 
     private static func name(of pid: pid_t) -> String? {

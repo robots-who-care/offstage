@@ -204,8 +204,9 @@ let package = Package(
 
         // MARK: Engine seam
 
-        /// The engine protocol and its value types. Imports neither WebKit nor the SPI.
-        .target(name: "OffstageEngine"),
+        /// The engine protocol and its value types. Imports neither WebKit nor the SPI. Credentials for sign_in's engine
+        /// calls (ofs-57v.8): the provider interface and its value types, never a provider.
+        .target(name: "OffstageEngine", dependencies: ["Credentials"]),
         /// The only engine: WKWebView behind the protocol. `Reader/offstage-reader.js`, the reader
         /// script, `Settle/offstage-dom-quiet.js`, the DOM-quiet script, `Reader/offstage-script-input.js`,
         /// the script input route's dispatcher, `Reader/offstage-text-entry.js`, text entry's private-world half,
@@ -230,9 +231,10 @@ let package = Package(
 
         // MARK: Layers above the seam (never import WebKit)
 
+        /// Credentials for sign_in (ofs-57v.8): the tool asks the app's provider for candidates; it names no provider.
         .target(
             name: "MCPTools",
-            dependencies: ["OffstageEngine", .product(name: "MCP", package: "swift-sdk")]
+            dependencies: ["OffstageEngine", "Credentials", .product(name: "MCP", package: "swift-sdk")]
         ),
         .target(
             name: "History",
@@ -341,10 +343,11 @@ let package = Package(
         ),
         // ToolSpill and HostShell for a session's spill folder over the real store and pruner in a scratch state folder
         // (SpillLifecycleTests, ofs-3jg.22).
+        // Credentials for the sign_in tool over a stand-in provider (SignInToolTests, ofs-57v.8).
         .testTarget(
             name: "MCPHostTests",
             dependencies: ["MCPHost", "MCPTools", "OffstageEngine", "OffstageIdentity", "RelayWire", "ToolSpill", "HostShell",
-                           .product(name: "MCP", package: "swift-sdk")]
+                           "Credentials", .product(name: "MCP", package: "swift-sdk")]
         ),
         .testTarget(
             name: "OffstageAppTests",

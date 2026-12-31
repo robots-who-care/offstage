@@ -68,7 +68,7 @@ def product_trial(**overrides):
                  "page": {"value": "Hi!", "active": "textField"}},
         "popup": {"outcome": spi(), "page": {"popup": {"opened": True}}, "sessionHosting": "hidden",
                   "popupTabs": [{"tab": "t2", "window": {"windowless": True}}]},
-        "fileChooser": {"outcome": spi(), "refusedFileChoosers": 1, "page": {"file": None}},
+        "fileChooser": {"outcome": spi(), "heldFileChoosers": 1, "refusedFileChoosers": 1, "page": {"file": None}},
         "hover": {"outcome": spi(), "page": {"hoverMatches": True}},
         "otp": {"outcome": spi(textEntry={"entry": "per-key", "target": "one-time-code group of 6 boxes", "verified": True}),
                 "page": {"otp": "123456"}},
@@ -103,9 +103,11 @@ class ProductCellTests(unittest.TestCase):
         trial = product_trial(hover={"outcome": failed_first, "page": {"hoverMatches": True}})
         self.assertIn("check failed: hover", self.failures(trial))
 
-    def test_a_file_chooser_must_be_refused_and_counted(self):
-        trial = product_trial(fileChooser={"outcome": spi(), "refusedFileChoosers": 0, "page": {"file": None}})
-        self.assertIn("check failed: file chooser refused and counted", self.failures(trial))
+    def test_a_file_chooser_must_be_held_then_canceled_and_counted(self):
+        trial = product_trial(fileChooser={"outcome": spi(), "heldFileChoosers": 1, "refusedFileChoosers": 0, "page": {"file": None}})
+        self.assertIn("check failed: file chooser held, canceled and counted", self.failures(trial))
+        trial = product_trial(fileChooser={"outcome": spi(), "heldFileChoosers": 0, "refusedFileChoosers": 1, "page": {"file": None}})
+        self.assertIn("check failed: file chooser held, canceled and counted", self.failures(trial))
 
     def test_a_popup_must_be_one_tab_hosted_like_its_session(self):
         windowed = {"outcome": spi(), "page": {"popup": {"opened": True}}, "sessionHosting": "hidden",
@@ -202,7 +204,7 @@ def nsevent_product_trial(**overrides):
         metaUnbound={"outcome": ns(), "page": {"caret": 2, "value": "Hi", "log": keys("k", meta=True)}},
         popup={"outcome": ns(), "page": {"popup": {"opened": True}}, "sessionHosting": "live",
                "popupTabs": [{"tab": "t2", "window": {"windowless": False, "productHostWindow": True}}]},
-        fileChooser={"outcome": ns(), "refusedFileChoosers": 1, "page": {"file": None}},
+        fileChooser={"outcome": ns(), "heldFileChoosers": 1, "refusedFileChoosers": 1, "page": {"file": None}},
         hover={**nsevent_gap("hover", "here"), "page": {"hoverMatches": False, "log": []}},
         otp={"outcome": ns(textEntry={"entry": "per-key", "target": "one-time-code group of 6 boxes", "verified": True}),
              "page": {"otp": "123456"}},

@@ -1,0 +1,38 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button,input{display:block;margin:6px 0;height:34px;font-size:16px;min-width:300px}input[type=checkbox]{display:inline;min-width:0;height:auto}</style><title>Fixture sign-in</title></head><body>
+<!-- The sign_in tool's fixture (ofs-57v.8). A site search box above a sign-in form, a checkbox and a button. A submit posts
+     the two values to the fixture server's /api/sign-in, which names the creds.json item they match (or none), and then
+     goes to sign-in.html?signed-in=<item>; with ?fail every submit shows an error and keeps the fields, as a wrong password
+     does. The page counts every event on the two login fields (state login_field_events) and its submits (submits). -->
+<header><input id="search" type="search" aria-label="Search the site"></header>
+<form id="login">
+<label for="user">Username</label><input id="user" name="username" autocomplete="username" type="text">
+<label for="pass">Password</label><input id="pass" name="password" autocomplete="current-password" type="password">
+<label><input id="remember" type="checkbox"> Remember me</label>
+<button id="submit" type="submit">Sign in</button></form>
+<p id="msg" role="status"></p>
+<script>
+const params = new URLSearchParams(location.search);
+const form = document.getElementById('login');
+const message = document.getElementById('msg');
+for (const id of ['user', 'pass']) {
+  for (const type of ['keydown', 'beforeinput', 'input', 'paste', 'change']) {
+    document.getElementById(id).addEventListener(type, () => __fixture.count('login_field_events'));
+  }
+}
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  __fixture.count('submits');
+  if (params.has('fail')) { message.textContent = 'fx-wrong-password'; return; }
+  const values = { username: document.getElementById('user').value, password: document.getElementById('pass').value };
+  const answer = await fetch('/api/sign-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values) });
+  if (!answer.ok) { message.textContent = 'fx-wrong-password'; return; }
+  const { item } = await answer.json();
+  location.href = 'sign-in.html?signed-in=' + encodeURIComponent(item || 'other');
+});
+if (params.has('signed-in')) {
+  document.title = 'Fixture signed in';
+  form.remove();
+  message.textContent = 'fx-signed-in ' + params.get('signed-in');
+}
+</script>
+</body></html>

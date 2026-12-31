@@ -99,7 +99,13 @@ final class DevGateProduct {
         case "closeTab":
             try await engine.closeTab(tab(request))
             return ["closed": true]
-        case "fileChoosers": return ["refused": try engine.refusedFileChoosers(in: tab(request))]
+        case "fileChoosers":
+            let tab = try tab(request)
+            return ["refused": try engine.refusedFileChoosers(in: tab), "held": try await engine.openFileChoosers(in: tab).count]
+        case "cancelFileChooser":
+            // An answer with no files cancels the held chooser, as the upload tool's cancel does (ofs-xqd.6).
+            _ = try await engine.answerFileChooser(FileChooserAnswer(files: []), in: tab(request))
+            return ["canceled": true]
         case "process": return try await process(session(request))
         case "close":
             // Pages only: the gate ends no process, so a run cannot disturb the tools' engine. (A hard unload would also
@@ -322,10 +328,12 @@ final class DevGateProduct {
             case .permissionRefused(let refusal): ["kind": "permissionRefused", "permission": refusal.kind.rawValue]
             case .leftDespiteWarning: ["kind": "leftDespiteWarning"]
             case .surfaceRefused(let refusal): ["kind": "surfaceRefused", "surface": String(describing: refusal.surface), "count": refusal.count]
+            case .fileChooserDismissed(let chooser, let reason): ["kind": "fileChooserDismissed", "id": chooser.id, "reason": reason.rawValue]
+            case .download(let report): ["kind": "download", "id": report.id]
             case .pageReloaded: ["kind": "pageReloaded"]
             }
         }
-        return ["openDialogs": notices.openDialogs.map(json), "events": events, "droppedEvents": notices.droppedEvents]
+        return ["openDialogs": notices.openDialogs.map(json), "openFileChoosers": notices.openFileChoosers.map { $0.id }, "events": events, "droppedEvents": notices.droppedEvents]
     }
 
     static func text(of resolution: DialogResolution) -> String {

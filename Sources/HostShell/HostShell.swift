@@ -41,6 +41,8 @@ public final class HostShell {
     private var pauseSwitch: PauseSwitch?
     /// What choosing a session row does (ofs-ml8.3): the app's reveal; nil until the app sets it.
     private var revealHandler: (@MainActor (String) -> Void)?
+    /// Told when the person has nothing of Offstage's open any more (`setPersonIdleHandler`, ofs-y16).
+    private var personIdleHandler: (@MainActor () -> Void)?
     /// The dev switch that can make a reopen count the icon as hidden (ofs-wfs): `auto` until the dev hook says otherwise,
     /// in memory only.
     let statusItemDevSwitch = StatusItemDevSwitch(log: { HostLog.host.notice("\($0, privacy: .public)") })
@@ -61,6 +63,8 @@ public final class HostShell {
 
     /// How often the icon is re-derived from the registry.
     static let iconRefreshInterval: DispatchTimeInterval = .seconds(1)
+    /// How long after the status menu closes the shell checks whether the person is done (`setPersonIdleHandler`).
+    static let menuCloseSettle: Duration = .milliseconds(300)
 
     public init(stateDirectory: StateDirectory = .standard(), version: String) {
         self.stateDirectory = stateDirectory
@@ -99,13 +103,21 @@ public final class HostShell {
     /// puts the status item in the menubar. A state folder problem is logged and reported, not
     /// fatal: the menubar item and the capability list work without it.
     public func start() {
+        startWithoutStatusItem()
+        showStatusItem()
+    }
+
+    /// Everything `start()` does but the status item: the process's private file mode, the state folder, the counters,
+    /// the person's windows and the icon's refresh. launchd's copy of the app starts this at once and shows the status
+    /// item only once no other copy of Offstage holds the menu bar (ofs-y16), so its files are private and its counters
+    /// run while it serves helpers. Until the status item shows, a reopen finds no icon. Runs once.
+    public func startWithoutStatusItem() {
+        guard personWindows == nil else { return }
         // Files and folders any module creates are owner-only from the first byte.
         umask(0o077)
         prepareStateDirectory()
         LaunchClock.mark("state folder ready")
         counters.start()
-        statusItem = StatusItemController()
-        LaunchClock.mark("status item made")
         personWindows = PersonWindowCoordinator(
             counters: counters, presenter: AppKitPersonPresenter { [weak self] in self?.statusItem },
             statusMenu: PersonWindowCoordinator.StatusMenuAccess(
@@ -117,13 +129,32 @@ public final class HostShell {
             revealFrames: RevealFrameMemory(stateDirectory: stateProblem == nil ? stateDirectory : nil),
             statusItemDevSwitch: statusItemDevSwitch,
             log: { HostLog.host.notice("\($0, privacy: .public)") })
+        personWindows?.onIdle = { [weak self] in self?.reportPersonIdle() }
+        startIconTimer()
+        HostLog.host.info("host shell started, version \(self.version, privacy: .public)")
+    }
+
+    /// Puts the status item in the menubar, after `startWithoutStatusItem()` (which it runs first when needed). Runs once.
+    public func showStatusItem() {
+        startWithoutStatusItem()
+        guard statusItem == nil else { return }
+        statusItem = StatusItemController()
+        LaunchClock.mark("status item made")
+        // A menu item's action (Settings…) runs as the menu closes, so the check waits a moment for what it opens.
+        statusItem?.onMenuClosed = { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.menuCloseSettle.timeInterval) {
+                MainActor.assumeIsolated { self?.reportPersonIdle() }
+            }
+        }
         statusItem?.onSettings = { [weak self] in self?.showSettings() }
         statusItem?.onRevealSession = revealHandler
         statusItem?.onQuit = { [weak self] in self?.requestQuit() }
         statusItem?.onSetPaused = { [weak self] paused in self?.setAllSessionsPaused(paused) }
-        startIconTimer()
-        HostLog.host.info("host shell started, version \(self.version, privacy: .public)")
+        refreshStatusIcon()
     }
+
+    /// Whether the status item is in the menubar (`showStatusItem()` ran and `stop()` has not).
+    public var isShowingStatusItem: Bool { statusItem != nil }
 
     /// Answers a person opening the app again from Finder, Spotlight or `open -a` (`applicationShouldHandleReopen`):
     /// the status menu, or the fallback window when the icon is not in the menu bar (ofs-ml8.18). Before `start()`
@@ -163,6 +194,33 @@ public final class HostShell {
     /// Shows the first run `prepareFirstRun` decided on, if any.
     public func presentPendingFirstRun() {
         personWindows?.presentPendingFirstRun()
+    }
+
+    /// Shows the first run when a person has never seen it, for the links another copy of the app handed over (ofs-y16);
+    /// true when it is now showing. Before `start()` it does nothing.
+    @discardableResult
+    public func presentFirstRunIfNeverShown() -> Bool {
+        personWindows?.presentFirstRunIfNeverShown() ?? false
+    }
+
+    // MARK: Idle (ofs-y16)
+
+    /// True when nothing of Offstage's is open for the person: no window, no status menu, no first run waiting, no link
+    /// running. Before `start()` nothing can be open, so it is true.
+    public var isPersonIdle: Bool {
+        (personWindows?.isIdle ?? true) && !(statusItem?.isMenuOpen ?? false)
+    }
+
+    /// Called whenever the person may have become done with Offstage: the person-initiated span closed, or the status menu
+    /// closed. It checks `isPersonIdle` before calling `handler`. A copy a person started uses it to step aside for
+    /// launchd's copy only once the person has nothing of Offstage's open.
+    public func setPersonIdleHandler(_ handler: @escaping @MainActor () -> Void) {
+        personIdleHandler = handler
+    }
+
+    private func reportPersonIdle() {
+        guard isPersonIdle else { return }
+        personIdleHandler?()
     }
 
     /// Opens the Settings window, or brings it forward (Settings… in the status menu, ofs-ml8.19), at `pane` when one is

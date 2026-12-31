@@ -25,6 +25,10 @@ final class WebKitSession: TabLifecycleHandling {
     private var stopwatch = HostingStopwatch()
     /// How long a confirm or prompt is held before it is dismissed; tests shorten it.
     let dialogHoldLimit: Duration
+    /// Where the session's downloads are saved (ofs-xqd.7); nil refuses them.
+    let downloadsFolder: URL?
+    /// The most bytes one download may be.
+    let downloadByteLimit: Int64
     /// How the session's tabs, popups included, route input (ofs-vhe.10). A dev pin replaces it (`setInputRouter`).
     private(set) var inputRouter: InputRouter
     /// The dev pin the router came from (ofs-5uz.3), or nil for the engine's own routing.
@@ -58,8 +62,11 @@ final class WebKitSession: TabLifecycleHandling {
          abandonedCallGrace: Duration = WebKitSession.defaultAbandonedCallGrace,
          cookieChangeFlush: CookieFlushPlan.Schedule? = nil,
          isCookieFlushUsable: @escaping @MainActor () -> Bool = { SPIRegistry.isUsable(.cookieFlush) },
-         redactor: @escaping @Sendable (String) -> String = { $0 }) {
+         redactor: @escaping @Sendable (String) -> String = { $0 },
+         downloadsFolder: URL? = nil, downloadByteLimit: Int64 = DownloadPolicy.maximumBytes) {
         self.id = id
+        self.downloadsFolder = downloadsFolder
+        self.downloadByteLimit = downloadByteLimit
         self.abandonedCallGrace = abandonedCallGrace
         self.dialogHoldLimit = dialogHoldLimit
         self.inputRouter = inputRouter
@@ -290,7 +297,10 @@ final class WebKitSession: TabLifecycleHandling {
             droppedNotices = 0
         }
         let open = tabs.flatMap(\.dialogs.openDialogs).sorted { $0.id < $1.id }
-        return PageNotices(openDialogs: open, events: notices, droppedEvents: droppedNotices)
+        let choosers = tabs.flatMap(\.fileChoosers.openChoosers).sorted { $0.id < $1.id }
+        let downloads = tabs.flatMap(\.downloads.openDownloads).sorted { $0.id < $1.id }
+        return PageNotices(openDialogs: open, openFileChoosers: choosers, openDownloads: downloads, events: notices,
+                           droppedEvents: droppedNotices)
     }
 
     /// The held dialog that pauses `tab`'s page: its own oldest, or one held by a tab whose page

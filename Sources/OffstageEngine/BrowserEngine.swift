@@ -1,3 +1,4 @@
+import Credentials
 import Foundation
 
 /// The boundary between Offstage and the browser engine that renders its pages.
@@ -91,6 +92,42 @@ public protocol BrowserEngine: AnyObject, Sendable {
     /// - A held dialog refuses it with `blockedByDialog`, like every call that needs the page.
     func screenshot(_ target: ScreenshotTarget, in tab: TabID, timeout: Duration) async throws(EngineError) -> Screenshot
 
+    // MARK: Sign-in (ofs-57v.8)
+
+    /// The sign-in form's username and password fields on the tab, found in a new read or checked as given, and the
+    /// security origin of the frame that holds them (`SignInForm`); or why no form was chosen. Not refused by a fill lock:
+    /// it answers refs and an origin only, never page text, so sign_in can fill a second step while the first step's field
+    /// still holds its value. A held dialog refuses it with `blockedByDialog`, like every call that needs the page.
+    func signInForm(_ request: SignInFormRequest, in tab: TabID, timeout: Duration) async throws(EngineError) -> SignInFormSearch
+
+    /// Fills one field of a saved login (`SecretFillRequest`), resolved by `provider` for the security origin of the frame
+    /// that holds the target, as that frame is when the value crosses (ofs-57v.5). Runs as an action carrying a secret
+    /// (`perform(_:sensitivity:in:timeout:)` with `.carriesSecret`): the value goes in as an argument only, the field is
+    /// marked and obscured, the tab's fill lock engages, and the outcome is `filledSummary` or a failure
+    /// `fill failed: <category>`; the provider's own text never leaves the engine. `timeout` covers the provider's answer
+    /// (which may wait on the person's approval) and the fill.
+    func fillSecret(_ request: SecretFillRequest, from provider: any CredentialProvider, in tab: TabID,
+                    timeout: Duration) async throws(EngineError) -> ActionOutcome
+
+    /// The console entries the tab's current document collected (`ConsoleRead`; docs/architecture.md, "The console tool"):
+    /// calls to `console.log`, `info`, `warn`, `error`, `debug` and `assert`, uncaught exceptions and unhandled promise
+    /// rejections of the main frame, from a script installed in the page's own world at document start. `range` says
+    /// whether it starts after the engine's cursor for the tab (the default: the last read) or at the document's first entry;
+    /// either moves the cursor to the last entry returned.
+    ///
+    /// - A fill lock on the tab, or on a tab its page can reach, refuses the call with `fillLocked`, and so does a lock that
+    ///   engaged while it read: a page can log what was filled.
+    /// - A held dialog refuses it with `blockedByDialog`, like every call that needs the page.
+    func console(_ range: ConsoleRange, in tab: TabID, timeout: Duration) async throws(EngineError) -> ConsoleRead
+
+    /// The tab's page, or its viewport, as a PDF (`PDFArea`; docs/architecture.md, "The pdf tool"), made by WebKit's
+    /// `createPDF` on the tab's view as it is hosted: no window is shown. Text in the page stays text in the PDF.
+    ///
+    /// - A fill lock on the tab, or on a tab its page can reach, refuses the call with `fillLocked`, and so does a lock that
+    ///   engaged while it ran: a PDF of a page holding a filled secret would carry the secret as text.
+    /// - A held dialog refuses it with `blockedByDialog`, like every call that needs the page.
+    func pdf(_ area: PDFArea, in tab: TabID, timeout: Duration) async throws(EngineError) -> PDFCapture
+
     // MARK: State and lifetime
 
     /// Captures what is needed to rebuild the session later: cookies and tab URLs.
@@ -127,6 +164,15 @@ public protocol BrowserEngine: AnyObject, Sendable {
     /// once. Throws `invalidRequest` when nothing is held there. The dialog tool (ofs-vhe.27) calls it
     /// inside `watchingNextLoad`, then waits for the page to settle like every action (ofs-vhe.15).
     func answerDialog(_ answer: DialogAnswer, in tab: TabID) async throws(EngineError) -> PageDialog
+
+    /// The file choosers the tab's page opened that Offstage holds for the agent, oldest first (ofs-xqd.6). A page has one
+    /// open at a time.
+    func openFileChoosers(in tab: TabID) async throws(EngineError) -> [HeldFileChooser]
+
+    /// Answers the oldest held file chooser of the tab with `answer`'s files and returns it. The page's input gets the
+    /// files at once, with the `input` and `change` events a person's choice would fire. Throws `invalidRequest` when
+    /// nothing is held there. The upload tool calls it; the files were checked before (`UploadPaths`). An answer with no files cancels the chooser.
+    func answerFileChooser(_ answer: FileChooserAnswer, in tab: TabID) async throws(EngineError) -> HeldFileChooser
 
     /// Runs `body` with `preAnswer` in force on the tab: every dialog the tab's page (any of its
     /// frames) opens while `body` runs is answered at once instead of held, when the pre-answer
@@ -189,6 +235,12 @@ extension BrowserEngine {
         throw .invalidRequest("no confirm or prompt is open on tab \(tab)")
     }
 
+    public func openFileChoosers(in tab: TabID) async throws(EngineError) -> [HeldFileChooser] { [] }
+
+    public func answerFileChooser(_ answer: FileChooserAnswer, in tab: TabID) async throws(EngineError) -> HeldFileChooser {
+        throw .invalidRequest("no file chooser is open on tab \(tab)")
+    }
+
     /// An engine that cannot see the loads its pages start runs `body` and reports none.
     public func watchingNextLoad<Value: Sendable>(
         in tab: TabID, during body: @Sendable () async throws(EngineError) -> Value
@@ -225,6 +277,16 @@ extension BrowserEngine {
     /// An engine that renders no pixels has nothing to capture.
     public func screenshot(_ target: ScreenshotTarget, in tab: TabID, timeout: Duration) async throws(EngineError) -> Screenshot {
         throw .capabilityUnavailable("this engine cannot take screenshots")
+    }
+
+    /// An engine that renders no pages makes no PDF.
+    public func pdf(_ area: PDFArea, in tab: TabID, timeout: Duration) async throws(EngineError) -> PDFCapture {
+        throw .capabilityUnavailable("this engine cannot make PDFs")
+    }
+
+    /// An engine that does not watch its pages has no console.
+    public func console(_ range: ConsoleRange, in tab: TabID, timeout: Duration) async throws(EngineError) -> ConsoleRead {
+        throw .capabilityUnavailable("this engine cannot read the console")
     }
 
     /// `perform`, with `preAnswer` in force while the action runs (`answeringDialogs`).

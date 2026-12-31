@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 PAGES = Path(__file__).resolve().parent / "pages"
+CREDS = Path(__file__).resolve().parent / "creds.json"
 MARKS = []  # (tag, name, value) rows from /api/mark, so a page can leave a trace that survives navigation
 MARKS_LOCK = threading.Lock()
 TOKEN = "tok_offstage_fixture_0001"
@@ -283,6 +284,8 @@ class Handler(BaseHTTPRequestHandler):
         if urlparse(self.path).path == "/api/mark":
             query = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             return self.record_mark(query)
+        if urlparse(self.path).path == "/api/sign-in":
+            return self.check_sign_in(body)
         if urlparse(self.path).path == "/api/login":
             creds = json.loads(body or b"{}")
             if creds.get("username") == "fixture-user" and creds.get("password") == "correct horse":
@@ -291,6 +294,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, {"ok": True, "token": TOKEN}, cookies)
             return self.send_json(401, {"ok": False})
         self.send_json(404, {"error": "not found"})
+
+    def check_sign_in(self, body):
+        """/api/sign-in, POST JSON {username, password}, for sign-in.html (ofs-57v.8): the id of the creds.json item whose
+        username and password both match, as the fixture provider names it (fixture/<id>), or null for other values (a
+        provider whose items are not in creds.json, such as an attended 1Password run's); 400 when either is empty. The
+        values are compared, never echoed or logged."""
+        try:
+            sent = json.loads(body or b"{}")
+        except ValueError:
+            return self.send_json(400, {"ok": False})
+        username, password = str(sent.get("username") or ""), str(sent.get("password") or "")
+        if not username or not password:
+            return self.send_json(400, {"ok": False})
+        try:
+            items = json.loads(CREDS.read_text()).get("items", [])
+        except (OSError, ValueError):
+            items = []
+        match = next((item.get("id") for item in items
+                      if item.get("username") == username and item.get("password") == password), None)
+        return self.send_json(200, {"ok": True, "item": f"fixture/{match}" if match else None})
 
     def serve_page(self, route):
         name = "index.html" if route == "/" else route.lstrip("/")

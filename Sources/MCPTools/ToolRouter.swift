@@ -1,3 +1,4 @@
+import Credentials
 import OffstageEngine
 
 /// Sends each call to the runner that implements its tool, and answers "not implemented yet" for
@@ -11,23 +12,30 @@ public struct ToolRouter: ToolRunning {
         self.fallback = fallback
     }
 
-    /// The runners of the tools that exist so far: `navigate`, `read`, `click`, `dialog`, `fill`, `press`, `wait`,
-    /// `evaluate`, `tabs` and `screenshot`.
+    /// The runners of the tools that exist so far: `navigate`, `read`, `click`, `dialog`, `upload`, `fill`, `press`, `wait`,
+    /// `evaluate`, `tabs`, `screenshot`, `console` and `pdf`, and `sign_in` when there is a credential provider (the app's,
+    /// ofs-57v.8).
     /// The session registry is `tabs`: it finds tabs, names sessions and resolves each caller's profile policy.
-    public static func standard(engine: any BrowserEngine,
-                                tabs: any TabManaging & SessionNaming & ProfilePolicyResolving) -> ToolRouter {
-        ToolRouter([
+    public static func standard(engine: any BrowserEngine, tabs: any TabManaging & SessionNaming & ProfilePolicyResolving,
+                                credentials: (any CredentialProvider)? = nil,
+                                extraUploadRoots: @escaping @Sendable (SessionID) -> [String] = { _ in [] }) -> ToolRouter {
+        var runners: [V1Tool: any ToolRunning] = [
             .navigate: NavigateTool(engine: engine, tabs: tabs),
             .read: ReadTool(engine: engine, tabs: tabs),
             .click: ClickTool(engine: engine, tabs: tabs),
             .dialog: DialogTool(engine: engine, tabs: tabs),
+            .upload: UploadTool(engine: engine, tabs: tabs, extraRoots: extraUploadRoots),
             .fill: FillTool(engine: engine, tabs: tabs),
             .press: PressTool(engine: engine, tabs: tabs),
             .wait: WaitTool(engine: engine, tabs: tabs),
             .evaluate: EvaluateTool(engine: engine, tabs: tabs, policies: tabs),
             .tabs: TabsTool(engine: engine, tabs: tabs),
             .screenshot: ScreenshotTool(engine: engine, tabs: tabs),
-        ])
+            .console: ConsoleTool(engine: engine, tabs: tabs),
+            .pdf: PDFTool(engine: engine, tabs: tabs),
+        ]
+        if let credentials { runners[.signIn] = SignInTool(engine: engine, tabs: tabs, provider: credentials) }
+        return ToolRouter(runners)
     }
 
     public func run(_ call: ToolCall) async throws -> ToolReply {

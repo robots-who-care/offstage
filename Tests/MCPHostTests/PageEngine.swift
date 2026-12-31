@@ -1,3 +1,4 @@
+import Credentials
 import Foundation
 import OffstageEngine
 
@@ -70,6 +71,24 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
     private(set) var answers: [DialogAnswer] = []
     /// Load watches run (`watchingNextLoad`).
     private(set) var loadWatches = 0
+
+    // MARK: File choosers (the upload tool, ofs-xqd.6)
+
+    private var heldChoosers: [TabID: [HeldFileChooser]] = [:]
+    /// Every file chooser answer given, in order.
+    private(set) var chooserAnswers: [FileChooserAnswer] = []
+
+    func hold(_ chooser: HeldFileChooser) { heldChoosers[chooser.tab, default: []].append(chooser) }
+
+    func openFileChoosers(in tab: TabID) async throws(EngineError) -> [HeldFileChooser] { heldChoosers[tab] ?? [] }
+
+    func answerFileChooser(_ answer: FileChooserAnswer, in tab: TabID) async throws(EngineError) -> HeldFileChooser {
+        guard var held = heldChoosers[tab], !held.isEmpty else { throw .invalidRequest("no file chooser is open on tab \(tab)") }
+        let chooser = held.removeFirst()
+        heldChoosers[tab] = held
+        chooserAnswers.append(answer)
+        return chooser
+    }
 
     func hold(_ dialog: PageDialog) { heldDialogs[dialog.tab, default: []].append(dialog) }
     func onNextAnswer(_ step: AfterAnswer) { afterAnswer = step }
@@ -164,6 +183,7 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         noticeTakes += 1
         defer { queuedNotices = PageNotices() }
         var notices = queuedNotices
+        notices.openFileChoosers = tabs.flatMap { heldChoosers[$0] ?? [] }.sorted { $0.id < $1.id }
         let held = tabs.flatMap { heldDialogs[$0] ?? [] }.filter { !notices.openDialogs.contains($0) }
         notices.openDialogs = (notices.openDialogs + held).sorted { $0.id < $1.id }
         return notices
@@ -243,6 +263,8 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         /// A confirm or prompt the page raises during the action: answered in advance under a pre-answer that covers its
         /// kind, else held, and the outcome then names it (`openedDialog`), as the engine does.
         var raises: PageDialog? = nil
+        /// A file chooser the page opens during the action (held, as the engine does).
+        var opensChooser: HeldFileChooser? = nil
         /// A tab the page opens during the action (a popup).
         var opensTab = false
     }
@@ -324,6 +346,7 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
             counter += 1
             sessionTabs[session]?.append(TabID("tab-\(counter)"))
         }
+        if let chooser = step.opensChooser { heldChoosers[chooser.tab, default: []] = [chooser] }
         if let dialog = step.raises, raise(dialog) {
             return ActionOutcome(summary: nil, openedDialog: dialog, route: outcome.route, failedRoutes: outcome.failedRoutes,
                                  resolvedTarget: outcome.resolvedTarget)
@@ -456,6 +479,117 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
     func screenshot(_ target: ScreenshotTarget, in tab: TabID, timeout: Duration) async throws(EngineError) -> Screenshot {
         screenshots.append(ScreenshotCall(target: target, tab: tab, timeout: timeout))
         return try screenshotResult.get()
+    }
+
+    // MARK: Sign-in (the sign_in tool, ofs-57v.8)
+
+    /// What `signInForm` answers; unset, it refuses as an engine without sign-in does.
+    private var signInFormAnswer: Result<SignInFormSearch, EngineError>?
+    /// Every form search, in order.
+    private(set) var signInFormRequests: [SignInFormRequest] = []
+    /// One provider-resolved secret fill as the engine received it, and the length of the value it resolved (0 when the
+    /// provider refused); never the value.
+    struct SecretFillCall: Sendable, Equatable {
+        var request: SecretFillRequest
+        var tab: TabID
+        var timeout: Duration
+        var resolvedLength = 0
+    }
+
+    private(set) var secretFills: [SecretFillCall] = []
+    /// Failures the next secret fills meet after the provider answered (a field that does not take the value), in order;
+    /// nil lets a fill through.
+    private var secretFillFailures: [EngineError?] = []
+    /// What the next `fillLock` calls answer, in order; with none queued, no lock.
+    private var queuedFillLocks: [FillLock?] = []
+    private(set) var fillLockQueries = 0
+
+    func answerSignInForm(_ answer: Result<SignInFormSearch, EngineError>) { signInFormAnswer = answer }
+    func failSecretFills(_ failures: [EngineError?]) { secretFillFailures += failures }
+    func queueFillLocks(_ locks: [FillLock?]) { queuedFillLocks += locks }
+
+    func signInForm(_ request: SignInFormRequest, in tab: TabID, timeout: Duration) async throws(EngineError) -> SignInFormSearch {
+        signInFormRequests.append(request)
+        if let held = heldDialogs[tab]?.first { throw .blockedByDialog(held) }
+        guard let signInFormAnswer else { throw .capabilityUnavailable("this engine cannot sign in") }
+        return try signInFormAnswer.get()
+    }
+
+    /// As the engine does (ofs-57v.5): the provider resolves the field for the form's frame origin, its refusal becomes a
+    /// category, and a value that went in answers the fixed summary. The value is dropped at once.
+    func fillSecret(_ request: SecretFillRequest, from provider: any CredentialProvider, in tab: TabID,
+                    timeout: Duration) async throws(EngineError) -> ActionOutcome {
+        var call = SecretFillCall(request: request, tab: tab, timeout: timeout)
+        guard case .success(.found(let form))? = signInFormAnswer else {
+            secretFills.append(call)
+            throw .actionFailed(SecretActionFailure.targetNotFound.message)
+        }
+        let value: SecretValue
+        do {
+            value = try await provider.resolve(SecretRequest(item: request.item, field: request.field, origin: form.origin))
+        } catch {
+            secretFills.append(call)
+            throw .actionFailed(Self.category(of: error).message)
+        }
+        call.resolvedLength = value.revealedString().count
+        secretFills.append(call)
+        guard call.resolvedLength > 0 else { throw .actionFailed(SecretActionFailure.itemNotFound.message) }
+        if !secretFillFailures.isEmpty, let failure = secretFillFailures.removeFirst() { throw SecretActionFailure.reduced(failure) }
+        return ActionOutcome(summary: ActionOutcome.filledSummary, route: .spi,
+                             textEntry: TextEntryReport(entry: .pasteStyle, verified: true, fieldKind: .input))
+    }
+
+    func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock? {
+        fillLockQueries += 1
+        return queuedFillLocks.isEmpty ? nil : queuedFillLocks.removeFirst()
+    }
+
+    /// The engine's categories of a provider's refusal (`SecretActionFailure.category(of:)` in WebKitEngine).
+    private static func category(of error: CredentialError) -> SecretActionFailure {
+        switch error {
+        case .originMismatch: .originMismatch
+        case .notFound: .itemNotFound
+        case .invalidRequest: .invalidRequest
+        case .timedOut: .timedOut
+        case .notConfigured, .locked, .approvalRequired, .unavailable, .rateLimited, .canceled, .failed: .credentialUnavailable
+        }
+    }
+
+    // MARK: PDF (the pdf tool, ofs-xqd.12)
+
+    struct PDFCall: Sendable, Equatable {
+        var area: PDFArea
+        var tab: TabID
+        var timeout: Duration
+    }
+
+    private var pdfResult: Result<PDFCapture, EngineError> = .failure(.capabilityUnavailable("no PDF was set"))
+    private(set) var pdfCalls: [PDFCall] = []
+
+    func answerPDF(with result: Result<PDFCapture, EngineError>) { pdfResult = result }
+
+    func pdf(_ area: PDFArea, in tab: TabID, timeout: Duration) async throws(EngineError) -> PDFCapture {
+        pdfCalls.append(PDFCall(area: area, tab: tab, timeout: timeout))
+        return try pdfResult.get()
+    }
+
+    // MARK: Console (the console tool, ofs-5uz.30)
+
+    /// One console call as the engine received it.
+    struct ConsoleCall: Sendable, Equatable {
+        var range: ConsoleRange
+        var tab: TabID
+        var timeout: Duration
+    }
+
+    private var consoleResult: Result<ConsoleRead, EngineError> = .failure(.capabilityUnavailable("no console was set"))
+    private(set) var consoleCalls: [ConsoleCall] = []
+
+    func answerConsole(with result: Result<ConsoleRead, EngineError>) { consoleResult = result }
+
+    func console(_ range: ConsoleRange, in tab: TabID, timeout: Duration) async throws(EngineError) -> ConsoleRead {
+        consoleCalls.append(ConsoleCall(range: range, tab: tab, timeout: timeout))
+        return try consoleResult.get()
     }
 
     func exportState(of session: SessionID) async throws(EngineError) -> SessionState { SessionState(cookies: [], tabURLs: []) }

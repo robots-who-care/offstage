@@ -1,6 +1,7 @@
 import MCP
 
-/// The 16 tools of v1: the 15 fixed for v1 on 2026-12-17, plus `dialog`, added on 2026-12-23.
+/// The 19 tools of v1: the 15 fixed for v1 on 2026-12-17, plus `dialog`, added on 2026-12-23, and `upload`, `console` and
+/// `pdf`, added on 2026-12-30 with the other Playwright parity tools.
 ///
 /// Adding a case is a deliberate change to the v1 surface. `tools/list` is generated from this enum,
 /// so the surface the agent sees cannot drift from it.
@@ -9,6 +10,7 @@ public enum V1Tool: String, CaseIterable, Sendable {
     case read
     case click
     case dialog
+    case upload
     case fill
     case press
     case wait
@@ -17,6 +19,8 @@ public enum V1Tool: String, CaseIterable, Sendable {
     case steps
     case tabs
     case screenshot
+    case console
+    case pdf
     case signIn = "sign_in"
     case fillTotp = "fill_totp"
     case requestHuman = "request_human"

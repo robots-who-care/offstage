@@ -70,6 +70,9 @@ struct ReaderLine {
         /// be judged from script (ofs-ci7): a single-line text input (`controlType` empty or one of the text types), a text
         /// area, or editable content; nil for anything else, a date, time, color or range input included.
         let fieldKind: TextEntryReport.FieldKind?
+        /// An input's type as the JSON gives it (`controlType`), lowercased; "" for any other node and for an input that
+        /// names none. sign_in tells a password field from a username field by it (ofs-57v.8, `SignInFormFinder`).
+        let controlType: String
         /// A form control: its name comes from label keys only.
         var isControl: Bool { ReaderRenderer.controlTypes.contains(type) }
 
@@ -89,6 +92,7 @@ struct ReaderLine {
                 ? node.options.map { SelectOption(label: $0.label, value: $0.value, isSelected: $0.isSelected) } : []
             optionTotal = node.type == "select" ? max(options.count, Int(node.string("optionCount")) ?? 0) : 0
             fieldKind = Self.fieldKind(node, typing: readState.typing)
+            controlType = node.type == "input" ? node.string("controlType").lowercased() : ""
         }
 
         /// Input types that take one line of typed text (`offstageReader`'s TYPING_TEXT_TYPES).

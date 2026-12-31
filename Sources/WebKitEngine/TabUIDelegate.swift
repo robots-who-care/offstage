@@ -23,8 +23,9 @@ protocol TabLifecycleHandling: TabPolicyReporting {
 /// - JavaScript dialogs go to the tab's `TabDialogs`: alerts are accepted at once, confirms and
 ///   prompts are answered in advance or held for the agent.
 /// - Camera, microphone and location requests are denied, never prompted, and reported.
-/// - File choosers (a file input's click or `showPicker()`) are canceled at once, counted and reported; only a page the
-///   person sees in a reveal window shows them an open panel (ofs-ml8.3, `FileChooserPolicy`).
+/// - File choosers (a file input's click or `showPicker()`) are held for the agent, which answers with files (the upload
+///   tool, ofs-xqd.6, `TabFileChoosers`); no panel is ever created for a hidden page. Only a page the person sees in a
+///   reveal window shows them an open panel (ofs-ml8.3, `FileChooserPolicy`).
 /// - `beforeunload` is answered "leave" at once (the base class), and reported with the page's message.
 /// - `window.print()` prints nothing and shows no panel; storage access requests are refused without WebKit's prompt.
 ///   Both are reported (the base class answers, ofs-5uz.15).
@@ -33,15 +34,18 @@ final class TabUIDelegate: HiddenUIDelegate {
     private let tab: TabID
     private weak var lifecycle: (any TabLifecycleHandling)?
     let dialogs: TabDialogs
+    /// The file chooser held for the agent (ofs-xqd.6).
+    let fileChoosers: TabFileChoosers
     private let emit: EventSink
     /// Where native surfaces are reported (ofs-5uz.15).
     let surfaces: SurfaceReports.Reporter
 
-    /// File choosers this tab's pages asked for and Offstage canceled.
-    private(set) var refusedFileChoosers = 0
+    /// File choosers this tab's pages asked for that ended without files: canceled by a navigation, a timeout, a newer
+    /// chooser or the tab closing (ofs-xqd.6). One the agent answered is not counted.
+    var refusedFileChoosers: Int { fileChoosers.canceledCount }
 
-    /// File choosers asked for and not yet completed: a refused one is completed at once, an open panel shown to the person
-    /// when they answer it (ofs-ml8.3). The hosting switch checks it (ofs-3jg.3).
+    /// Open panels shown to the person and not yet answered (ofs-ml8.3). The hosting switch checks it (ofs-3jg.3). A chooser
+    /// held for the agent is not counted: it holds no panel, and the switch cancels it when it replaces the view.
     private(set) var openFileChoosers = 0
 
     /// Open panels shown to the person for a revealed page (ofs-ml8.3).
@@ -50,11 +54,12 @@ final class TabUIDelegate: HiddenUIDelegate {
     /// What shows the person an open panel (ofs-ml8.3); tests put a stand-in here, so no panel appears.
     static var fileChooserPresenter: any FileChooserPresenting = OpenPanelPresenter()
 
-    init(tab: TabID, lifecycle: (any TabLifecycleHandling)?, dialogs: TabDialogs, surfaces: SurfaceReports.Reporter? = nil,
-         emit: @escaping EventSink) {
+    init(tab: TabID, lifecycle: (any TabLifecycleHandling)?, dialogs: TabDialogs, fileChoosers: TabFileChoosers? = nil,
+         surfaces: SurfaceReports.Reporter? = nil, emit: @escaping EventSink) {
         self.tab = tab
         self.lifecycle = lifecycle
         self.dialogs = dialogs
+        self.fileChoosers = fileChoosers ?? TabFileChoosers(tab: tab, reporter: lifecycle)
         self.surfaces = surfaces ?? SurfaceReports.Reporter(tab: tab, policies: lifecycle)
         self.emit = emit
         super.init()
@@ -130,12 +135,11 @@ final class TabUIDelegate: HiddenUIDelegate {
     // MARK: File choosers
 
     /// A page's file chooser: an `<input type=file>` clicked (on any input route; every Offstage click carries a user
-    /// gesture) or its `showPicker()`. On a hidden page it is canceled at once, as a person pressing Cancel would, so no
-    /// open panel can appear. The SDK says an unimplemented method behaves the same on macOS (WKUIDelegate.h); answering
-    /// explicitly keeps that true whatever a later WebKit's default is, counts the request and reports it (ofs-5uz.15),
-    /// naming multiple or folder selection and, in the untrusted block, the types the input accepts. On a page the person
-    /// sees in a reveal window (ofs-ml8.3) the person gets an open panel, attached to that window
-    /// (`fileChooserPresenter`), and the page gets the files they choose; nothing is reported to the agent.
+    /// gesture) or its `showPicker()`. On a hidden page it is held for the agent (`TabFileChoosers`): no open panel can
+    /// appear, the next reply names it, and the upload tool answers it with files. On a page the person sees in a reveal
+    /// window (ofs-ml8.3) the person gets an open panel, attached to that window (`fileChooserPresenter`), and the page gets
+    /// the files they choose; nothing is reported to the agent. The request's multiple, folder and accepted-type flags come
+    /// from WebKit's public `WKOpenPanelParameters`.
     @objc(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:)
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
@@ -145,17 +149,17 @@ final class TabUIDelegate: HiddenUIDelegate {
         answerFileChooser(request, for: webView, frame: Self.facts(of: frame), complete: completionHandler)
     }
 
-    /// The file chooser's answer, apart from WebKit's types (`WKOpenPanelParameters` has no public initializer) so tests
-    /// can drive it without a real file input. Completes exactly once.
+    /// The file chooser's handling, apart from WebKit's types (`WKOpenPanelParameters` has no public initializer) so tests
+    /// can drive it without a real file input. Completes exactly once, now (a panel for the person's answer) or when the
+    /// chooser ends.
     func answerFileChooser(_ request: FileChooserRequest, for webView: WKWebView, frame: TabDialogs.Frame?,
                            complete: @escaping @MainActor ([URL]?) -> Void) {
         let policy = FileChooserPolicy.decide(isRevealed: FileChooserPolicy.isShownToPerson(webView))
-        openFileChoosers += 1
         switch policy {
-        case .cancel:
-            refuseFileChooser(request, frame: frame, complete: complete)
-            openFileChoosers -= 1
+        case .hold:
+            fileChoosers.receive(request, frame: frame, reply: TabFileChoosers.Reply(complete))
         case .showPanel:
+            openFileChoosers += 1
             shownFileChoosers += 1
             var completed = false
             Self.fileChooserPresenter.present(request, for: webView) { [weak self] urls in
@@ -165,15 +169,6 @@ final class TabUIDelegate: HiddenUIDelegate {
                 complete(urls)
             }
         }
-    }
-
-    /// The file chooser's refusal, apart from WebKit's types (`WKOpenPanelParameters` has no public initializer) so
-    /// tests can drive it without a real file input.
-    func refuseFileChooser(_ request: FileChooserRequest = FileChooserRequest(), frame: TabDialogs.Frame? = nil,
-                           complete: @MainActor ([URL]?) -> Void) {
-        refusedFileChoosers += 1
-        complete(nil)
-        surfaces.report(.fileChooser(request), origin: frame?.origin, isMainFrame: frame?.isMainFrame)
     }
 
     // MARK: beforeunload
@@ -212,17 +207,17 @@ final class TabUIDelegate: HiddenUIDelegate {
     }
 }
 
-/// What a page's file chooser gets (ofs-5uz.15). A hidden page's is canceled: uploading for the agent is not supported
-/// yet (ofs-xqd.6 adds holding the chooser for the agent's files). A page the person sees in a reveal window (ofs-ml8.3)
-/// shows them a real open panel: the person chooses, as in any browser.
+/// What a page's file chooser gets (ofs-5uz.15, ofs-xqd.6). A hidden page's is held for the agent, which answers it with
+/// files (the upload tool). A page the person sees in a reveal window (ofs-ml8.3) shows them a real open panel: the person
+/// chooses, as in any browser.
 enum FileChooserPolicy: Equatable {
-    /// Completed with no files at once, as Cancel would; reported to the agent.
-    case cancel
+    /// Kept for the agent's files; nothing shown.
+    case hold
     /// An open panel for the person, attached to the window they see the page in.
     case showPanel
 
     static func decide(isRevealed: Bool) -> FileChooserPolicy {
-        isRevealed ? .showPanel : .cancel
+        isRevealed ? .showPanel : .hold
     }
 
     /// Whether the person sees `webView`: it is marked revealed (`NativePopupSuppression.isRevealed`, false for a view that

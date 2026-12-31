@@ -48,6 +48,8 @@ final class NavigationTracker: NSObject, WKNavigationDelegate {
     /// Called for every document response WebKit lets into a frame below the main frame, before that frame can commit the
     /// document: a provider-resolved secret fill bound to a subframe counts them (`WebKitTab.subframeResponses`).
     var onSubframeResponse: (@MainActor () -> Void)?
+    /// The tab's downloads (ofs-xqd.7): a main-frame response WebKit would download is saved while this is set and enabled.
+    var downloads: TabDownloads?
     /// Called when the page's web content process ends (a crash, or `killWebContentProcess`).
     var onWebContentProcessTerminated: (@MainActor () -> Void)?
     private var records: [ObjectIdentifier: Record] = [:]
@@ -261,6 +263,12 @@ final class NavigationTracker: NSObject, WKNavigationDelegate {
         let http = navigationResponse.response as? HTTPURLResponse
         if let http { provisional?.statusCode = http.statusCode }
         if let download = BlockedDownload(navigationResponse) {
+            if downloads?.isEnabled == true {
+                // A download is not a page: the navigation ends here with the tab where it was, as for a 204, and the
+                // file is saved by `navigationResponse(_:didBecome:)` (ofs-xqd.7).
+                settle(provisional, webView: webView, failing: nil)
+                return .download
+            }
             settle(provisional, webView: webView, failing: download.error)
             return .cancel
         }
@@ -270,6 +278,26 @@ final class NavigationTracker: NSObject, WKNavigationDelegate {
             return .cancel
         }
         return .allow
+    }
+
+    // MARK: Downloads (ofs-xqd.7)
+
+    @objc(webView:navigationResponse:didBecomeDownload:)
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        adopt(download, sourceURL: navigationResponse.response.url)
+    }
+
+    @objc(webView:navigationAction:didBecomeDownload:)
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        adopt(download, sourceURL: navigationAction.request.url)
+    }
+
+    private func adopt(_ download: WKDownload, sourceURL: URL?) {
+        guard let downloads else {
+            download.cancel { _ in }
+            return
+        }
+        downloads.adopt(download, sourceURL: sourceURL)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -474,5 +502,16 @@ final class ClosedTabNavigationDelegate: NSObject, WKNavigationDelegate {
                  completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
         completionHandler(HTTPAuthenticationPolicy.decide(method: space.authenticationMethod, realm: nil, host: nil).disposition, nil)
+    }
+
+    /// A download a closed page's script still manages to start is canceled, not saved (ofs-xqd.7).
+    @objc(webView:navigationResponse:didBecomeDownload:)
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.cancel { _ in }
+    }
+
+    @objc(webView:navigationAction:didBecomeDownload:)
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.cancel { _ in }
     }
 }

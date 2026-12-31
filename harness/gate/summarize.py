@@ -186,7 +186,8 @@ def product_checks(trial: dict[str, Any]) -> list[Check]:
         ("popup became a session tab", on_production_route(trial, "popup")
          and (page(popup).get("popup") or {}).get("opened") is True
          and len(popup_tabs) == 1 and all(hosted_like_session(t) for t in popup_tabs)),
-        ("file chooser refused and counted", on_production_route(trial, "fileChooser")
+        ("file chooser held, canceled and counted", on_production_route(trial, "fileChooser")
+         and (trial.get("fileChooser") or {}).get("heldFileChoosers") == 1
          and (trial.get("fileChooser") or {}).get("refusedFileChoosers") == 1
          and page(trial.get("fileChooser")).get("file") is None),
         ("one-time code per key in one fill", page(trial.get("otp")).get("otp") == "123456"

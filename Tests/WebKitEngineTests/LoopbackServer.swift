@@ -84,6 +84,12 @@ final class LoopbackServer: Sendable {
         case "/empty": "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
         case "/file": download(disposition: "attachment; filename=\"report.bin\"")
         case "/inline-file": download(disposition: nil)
+        // Downloads (ofs-xqd.7): a link with a `download` attribute to a plain text body, and an attachment with no length.
+        case "/download-link": page(200, title: "Download link", body: "<a id=\"dl\" href=\"/text-file\" download=\"renamed.txt\">get</a>")
+        case "/text-file": "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
+        case "/stream-file":
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"stream.bin\"\r\nConnection: close\r\n\r\n"
+                + String(repeating: "x", count: 8_192)
         case "/cookie-page": page(200, title: "Cookies", body: "<p>cookies</p>")
         // A redirect to Offstage's own link scheme, which no page may hand to another app (ExternalSchemeTests).
         case "/redirect-to-link": redirect(to: "offstage://resume")

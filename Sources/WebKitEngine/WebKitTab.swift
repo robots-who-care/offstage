@@ -72,17 +72,25 @@ final class WebKitTab {
         let dialogs = TabDialogs(tab: id, holdLimit: dialogHoldLimit, reporter: lifecycle, emit: emit)
         self.dialogs = dialogs
         // A held dialog's page is gone with its process: dismiss it, so its handler is called. Its requests end too.
-        navigationTracker.onWebContentProcessTerminated = { [weak dialogs, weak settle] in
+        let fileChoosers = TabFileChoosers(tab: id, reporter: lifecycle)
+        self.fileChoosers = fileChoosers
+        let downloads = TabDownloads(tab: id, reporter: lifecycle)
+        self.downloads = downloads
+        navigationTracker.downloads = downloads
+        navigationTracker.onWebContentProcessTerminated = { [weak dialogs, weak fileChoosers, weak settle] in
             dialogs?.dismissAll(because: .processEnded)
+            fileChoosers?.dismissAll(because: .processEnded)
             settle?.processEnded()
         }
         // Native surfaces (ofs-5uz.15): the delegates report through the tab's reporter, the app-side gates by view.
         let surfaces = SurfaceReports.Reporter(tab: id, policies: lifecycle)
         self.surfaces = surfaces
         navigationTracker.surfaces = surfaces
-        uiDelegate = TabUIDelegate(tab: id, lifecycle: lifecycle, dialogs: dialogs, surfaces: surfaces, emit: emit)
+        uiDelegate = TabUIDelegate(tab: id, lifecycle: lifecycle, dialogs: dialogs, fileChoosers: fileChoosers, surfaces: surfaces, emit: emit)
         // A commit ends every request the old document had open: WebKit reports no end for loads a page drops.
-        navigationTracker.onMainFrameCommit = { [weak self, weak reader, weak settle] in
+        navigationTracker.onMainFrameCommit = { [weak self, weak reader, weak settle, weak fileChoosers] in
+            // The input a held chooser belonged to is gone with the old document (ofs-xqd.6).
+            fileChoosers?.dismissAll(because: .navigated)
             reader?.mainFrameCommitted()
             settle?.mainFrameCommitted()
             self?.noteMainFrameCommit()
@@ -177,6 +185,8 @@ final class WebKitTab {
             HostingSwitchLog.logger.fault("a view was replaced with \(self.dialogs.openDialogs.count, privacy: .public) dialog(s) held; dismissing them")
             dialogs.dismissAll(because: .viewReplaced)
         }
+        // A held file chooser belongs to the old view's page: the page sees Cancel, and the next reply says so.
+        fileChoosers.dismissAll(because: .viewReplaced)
         detachDelegates(from: old)
         // After the delegates: whatever the stop reports goes to the stand-in, not to this tab's tracker.
         old.stopLoading()
@@ -212,8 +222,8 @@ final class WebKitTab {
     /// settle wait or a script. The hosting switch is refused then.
     var hasPageCallRunning: Bool { surfaces.openPageCalls > 0 }
 
-    /// File choosers the page has open now: 0 between calls on a hidden page, which cancels each at once; an open panel the
-    /// person has not answered yet on a revealed one (ofs-ml8.3, `FileChooserPolicy`).
+    /// Open panels the person has not answered yet on a revealed page (ofs-ml8.3, `FileChooserPolicy`). A chooser held for
+    /// the agent is not counted (`fileChoosers`).
     var openFileChoosers: Int { uiDelegate.openFileChoosers }
 
     /// Open panels shown to the person for this tab's revealed page (ofs-ml8.3).
@@ -237,6 +247,8 @@ final class WebKitTab {
     func close(because reason: DialogDismissal = .tabClosed) {
         isClosed = true
         dialogs.dismissAll(because: reason)
+        fileChoosers.dismissAll(because: reason == .sessionUnloaded ? .sessionUnloaded : .tabClosed)
+        downloads.cancelAll()
         reader.forget()
         navigationTracker.endForClosedTab(with: .navigationFailed("the tab closed before the page finished loading"))
         settle.close()
@@ -254,6 +266,12 @@ final class WebKitTab {
 
     /// The page's JavaScript dialogs: held, answered and pre-answered here (ofs-vhe.17).
     let dialogs: TabDialogs
+
+    /// The page's file chooser, held for the agent's files (ofs-xqd.6).
+    let fileChoosers: TabFileChoosers
+
+    /// The page's downloads, saved to the session's folder (ofs-xqd.7).
+    let downloads: TabDownloads
 
     /// The tab whose page opened this one, for a page-opened popup.
     let openedBy: TabID?
@@ -776,6 +794,12 @@ final class WebKitTab {
         }
         return try result.get()
     }
+
+    // MARK: Console (ofs-5uz.30, `ConsoleCapture.swift`)
+
+    /// Where the last console read of this tab stopped: the id of the document its script made and the last entry number
+    /// returned. The next "since last read" starts after it; another document starts at its first entry.
+    var consoleCursor: (document: String, last: Int)?
 
     // MARK: Screenshot (ofs-5uz.11, `WebKitTab+Screenshot.swift`)
 

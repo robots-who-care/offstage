@@ -453,7 +453,7 @@ struct RevealTests {
 
     // MARK: File chooser
 
-    @Test("a revealed page's file chooser shows the person a panel and the page gets the chosen file's name and size; hidden, it is canceled and reported",
+    @Test("a revealed page's file chooser shows the person a panel and the page gets the chosen file's name and size; hidden, it is held for the agent",
           .runLimit(.minutes(2)), .runsAlone)
     func fileChooser() async throws {
         let rig = try await rig("reveal-file-chooser")
@@ -470,10 +470,13 @@ struct RevealTests {
         let delegate = try #require(rig.base.view(tab).uiDelegate as? TabUIDelegate)
         let request = FileChooserRequest(allowsMultipleSelection: false, allowsDirectories: false, acceptedTypes: [])
 
-        // Hidden: canceled at once and reported, the presenter never asked.
+        // Hidden: held for the agent, the presenter never asked; the page is not answered until the chooser ends.
         var answers: [[URL]?] = []
         delegate.answerFileChooser(request, for: rig.base.view(tab), frame: nil) { answers.append($0) }
-        #expect(answers.count == 1 && answers[0] == nil && chooser.requests.isEmpty && delegate.refusedFileChoosers == 1)
+        #expect(answers.isEmpty && chooser.requests.isEmpty && delegate.fileChoosers.openChoosers.count == 1)
+        #expect(rig.base.page(tab).openFileChoosers == 0, "a held chooser holds no panel")
+        delegate.fileChoosers.dismissAll(because: .tabClosed)
+        #expect(answers.count == 1 && answers[0] == nil && delegate.refusedFileChoosers == 1)
 
         // Revealed: the person's panel, held open until they answer.
         let revealed = try await rig.engine.reveal(tab) {}
@@ -499,9 +502,11 @@ struct RevealTests {
         let fields = try JSONSerialization.jsonObject(with: Data((chosen ?? "{}").utf8)) as? [String: Any]
         #expect(fields?["name"] as? String == file.lastPathComponent && fields?["size"] as? Int == 23, "\(chosen ?? "nil")")
 
-        // Hidden again: canceled.
+        // Hidden again: held, not shown.
         rig.engine.conceal(session)
         delegate.answerFileChooser(request, for: rig.base.view(tab), frame: nil) { answers.append($0) }
+        #expect(answers.count == 2 && delegate.fileChoosers.openChoosers.count == 1)
+        delegate.fileChoosers.dismissAll(because: .tabClosed)
         #expect(answers.count == 3 && answers[2] == nil && delegate.refusedFileChoosers == 2)
         #expect(chooser.requests.count == 2, "the presenter was asked only while revealed")
         rig.checkUnseen("file chooser")

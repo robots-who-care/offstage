@@ -5,7 +5,7 @@ import MCP
 enum ToolAnnotations {
     static func annotations(for tool: V1Tool) -> Tool.Annotations {
         switch tool {
-        case .read, .screenshot, .tabs, .wait:
+        case .read, .screenshot, .console, .pdf, .tabs, .wait:
             // wait (ofs-vhe.20) only watches the page: it sends no input and changes nothing.
             Tool.Annotations(title: title(for: tool), readOnlyHint: true, openWorldHint: false)
         case .close:

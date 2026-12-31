@@ -184,7 +184,8 @@ public struct FileChooserRequest: Sendable, Equatable {
 
 /// A native surface a page asked for that Offstage kept off the screen and answered by policy (ofs-5uz.15).
 public enum NativeSurface: Sendable, Equatable {
-    /// Canceled at once, as the Cancel button would: uploads are not supported yet (ofs-xqd.6).
+    /// A file chooser shown to the person on a revealed page (ofs-ml8.3). A hidden page's is held for the agent instead
+    /// (`HeldFileChooser`), so nothing reports this for it.
     case fileChooser(FileChooserRequest)
     /// Not shown: the page sees the picker closed again, its value unchanged.
     case picker(PickerKind)
@@ -254,6 +255,11 @@ public enum PageNotice: Sendable, Equatable {
     /// certificate, printing, storage access, a validation bubble) and Offstage answered by policy without showing anything
     /// (ofs-5uz.15).
     case surfaceRefused(SurfaceRefusal)
+    /// A held file chooser was canceled without the agent's files (its tab closed, the page navigated, the time limit,
+    /// ...). A chooser the agent answered is not repeated here (ofs-xqd.6).
+    case fileChooserDismissed(HeldFileChooser, FileChooserDismissal)
+    /// A download ended: saved in the session's downloads folder, or refused or failed (ofs-xqd.7).
+    case download(DownloadReport)
     /// Offstage replaced the tab's web view and loaded its page again from its history, as the hosting switch does (the
     /// same store and address, refs from before stale, what the page held only in memory gone), for `cause` (ofs-zrb).
     case pageReloaded(tab: TabID, cause: PageReloadCause)
@@ -270,6 +276,10 @@ public enum PageReloadCause: Sendable, Equatable {
 public struct PageNotices: Sendable, Equatable {
     /// Confirms and prompts held now, oldest first. Each pauses its page until answered.
     public var openDialogs: [PageDialog]
+    /// File choosers held now, oldest first (ofs-xqd.6). Each waits for the agent's files; the page keeps running.
+    public var openFileChoosers: [HeldFileChooser]
+    /// Downloads still arriving, oldest first (ofs-xqd.7).
+    public var openDownloads: [DownloadProgress]
     /// What happened since the last take, oldest first.
     public var events: [PageNotice]
     /// Notices dropped because more arrived than a reply can carry.
@@ -283,9 +293,12 @@ public struct PageNotices: Sendable, Equatable {
     /// Writes kept off the system clipboard and not listed: more arrived than a reply can carry.
     public var droppedClipboardWrites: Int
 
-    public init(openDialogs: [PageDialog] = [], events: [PageNotice] = [], droppedEvents: Int = 0,
+    public init(openDialogs: [PageDialog] = [], openFileChoosers: [HeldFileChooser] = [], openDownloads: [DownloadProgress] = [],
+                events: [PageNotice] = [], droppedEvents: Int = 0,
                 clipboardWrites: [ClipboardWrite] = [], withheldClipboardWrites: Int = 0, droppedClipboardWrites: Int = 0) {
         self.openDialogs = openDialogs
+        self.openFileChoosers = openFileChoosers
+        self.openDownloads = openDownloads
         self.events = events
         self.droppedEvents = droppedEvents
         self.clipboardWrites = clipboardWrites
@@ -294,7 +307,7 @@ public struct PageNotices: Sendable, Equatable {
     }
 
     public var isEmpty: Bool {
-        openDialogs.isEmpty && events.isEmpty && droppedEvents == 0
+        openDialogs.isEmpty && openFileChoosers.isEmpty && openDownloads.isEmpty && events.isEmpty && droppedEvents == 0
             && clipboardWrites.isEmpty && withheldClipboardWrites == 0 && droppedClipboardWrites == 0
     }
 }

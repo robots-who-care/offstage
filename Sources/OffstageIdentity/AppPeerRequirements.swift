@@ -15,11 +15,17 @@ import Foundation
 /// Anything missing, malformed or mismatched leaves that peer pinned by identifier only, so the user is
 /// never stranded, and is reported in `problems` for the app to log as an error. A process not running
 /// from an app bundle (`swift run`, tests) stays weak, as before, with no problem reported.
+///
+/// `ownApp` is the app's own clause alone (ofs-y16): launchd's copy gives a peer that meets it `ping` and the hand-over
+/// of a person's launch, nothing else, and a copy a person started checks launchd's copy against it before it hands
+/// over.
 public struct AppPeerRequirements: Equatable, Sendable {
     /// Admits a connection at all: the helper, or the app's own executable as a client.
     public let peer: PeerRequirement
-    /// Narrows an admitted peer to the helper, which alone gets more than `ping`.
+    /// Narrows an admitted peer to the helper, which alone gets the MCP traffic, status and session events.
     public let fullAccess: PeerRequirement
+    /// Narrows an admitted peer to the app's own identity, which may only ping and hand over a person's launch.
+    public let ownApp: PeerRequirement
     /// Why a hash could not be pinned on a bundled build without a team. Empty when everything was pinned,
     /// when the build has a team, and when the process is not running from an app bundle.
     public let problems: [String]
@@ -70,13 +76,17 @@ public struct AppPeerRequirements: Equatable, Sendable {
         if let team = sources.team {
             return AppPeerRequirements(
                 peer: PeerRequirement(team: team, identifiers: [helper, app]),
-                fullAccess: PeerRequirement(team: team, identifiers: [helper]), problems: [])
+                fullAccess: PeerRequirement(team: team, identifiers: [helper]),
+                ownApp: PeerRequirement(team: team, identifiers: [app]), problems: [])
         }
         guard let bundleURL = sources.bundleURL else {
             let reason = "not running from an app bundle, so there is no recorded helper code hash"
             return AppPeerRequirements(
                 peer: PeerRequirement(team: nil, peers: [.init(identifier: helper), .init(identifier: app)], reason: reason),
-                fullAccess: PeerRequirement(team: nil, peers: [.init(identifier: helper)], reason: reason), problems: [])
+                fullAccess: PeerRequirement(team: nil, peers: [.init(identifier: helper)], reason: reason),
+                ownApp: PeerRequirement(team: nil, peers: [.init(identifier: app)],
+                                        reason: "not running from an app bundle, so the app's own code hash is not pinned"),
+                problems: [])
         }
         var problems: [String] = []
         var helperHash: String?
@@ -92,9 +102,11 @@ public struct AppPeerRequirements: Equatable, Sendable {
         }
         let reason = problems.isEmpty ? nil : problems.joined(separator: "; ")
         let helperPeer = PeerRequirement.Peer(identifier: helper, cdhash: helperHash)
+        let appPeer = PeerRequirement.Peer(identifier: app, cdhash: ownHash)
         return AppPeerRequirements(
-            peer: PeerRequirement(team: nil, peers: [helperPeer, .init(identifier: app, cdhash: ownHash)], reason: reason),
-            fullAccess: PeerRequirement(team: nil, peers: [helperPeer], reason: reason), problems: problems)
+            peer: PeerRequirement(team: nil, peers: [helperPeer, appPeer], reason: reason),
+            fullAccess: PeerRequirement(team: nil, peers: [helperPeer], reason: reason),
+            ownApp: PeerRequirement(team: nil, peers: [appPeer], reason: reason), problems: problems)
     }
 
     /// The helper's recorded cdhash, once it is well formed, names the helper's identifier, and matches the

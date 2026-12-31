@@ -119,7 +119,7 @@ struct ResponseContractTests {
 struct EveryToolContractTests {
     private let oversized = String(repeating: "page text ✓ ", count: 2_000)  // 24,000 scalars, multi-byte
 
-    @Test("an oversized body returns path and size inline, with the full text in the file, for all 16 tools")
+    @Test("an oversized body returns path and size inline, with the full text in the file, for all 19 tools")
     func spillForEveryTool() async throws {
         let state = try scratchState()
         let secret = "s3cret-token"
@@ -128,7 +128,7 @@ struct EveryToolContractTests {
         let contract = ResponseContract(redaction: redaction, spillStore: StateSpillStore(state: state))
         let body = oversized + secret + oversized
 
-        #expect(V1Tool.allCases.count == 16)
+        #expect(V1Tool.allCases.count == 19)
         for tool in V1Tool.allCases {
             let reply = ToolReply.content("Done.", url: "https://example.com/\(tool.rawValue)", title: "T", body: body)
             let result = try await ContractToolHandler(runner: FixedRunner(reply: reply), contract: contract).handle(call(tool))

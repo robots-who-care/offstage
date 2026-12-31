@@ -12,6 +12,7 @@ import Foundation
 /// | command | `cmd: "ping"` or `"status"`; the reply carries `json` | helper (or the app's own check) to app |
 /// | session event | `type: "session-event"`, `json: <SessionStartEvent>`; the reply carries `json: <SessionEventAcknowledgment>` | `offstage-mcp session-event` to app |
 /// | goodbye | `type: "goodbye"`, no reply | app to helper, sent when the user quits the app from the menubar |
+/// | hand-over | `type: "hand-over"`, `json: <HandOverRequest>`; the reply carries `json: <HandOverAcknowledgment>` | a copy of the app a person started to launchd's copy (ofs-y16); only the app's own signed identity may send it |
 public enum WireMessage: Equatable, Sendable {
     case hello(HelperHello)
     case data(Data)
@@ -19,6 +20,8 @@ public enum WireMessage: Equatable, Sendable {
     case sessionEvent(SessionStartEvent)
     /// The user quit the app. A helper that receives it stands down instead of relaunching the app.
     case goodbye
+    /// A copy of the app that launchd did not start hands what it was launched for to launchd's copy, then exits.
+    case handOver(HandOverRequest)
 
     /// Why a dictionary is not a wire message.
     public enum DecodingError: Error, Equatable, Sendable {
@@ -27,6 +30,7 @@ public enum WireMessage: Equatable, Sendable {
         case missingField(String)
         case undecodableHello(String)
         case undecodableEvent(String)
+        case undecodableHandOver(String)
     }
 
     private enum Key {
@@ -60,6 +64,13 @@ public enum WireMessage: Equatable, Sendable {
             }
         case "goodbye":
             self = .goodbye
+        case "hand-over":
+            guard let json = Self.string(Key.json, in: message) else { throw .missingField(Key.json) }
+            do {
+                self = .handOver(try JSONDecoder().decode(HandOverRequest.self, from: Data(json.utf8)))
+            } catch {
+                throw .undecodableHandOver("\(error)")
+            }
         case "data":
             guard let data = Self.data(Key.bytes, in: message) else { throw .missingField(Key.bytes) }
             self = .data(data)
@@ -88,6 +99,9 @@ public enum WireMessage: Equatable, Sendable {
             xpc_dictionary_set_string(message, Key.json, Self.encode(event))
         case .goodbye:
             xpc_dictionary_set_string(message, Key.type, "goodbye")
+        case .handOver(let request):
+            xpc_dictionary_set_string(message, Key.type, "hand-over")
+            xpc_dictionary_set_string(message, Key.json, Self.encode(request))
         }
         return message
     }

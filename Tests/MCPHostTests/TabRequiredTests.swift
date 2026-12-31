@@ -216,10 +216,12 @@ struct TabRequiredToolTests {
         let scoped = V1Tool.allCases.filter {
             $0 != .tabs && $0 != .steps && $0.definition.inputSchema.objectValue?["properties"]?.objectValue?["tab"] != nil
         }
-        #expect(scoped == [.navigate, .read, .click, .dialog, .fill, .press, .wait, .evaluate, .fetch, .screenshot, .signIn, .fillTotp, .requestHuman])
+        #expect(scoped == [.navigate, .read, .click, .dialog, .upload, .fill, .press, .wait, .evaluate, .fetch, .screenshot, .console, .pdf,
+                          .signIn, .fillTotp, .requestHuman])
         // The tools that run today; fetch, sign_in, fill_totp and request_human answer "not implemented yet" and resolve no tab.
         let calls: [(V1Tool, [String: Value])] = [
             (.navigate, ["url": .string(first.url.absoluteString)]), (.read, [:]), (.click, ["ref": "1"]), (.dialog, ["action": "accept"]),
+            (.upload, ["paths": ["/private/tmp/offstage-upload-fixture.txt"]]),
             (.fill, ["fields": [["ref": "1", "value": "x"]]]), (.press, ["key": "Enter"]), (.wait, ["timeMs": 10]),
             (.evaluate, ["script": "return 1"]), (.screenshot, [:]),
         ]

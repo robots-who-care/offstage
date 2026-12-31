@@ -1,6 +1,6 @@
 """The smoke suite: the helper, the app and the MCP front door answer, with nothing on screen."""
 
-V1_TOOLS = ["navigate", "read", "click", "dialog", "fill", "press", "wait", "evaluate", "fetch", "steps",
+V1_TOOLS = ["navigate", "read", "click", "dialog", "upload", "fill", "press", "wait", "evaluate", "fetch", "steps",
             "tabs", "screenshot", "sign_in", "fill_totp", "request_human", "close"]
 
 

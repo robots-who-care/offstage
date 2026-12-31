@@ -106,7 +106,7 @@ public struct ResponseContract: Sendable {
             do {
                 let record = try spillStore.saveFile(image.data, session: Self.sessionKey(for: caller), label: image.label,
                                                      fileExtension: image.fileExtension)
-                return ["file: \(record.path)", "size: \(image.pixelWidth)x\(image.pixelHeight) pixels, \(record.bytes) bytes"]
+                return ["file: \(record.path)", "size: \(image.sizeText ?? "\(image.pixelWidth)x\(image.pixelHeight) pixels"), \(record.bytes) bytes"]
             } catch {
                 reason = "\(error)"
             }

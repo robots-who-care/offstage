@@ -114,6 +114,16 @@ public final class StatusItemController {
         set { statusMenu.onRevealSession = newValue }
     }
 
+    /// Whether the status menu is open now, however it was opened: a person's click on the icon or a reopen.
+    public var isMenuOpen: Bool { menuTracker.isOpen }
+
+    /// Called when the status menu closes, however it was opened (ofs-y16: a copy a person started steps aside only once
+    /// nothing of Offstage's is open).
+    public var onMenuClosed: (@MainActor () -> Void)? {
+        get { menuTracker.onClosed }
+        set { menuTracker.onClosed = newValue }
+    }
+
     /// Shows whether every session is paused on the menu's pause item.
     public func showPaused(_ paused: Bool) {
         statusMenu.showPaused(paused)
@@ -223,12 +233,16 @@ final class MenuOpenAttempt {
 }
 
 /// Hands the status menu's opening and closing to the `openMenu` attempt in progress, if any. A person's own click on
-/// the icon opens the menu with no attempt, and nothing happens. It hears both the menu's delegate calls and its
-/// tracking notifications, in case one of the two is not sent for a status item on this macOS; the attempt takes the
-/// first of each.
+/// the icon opens the menu with no attempt, and nothing happens but `isOpen` and `onClosed`. It hears both the menu's
+/// delegate calls and its tracking notifications, in case one of the two is not sent for a status item on this macOS;
+/// the attempt takes the first of each.
 @MainActor
 final class MenuOpenTracker: NSObject, NSMenuDelegate {
     var attempt: MenuOpenAttempt?
+    /// True from the menu's opening until its closing, with or without an attempt.
+    private(set) var isOpen = false
+    /// Called once each time an open menu closes.
+    var onClosed: (@MainActor () -> Void)?
     private var observers: [NSObjectProtocol] = []
 
     /// Follows `menu`'s tracking notifications as well as its delegate calls.
@@ -259,12 +273,16 @@ final class MenuOpenTracker: NSObject, NSMenuDelegate {
     }
 
     private func menuDidOpen() {
+        isOpen = true
         attempt?.menuDidOpen()
     }
 
     private func menuDidEnd() {
         attempt?.menuDidClose()
         attempt = nil
+        guard isOpen else { return }
+        isOpen = false
+        onClosed?()
     }
 }
 

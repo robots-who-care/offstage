@@ -30,6 +30,14 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// wait it asks for: the time it takes also counts whatever else holds the main actor.
     var fallbackSleep: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
+    /// The folder under which each session saves its downloads, in a folder of its own (ofs-xqd.7), for sessions created
+    /// after it is set. The app sets it to `downloads` in its state folder; an engine with none refuses every download, and
+    /// a navigation to one is `EngineError.downloadBlocked`.
+    public var downloadsRoot: URL?
+
+    /// The most bytes one download may be, for sessions created after it is set (`DownloadPolicy.maximumBytes`).
+    var downloadByteLimit: Int64 = DownloadPolicy.maximumBytes
+
     /// How long a confirm or prompt is held before it is dismissed, for sessions created after it is
     /// set. Tests shorten it; the product keeps the 10 minutes (ofs-vhe.17).
     var dialogHoldLimit: Duration = TabDialogs.defaultHoldLimit
@@ -99,7 +107,9 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         sessions[id] = WebKitSession(id: id, dataStore: dataStore(for: options.storage), dialogHoldLimit: dialogHoldLimit, inputRouter: inputRouter,
                                      actionabilityCap: actionabilityCap, clipboardGate: clipboardGate, domPasteGate: domPasteGate,
                                      abandonedCallGrace: abandonedCallGrace, cookieChangeFlush: cookieChangeFlush,
-                                     isCookieFlushUsable: { [weak self] in self?.isCookieFlushUsable() ?? false }, redactor: redactor)
+                                     isCookieFlushUsable: { [weak self] in self?.isCookieFlushUsable() ?? false }, redactor: redactor,
+                                     downloadsFolder: downloadsRoot.map { DownloadPolicy.sessionFolder(in: $0, for: id) },
+                                     downloadByteLimit: downloadByteLimit)
         return id
     }
 
@@ -335,6 +345,59 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         return try outcome.get()
     }
 
+    // MARK: PDF (ofs-xqd.12)
+
+    /// The tab's page or viewport as a PDF (`WebKitTab.makePDF`). The fill lock is applied as a screenshot applies it: checked
+    /// before, and again against an engagement mark taken at the start, so a PDF made while a lock engaged is dropped before it
+    /// leaves the engine, and no file is ever written for it. Runs like every call that needs the page: a held dialog fails it
+    /// at once; it only reads, so it runs while the person's window shows the page.
+    public func pdf(_ area: PDFArea, in tab: TabID, timeout: Duration) async throws(EngineError) -> PDFCapture {
+        let (session, page) = try lookup(tab)
+        if let lock = await session.fillLock(blocking: page, liftingSpentWithin: min(timeout, Self.filledFieldCheckLimit)) {
+            throw .fillLocked(lock)
+        }
+        let mark = session.fillLockMark(for: page)
+        let outcome: Result<PDFCapture, EngineError>
+        do {
+            outcome = .success(try await session.whileUnblocked(page, kind: .read, observesOnly: true) { () async throws(EngineError) in
+                try await page.makePDF(area, timeout: timeout)
+            })
+        } catch {
+            outcome = .failure(error)
+        }
+        if let lock = session.fillLock(blocking: page, engagedSince: mark) { throw .fillLocked(lock) }
+        return try outcome.get()
+    }
+
+    // MARK: Console (ofs-5uz.30)
+
+    /// The tab's console entries (`ConsoleCapture`, docs/architecture.md "The console tool"). The fill lock is applied as
+    /// a screenshot applies it: checked before the read and again against an engagement mark taken at the start, so
+    /// what the page logged while a lock engaged is dropped before it leaves the engine, and the cursor stays where it
+    /// was. A read is allowed in the person's window (it only reads). Runs like every call that needs the page: a held
+    /// dialog fails it at once.
+    public func console(_ range: ConsoleRange, in tab: TabID, timeout: Duration) async throws(EngineError) -> ConsoleRead {
+        let (session, page) = try lookup(tab)
+        if let lock = await session.fillLock(blocking: page, liftingSpentWithin: min(timeout, Self.filledFieldCheckLimit)) {
+            throw .fillLocked(lock)
+        }
+        let mark = session.fillLockMark(for: page)
+        let cursorBefore = page.consoleCursor
+        let outcome: Result<ConsoleRead, EngineError>
+        do {
+            outcome = .success(try await session.whileUnblocked(page, kind: .read, observesOnly: true) { () async throws(EngineError) in
+                try await page.readConsole(range, timeout: timeout)
+            })
+        } catch {
+            outcome = .failure(error)
+        }
+        if let lock = session.fillLock(blocking: page, engagedSince: mark) {
+            page.consoleCursor = cursorBefore
+            throw .fillLocked(lock)
+        }
+        return try outcome.get()
+    }
+
     // MARK: Fill lock (the seam, ofs-5uz.7; engaged and released since ofs-57v.7)
 
     /// The lock a read would meet now: the locks of `tab`'s opener family that guard nothing any more are lifted first, as
@@ -369,6 +432,21 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
             throw .invalidRequest("no confirm or prompt is open on tab \(tab)")
         }
         return dialog
+    }
+
+    public func openFileChoosers(in tab: TabID) async throws(EngineError) -> [HeldFileChooser] {
+        try self.tab(tab).fileChoosers.openChoosers
+    }
+
+    /// Refused (`humanActive`) while the session's pages are in the person's window (ofs-ml8.3): the person's own panel
+    /// answers there.
+    public func answerFileChooser(_ answer: FileChooserAnswer, in tab: TabID) async throws(EngineError) -> HeldFileChooser {
+        let (session, page) = try lookup(tab)
+        guard !session.isRevealed else { throw .humanActive }
+        guard let chooser = page.fileChoosers.answer(answer.files) else {
+            throw .invalidRequest("no file chooser is open on tab \(tab)")
+        }
+        return chooser
     }
 
     /// The watch starts before `body`, so a load the page begins at once (a form a dialog answer submits) is not

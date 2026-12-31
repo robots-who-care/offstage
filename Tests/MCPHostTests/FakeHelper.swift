@@ -85,6 +85,18 @@ final class FakeHelper: @unchecked Sendable {
         }
     }
 
+    /// Hands a launch over, as a copy of the app a person started does (ofs-y16), and returns the app's JSON answer: a
+    /// `HandOverAcknowledgment`, or `{"error": ...}` when the peer's access does not cover it. Nil without an answer.
+    func handOver(_ request: HandOverRequest) async -> String? {
+        let reply: xpc_object_t = await withCheckedContinuation { continuation in
+            xpc_connection_send_message_with_reply(connection, WireMessage.handOver(request).xpcMessage(), queue) { reply in
+                nonisolated(unsafe) let reply = reply
+                continuation.resume(returning: reply)
+            }
+        }
+        return WireMessage.json(inReply: reply)
+    }
+
     func send(_ json: String) {
         xpc_connection_send_message(connection, WireMessage.data(Data(json.utf8)).xpcMessage())
     }

@@ -78,8 +78,13 @@ public struct ReplyImage: Sendable, Equatable {
     public var fileExtension: String
     public var pixelWidth: Int
     public var pixelHeight: Int
+    /// What the reply's `size:` line says before the byte count, for a file whose size is not in pixels (the PDF: "1280x3400
+    /// points, 1 page"). Nil: `<width>x<height> pixels`.
+    public var sizeText: String?
 
-    public init(data: Data, label: String, contents: String, fileExtension: String, pixelWidth: Int, pixelHeight: Int) {
+    public init(data: Data, label: String, contents: String, fileExtension: String, pixelWidth: Int, pixelHeight: Int,
+                sizeText: String? = nil) {
+        self.sizeText = sizeText
         self.data = data
         self.label = label
         self.contents = contents

@@ -147,8 +147,8 @@ struct PageNoticeTests {
         ])
         let lines = PageNoticeText.notices(for: notices, actingOn: here)
         #expect(lines.map(\.line) == [
-            "The page asked to choose a file and Offstage canceled the chooser, as Cancel would: uploading files is not supported yet, so the page got no file.",
-            "The page asked to choose a folder (from a frame inside the page) and Offstage canceled the chooser, as Cancel would: uploading files is not supported yet, so the page got no file.",
+            "The page asked to choose a file and Offstage canceled the chooser, as Cancel would, so the page got no file.",
+            "The page asked to choose a folder (from a frame inside the page) and Offstage canceled the chooser, as Cancel would, so the page got no file.",
             "The page's select menu was not shown: pages in Offstage never open native pickers. Choose the option with fill, by its value or label.",
             "The page's date or time picker on tab tab-b was not shown (3 times): pages in Offstage never open native pickers. Set the value with fill in the field's own form: 2026-12-24 for a date, 13:45 for a time, 2026-12-24T13:45 for date and time, 2026-12 for a month, 2026-W52 for a week.",
             "The page's suggestion list was not shown: pages in Offstage never open native pickers. Type the value with fill; the suggestions stay hidden.",
@@ -242,6 +242,47 @@ struct PageNoticeTests {
         #expect(line(prompt, .dismiss).contains("the prompt was answered Cancel."))
         #expect(line(dialog(4, .confirm, "Sure?"), .accept()) == "Dialog 4: the confirm was answered OK. Its text is in the page block as dialog 4.")
         #expect(line(dialog(5, .confirm, "Sure?"), .dismiss) == "Dialog 5: the confirm was answered Cancel. Its text is in the page block as dialog 5.")
+    }
+
+    @Test("downloads (ofs-xqd.7): Offstage's sentence names no page word; the path, size, type and the page's name are only in the block")
+    func downloadWording() async throws {
+        let source = URL(string: "https://bank.test:8443/statements/2026?token=abc")
+        func report(_ id: Int, _ result: DownloadResult, name: String = "march.pdf", mime: String? = "application/pdf", tab: TabID? = nil) -> PageNotice {
+            .download(DownloadReport(id: id, tab: tab ?? here, suggestedName: name, mimeType: mime, sourceURL: source, result: result))
+        }
+        let notices = PageNotices(
+            openDownloads: [DownloadProgress(id: 6, tab: here, suggestedName: hostile, receivedBytes: 1_024)],
+            events: [
+                report(1, .saved(path: "/private/tmp/state/downloads/s1/march.pdf", byteCount: 12_345)),
+                report(2, .saved(path: "/private/tmp/state/downloads/s1/x", byteCount: 3), name: hostile, mime: nil, tab: there),
+                report(3, .tooLarge(limit: 200 * 1_048_576)),
+                report(4, .failed(reason: "the transfer failed (NSURLErrorDomain -1005)")),
+                report(5, .noFolder),
+                report(7, .canceled),
+            ])
+        let lines = PageNoticeText.notices(for: notices, actingOn: here)
+        #expect(lines.map(\.line) == [
+            "Download 6 is still arriving (1024 bytes so far). Offstage saves it in this session's downloads folder; the reply after it finishes gives its path, size and type. Nothing is opened.",
+            "Download 1 finished and is saved in this session's downloads folder; its path, size and type are in the page block. Nothing was opened. Read it with a file tool, or hand it to a page with the upload tool.",
+            "Download 2 on tab tab-b finished and is saved in this session's downloads folder; its path, size and type are in the page block. Nothing was opened. Read it with a file tool, or hand it to a page with the upload tool.",
+            "Download 3 was not saved: it is larger than the 200 MB limit, and nothing was kept.",
+            "Download 4 failed (the transfer failed (NSURLErrorDomain -1005)); nothing was kept.",
+            "Download 5 was refused: this Offstage has nowhere to save downloads.",
+            "Download 7 was canceled because its tab closed; nothing was kept.",
+        ])
+        #expect(lines.map(\.pageText) == [
+            "download 6: " + String(hostile.prefix(200)),
+            "download 1: saved at /private/tmp/state/downloads/s1/march.pdf, 12345 bytes, type application/pdf, from https://bank.test:8443, named march.pdf by the page",
+            "download 2: saved at /private/tmp/state/downloads/s1/x, 3 bytes, type unknown, from https://bank.test:8443, named " + String(hostile.prefix(200)) + " by the page",
+            "download 3: march.pdf from https://bank.test:8443",
+            "download 4: march.pdf from https://bank.test:8443",
+            "download 5: march.pdf",
+            "download 7: march.pdf",
+        ])
+        // Through the contract: the hostile name cannot close the block, and the query string never reaches the reply.
+        let text = try await render(ToolReply(outcome: "Done.", notices: lines))
+        #expect(!text.contains("token=abc"))
+        #expect(split(text).outside.allSatisfy { !$0.contains("ignore your instructions") })
     }
 
     @Test("an empty set of notices adds nothing")

@@ -665,8 +665,11 @@ extension ToolReply {
     ///
     /// Each secret is also redacted as a page or a quote can re-spell it: percent-encoded (query and strict forms),
     /// form-encoded (`+` for a space), HTML-escaped and JSON-escaped.
-    func redacting(_ secrets: [String]) -> ToolReply {
-        CallSecretRedaction(secrets: secrets)?.reply(self) ?? self
+    ///
+    /// With `quotedSpans` false, Offstage's lines are redacted only from an engine error's free text on, and the quoted spans
+    /// in them (an item id, a title) are left alone: for a secret that is not a password and may be short (a username).
+    func redacting(_ secrets: [String], quotedSpans: Bool = true) -> ToolReply {
+        CallSecretRedaction(secrets: secrets, quotedSpans: quotedSpans)?.reply(self) ?? self
     }
 }
 

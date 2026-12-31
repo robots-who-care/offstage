@@ -307,27 +307,62 @@ struct TabDialogsTests {
         }
     }
 
-    /// The file chooser's refusal tested in isolation: no test clicks a real file input (docs/architecture.md, "Script
-    /// input route", native pickers).
-    @Test("the delegate cancels a file chooser at once and counts it")
-    func fileChooserRefusal() {
+    /// The file chooser's holding tested in isolation: no test clicks a real file input here (docs/architecture.md, "Script
+    /// input route", native pickers); `NativeSurfaceTests` does, on real pages.
+    @Test("the delegate holds a file chooser for the agent, one at a time, and every end answers WebKit's handler once")
+    func fileChooserHolding() {
         _ = NSApplication.shared
-        let dialogs = TabDialogs(tab: TabID("t"), reporter: nil, emit: { _ in })
-        let delegate = TabUIDelegate(tab: TabID("t"), lifecycle: nil, dialogs: dialogs, emit: { _ in })
-        var answers: [[URL]?] = []
-        delegate.refuseFileChooser { answers.append($0) }
-        delegate.refuseFileChooser { answers.append($0) }
-        #expect(answers.count == 2 && answers.allSatisfy { $0 == nil }, "canceled, as the Cancel button would: \(answers)")
-        #expect(delegate.refusedFileChoosers == 2)
-
-        // Reported to the session's next reply (ofs-5uz.15), with what the input asked for and its frame.
         let reporter = SessionStandIn()
         let tab = TabID("tab-files")
-        let reporting = TabUIDelegate(tab: tab, lifecycle: reporter, dialogs: TabDialogs(tab: tab, reporter: reporter, emit: { _ in }), emit: { _ in })
+        let delegate = TabUIDelegate(tab: tab, lifecycle: reporter, dialogs: TabDialogs(tab: tab, reporter: reporter, emit: { _ in }),
+                                     emit: { _ in })
+        let webView = WKWebView(frame: .zero)
+        var answers: [[URL]?] = []
         let request = FileChooserRequest(allowsMultipleSelection: true, acceptedTypes: ["image/png"])
-        reporting.refuseFileChooser(request, frame: TabDialogs.Frame(origin: "https://files.test", isMainFrame: false)) { answers.append($0) }
-        #expect(reporter.notices == [.surfaceRefused(SurfaceRefusal(tab: tab, surface: .fileChooser(request), origin: "https://files.test",
-                                                                    isMainFrame: false))])
+        delegate.answerFileChooser(request, for: webView, frame: TabDialogs.Frame(origin: "https://files.test", isMainFrame: false)) { answers.append($0) }
+        #expect(answers.isEmpty, "held: the page waits")
+        let held = delegate.fileChoosers.openChoosers
+        #expect(held.count == 1 && held[0].request == request && held[0].origin == "https://files.test" && !held[0].isMainFrame && held[0].tab == tab)
+        #expect(delegate.openFileChoosers == 0, "no panel is open")
+
+        // A newer chooser replaces the older: the page sees Cancel on it, and the reply is told.
+        delegate.answerFileChooser(FileChooserRequest(), for: webView, frame: nil) { answers.append($0) }
+        #expect(answers.count == 1 && answers[0] == nil && delegate.refusedFileChoosers == 1)
+        #expect(reporter.notices == [.fileChooserDismissed(held[0], .replaced)])
+        #expect(delegate.fileChoosers.openChoosers.count == 1)
+
+        // The agent's answer gives the page its files, once.
+        let file = URL(fileURLWithPath: "/private/tmp/offstage-chooser-fixture.txt")
+        let answered = delegate.fileChoosers.answer([file])
+        #expect(answered?.request == FileChooserRequest() && answers.count == 2 && answers[1] == [file])
+        #expect(delegate.fileChoosers.answer([file]) == nil, "nothing is held now")
+        #expect(delegate.refusedFileChoosers == 1, "an answered chooser is not canceled")
+
+        // No files cancels it for the agent, with no notice: the agent asked.
+        delegate.answerFileChooser(FileChooserRequest(), for: webView, frame: nil) { answers.append($0) }
+        #expect(delegate.fileChoosers.answer([]) != nil && answers.count == 3 && answers[2] == nil)
+        #expect(delegate.refusedFileChoosers == 2 && reporter.notices.count == 1)
+    }
+
+    @Test("a held file chooser ends by the time limit, with Cancel for the page and a notice")
+    func fileChooserTimeLimit() async throws {
+        let reporter = SessionStandIn()
+        let tab = TabID("tab-timeout")
+        let choosers = TabFileChoosers(tab: tab, holdLimit: .milliseconds(50), reporter: reporter)
+        var answers: [[URL]?] = []
+        let held = choosers.receive(FileChooserRequest(), frame: nil, reply: TabFileChoosers.Reply { answers.append($0) })
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(answers.count == 1 && answers[0] == nil && choosers.openChoosers.isEmpty)
+        #expect(reporter.notices == [.fileChooserDismissed(held, .timedOut)])
+    }
+
+    @Test("a held file chooser released without an answer still answers WebKit's handler, once")
+    func fileChooserReleased() {
+        var answers: [[URL]?] = []
+        var choosers: TabFileChoosers? = TabFileChoosers(tab: TabID("t"), reporter: nil)
+        choosers?.receive(FileChooserRequest(), frame: nil, reply: TabFileChoosers.Reply { answers.append($0) })
+        choosers = nil
+        #expect(answers.count == 1 && answers[0] == nil)
     }
 
     @Test("origins are written scheme://host[:port], and an opaque one is nil")

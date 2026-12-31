@@ -15,13 +15,14 @@ final class HostFixture: @unchecked Sendable {
 
     init(handler: any ToolHandling = NotImplementedToolHandler(), requirement: PeerRequirement? = nil,
          access: PeerAccess = .full, activity: ToolCallActivity = ToolCallActivity(),
-         connectionEnded: @escaping @Sendable (Int) -> Void = { _ in }) {
+         connectionEnded: @escaping @Sendable (Int) -> Void = { _ in }, handOver: HandOverHandler? = nil) {
         self.activity = activity
         var context = HostContext(
             ledger: ledger,
             servers: ConnectionServerFactory(handler: handler, activity: activity, ledger: ledger, serverVersion: "test"),
             logger: Logger(subsystem: "io.github.robots-who-care.Offstage.tests", category: "host"))
         context.connectionEnded = connectionEnded
+        context.handOver = handOver
         listener = HelperListener(requirement: requirement, classify: { _ in access }, context: context, queue: DispatchQueue(label: "host-test"))
         endpoint = listener.start(on: .anonymous)!
     }

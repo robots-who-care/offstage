@@ -21,7 +21,8 @@ public enum PauseClass: String, Sendable, Equatable, CaseIterable {
 
     /// The class of a call of `tool` with `arguments`.
     ///
-    /// - `read`, `wait` and `screenshot` are reads. A screenshot of an element scrolls it into view first when no part of
+    /// - `read`, `wait`, `screenshot`, `console` and `pdf` are reads (`console` only reads what the page already logged, and `pdf`
+    ///   only paints it). A screenshot of an element scrolls it into view first when no part of
     ///   it is in view, and a hidden capture that holds a video with no frame or a flat canvas renders the page once in its
     ///   hidden window (the reply names both); neither is input, so both stay allowed.
     /// - `tabs` is a read for `list` (the default) and `select`, which only changes the session's current tab; `new` and
@@ -31,7 +32,7 @@ public enum PauseClass: String, Sendable, Equatable, CaseIterable {
     ///   next step (`StepsToolHandler`).
     public static func of(_ tool: V1Tool, arguments: [String: Value]) -> PauseClass {
         switch tool {
-        case .read, .wait, .screenshot:
+        case .read, .wait, .screenshot, .console, .pdf:
             return .read
         case .tabs:
             switch arguments["action"] {
@@ -39,7 +40,7 @@ public enum PauseClass: String, Sendable, Equatable, CaseIterable {
             case .string(let action)? where action == "list" || action == "select": return .read
             default: return .action
             }
-        case .navigate, .click, .dialog, .fill, .press, .evaluate, .fetch, .steps, .signIn, .fillTotp, .requestHuman, .close:
+        case .navigate, .click, .dialog, .upload, .fill, .press, .evaluate, .fetch, .steps, .signIn, .fillTotp, .requestHuman, .close:
             return .action
         }
     }

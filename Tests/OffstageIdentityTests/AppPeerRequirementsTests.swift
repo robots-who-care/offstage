@@ -49,6 +49,10 @@ struct AppPeerRequirementsTests {
         #expect(!requirements.fullAccess.isWeak)
         #expect(requirements.peer.syntaxError == nil)
         #expect(requirements.fullAccess.syntaxError == nil)
+        // The app's own clause alone: ping and the hand-over of a person's launch (ofs-y16).
+        #expect(requirements.ownApp.text == #"((identifier "io.github.robots-who-care.Offstage" and cdhash H"8ceaa7820bb4b1242ad5f007de30c066c4efca9a"))"#)
+        #expect(!requirements.ownApp.isWeak)
+        #expect(requirements.ownApp.syntaxError == nil)
     }
 
     @Test("a missing record falls back to the helper's identifier, keeps the app's own pin, and says why")
@@ -62,6 +66,7 @@ struct AppPeerRequirementsTests {
         #expect(requirements.peer.text.contains(#"(identifier "io.github.robots-who-care.Offstage" and cdhash H"8ceaa7820bb4b1242ad5f007de30c066c4efca9a")"#))
         #expect(requirements.peer.isWeak)
         #expect(requirements.peer.syntaxError == nil)
+        #expect(!requirements.ownApp.isWeak, "the helper's missing record does not weaken the app's own pin")
     }
 
     @Test("records that are not JSON, lack a field, carry a malformed hash or name another identifier are refused")
@@ -129,6 +134,7 @@ struct AppPeerRequirementsTests {
             codeIdentity: { _ in Issue.record("a team build reads no helper"); return .failure(.init("unused")) }))
         #expect(requirements.peer == PeerRequirement(team: "ABCDE12345", identifiers: [helper, app]))
         #expect(requirements.fullAccess == PeerRequirement(team: "ABCDE12345", identifiers: [helper]))
+        #expect(requirements.ownApp == PeerRequirement(team: "ABCDE12345", identifiers: [app]))
         #expect(requirements.problems.isEmpty)
     }
 
@@ -142,6 +148,8 @@ struct AppPeerRequirementsTests {
         #expect(requirements.fullAccess.text == #"(identifier "io.github.robots-who-care.Offstage.mcp")"#)
         #expect(requirements.peer.isWeak)
         #expect(requirements.peer.weakness?.contains("not running from an app bundle") == true)
+        #expect(requirements.ownApp.text == #"(identifier "io.github.robots-who-care.Offstage")"#)
+        #expect(requirements.ownApp.isWeak)
         #expect(requirements.problems.isEmpty)
     }
 

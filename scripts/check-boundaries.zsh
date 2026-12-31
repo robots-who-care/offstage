@@ -19,7 +19,8 @@
 #      OnePasswordBridge; only the app (and the provider's tests) imports OnePasswordCredentials; the Credentials module
 #      names no password manager; the app links the bridge and offstage-mcp does not (nm on the release binaries).
 #   9. The fixture provider (ofs-57v.3): only the app, right under `#if DevFixtureProvider`, the fixture provider's
-#      own tests and the engine's secret fill tests (Tests/WebKitEngineTests/SecretFillTests.swift, ofs-57v.5) import
+#      own tests and the engine's secret fill, redaction, fill-lock and sign-in tests (Tests/WebKitEngineTests/
+#      SecretFillTests, SecretRedactionTests, FillLockReadTests and SignInTests, ofs-57v.5 to .8) import
 #      FixtureCredentials, which imports no password manager's module. Whether the formula's build
 #      carries it is scripts/check-no-fixture-provider.zsh's question (it builds that configuration).
 #
@@ -143,8 +144,9 @@ hits=$(rg -n -i '1password|one[-_ ]?password' Sources/Credentials -g '!PublicSuf
 # 9. The fixture provider stays a dev build's (ofs-57v.3).
 hits=$(rg -n '^\s*(@_exported\s+)?(@testable\s+)?import\s+FixtureCredentials\b' Sources Tests Plugins --glob '*.swift' \
   --glob '!Sources/Offstage/**' --glob '!Tests/FixtureCredentialsTests/**' --glob '!Tests/WebKitEngineTests/SecretFillTests.swift' \
-  --glob '!Tests/WebKitEngineTests/SecretRedactionTests.swift' --glob '!Tests/WebKitEngineTests/FillLockReadTests.swift')
-[[ -n $hits ]] && report_violation "FixtureCredentials imported outside the app, its own tests and the engine's secret fill, redaction and fill-lock tests" "$hits"
+  --glob '!Tests/WebKitEngineTests/SecretRedactionTests.swift' --glob '!Tests/WebKitEngineTests/FillLockReadTests.swift' \
+  --glob '!Tests/WebKitEngineTests/SignInTests.swift')
+[[ -n $hits ]] && report_violation "FixtureCredentials imported outside the app, its own tests and the engine's secret fill, redaction, fill-lock and sign-in tests" "$hits"
 hits=$(awk 'FNR == 1 { previous = "" } /^[[:space:]]*(@_exported[[:space:]]+)?import[[:space:]]+FixtureCredentials([^[:alnum:]_]|$)/ && previous !~ /^#if DevFixtureProvider$/ { print FILENAME ":" FNR ": " $0 } { previous = $0 }' Sources/Offstage/*.swift)
 [[ -n $hits ]] && report_violation "the app imports FixtureCredentials outside a line-above #if DevFixtureProvider" "$hits"
 hits=$(rg -n '^\s*import\s+(OnePassword\w*|COnePasswordBridge)\b' Sources/FixtureCredentials)

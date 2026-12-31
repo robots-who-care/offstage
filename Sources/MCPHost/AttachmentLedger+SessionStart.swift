@@ -22,6 +22,9 @@ extension AttachmentLedger {
     /// the moving helper's (ofs-5mq.1).
     func applySessionStartClosingBrowsers(_ event: SessionStartEvent)
         -> (acknowledgment: SessionEventAcknowledgment, switches: [ProfileSwitch]) {
+        guard ClaudeSessionID.isAcceptable(event.sessionID) else {
+            return (SessionEventAcknowledgment(outcome: .unmatched, previousSessionID: nil, sessionID: ""), [])
+        }
         let result: (acknowledgment: SessionEventAcknowledgment, switches: [ProfileSwitch]) = state.withLock { state in
             let connections = matchingConnections(for: event.ancestorPIDs, in: state)
             guard let first = connections.first else {

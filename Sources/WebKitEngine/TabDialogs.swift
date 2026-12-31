@@ -17,10 +17,19 @@ protocol TabPolicyReporting: AnyObject {
     /// A held dialog was answered or dismissed, so its page runs on, perhaps still inside the gesture that opened it:
     /// the clipboard capture counts that as a page call (ofs-vhe.32).
     func pageResumed()
+
+    /// The folder this session's downloads are saved in (ofs-xqd.7); nil when the engine has none, and downloads are
+    /// refused.
+    var downloadsFolder: URL? { get }
+
+    /// The most bytes one download may be.
+    var downloadByteLimit: Int64 { get }
 }
 
 extension TabPolicyReporting {
     func pageResumed() {}
+    var downloadsFolder: URL? { nil }
+    var downloadByteLimit: Int64 { DownloadPolicy.maximumBytes }
 }
 
 /// One tab's JavaScript dialogs (ofs-vhe.17).

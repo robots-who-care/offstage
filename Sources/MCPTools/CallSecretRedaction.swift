@@ -23,9 +23,12 @@ struct CallSecretRedaction: Sendable {
     /// The secrets as the call gave them.
     let secrets: [String]
     private let set: RedactionSet
+    /// Whether Offstage's lines are redacted inside their quoted spans (false: only from a free-text marker on).
+    private let quotedSpans: Bool
 
     /// Nil when no secret is left once empty values are dropped.
-    init?(secrets: [String]) {
+    init?(secrets: [String], quotedSpans: Bool = true) {
+        self.quotedSpans = quotedSpans
         let kept = secrets.filter { !$0.isEmpty }
         guard !kept.isEmpty else { return nil }
         self.secrets = kept
@@ -65,7 +68,7 @@ struct CallSecretRedaction: Sendable {
         var index = scalars.startIndex
         var plainStart = index
         while index < scalars.endIndex {
-            if scalars[index] == "\"" {
+            if quotedSpans, scalars[index] == "\"" {
                 out += part(plainStart..<index)
                 let close = Self.end(ofQuoteAt: index, in: scalars)
                 out += set.redact(part(index..<close))

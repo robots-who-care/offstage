@@ -21,8 +21,9 @@ struct PauseToolTests {
     /// Every tool's class while paused. Adding a tool to `V1Tool` without a line here fails `everyToolIsClassified`, and
     /// `PauseClass.of` does not build without a case for it.
     static let expectedClasses: [V1Tool: PauseClass] = [
-        .navigate: .action, .read: .read, .click: .action, .dialog: .action, .fill: .action, .press: .action, .wait: .read,
-        .evaluate: .action, .fetch: .action, .steps: .action, .tabs: .read, .screenshot: .read, .signIn: .action,
+        .navigate: .action, .read: .read, .click: .action, .dialog: .action, .upload: .action, .fill: .action, .press: .action,
+        .wait: .read, .evaluate: .action, .fetch: .action, .steps: .action, .tabs: .read, .screenshot: .read, .console: .read,
+        .pdf: .read, .signIn: .action,
         .fillTotp: .action, .requestHuman: .action, .close: .action,
     ]
 
@@ -35,6 +36,7 @@ struct PauseToolTests {
             (.read, ["mode": "snapshot"]),
             (.click, ["role": "button", "name": "Save"]),
             (.dialog, ["action": "accept"]),
+            (.upload, ["paths": ["/private/tmp/offstage-upload-fixture.txt"]]),
             (.fill, ["fields": [["role": "textbox", "name": "Work email", "value": "fx@example.test"]]]),
             (.press, ["key": "Enter"]),
             (.wait, ["timeMs": 1]),
