@@ -36,6 +36,19 @@ struct StatusReportTests {
         #expect(json.contains("\"frontmost_changes\":2"), "counter keys are left alone")
     }
 
+    @Test("a process's WebKit suspended total round-trips as suspended_seconds and is left out when absent (ofs-3jg.1)")
+    func suspendedSeconds() throws {
+        var report = sampleReport()
+        report.sessions[0].browser?.processes[0].suspendedSeconds = 93.5
+        let json = report.jsonString()
+        #expect(json.contains("\"suspended_seconds\":93.5"))
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+
+        let without = sampleReport().jsonString()
+        #expect(!without.contains("suspended_seconds"), "a process with no suspended total must not invent the key")
+        #expect(try StatusJSON.decode(StatusReport.self, from: without).sessions[0].browser?.processes[0].suspendedSeconds == nil)
+    }
+
     @Test("launch_ms round-trips when present")
     func launchMillisecondsPresent() throws {
         var report = sampleReport()

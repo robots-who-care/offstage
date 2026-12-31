@@ -137,6 +137,8 @@ struct InputRouter {
     var isUsable: @MainActor (SPIFeature) -> Bool = { SPIRegistry.isUsable($0) }
     /// The drivers, in the automatic order.
     var drivers: [any InputDriver] = [SPIInputDriver(), NSEventInputDriver(), ScriptInputDriver()]
+    /// Dev faults a session's pin injects (ofs-57v.10, `InputFault`), handed to every attempt; none outside such a pin.
+    var faults: Set<InputFault> = []
 
     static var standard: InputRouter { InputRouter() }
     static var spiOnly: InputRouter { InputRouter(mode: .only(.spi)) }
@@ -182,6 +184,7 @@ struct InputRouter {
                  attempt: InputAttempt) async throws(EngineError) -> ActionOutcome {
         let plan = plan(for: action, textExtractionEnabled: tab.isTextExtractionEnabled, hostWindow: tab.hostWindow)
         guard !plan.drivers.isEmpty else { throw Self.noRoute(for: action, ruledOut: plan.ruledOut) }
+        attempt.faults = faults
         let deadline = ContinuousClock.now + timeout
         var index = 0
         while true {
@@ -241,6 +244,8 @@ final class InputAttempt {
     /// Every route checks it just before it hands the value over (`checkSecretBinding()`), so nothing is typed once the page
     /// has moved on. Nil for every other action.
     var secretBinding: SecretFillBinding?
+    /// The dev faults of the session's pin (ofs-57v.10, `InputFault`), set by the router; empty outside such a pin.
+    var faults: Set<InputFault> = []
 
     init(firstRoute: ActionRoute? = nil) {
         route = firstRoute

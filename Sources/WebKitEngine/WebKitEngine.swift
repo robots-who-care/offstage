@@ -638,13 +638,13 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
 
     // MARK: Input route pin (dev, ofs-5uz.3)
 
-    /// Pins one session's input route, from the engine's own router: the mode, and the named symbols treated as missing in
-    /// a capability record of the session's own, on top of the engine's (`treatAsMissing`). The process-wide registry is
-    /// left alone. A default pin gives the session the engine's router back.
-    public func pinInputRoute(_ route: ActionRoute?, treatingAsMissing missing: [String],
+    /// Pins one session's input route, from the engine's own router: the mode, the named symbols treated as missing in a
+    /// capability record of the session's own, on top of the engine's (`treatAsMissing`), and the dev faults (ofs-57v.10).
+    /// The process-wide registry is left alone. A default pin gives the session the engine's router back.
+    public func pinInputRoute(_ route: ActionRoute?, treatingAsMissing missing: [String], faults: [InputFault],
                               for session: SessionID) async throws(EngineError) -> InputRoutePin {
         let target = try self.session(session)
-        let pin = InputRoutePin(route: route, missing: missing)
+        let pin = InputRoutePin(route: route, missing: missing, faults: faults)
         target.setInputRouter(Self.router(pinnedBy: pin, from: inputRouter), pin: pin.isDefault ? nil : pin)
         return pin
     }
@@ -653,10 +653,11 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         try self.session(session).inputPin ?? InputRoutePin(route: nil, missing: [])
     }
 
-    /// `base` with `pin`'s mode and its symbols treated as missing.
+    /// `base` with `pin`'s mode, its symbols treated as missing and its faults.
     static func router(pinnedBy pin: InputRoutePin, from base: InputRouter) -> InputRouter {
         var router = base
         router.mode = pin.route.map { .only($0) } ?? .automatic
+        router.faults = Set(pin.faults)
         if !pin.missing.isEmpty {
             let record = SPIAvailability.evaluate(disableList: SPIDisableList(entries: pin.missing))
             let usable = base.isUsable

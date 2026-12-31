@@ -211,14 +211,16 @@
     },
     {
       "id": "wake_p95_ms", "enforce_from": "M8", "status": "provisional", "source": "idle", "min_reps": 20,
-      "describe": "wake latency p95 (contract: results/idle/<ts>.json with git_sha, reps and wake_p95_ms)",
+      "describe": "wake latency p95 (contract: results/idle/<ts>.json with git_sha, reps and wake_p95_ms; harness/bench-app/summarize_latency.py writes <run>-wake.json: the worst p95 of any route and page on pages suspended 90 s or more, reps the fewest valid trials of any of them)",
       "where": "has(\"wake_p95_ms\")",
+      "hint": "run harness/bench.zsh --target app --scenario wake,restore,unload_floor --trials 20",
       "value": ".wake_p95_ms", "unit": "ms", "rule": "absolute", "baseline": null, "ceiling": 1000, "tighten_only": true
     },
     {
       "id": "restore_p95_ms", "enforce_from": "M8", "status": "provisional", "source": "idle", "min_reps": 20,
-      "describe": "restore latency p95 (contract: results/idle/<ts>.json with git_sha, reps and restore_p95_ms)",
+      "describe": "restore latency p95 (contract: results/idle/<ts>.json with git_sha, reps and restore_p95_ms; harness/bench-app/summarize_latency.py writes <run>-restore.json: the worst per-page p95 of load plus first action on a new view on the same persistent store, reps the fewest valid trials of any page)",
       "where": "has(\"restore_p95_ms\")",
+      "hint": "run harness/bench.zsh --target app --scenario wake,restore,unload_floor --trials 20",
       "value": ".restore_p95_ms", "unit": "ms", "rule": "absolute", "baseline": null, "ceiling": 3000, "tighten_only": true
     },
     {

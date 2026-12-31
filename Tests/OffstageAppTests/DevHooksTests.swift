@@ -177,7 +177,10 @@ struct DevInputRouteCommandTests {
         private let lock = NSLock()
         private var calls: [String] = []
         func record(_ pin: InputRoutePin, _ session: String) {
-            lock.withLock { calls.append("\(pin.route?.rawValue ?? "auto")[\(pin.missing.joined(separator: ","))]:\(session)") }
+            lock.withLock {
+                let faults = pin.faults.isEmpty ? "" : "{\(pin.faults.map(\.rawValue).joined(separator: ","))}"
+                calls.append("\(pin.route?.rawValue ?? "auto")[\(pin.missing.joined(separator: ","))]\(faults):\(session)")
+            }
         }
         var all: [String] { lock.withLock { calls } }
     }
@@ -215,13 +218,25 @@ struct DevInputRouteCommandTests {
         #expect(routed.all == ["nsevent[_performInteraction:]:claude-1", "auto[]:claude-2"])
     }
 
+    @Test("dev-input-route carries the dev faults to the pin and names them in its answer (ofs-57v.10)")
+    func routesFaults() {
+        let routed = Routed()
+        let target = commands(hooksAreEnabled: true, routed: routed)
+        #expect(target.answer(command: #"dev-input-route={"session":"claude-1","route":"spi","faults":["whole-text-key-press"]}"#)
+                == #"{"applied":"now","faults":["whole-text-key-press"],"missing":[],"route":"spi"}"#)
+        #expect(routed.all == ["spi[]{whole-text-key-press}:claude-1"])
+        #expect(DevInputRouteRequest(#"{"session":"c","route":"auto","faults":["whole-text-key-press"]}"#)?.pin.isDefault == false)
+        #expect(DevInputRouteRequest(#"{"session":"c","route":"auto","faults":[]}"#)?.pin.isDefault == true)
+    }
+
     @Test("a malformed request is an error and routes nothing")
     func malformed() {
         let routed = Routed()
         let target = commands(hooksAreEnabled: true, routed: routed)
         for argument in ["", "nsevent", #"{"route":"nsevent"}"#, #"{"session":"","route":"nsevent"}"#,
                          #"{"session":"c","route":"js"}"#, #"{"session":"c","route":"spi","missing":"x"}"#,
-                         #"{"session":"c","route":"spi","missing":["a,b"]}"#] {
+                         #"{"session":"c","route":"spi","missing":["a,b"]}"#,
+                         #"{"session":"c","route":"spi","faults":["no-such-fault"]}"#, #"{"session":"c","route":"spi","faults":"x"}"#] {
             #expect(target.answer(command: "dev-input-route=" + argument)?.contains("dev-input-route needs") == true, "\(argument)")
         }
         #expect(routed.all.isEmpty)

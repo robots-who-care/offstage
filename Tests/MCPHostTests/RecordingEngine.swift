@@ -9,10 +9,10 @@ actor RecordingEngine: BrowserEngine, SessionDiagnosing, SessionHostingControl, 
     /// The input route pins the registry set, by session (ofs-5uz.3).
     private(set) var inputPins: [SessionID: InputRoutePin] = [:]
 
-    func pinInputRoute(_ route: ActionRoute?, treatingAsMissing missing: [String],
+    func pinInputRoute(_ route: ActionRoute?, treatingAsMissing missing: [String], faults: [InputFault],
                        for session: SessionID) async throws(EngineError) -> InputRoutePin {
         guard tabsBySession[session] != nil else { throw .unknownSession(session) }
-        let pin = InputRoutePin(route: route, missing: missing)
+        let pin = InputRoutePin(route: route, missing: missing, faults: faults)
         inputPins[session] = pin.isDefault ? nil : pin
         return pin
     }

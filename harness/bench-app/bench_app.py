@@ -6,9 +6,11 @@
 Plays Claude Code's side of MCP through the real helper (scripts/e2e/mcp_relay_scenarios.py), so
 the pages load in the app's own sessions, with the same dev signing and launch path as a user.
 Scenarios copy spike 2's names, pages, pauses and step labels (harness/bench-native/Sources/
-Scenarios.swift) and add `five_sessions` (5 sessions, 1 page each). Each scenario starts from a
-quit app, so the launch is cold. One JSON line is appended to --out with engine "app", in the
-layout harness/check.zsh reads for the native engines.
+Scenarios.swift) and add `five_sessions` (5 sessions, 1 page each). The idle scenarios of ofs-3jg.1
+(wake, restore, unload_floor, idle_windowless, idle_offscreen, five_idle_persistent and
+three_ctx_persistent) are in idle_scenarios.py. Each scenario starts from a quit app, so the launch
+is cold. One JSON line is appended to --out with engine "app", in the layout harness/check.zsh reads
+for the native engines; unload_floor appends one per variant.
 
 Exit 0: line written. Exit 3: a window of the app reached a display (the run is aborted, nothing
 is written). Exit 2: usage, or the app could not be started or quit.
@@ -28,9 +30,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/e2e"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import host_probe as probe  # noqa: E402
+import latency  # noqa: E402
 import mcp_relay_scenarios as relay  # noqa: E402
+from idle_scenarios import UNLOAD_VARIANTS, IdleScenarios  # noqa: E402
 
-SCENARIOS = ("cold", "cold_blank", "one", "five_idle", "three_ctx", "five_sessions")
+SCENARIOS = ("cold", "cold_blank", "one", "five_idle", "three_ctx", "five_sessions",
+             "wake", "restore", "unload_floor", "idle_windowless", "idle_offscreen", "five_idle_persistent",
+             "three_ctx_persistent")
+ROUTES = tuple(latency.ROUTE_REPLY_NAMES)
 LAUNCHD_THROTTLE_SECONDS = 11  # launchd refuses to restart a job within 10 s of its last start
 EXIT_WINDOW_ON_DISPLAY = 3
 
@@ -39,12 +46,20 @@ class WindowOnDisplay(Exception):
     """A window of the app was seen on a display; the run must stop."""
 
 
-class AppBench:
-    def __init__(self, pages: list[str], blank_url: str, idle_ms: int, audit_network: bool) -> None:
+class AppBench(IdleScenarios):
+    def __init__(self, pages: list[str], blank_url: str, idle_ms: int, audit_network: bool, trials: int = 20,
+                 routes: tuple[str, ...] = latency.HIDDEN_ROUTES, dwell_s: int = latency.MIN_DWELL_SECONDS,
+                 variant: str | None = None) -> None:
         self.pages = pages
         self.blank_url = blank_url
         self.idle_ms = idle_ms
         self.audit_network = audit_network
+        self.trials = trials
+        self.routes = routes
+        self.dwell_s = dwell_s
+        self.variant = variant
+        self.stores: list[str] = []  # dev stores this run made; delete_stores removes them after a quit
+        self.persistent_sessions = False  # every new session gets a dev store of its own
         self.helpers: list[relay.Helper] = []
         self.steps: list[dict] = []
         self.errors: list[str] = []
@@ -103,12 +118,17 @@ class AppBench:
         if wait > 0:
             time.sleep(wait)
 
-    def start_session(self) -> relay.Helper:
-        """A new Claude session: its own helper, project folder and (so the host says) store."""
+    def start_session(self, store: str | None = None) -> relay.Helper:
+        """A new Claude session: its own helper, project folder and store (a store that keeps nothing, unless `store`
+        names a dev store or the scenario gives every session a new one)."""
         helper = relay.Helper()
         self.helpers.append(helper)
         if helper.handshake() is None:
             raise SystemExit("bench_app: initialize was not answered")
+        if store is None and self.persistent_sessions:
+            store = self.new_store()
+        if store is not None:
+            self.use_store(helper, store)
         return helper
 
     def start_app(self) -> None:
@@ -122,16 +142,21 @@ class AppBench:
         """Calls a tool, records a failure in `errors`, returns the call's duration in ms."""
         return self.call_with_text(helper, tool, arguments)[0]
 
+    def call_response(self, helper: relay.Helper, tool: str, arguments: dict) -> tuple[float, dict | None]:
+        """Calls a tool and returns the call's duration in ms and the response; records nothing."""
+        started = time.monotonic()
+        response = helper.call(tool, arguments, timeout=60)
+        elapsed = (time.monotonic() - started) * 1000
+        self.check_windows()
+        return elapsed, response
+
     def call_with_text(self, helper: relay.Helper, tool: str, arguments: dict) -> tuple[float, str]:
         """Like `call`, and also returns the reply's text ("" when there is none)."""
-        started = time.monotonic()
-        reply = helper.call(tool, arguments, timeout=60)
-        elapsed = (time.monotonic() - started) * 1000
+        elapsed, reply = self.call_response(helper, tool, arguments)
         result = (reply or {}).get("result")
         text = "\n".join(part.get("text", "") for part in (result or {}).get("content", []) if isinstance(part, dict))
         if result is None or result.get("isError"):
             self.errors.append(f"{tool} {arguments.get('url', '')}: {text[:200] if result else 'no reply'}")
-        self.check_windows()
         return elapsed, text
 
     @staticmethod
@@ -158,6 +183,7 @@ class AppBench:
         self.pause(3000)
         getattr(self, f"scenario_{scenario}")()
         self.finish()
+        self.delete_stores()
         return {"scenario": scenario, "errors": self.errors, "steps": self.steps, **self.extras}
 
     def scenario_cold(self) -> None:
@@ -238,10 +264,15 @@ class AppBench:
         self.extras["loadEnd"] = probe.load_average()
 
     def close(self) -> None:
+        """Ends the helpers and the window watch, and deletes any dev store a failed run left (after a quit)."""
         for helper in self.helpers:
             helper.stop()
-        self.windows.stop()
-        shutil.rmtree(relay.SCRATCH, ignore_errors=True)
+        self.helpers = []
+        try:
+            self.delete_stores()
+        finally:
+            self.windows.stop()
+            shutil.rmtree(relay.SCRATCH, ignore_errors=True)
 
 
 def parse_arguments(argv: list[str]) -> argparse.Namespace:
@@ -253,7 +284,18 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--blank-url", required=True)
     parser.add_argument("--idle-ms", type=int, default=120_000)
     parser.add_argument("--audit-network", action="store_true")
-    return parser.parse_args(argv)
+    parser.add_argument("--trials", type=int, default=20, help="wake: valid trials per route and page; restore: rounds")
+    parser.add_argument("--routes", default=",".join(latency.HIDDEN_ROUTES),
+                        help="wake: input routes, of " + ", ".join(ROUTES) + " (nsevent hosts its pages live)")
+    parser.add_argument("--dwell-s", type=int, default=latency.MIN_DWELL_SECONDS,
+                        help="wake: seconds a page must stay suspended (a live page: untouched) before a trial")
+    arguments = parser.parse_args(argv)
+    arguments.routes = tuple(route for route in arguments.routes.split(",") if route)
+    if not arguments.routes or any(route not in ROUTES for route in arguments.routes):
+        parser.error(f"--routes takes a list of {', '.join(ROUTES)}")
+    if arguments.trials < 1 or arguments.dwell_s < 1:
+        parser.error("--trials and --dwell-s must be positive")
+    return arguments
 
 
 def main(argv: list[str]) -> int:
@@ -262,18 +304,22 @@ def main(argv: list[str]) -> int:
     if len(pages) != 5:
         print("bench_app: --pages-file must hold 5 URLs", file=sys.stderr)
         return 2
-    bench = AppBench(pages, arguments.blank_url, arguments.idle_ms, arguments.audit_network)
-    try:
-        line = bench.run(arguments.scenario)
-    except WindowOnDisplay as seen:
-        print(f"bench_app: ABORT, an Offstage window is on a display: {seen}", file=sys.stderr)
-        return EXIT_WINDOW_ON_DISPLAY
-    finally:
-        bench.close()
-    line.update(engine="app", rep=arguments.rep, windowGuardCleanPolls=bench.windows.clean_samples,
-                pages=pages, load=line.get("loadEnd"))
-    with open(arguments.out, "a") as output:
-        output.write(json.dumps(line, sort_keys=True) + "\n")
+    # unload_floor runs once per variant, each from its own cold start; every other scenario once.
+    variants = UNLOAD_VARIANTS if arguments.scenario == "unload_floor" else (None,)
+    for variant in variants:
+        bench = AppBench(pages, arguments.blank_url, arguments.idle_ms, arguments.audit_network, trials=arguments.trials,
+                         routes=arguments.routes, dwell_s=arguments.dwell_s, variant=variant)
+        try:
+            line = bench.run(arguments.scenario)
+        except WindowOnDisplay as seen:
+            print(f"bench_app: ABORT, an Offstage window is on a display: {seen}", file=sys.stderr)
+            return EXIT_WINDOW_ON_DISPLAY
+        finally:
+            bench.close()
+        line.update(engine="app", rep=arguments.rep, windowGuardCleanPolls=bench.windows.clean_samples,
+                    pages=pages, load=line.get("loadEnd"))
+        with open(arguments.out, "a") as output:
+            output.write(json.dumps(line, sort_keys=True) + "\n")
     return 0
 
 

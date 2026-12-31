@@ -86,4 +86,18 @@ struct SessionRegistryDevHookTests {
         try await fixture.registry.endKnownSession("claude-b")
         #expect(await fixture.registry.devInputPin(ofClaudeSession: "claude-b") == nil)
     }
+
+    @Test("a dev pin's faults reach the engine with it, at once and at browser creation; a pin with only faults is not the default (ofs-57v.10)")
+    func devInputRouteFaults() async throws {
+        let fixture = RegistryFixture()
+        let faulty = InputRoutePin(route: .spi, missing: [], faults: [.wholeTextKeyPress])
+        #expect(!InputRoutePin(route: nil, missing: [], faults: [.wholeTextKeyPress]).isDefault)
+        let a = fixture.attach("claude-a")
+        #expect(try await fixture.registry.pinDevInputRoute(faulty, forClaudeSession: "claude-a") == false, "no browser yet")
+        let session = try await fixture.registry.engineSession(for: a)
+        #expect(await fixture.engine.inputPins[session]?.faults == [.wholeTextKeyPress], "applied at creation with its faults")
+        let plain = InputRoutePin(route: .spi, missing: [])
+        #expect(try await fixture.registry.pinDevInputRoute(plain, forClaudeSession: "claude-a") == true)
+        #expect(await fixture.engine.inputPins[session] == plain, "a later pin without faults drops them")
+    }
 }

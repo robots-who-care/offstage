@@ -65,9 +65,21 @@ struct DevInputRouteCommandTests {
         #expect(HelperCommands.inputRouteCommand(["auto"], sessionID: "abc")?.contains(#""route":"auto""#) == true)
     }
 
+    @Test("--fault adds the dev faults, before or after --missing (ofs-57v.10)")
+    func buildsFaults() {
+        #expect(HelperCommands.inputRouteCommand(["spi", "--fault", "whole-text-key-press"], sessionID: "abc")
+                == #"dev-input-route={"faults":["whole-text-key-press"],"missing":[],"route":"spi","session":"abc"}"#)
+        #expect(HelperCommands.inputRouteCommand(["spi", "--fault", "whole-text-key-press", "--missing", "_x:"], sessionID: "abc")
+                == #"dev-input-route={"faults":["whole-text-key-press"],"missing":["_x:"],"route":"spi","session":"abc"}"#)
+        #expect(HelperCommands.inputRouteCommand(["spi", "--missing", "_x:", "--fault", "a, b"], sessionID: "abc")
+                == #"dev-input-route={"faults":["a","b"],"missing":["_x:"],"route":"spi","session":"abc"}"#)
+    }
+
     @Test("an unknown route, malformed options or a missing session id build nothing, and the command exits 64")
     func refusesBadInput() {
-        for arguments in [["js"], ["nsevent", "--missing"], ["nsevent", "--skip", "x"], ["nsevent", "--missing", ","], []] {
+        for arguments in [["js"], ["nsevent", "--missing"], ["nsevent", "--skip", "x"], ["nsevent", "--missing", ","], [],
+                          ["spi", "--fault"], ["spi", "--fault", ","], ["spi", "--fault", "a", "--fault", "b"],
+                          ["spi", "--missing", "x", "--missing", "y"]] {
             #expect(HelperCommands.inputRouteCommand(arguments, sessionID: "abc") == nil, "\(arguments)")
         }
         #expect(HelperCommands.inputRouteCommand(["nsevent"], sessionID: nil) == nil)

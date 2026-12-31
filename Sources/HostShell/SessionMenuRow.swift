@@ -5,8 +5,8 @@ import Foundation
 /// Only the badges the registry can tell today are produced: `driving`, `idle`, `needsYou` (a call waiting for the person,
 /// such as a login's first fill waiting for their approval, ofs-ml8.8), `detached`,
 /// `paused` (ofs-ml8.13) and `shown` (ofs-ml8.3). `suspended` and `unloaded` need the engine's hosting state, `waitingForApproval`
-/// needs the 1Password approval (ofs-ml8.7) and `optedOut` needs the opt-out action (ofs-ml8.9);
-/// each later task supplies its own input and the row already knows its wording.
+/// needs the 1Password approval (ofs-ml8.7). `optedOut` is not produced: the menu's saved-logins item sets the profile, which
+/// is not a state of the session (ofs-ml8.9). Each later task supplies its own input and the row already knows its wording.
 public enum SessionBadge: String, CaseIterable, Sendable, Equatable {
     case driving
     case idle
@@ -70,6 +70,26 @@ public struct SessionApprovalRow: Sendable, Equatable {
     }
 }
 
+/// A session's profile and whether it keeps saved logins (ofs-ml8.9): what the row's saved-logins item shows and sets. The
+/// item writes the profile's `savedLogins` setting, which each new browser on the profile reads when it is created.
+public struct SessionProfileLogins: Sendable, Equatable {
+    /// The profile's identity (`ProfileIdentity.storeKey`), the key of its settings.
+    public var storeKey: String
+    /// The profile's name, for the item's tooltip.
+    public var name: String
+    /// Whether the profile's future browsers keep its saved logins (the setting is on, which is the default).
+    public var keepsSavedLogins: Bool
+    /// False while the stored settings cannot be used: the item is dimmed, since a write would replace the file.
+    public var isEditable: Bool
+
+    public init(storeKey: String, name: String, keepsSavedLogins: Bool = true, isEditable: Bool = true) {
+        self.storeKey = storeKey
+        self.name = name
+        self.keepsSavedLogins = keepsSavedLogins
+        self.isEditable = isEditable
+    }
+}
+
 /// The facts of one session that the menu row is made from.
 public struct SessionMenuFacts: Sendable, Equatable {
     public var claudeSessionID: String
@@ -92,13 +112,16 @@ public struct SessionMenuFacts: Sendable, Equatable {
     public var isReadOnly: Bool
     /// The questions the session's calls wait on the person for (ofs-ml8.8), oldest first.
     public var approvals: [SessionApprovalRow]
+    /// The session's profile and its saved-logins setting (ofs-ml8.9); nil when the session has no profile.
+    public var profileLogins: SessionProfileLogins?
 
     public init(
         claudeSessionID: String, sessionName: String? = nil, projectFolder: String, profile: String, tabTitle: String? = nil,
         isDetached: Bool = false, keepUntil: Date? = nil, callsWorking: Int = 0, callsWaitingForHuman: Int = 0,
         isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false, isReadOnly: Bool = false,
-        approvals: [SessionApprovalRow] = []
+        approvals: [SessionApprovalRow] = [], profileLogins: SessionProfileLogins? = nil
     ) {
+        self.profileLogins = profileLogins
         self.isReadOnly = isReadOnly
         self.approvals = approvals
         self.isPaused = isPaused
@@ -150,8 +173,13 @@ public struct SessionMenuRow: Sendable, Equatable {
     /// there to take the answer, and its calls give up at their time limit.
     public let approvals: [SessionApprovalRow]
 
+    /// The session's profile and its saved-logins setting (ofs-ml8.9), which the menu shows as an item under the row.
+    public let profileLogins: SessionProfileLogins?
+
     public init(title: String, subtitle: String?, badge: SessionBadge, toolTip: String? = nil, claudeSessionID: String? = nil,
-                canReveal: Bool = false, isRevealed: Bool = false, isReadOnly: Bool = false, approvals: [SessionApprovalRow] = []) {
+                canReveal: Bool = false, isRevealed: Bool = false, isReadOnly: Bool = false, approvals: [SessionApprovalRow] = [],
+                profileLogins: SessionProfileLogins? = nil) {
+        self.profileLogins = profileLogins
         self.isReadOnly = isReadOnly
         self.approvals = approvals
         self.isRevealed = isRevealed
@@ -183,6 +211,7 @@ public struct SessionMenuRow: Sendable, Equatable {
         isRevealed = facts.isRevealed
         isReadOnly = facts.isReadOnly
         approvals = facts.isDetached ? [] : facts.approvals
+        profileLogins = facts.profileLogins
         let keptUntil = facts.isDetached
             ? facts.keepUntil.map { "kept until " + Self.keepUntilText($0, now: now, locale: locale, timeZone: timeZone) }
             : nil

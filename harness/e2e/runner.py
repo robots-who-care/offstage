@@ -20,6 +20,7 @@ import invariants  # noqa: E402
 import sound_requests  # noqa: E402
 from context import CaseFailure, CaseSkipped, Context  # noqa: E402
 from provider import ProviderSwitch  # noqa: E402
+from record import RunRecorder, folder_problem  # noqa: E402
 
 PASSING = "pass"
 STATUSES_NOT_RUN = ("unimplemented", "missing")
@@ -36,6 +37,9 @@ def parse_arguments(argv):
     parser.add_argument("--json", action="store_true", help="print one JSON document instead of text")
     parser.add_argument("--only", help="comma-separated case ids: run just these cases of the suite (others are neither run nor reported)")
     parser.add_argument("--suites-dir", default=str(ROOT / "harness/suites"), help="where <name>.required and <name>.py live")
+    parser.add_argument("--record", metavar="DIR",
+                        help="keep what the run could have leaked into (tool responses, helper traces, spill and downloads "
+                             "copies, process ids, case windows) in DIR, a new folder, for harness/leaks.zsh (ofs-57v.10)")
     return parser.parse_args(argv)
 
 
@@ -74,9 +78,10 @@ def load_cases(suites_dir: Path, name: str):
 class Session:
     """What every case in a run shares: the helper binary, the window sampler and the options."""
 
-    def __init__(self, scenarios, arguments, activates_for_test, plays_silent_sound=False):
+    def __init__(self, scenarios, arguments, activates_for_test, plays_silent_sound=False, recorder=None):
         self.scenarios = scenarios
         self.arguments = arguments
+        self.recorder = recorder  # --record (record.py): told when each case ends, before its helpers stop
         self.helper_binary = scenarios.HELPER
         self.activates_for_test = activates_for_test
         self.plays_silent_sound = plays_silent_sound
@@ -107,6 +112,8 @@ class Session:
         started = time.monotonic()
         self.silent_sound_played = False
         status, detail = self.execute(context, function)
+        if self.recorder:
+            self.recorder.case_ending([helper.session for helper in context.helpers])
         context.close()
         time.sleep(invariants.SETTLE_SECONDS)
         # The app may be down (a case that quit it): reading the counters would start it, so only a running app is read.
@@ -127,6 +134,8 @@ class Session:
             result["route_pins"] = context.route_pins
         if context.measurements:
             result["measurements"] = context.measurements
+        if self.recorder:
+            self.recorder.case_done(result)
         return result
 
     def announce_quit(self, segments):
@@ -318,6 +327,11 @@ def main(argv):
     arguments = parse_arguments(argv)
     suites_dir = Path(arguments.suites_dir)
     names = suite_names(suites_dir, arguments.suite)
+    if arguments.record:
+        problem = folder_problem(Path(arguments.record))
+        if problem:
+            print(f"e2e.zsh: --record: {problem}", file=sys.stderr)
+            return 2
     run_start = time.time()  # the sound invariant's window opens before anything touches the helper or the app
     import mcp_relay_scenarios as scenarios  # imported late: it runs the bundle's helper at import
 
@@ -331,7 +345,13 @@ def main(argv):
         if unknown:
             print(f"e2e.zsh: --only names no required case: {', '.join(unknown)}", file=sys.stderr)
             return 2
-    session = Session(scenarios, arguments, activates, plays_silent_sound)
+    recorder = None
+    if arguments.record:
+        recorder = RunRecorder(arguments.record, scenarios.SCRATCH, arguments.suite, arguments.provider, arguments.route,
+                               status=lambda: scenarios.status_report(windows=False),
+                               app_running=lambda: invariants.app_pid(scenarios.LABEL) is not None,
+                               identifiers=scenarios.IDENTIFIERS)
+    session = Session(scenarios, arguments, activates, plays_silent_sound, recorder)
     results = []
     provider_problem = ""
     pause_reset = None
@@ -357,15 +377,23 @@ def main(argv):
         if provider_problem:
             print(f"e2e.zsh: could not put 1password back: {provider_problem}", file=sys.stderr)
         session.close()
+        if recorder:
+            # The helpers' folders are copied before the scratch folder goes; run.json and report.json follow below.
+            recorder.copy_helpers()
         shutil.rmtree(scenarios.SCRATCH, ignore_errors=True)
     sound_reading = sound_requests.collect(run_start, pids=session.app_pids)
     sound_failures = apply_sound_requests(results, sound_reading)
     report = summarize(results, arguments.suite, arguments, sound_reading, sound_failures, session.provider.events, provider_problem,
                        pause_reset)
+    if recorder:
+        recorder.finish(report, session.app_pids)
     if arguments.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         print_text(report, session.provider.summary())
+    if recorder:
+        print(f"recorded the run in {arguments.record}; check it with harness/leaks.zsh {arguments.record}",
+              file=sys.stderr if arguments.json else sys.stdout)
     return 0 if report["ok"] else 1
 
 

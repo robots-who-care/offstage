@@ -174,31 +174,33 @@ public enum HelperCommands {
         return "dev-store=\(uuid.uuidString):\(sessionID)"
     }
 
-    /// `--dev-input-route <auto|spi|nsevent|script> [--missing sym,sym]`: in a dev-signed app, pins the input route of the
-    /// session named by this process's `CLAUDE_CODE_SESSION_ID` (ofs-5uz.3): its actions take that route alone, with the
-    /// named interaction symbols treated as missing; `auto` clears the pin. Prints the app's answer as JSON.
+    /// `--dev-input-route <auto|spi|nsevent|script> [--missing sym,sym] [--fault name,name]`: in a dev-signed app, pins the
+    /// input route of the session named by this process's `CLAUDE_CODE_SESSION_ID` (ofs-5uz.3): its actions take that
+    /// route alone, with the named interaction symbols treated as missing and the named dev faults injected (the app's
+    /// `InputFault`, ofs-57v.10); `auto` alone clears the pin. Prints the app's answer as JSON.
     public static func inputRouteForTests(_ arguments: [String], environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
         guard let command = inputRouteCommand(arguments, sessionID: environment["CLAUDE_CODE_SESSION_ID"]) else {
-            FileHandle.standardError.write(Data("offstage-mcp: --dev-input-route takes auto, spi, nsevent or script, then optionally --missing <symbol>[,<symbol>...], and needs CLAUDE_CODE_SESSION_ID in the environment\n".utf8))
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-input-route takes auto, spi, nsevent or script, then optionally --missing <symbol>[,<symbol>...] and --fault <name>[,<name>...], and needs CLAUDE_CODE_SESSION_ID in the environment\n".utf8))
             return 64
         }
         return AppStatusQuery.run(command: command)
     }
 
     /// The wire command for `--dev-input-route`, or nil when the route is unknown, the options are malformed or there is
-    /// no session id.
+    /// no session id. The app checks the fault names.
     static func inputRouteCommand(_ arguments: [String], sessionID: String?) -> String? {
         guard let route = arguments.first, ["auto", "spi", "nsevent", "script"].contains(route),
-              let sessionID, !sessionID.isEmpty else { return nil }
-        var missing: [String] = []
-        switch arguments.count {
-        case 1: break
-        case 3 where arguments[1] == "--missing":
-            missing = arguments[2].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-            guard !missing.isEmpty, missing.allSatisfy({ !$0.isEmpty }) else { return nil }
-        default: return nil
+              let sessionID, !sessionID.isEmpty, arguments.count % 2 == 1 else { return nil }
+        var options: [String: [String]] = [:]
+        for index in stride(from: 1, to: arguments.count, by: 2) {
+            let name = arguments[index]
+            guard ["--missing", "--fault"].contains(name), options[name] == nil else { return nil }
+            let values = arguments[index + 1].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard !values.isEmpty, values.allSatisfy({ !$0.isEmpty }) else { return nil }
+            options[name] = values
         }
-        let object: [String: Any] = ["session": sessionID, "route": route, "missing": missing]
+        var object: [String: Any] = ["session": sessionID, "route": route, "missing": options["--missing"] ?? []]
+        if let faults = options["--fault"] { object["faults"] = faults }
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else {
             return nil
         }

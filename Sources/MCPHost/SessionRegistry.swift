@@ -332,10 +332,10 @@ public actor SessionRegistry {
         devStores[claudeSessionID] = profile
     }
 
-    /// Pins the Claude session's input route (`InputRoutePin`: one route or automatic, and interaction SPI treated as
-    /// missing) for its browser: at once when it has one, else when it is created. The dev hook behind
-    /// `offstage-mcp --dev-input-route` (ofs-5uz.3); the product's sessions route automatically. Returns whether the pin
-    /// is in effect now (false: it waits for the browser). A default pin clears it.
+    /// Pins the Claude session's input route (`InputRoutePin`: one route or automatic, interaction SPI treated as missing,
+    /// and dev input faults, ofs-57v.10) for its browser: at once when it has one, else when it is created. The dev hook
+    /// behind `offstage-mcp --dev-input-route` (ofs-5uz.3); the product's sessions route automatically. Returns whether
+    /// the pin is in effect now (false: it waits for the browser). A default pin clears it.
     @discardableResult
     public func pinDevInputRoute(_ pin: InputRoutePin, forClaudeSession claudeSessionID: String) async throws(SessionRegistryError) -> Bool {
         guard let record = ledger.record(for: claudeSessionID) else { throw .unknownSession(claudeSessionID) }
@@ -345,7 +345,7 @@ public actor SessionRegistry {
         devInputPins[claudeSessionID] = pin.isDefault ? nil : pin
         guard let session = record.engineSessionID else { return false }
         do {
-            _ = try await control.pinInputRoute(pin.route, treatingAsMissing: pin.missing, for: session)
+            _ = try await control.pinInputRoute(pin.route, treatingAsMissing: pin.missing, faults: pin.faults, for: session)
         } catch {
             throw .engine(error)
         }
@@ -362,6 +362,18 @@ public actor SessionRegistry {
     public func endKnownSession(_ claudeSessionID: String) async throws(SessionRegistryError) {
         guard ledger.record(for: claudeSessionID) != nil else { throw .unknownSession(claudeSessionID) }
         await end(claudeSessionID: claudeSessionID)
+    }
+
+    /// Ends a session as the person's End Session in the menu does (ofs-ml8.9): as `close` and `/clear` will, a hard
+    /// unload and the record forgotten, a non-persistent store's data removed, and the session's next call is refused
+    /// with `endedByPersonMessage` until it attaches again. Returns false when no session has the id. The profile's
+    /// persistent store is left as it is, as for every end.
+    @discardableResult
+    public func endByPerson(claudeSessionID: String) async -> Bool {
+        guard ledger.record(for: claudeSessionID) != nil else { return false }
+        ledger.markEndedByPerson(claudeSessionID)
+        await end(claudeSessionID: claudeSessionID)
+        return true
     }
 
     /// Ends a session the ledger knows as `endKnownSession` does, then removes its profile's entry from the store map,
@@ -446,7 +458,7 @@ public actor SessionRegistry {
             throw .invalidRequest("session \(claudeSessionID) ended, or its profile changed, while its browser session was being created")
         }
         if let pin = devInputPins[claudeSessionID], let control = engine as? any SessionInputRouteControl {
-            _ = try await control.pinInputRoute(pin.route, treatingAsMissing: pin.missing, for: session)
+            _ = try await control.pinInputRoute(pin.route, treatingAsMissing: pin.missing, faults: pin.faults, for: session)
         }
         // Read-only (ofs-5uz.32) goes on before any tab opens, so every view starts with its layers.
         try await applyReadOnly(toNewBrowser: session, claudeSessionID: claudeSessionID)

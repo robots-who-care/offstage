@@ -30,13 +30,20 @@ scenarios_arg=""
 idle_ms=120000
 out_dir=""
 corpus=live
+corpus_given=0
 target=spike
+trials=20
+routes=spi,script
+dwell_s=90
 
 usage() {
   print -u2 "usage: bench.zsh [--engines list] [--reps N] [--scenario list] [--idle-ms N]"
   print -u2 "                 [--out dir] [--corpus live|local] [--target spike|app]"
-  print -u2 "  --target app: the real host (build/Offstage.app) on --corpus local; ignores --engines;"
+  print -u2 "                 [--trials N] [--routes list] [--dwell-s N]"
+  print -u2 "  --target app: the real host (build/Offstage.app) on --corpus local (the default for it); ignores --engines;"
   print -u2 "                with --reps 5 or more it writes median and spread into harness/thresholds.json"
+  print -u2 "  --trials, --routes, --dwell-s: the app's wake and restore scenarios (harness/bench.md, ofs-3jg.1);"
+  print -u2 "                they run in the first rep only, since --trials repeats them"
   exit 2
 }
 
@@ -47,17 +54,27 @@ while (( $# )); do
     --scenario) scenarios_arg=${2:?}; shift 2 ;;
     --idle-ms)  idle_ms=${2:?}; shift 2 ;;
     --out)      out_dir=${2:?}; shift 2 ;;
-    --corpus)   corpus=${2:?}; shift 2 ;;
+    --corpus)   corpus=${2:?}; corpus_given=1; shift 2 ;;
     --target)   target=${2:?}; shift 2 ;;
+    --trials)   trials=${2:?}; shift 2 ;;
+    --routes)   routes=${2:?}; shift 2 ;;
+    --dwell-s)  dwell_s=${2:?}; shift 2 ;;
     -h|--help)  usage ;;
     *) print -u2 "unknown option $1"; usage ;;
   esac
 done
 
 [[ $corpus == live || $corpus == local ]] || { print -u2 "unknown corpus $corpus"; exit 2 }
+# The real host runs on the local corpus only, so --target app takes it when no --corpus is given.
+[[ $target == app ]] && (( ! corpus_given )) && corpus=local
 [[ $target == app || $target == spike ]] || { print -u2 "unknown target $target"; exit 2 }
 [[ $target == app && $corpus != local ]] && { print -u2 -- "--target app needs --corpus local"; exit 2 }
 [[ $reps == <-> && $reps -ge 1 ]] || { print -u2 -- "--reps must be a positive integer"; exit 2 }
+[[ $trials == <-> && $trials -ge 1 ]] || { print -u2 -- "--trials must be a positive integer"; exit 2 }
+[[ $dwell_s == <-> && $dwell_s -ge 1 ]] || { print -u2 -- "--dwell-s must be a positive integer"; exit 2 }
+for route in ${(s:,:)routes}; do
+  [[ $route == (spi|script|nsevent) ]] || { print -u2 -- "--routes takes spi, script and nsevent"; exit 2 }
+done
 
 typeset -A native_flags=(
   native-suspend "--policy suspend"
@@ -67,6 +84,8 @@ typeset -A native_flags=(
 native_scenarios=(cold cold_blank one three_ctx three_ctx_shared five_idle)
 playwright_scenarios=(cold one three_ctx five_idle)
 app_scenarios=(cold cold_blank one five_idle three_ctx five_sessions)
+# The idle scenarios (ofs-3jg.1) run only when named: wake alone takes about 35 minutes.
+app_named_scenarios=(unload_floor restore wake idle_windowless idle_offscreen five_idle_persistent three_ctx_persistent)
 all_playwright=(pw-webkit pw-chromium-shell)
 
 engines=()
@@ -84,7 +103,9 @@ requested_scenarios=(${(s:,:)scenarios_arg})
 scenarios_for() {
   local -a supported
   if [[ $1 == pw-* ]]; then supported=($playwright_scenarios)
-  elif [[ $1 == app ]]; then supported=($app_scenarios)
+  elif [[ $1 == app ]]; then
+    supported=($app_scenarios)
+    (( ${#requested_scenarios} )) && supported+=($app_named_scenarios)
   else supported=($native_scenarios); fi
   (( ${#requested_scenarios} )) && print -l ${supported:*requested_scenarios} || print -l $supported
 }
@@ -182,14 +203,17 @@ write_meta() {
     pw_version=$(node -p 'require(process.argv[1]).version' $pw_dir/node_modules/playwright/package.json)
   python3 -I - $out_dir/meta.json "$sha" "$product_sha" "$(sw_vers -buildVersion)" "$(strftime %Y-%m-%dT%H:%M:%S%z $EPOCHSECONDS)" \
     "$pw_version" "$(ls $browsers 2>/dev/null | paste -sd, -)" $reps $idle_ms "${(j:,:)engines}" \
-    "${(j:,:)requested_scenarios}" $corpus $target "$(harness_webkit_version)" "$(corpus_meta)" <<'PY'
+    "${(j:,:)requested_scenarios}" $corpus $target "$(harness_webkit_version)" "$(corpus_meta)" \
+    $trials $routes $dwell_s <<'PY'
 import json, sys
 a = sys.argv[1:]
 keys = ["git_sha", "product_sha", "macos_build", "timestamp", "playwright_version", "playwright_browsers",
-        "reps", "idle_ms", "engines", "scenarios", "corpus", "target", "webkit_version", "corpus_info"]
+        "reps", "idle_ms", "engines", "scenarios", "corpus", "target", "webkit_version", "corpus_info",
+        "trials", "routes", "dwell_s"]
 vals = a[1:]
 meta = dict(zip(keys, vals))
 meta["reps"] = int(meta["reps"]); meta["idle_ms"] = int(meta["idle_ms"])
+meta["trials"] = int(meta["trials"]); meta["dwell_s"] = int(meta["dwell_s"]); meta["routes"] = meta["routes"].split(",")
 meta["engines"] = meta["engines"].split(","); meta["scenarios"] = [s for s in meta["scenarios"].split(",") if s] or "all"
 meta["corpus_info"] = json.loads(meta["corpus_info"])
 meta["playwright_browsers"] = [b for b in meta["playwright_browsers"].split(",") if b]
@@ -210,10 +234,13 @@ run_native() {
 run_app() {
   local rep=$1 scenario status_code
   for scenario in $(scenarios_for app); do
+    # --trials is the repetition of wake and restore, so they run in the first rep only.
+    if [[ $scenario == (wake|restore) ]] && (( rep > 1 )); then continue; fi
     status_code=0
     python3 -I $app_bench_dir/bench_app.py --scenario $scenario --rep $rep --idle-ms $idle_ms \
       --out $out_dir/native.jsonl --pages-file $OFFSTAGE_PAGES_FILE --audit-network \
-      --blank-url http://blank.localhost:$corpus_port/__corpus/blank || status_code=$?
+      --blank-url http://blank.localhost:$corpus_port/__corpus/blank \
+      --trials $trials --routes $routes --dwell-s $dwell_s || status_code=$?
     (( status_code == 0 )) || { print -u2 "app $scenario $rep FAILED (exit $status_code)"; exit $status_code }
     print "app $scenario $rep done"
   done
@@ -227,6 +254,9 @@ run_playwright() {
 }
 
 load_start=$(sysctl -n vm.loadavg)
+# What the wake and restore results are dated by: the product's sources at the start of the run (the idle source's
+# sha_paths in harness/thresholds.json).
+sources_sha=$(harness_git_sha $root Sources)
 write_meta
 print "bench: engines=${engines} reps=$reps idle_ms=$idle_ms out=$out_dir"
 caffeinate -i -w $$ &
@@ -246,6 +276,10 @@ if grep -q " FAIL " $out_dir/run.log 2>/dev/null; then
 fi
 if [[ $target == app ]]; then
   python3 -I $app_bench_dir/summarize_app.py $out_dir --load-start "$load_start" || exit $?
+  # Wake, restore, the unload floor and the paired rows (ofs-3jg.1); the wake and restore results check.zsh judges are
+  # dated by the product's sources, as the idle source's sha_paths say.
+  python3 -I $app_bench_dir/summarize_latency.py $out_dir --idle-dir ${OFFSTAGE_IDLE_RESULTS:-$harness_dir/results/idle} \
+    --git-sha "$sources_sha" || exit $?
   if (( reps >= 5 )); then
     python3 -I $app_bench_dir/update_thresholds.py $out_dir $harness_dir/thresholds.json || exit $?
   else

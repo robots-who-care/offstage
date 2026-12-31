@@ -395,9 +395,9 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         return tabHosting[tab] ?? .hidden
     }
 
-    func pinInputRoute(_ route: ActionRoute?, treatingAsMissing missing: [String],
+    func pinInputRoute(_ route: ActionRoute?, treatingAsMissing missing: [String], faults: [InputFault],
                        for session: SessionID) async throws(EngineError) -> InputRoutePin {
-        let pin = InputRoutePin(route: route, missing: missing)
+        let pin = InputRoutePin(route: route, missing: missing, faults: faults)
         pins[session] = pin
         return pin
     }

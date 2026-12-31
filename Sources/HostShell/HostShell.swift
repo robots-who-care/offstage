@@ -45,6 +45,8 @@ public final class HostShell {
     private var revealHandler: (@MainActor (String) -> Void)?
     /// What a read-only session's Turn Off Read-Only does (ofs-5uz.32): the app's turn-off; nil until the app sets it.
     private var readOnlyOffHandler: (@MainActor (String) -> Void)?
+    private var savedLoginsHandler: (@MainActor (SessionProfileLogins, Bool) -> Void)?
+    private var endSessionHandler: (@MainActor (String) -> Void)?
     /// What choosing an answer under a session's question does (ofs-ml8.8): the app's approvals; nil until the app sets it.
     private var approvalHandler: (@MainActor (Int, SessionApprovalRow.Choice) -> Void)?
     /// Told when the person has nothing of Offstage's open any more (`setPersonIdleHandler`, ofs-y16).
@@ -162,6 +164,8 @@ public final class HostShell {
         statusItem?.onSettings = { [weak self] in self?.showSettings() }
         statusItem?.onRevealSession = revealHandler
         statusItem?.onTurnOffReadOnly = readOnlyOffHandler
+        statusItem?.onSetProfileKeepsSavedLogins = savedLoginsHandler
+        statusItem?.onEndSession = endSessionHandler
         statusItem?.onAnswerApproval = approvalHandler
         statusItem?.onQuit = { [weak self] in self?.requestQuit() }
         statusItem?.onSetPaused = { [weak self] paused in self?.setAllSessionsPaused(paused) }
@@ -271,6 +275,20 @@ public final class HostShell {
     public func setReadOnlyOffHandler(_ handler: @escaping @MainActor (String) -> Void) {
         readOnlyOffHandler = handler
         statusItem?.onTurnOffReadOnly = handler
+    }
+
+    /// Tells the shell what a session's saved-logins item does (ofs-ml8.9): the app's write of the profile's `savedLogins`
+    /// setting, with the profile and whether its future browsers keep saved logins. Only the person's choice reaches it.
+    public func setSavedLoginsHandler(_ handler: @escaping @MainActor (SessionProfileLogins, Bool) -> Void) {
+        savedLoginsHandler = handler
+        statusItem?.onSetProfileKeepsSavedLogins = handler
+    }
+
+    /// Tells the shell what a session's End Session item does (ofs-ml8.9): the app's end of that session, with its Claude
+    /// session id. Only the person's choice reaches it.
+    public func setEndSessionHandler(_ handler: @escaping @MainActor (String) -> Void) {
+        endSessionHandler = handler
+        statusItem?.onEndSession = handler
     }
 
     /// Tells the shell what choosing an answer under a session's question does (ofs-ml8.8): the app's answer to that

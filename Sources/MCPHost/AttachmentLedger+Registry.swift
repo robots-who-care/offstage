@@ -172,6 +172,16 @@ extension AttachmentLedger {
         return removed
     }
 
+    /// Remembers that the person ended the session from the menu, so its next call can say so (ofs-ml8.9).
+    func markEndedByPerson(_ claudeSessionID: String) {
+        state.withLock { _ = $0.endedByPerson.insert(claudeSessionID) }
+    }
+
+    /// Whether the session has no record because the person ended it from the menu, and it has not attached again.
+    func wasEndedByPerson(_ claudeSessionID: String) -> Bool {
+        state.withLock { $0.sessions[claudeSessionID] == nil && $0.endedByPerson.contains(claudeSessionID) }
+    }
+
     private func updateRecord(_ claudeSessionID: String, _ change: (inout SessionRecord) -> Void) -> Bool {
         state.withLock { state in
             guard var record = state.sessions[claudeSessionID] else { return false }

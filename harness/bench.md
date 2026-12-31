@@ -23,7 +23,9 @@ Flags: `--engines` (`playwright` = `pw-webkit,pw-chromium-shell`; also
 `native-suspend|native-none|native-active`), `--reps N` (default 3), `--scenario list`
 (`cold cold_blank one three_ctx three_ctx_shared five_idle`; Playwright only has
 `cold one three_ctx five_idle`), `--idle-ms` (default 120000), `--out dir`,
-`--corpus live|local`, `--target spike|app` (see "The real host" below). Engine order rotates each rep. Native
+`--corpus live|local`, `--target spike|app` (see "The real host" below), and for the app's wake and restore
+scenarios `--trials N` (default 20), `--routes list` (default `spi,script`) and `--dwell-s N` (default 90; see
+"Wake, restore and the unload floor" below). Engine order rotates each rep. Native
 binaries are built by `harness/bench-native/build.zsh` when missing or older than their sources.
 
 `--corpus local` replays the five pages from the recording in `harness/corpus/` (see its README)
@@ -58,10 +60,13 @@ Runs the spike 2 scenarios against `build/Offstage.app` instead of the spike's W
 plays Claude Code's side of MCP through the real helper (`harness/bench-app/bench_app.py`, built on
 `scripts/e2e/mcp_relay_scenarios.py`), so pages load in the app's own sessions through its own
 launch path. It needs `--corpus local` (plain `http://<host>.localhost:18770` URLs, no proxy or CA),
-takes `build/offstage-app.lock` for the whole run, ignores `--engines` and quits the app at exit.
+which it takes when no `--corpus` is given; it takes `build/offstage-app.lock` for the whole run,
+ignores `--engines` and quits the app at exit.
 Scenarios: `cold cold_blank one five_idle three_ctx five_sessions` (the last is new: 5 sessions, so
-5 stores, with 1 page each). Rows carry `engine: "app"` in `native.jsonl`; `check.zsh` reads them
-through the `host(sc)` jq definition.
+5 stores, with 1 page each), run when no `--scenario` is given, and the idle scenarios of ofs-3jg.1,
+run only when named: `unload_floor restore wake idle_windowless idle_offscreen five_idle_persistent
+three_ctx_persistent` (see "Wake, restore and the unload floor"). Rows carry `engine: "app"` in
+`native.jsonl`; `check.zsh` reads them through the `host(sc)` jq definition.
 
 - **Cold start.** Every scenario begins with the app quit (`offstage-mcp --dev-quit`), waits out
   launchd's 10 s restart throttle, then starts a helper, which makes launchd start the app.
@@ -111,6 +116,154 @@ through the `host(sc)` jq definition.
   every metric that has a `samples` jq expression into `thresholds.json`, editing in place. Launch
   and first-page metrics also carry the milestone budget (`budget`: 300 ms and 500 ms); the updater
   warns when the rule's ceiling lands above it.
+
+## Wake, restore and the unload floor (`--target app`, ofs-3jg.1)
+
+    harness/bench.zsh --target app --scenario wake,restore,unload_floor --trials 20
+    harness/bench.zsh --target app --scenario five_idle,five_idle_persistent,three_ctx,three_ctx_persistent,idle_windowless,idle_offscreen --reps 3
+
+The first is the M8 acceptance command: p50 and p95 per input route and page for wake, per page for
+restore, and the footprint after a hard unload with the network process ended and kept. The second
+records the hosting rows (windowless against offscreen) and the persistent-store rows (1 and 3
+sessions) beside their ephemeral counterparts. Both run against `build/Offstage.app` like every app
+scenario: Claude Code's side of MCP through the real helper, a cold launch per scenario, the app lock,
+the window probe (a window of the app on a display aborts the run with exit 3), and the app's own
+beep suppression (its counters are stored per row). No scenario contacts 1Password, writes the
+clipboard or leaves loopback.
+
+`wake` and `restore` run in the first rep only: `--trials` is their repetition. `unload_floor` and the
+row scenarios run every rep. The code is `harness/bench-app/idle_scenarios.py` (the scenarios) and
+`harness/bench-app/latency.py` (verdicts and statistics); `summarize_latency.py` summarizes a run.
+
+**Expected run time** (this Mac, local corpus): the acceptance command about 60 minutes (wake about
+38, restore 7 to 14, unload_floor about 3.5 per rep with the default 3 reps), up to about 75 when
+trials have to be repeated; the rows command 13 to 15 minutes per rep, so about 45 with `--reps 3`.
+A smoke run, whose results check.zsh never judges (its dwell is under 90 s and its reps under 20),
+takes about 9 minutes:
+
+    OFFSTAGE_IDLE_RESULTS=/private/tmp/offstage-bench-smoke/idle harness/bench.zsh --target app \
+        --scenario wake,restore,unload_floor --trials 2 --dwell-s 15 --reps 1 --out /private/tmp/offstage-bench-smoke/run
+
+### wake
+
+- **Cells.** One session per route and corpus page (`--routes` x 5), each with one tab, its route pinned
+  before its first page (`offstage-mcp --dev-input-route`). `spi` and `script` pages are hidden, so
+  WebKit suspends them. `nsevent` (opt-in: `--routes spi,script,nsevent`) needs live hosting, so its
+  pages go live (`--dev-hosting live`: the session's parked, alpha 0 window) and are never suspended;
+  its rows are an idle live page's latency, kept apart from the hidden routes and out of the metric.
+  Ten hidden pages hold about 1 GB; five live pages add their own memory and keep compositing frames,
+  which is why `nsevent` is not in the default.
+- **Target.** An isolated-world `evaluate` adds a button (`Offstage wake target`, fixed at the top left,
+  first in `body`) and a capture listener that keeps the page clock (`Date.now()`) of the first
+  pointer, mouse, click and key event of each kind. A snapshot read gives the button's ref, so a click
+  takes no targeting read (without a ref the click names it by role and name, which costs a read, and
+  the cell says `target: "role"`). One warm-up click per cell, on its route, checks the route and the
+  target before any trial; a cell whose warm-up does not land is dropped with the reason.
+- **Dwell.** `offstage-mcp status --json` is read every 2 s; a hidden page is ready once every
+  WebContent process of its session has read `suspended` on every poll for `--dwell-s` (90), counted
+  from the first poll that saw it, so the true span may be up to one poll longer. A live page is
+  ready once untouched for the dwell. Status reads WebKit's process list and never touches a page.
+  Each process's `suspended_seconds` (WebKit's own suspended total over the process's life, new in
+  `status`) is kept per trial as `webkitSuspendedS`. A cell not ready within dwell + 300 s of its
+  last touch is dropped (a page that never suspends).
+- **A trial.** Status is read again just before the click: a page woken since the poll (a process
+  shared with another cell) runs no trial and waits for its next dwell. Then `effectMs` is the page's
+  clock at its first pointer, mouse or click event minus this process's `time.time()` just before the
+  `click` call is sent: the time from the action's start to its first effect, through the relay, the
+  click tool's own text read (which wakes the page), the ref and actionability checks and the route.
+  `pointerdownMs` is the same for the first `pointerdown`; `callMs` is the whole call, settle
+  included. Both clocks read the same system clock; a clock check (10 `evaluate` round trips, kept as
+  `clock`) shows the offset, and nothing is subtracted. One `evaluate` after the click reads and resets
+  the record; the page then dwells again.
+- **What counts** (`latency.wake_verdict`): the click succeeded on the pinned route (the reply's
+  `input:` word), a hidden page read suspended for the whole dwell just before, the page saw an event,
+  and that event is no more than 5 ms before the call's start. A cell runs until it has `--trials`
+  valid trials or 1.5 times that many attempts (at least 5 more). Invalid trials stay in the row with
+  their reason.
+
+### restore
+
+One new persistent dev store; each corpus page is loaded once on it (the store's warm-up, kept as
+`initial`); then `--trials` rounds over the five pages, the order rotating each round. A trial is a new
+session on the same store (`--dev-store`): `navigate` to the page, then a `read` (the first action),
+then `--dev-end-session` (a hard unload, as `close` will). The engine keeps a persistent store open
+after the unload, so each trial recreates the views on the same store, never the store. With nothing
+else loaded the hard unload ends the network process, so each trial also starts one
+(`networkRunningBefore: false`, counted per page as `networkStartedForTrial`).
+
+- `loadMs`: the navigate call less its settle wait (the "settled in" line): the new session, its view
+  and the page's load. A navigate whose settle reached the 10 s cap with the page still loading has no
+  load time and does not count.
+- `firstActionMs`: `loadMs` plus the read's call: a restore that waits for the load alone, then acts.
+  `wallFirstActionMs`: the navigate call's start to the read's reply, the navigate tool's settle wait
+  included.
+
+No product restore exists yet (ofs-3jg.8 records the tabs, ofs-3jg.11 restores them); this is the same
+work done through public tools: a new view on the same store, loading the same address.
+
+### unload_floor
+
+Two variants per rep, each from a cold launch: one session on a new persistent dev store (as a
+profile's sessions are), the five corpus pages, step `loaded`, then `--dev-end-session` and steps at
+2, 8, 30 and 65 s after it. 8 s is when the floor is judged: the footprint, with no WebContent
+process and no network process (one may stay on a host without the network-ending SPI); the GPU
+process ends about 60 s after the last page. The store stays open after the unload, so the network
+process lives on unless the unload ends it.
+
+- `network-ended`: the product's hard unload, which ends the network process once no page is loaded.
+- `network-kept`: the same with `-[WKWebsiteDataStore _terminateNetworkProcess]` treated as missing
+  (`--dev-spi-disable`, until the app quits). That takes the whole hard-unload feature: WebContent
+  processes then end through the release fallback, and the network process is never asked to end.
+  This is a host without the network-ending SPI. While it holds, the menubar icon shows the error
+  state (an unavailable SPI feature), for about 90 s per rep.
+
+An ephemeral store is no use here: releasing the last non-persistent store ends the network process
+on its own (see "Floor after close"). Rows are `scenario: "unload_floor"` with `variant`, plus
+`floorMB8s`, `webContentAt8s`, `networkingAt8s`, `networkingBefore`, `unloadCallMs` and, for the kept
+variant, `spiUnusable`. No threshold reads them yet (ofs-3jg.14 sets the floor metric).
+
+### The hosting and persistent-store rows
+
+- `idle_windowless` and `idle_offscreen`: five sessions of one page each (one live page per session
+  is the product's limit), hidden, or each made live with `--dev-hosting live`; then step `5pages`,
+  `idle_start`, the `--idle-ms` idle window and `idle_end`, with `idleCpuSec` as in `five_idle`. The
+  step's `hosting` must read the expected mode for every session, or the row carries an error.
+  `hostingSwitches` keeps each switch's method, frame rate and time.
+- `five_idle_persistent` and `three_ctx_persistent`: `five_idle` (1 session) and `three_ctx`
+  (3 sessions) with every session on a new persistent dev store of its own; every step records
+  `savedLogins` per browser, and the persistent rows require `true` for each. Compare them with
+  `five_idle` and `three_ctx` from the same run (`latency.json`'s `pairs`).
+
+### Dev stores
+
+Every persistent store these scenarios use is made for the run: a new identifier given to a session
+with `offstage-mcp --dev-store` before its first page, never a profile's store. At the end of the
+scenario the bench quits the app (which holds every store it opened) and deletes exactly those
+stores' folders under the app's WebKit folders (`store_folders` in `scripts/e2e/mcp_relay_scenarios.py`),
+then records `storesMade` and `storesDeleted`, never an identifier. A run that dies before its cleanup
+leaves its dev stores recorded as `dev` in the app's `data-stores.json`; the launch's store sweep moves
+them aside after 24 hours untouched and deletes them 7 days later.
+
+### Results
+
+- `<run>/native.jsonl`: one row per scenario run (two for `unload_floor`), with each wake trial
+  (`wake.trials`) and restore trial (`restore.trials`) in full.
+- `<run>/latency.json`: wake per route and page (`cells`: valid trials, `effectMs` and `callMs`
+  distributions, the reasons trials did not count, a drop) and per route; restore per page and
+  pooled; the unload floor per variant and step; the pairs.
+- `harness/results/idle/<run>-wake.json` and `<run>-restore.json` (or `$OFFSTAGE_IDLE_RESULTS`):
+  what `check.zsh` judges as `wake_p95_ms` and `restore_p95_ms`, with `git_sha` over `Sources` at the
+  start of the run and `reps`. `wake_p95_ms` is the worst p95 of any hidden route and page, `reps` the
+  fewest valid trials of any of them (a dropped cell makes it 0, so the metric reads MISSING rather
+  than passing on the other cells). `restore_p95_ms` is the worst per-page p95 of `firstActionMs`,
+  `reps` the fewest valid trials of any page; `restore_wall_p95_ms` and `restore_load_p95_ms` are
+  beside it. A run whose dwell was under 90 s writes no wake file. p95 is interpolated between the
+  closest ranks: of 20 trials it lies 5% of the way from the 19th to the 20th smallest.
+
+Tests, without the app: `python3 -B -I harness/bench-app/test_latency.py` (verdicts, statistics,
+reply parsing, result files, the scenario lists of `bench.zsh` and `bench_app.py`) and
+`python3 -B -I harness/bench-app/test_idle_scenarios.py` (every new scenario against a stand-in app,
+about 10 s).
 
 ## Thresholds and the repeatability rule
 

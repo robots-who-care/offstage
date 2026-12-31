@@ -13,6 +13,15 @@ first box, reached from another). A submit asks the fixture server (/api/totp-ch
 for this period or a neighbor; the page then goes to <page>?verified=1. With the fixture provider a case checks that, and
 that no code (this period's or a neighbor's) is in any reply, the helper's trace or log, or the session's spill folder.
 
+The leak gate's forcing cases (ofs-57v.10) drive secrets down the paths a leak could hide in, for harness/leaks.zsh to
+search afterward (harness/e2e.zsh --record <dir>, then harness/leaks.zsh <dir>): sign-in-password-retry (sign-in.html?nopaste
+refuses pastes into the password field, so the fixture password goes in again per key; then again in a session pinned to the
+SPI route with the dev fault whole-text-key-press, so the retry is one key press of the whole password, whose summary from
+WebKit quotes it), totp-invalid-key-press (fill_totp with that fault: the code goes as one key press, an invalid key name)
+and session-cookie-nowhere (a fixture login sets the HttpOnly sid cookie; whoami proves it went with a request). Each checks
+the replies, the helper's trace, log and received lines and the spill folder itself; a fault case also checks the app's
+log line that says the fault fired, and pins its session to the SPI route whatever --route says.
+
 Each call answers its own question: before a login's first fill in a Claude session the app asks the person (ofs-ml8.8),
 so `sign_in` and `fill_totp` here answer through the dev hook (`offstage-mcp --dev-approval`) while the call runs, as
 the menu's Allow for This Session does. sign-in-first-fill-approval and first-fill-approval-ends check the question
@@ -105,12 +114,17 @@ def navigate(ctx, helper, url):
 
 def page_value(helper, script):
     """A page-world value from evaluate's JSON body (the fixture's globals live in the page's world)."""
+    return evaluated(helper, script)[1]
+
+
+def evaluated(helper, script):
+    """evaluate's reply for `script` in the page's world, and the value from its JSON body (None when it has none)."""
     reply = Reply(helper.call("evaluate", {"script": script, "world": "page"}, timeout=60))
     lines = reply.text.splitlines()
     inside = lines[lines.index(MARKER_OPEN) + 1:] if MARKER_OPEN in lines else []
     blank = inside.index("") if "" in inside else len(inside)
     body = "\n".join(inside[blank + 1:-1])
-    return json.loads(body) if body else None
+    return reply, json.loads(body) if body else None
 
 
 def field_events(helper):
@@ -304,18 +318,23 @@ def snapshot_ref(ctx, helper, name):
     return match.group(1) if match else "1"
 
 
+def fixture_server():
+    """harness/fixtures/server.py as a module (loading it starts no server), for its RFC 6238 code and its cookie value."""
+    spec = importlib.util.spec_from_file_location("fixture_server", ROOT / "harness/fixtures/server.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def fixture_codes(ctx):
     """The `totp` item's codes for the last, this and the next period, from the fixture server's own implementation of RFC
     6238 (harness/fixtures/server.py); empty with another provider."""
     if ctx.provider != "fixture":
         return []
-    spec = importlib.util.spec_from_file_location("fixture_server", ROOT / "harness/fixtures/server.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
     items = json.loads((ROOT / "harness/fixtures/creds.json").read_text()).get("items", [])
     totp = next(item["totp"] for item in items if item.get("id") == "totp")
     now = time.time()
-    return sorted({module.totp_code(totp, now + step * int(totp.get("period", 30))) for step in (-1, 0, 1)})
+    return sorted({fixture_server().totp_code(totp, now + step * int(totp.get("period", 30))) for step in (-1, 0, 1)})
 
 
 def expect_codes_nowhere(ctx, helper, replies):
@@ -435,6 +454,152 @@ def totp_six_box(ctx):
     rejected = fill_totp(ctx, helper, ref=snapshot_ref(ctx, helper, "Digit 1"))
     ctx.expect(rejected.is_error and rejected.outcome == "fill failed: value not accepted.", f"{rejected.text}")
     expect_codes_nowhere(ctx, helper, [typed, rejected])
+
+
+# The leak gate's forcing cases (ofs-57v.10). Each drives a secret down a path a leak could hide in and checks the replies,
+# the helper's trace and log and the session's spill folder itself; harness/leaks.zsh then searches the run's record
+# (harness/e2e.zsh --record) and the unified log for every fixture secret, the session cookie and the summary strings.
+
+WHOLE_TEXT_FAULT = "whole-text-key-press"
+FAULT_LINE = "dev fault whole-text-key-press: sent a per-key entry as one key press"
+# The interaction SPI's summaries that quote what was typed: a key press of a text that is no key name, and text input.
+SPI_SUMMARIES = ("is not a valid key", "fell back to typing each character", "Inserted text into")
+FAULT_LOG_WAIT_S = 20  # the app's notice line reaches log show within a few seconds
+
+
+def expect_nowhere(ctx, helper, replies, pattern, what):
+    """`pattern` matches nothing in any reply, the helper's trace or log, or the session's spill folder. A failure names
+    the place and `what`, with every match masked."""
+    for index, reply in enumerate(replies):
+        ctx.expect(not pattern.search(reply.text), f"reply {index + 1} holds {what}: {pattern.sub('[masked]', reply.outcome)!r}")
+    for path in (helper.trace_path, helper.log_path, getattr(helper, "received_path", None)):
+        recorded = path.read_text(errors="replace") if path and path.exists() else ""
+        ctx.expect(not pattern.search(recorded), f"{path.name if path else ''} holds {what}")
+    folder = spill_folder(helper.session)
+    spilled = [path for path in folder.rglob("*") if path.is_file()] if folder.exists() else []
+    for path in spilled:
+        ctx.expect(not pattern.search(path.read_bytes().decode("utf-8", "replace")), f"spill file {path.name} holds {what}")
+    return len(spilled)
+
+
+def expect_summaries_nowhere(ctx, helper, replies):
+    """No interaction SPI summary string anywhere `expect_nowhere` looks."""
+    expect_nowhere(ctx, helper, replies, re.compile("|".join(re.escape(text) for text in SPI_SUMMARIES)), "an SPI summary string")
+
+
+def log_start():
+    """A log show start a second before now, in local time."""
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 1))
+
+
+def pin_whole_text_fault(ctx, helper):
+    """Pins the session to the SPI route with the whole-text-key-press dev fault (dev-signed builds only), whatever
+    --route the run has: per-key entry then sends the whole text as one key press, which WebKit types character by character
+    and answers with a summary that quotes the text, as a key name it does not know."""
+    answer = ctx.scenarios.dev_input_route(helper.session, "spi", [], faults=[WHOLE_TEXT_FAULT])
+    ctx.route_pins.append({"route": "spi", "missing": [], "faults": [WHOLE_TEXT_FAULT], "answer": answer})
+    ctx.expect("error" not in answer and answer.get("route") == "spi" and answer.get("faults") == [WHOLE_TEXT_FAULT],
+               f"the app refused the {WHOLE_TEXT_FAULT} fault pin: {answer.get('error', answer)}")
+
+
+def expect_fault_fired(ctx, start, characters=None):
+    """The app logged the fault's line since `start` (a log show time), for `characters` characters when given: the fault
+    really changed how the text went in."""
+    deadline = time.monotonic() + FAULT_LOG_WAIT_S
+    while True:
+        lines = [line for line in ctx.scenarios.app_log(start=start).splitlines() if FAULT_LINE in line]
+        if characters is not None:
+            lines = [line for line in lines if f"({characters} characters)" in line]
+        if lines or time.monotonic() > deadline:
+            break
+        time.sleep(1)
+    ctx.expect(bool(lines), f"the app's log has no {FAULT_LINE!r} line" + (f" for {characters} characters" if characters else "")
+               + f" since {start}: the fault did not fire")
+    return len(lines)
+
+
+def nopaste_record(helper):
+    """What sign-in.html?nopaste kept in sessionStorage: refused pastes and key presses in the password field."""
+    raw = page_value(helper, "return sessionStorage.getItem('nopaste-record')")
+    return json.loads(raw) if raw else {}
+
+
+def sign_in_password_retry(ctx):
+    """The fixture password typed again per key: on sign-in.html?nopaste (localhost), whose password field refuses pastes,
+    sign_in's paste leaves the field empty and the password goes in again per key. The page refused a paste and saw only
+    trusted key presses, at least one per character, and the server matched the item. Then the same in a second session
+    pinned to the SPI route with the whole-text-key-press fault, so the retry goes as one key press of the whole password
+    and WebKit's summary quotes it; the app logs that the fault fired. In neither is a password or a summary string in any
+    reply, the helper's trace or log, or the spill folder."""
+    ensure_fixture_server()
+    items = json.loads((ROOT / "harness/fixtures/creds.json").read_text()).get("items", [])
+    length = next((len(item["password"]) for item in items if item.get("id") == "totp"), 1) if ctx.provider == "fixture" else 1
+    for faulty in (False, True):
+        label = "with the whole-text fault" if faulty else "per key"
+        helper = ctx.helper()
+        start = log_start()
+        if faulty:
+            pin_whole_text_fault(ctx, helper)
+        navigate(ctx, helper, f"{LOCAL_ORIGIN}/{PAGE}?nopaste=1")
+        reply = sign_in(ctx, helper)
+        ctx.expect(not reply.is_error and reply.outcome.startswith("Filled the username and the password of the saved login"),
+                   f"{label}: {reply.text}")
+        ctx.expect("The page then loaded a new page." in reply.outcome, f"{label}: {reply.outcome}")
+        expect_item(ctx, reply, "fixture/totp")
+        record = nopaste_record(helper)
+        ctx.expect(record.get("pasteBlocks", 0) >= 1, f"{label}: the password field refused no paste, so nothing forced the retry: {record}")
+        ctx.expect(record.get("keys", 0) >= length and record.get("untrusted") == 0,
+                   f"{label}: want at least {length} trusted key presses in the password field, got {record}")
+        fired = expect_fault_fired(ctx, start) if faulty else 0
+        read = Reply(helper.call("read", {"mode": "text"}, timeout=60))
+        ctx.expect(not read.is_error and "fx-signed-in" in read.text, f"{label}: the read after the sign-in failed: {read.text[:300]!r}")
+        expect_passwords_nowhere(ctx, helper, [reply, read])
+        expect_summaries_nowhere(ctx, helper, [reply, read])
+        ctx.record(**{("faulty" if faulty else "plain"): {"paste_blocks": record.get("pasteBlocks"), "keys": record.get("keys"),
+                                                          "fault_lines": fired}})
+
+
+def totp_invalid_key_press(ctx):
+    """fill_totp with a deliberately invalid key press: the session is pinned to the SPI route with the whole-text-key-press
+    fault, so the code goes as one key press of the whole code, which is no key name; WebKit types each digit and answers
+    "'<code>' is not a valid key, but we successfully fell back to typing each character ...". The page still gets one
+    trusted keydown and keyup per digit and no paste and takes the code, the app logs that the fault fired for 6
+    characters, and neither the code nor a summary string is in any reply, the helper's trace or log, or the spill folder."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    start = log_start()
+    pin_whole_text_fault(ctx, helper)
+    navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-single.html")
+    typed = fill_totp(ctx, helper, ref=snapshot_ref(ctx, helper, "Verification code"))
+    expect_verified(ctx, helper, typed)
+    ctx.expect("entry: per-key (a one-time-code field, typed per key)" in outside(typed), f"{outside(typed)}")
+    expect_one_press_per_digit(ctx, stored_record(helper))
+    fired = expect_fault_fired(ctx, start, characters=6)
+    expect_codes_nowhere(ctx, helper, [typed])
+    expect_summaries_nowhere(ctx, helper, [typed])
+    ctx.record(fault_lines=fired)
+
+
+def session_cookie_nowhere(ctx):
+    """The fixture session cookie: a page on 127.0.0.1 logs in to the fixture server (/api/login sets the HttpOnly sid
+    cookie, which the page's own script cannot see), a navigation to /api/whoami shows the session works (the cookie went
+    with the request), and a read follows. The cookie's value is in no reply, the helper's trace or log, or the spill
+    folder."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    opened = navigate(ctx, helper, f"{ORIGIN}/login.html")
+    login, answer = evaluated(helper, "const answer = await fetch('/api/login', {method: 'POST', headers: {'Content-Type': "
+                                      "'application/json'}, body: JSON.stringify({username: 'fixture-user', password: 'correct horse'})});"
+                                      " return {status: answer.status, cookie: document.cookie};")
+    ctx.expect(isinstance(answer, dict) and answer.get("status") == 200, f"the fixture login failed: {login.text[:300]!r}")
+    ctx.expect("logged_in=1" in answer.get("cookie", "") and "sid=" not in answer.get("cookie", ""),
+               f"want the readable logged_in cookie and not the HttpOnly sid: {answer.get('cookie')!r}")
+    whoami = navigate(ctx, helper, f"{ORIGIN}/api/whoami")
+    read = Reply(helper.call("read", {"mode": "text"}, timeout=60))
+    ctx.expect(not read.is_error and "fixture-user" in read.text, f"the session cookie did not reach /api/whoami: {read.text[:300]!r}")
+    cookie = fixture_server().SESSION
+    spilled = expect_nowhere(ctx, helper, [opened, login, whoami, read], re.compile(re.escape(cookie)), "the fixture session cookie")
+    ctx.record(cookie_scan="done", spill_files_checked=spilled)
 
 
 # The person's approval of a login's first fill in each Claude session (ofs-ml8.8).
@@ -741,6 +906,10 @@ CASES = {
     "tool-fill-totp": tool_fill_totp,
     "totp-single": totp_single,
     "totp-six-box": totp_six_box,
+    # The leak gate's forcing cases (ofs-57v.10).
+    "sign-in-password-retry": sign_in_password_retry,
+    "totp-invalid-key-press": totp_invalid_key_press,
+    "session-cookie-nowhere": session_cookie_nowhere,
     # The person's approval of a login's first fill (ofs-ml8.8).
     "sign-in-first-fill-approval": sign_in_first_fill_approval,
     "first-fill-approval-ends": first_fill_approval_ends,

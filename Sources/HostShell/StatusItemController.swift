@@ -46,12 +46,13 @@ public final class StatusItemController {
     /// defaults, for `presence()`.
     public init(
         glyph: NSImage? = StatusGlyph.load(), renderer: StatusIconRenderer? = StatusIconRenderer.bundled(),
-        defaultsLookup: @escaping (String) -> Any? = { UserDefaults.standard.object(forKey: $0) }
+        defaultsLookup: @escaping (String) -> Any? = { UserDefaults.standard.object(forKey: $0) },
+        voiceOver: any VoiceOverMonitoring = SystemVoiceOverMonitor()
     ) {
         self.glyph = glyph
         self.renderer = renderer
         self.defaultsLookup = defaultsLookup
-        statusMenu = StatusMenu()
+        statusMenu = StatusMenu(voiceOver: voiceOver)
         statusItem = NSStatusBar.system.statusItem(withLength: glyph == nil ? NSStatusItem.variableLength : NSStatusItem.squareLength)
         statusItem.autosaveName = Self.autosaveName
         configureButton()
@@ -112,6 +113,18 @@ public final class StatusItemController {
     public var onRevealSession: (@MainActor (String) -> Void)? {
         get { statusMenu.onRevealSession }
         set { statusMenu.onRevealSession = newValue }
+    }
+
+    /// What a session's saved-logins item does (ofs-ml8.9); see `StatusMenu.onSetProfileKeepsSavedLogins`.
+    public var onSetProfileKeepsSavedLogins: (@MainActor (SessionProfileLogins, Bool) -> Void)? {
+        get { statusMenu.onSetProfileKeepsSavedLogins }
+        set { statusMenu.onSetProfileKeepsSavedLogins = newValue }
+    }
+
+    /// What a session's End Session item does (ofs-ml8.9); see `StatusMenu.onEndSession`.
+    public var onEndSession: (@MainActor (String) -> Void)? {
+        get { statusMenu.onEndSession }
+        set { statusMenu.onEndSession = newValue }
     }
 
     /// What choosing a read-only session's Turn Off Read-Only does (ofs-5uz.32).

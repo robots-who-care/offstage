@@ -31,8 +31,9 @@
 //        offstage-mcp --dev-end-session        test hook: end this CLAUDE_CODE_SESSION_ID with a hard unload (dev-signed apps only)
 //        offstage-mcp --dev-forget-profile-store  test hook: end this CLAUDE_CODE_SESSION_ID and remove its profile's saved-logins
 //                                              entry, printing the store to delete after a quit (dev-signed apps only; ofs-5mq.2)
-//        offstage-mcp --dev-input-route <auto|spi|nsevent|script> [--missing sym,...]  test hook: pin this
-//                                              CLAUDE_CODE_SESSION_ID's input route (dev-signed apps only; ofs-5uz.3)
+//        offstage-mcp --dev-input-route <auto|spi|nsevent|script> [--missing sym,...] [--fault name,...]  test hook: pin
+//                                              this CLAUDE_CODE_SESSION_ID's input route, with dev input faults
+//                                              (dev-signed apps only; ofs-5uz.3, ofs-57v.10)
 //        offstage-mcp --dev-opbridge-self-test test hook: the 1Password SDK core's self-test inside the app, which
 //                                              contacts nothing (dev-signed apps only; ofs-57v.2)
 //        offstage-mcp --dev-credential-provider <1password|fixture>  test hook: switch the app's credential provider
@@ -104,8 +105,9 @@ func printUsage() -> Never {
                                                 end $CLAUDE_CODE_SESSION_ID and remove its profile's saved-logins entry;
                                                 prints the store to delete after a quit (dev builds only)
            offstage-mcp --dev-input-route <auto|spi|nsevent|script> [--missing <symbol>[,<symbol>...]]
+                                                [--fault whole-text-key-press]
                                                 pin the input route of $CLAUDE_CODE_SESSION_ID, with those private symbols
-                                                treated as missing; auto clears it (dev builds only)
+                                                treated as missing and those faults injected; auto clears it (dev builds only)
            offstage-mcp --dev-opbridge-self-test  run the 1Password SDK core's self-test inside the app; it creates no
                                                 client and contacts nothing (dev builds only)
            offstage-mcp --dev-credential-provider <1password|fixture>
@@ -177,7 +179,7 @@ case _ where arguments.count == 2 && arguments[0] == "--dev-credential-provider"
     exit(HelperCommands.credentialProviderForTests(arguments[1]))
 case _ where arguments.first == "--dev-credentials-probe" && (arguments.count == 2 || (arguments.count == 3 && arguments[2] == "--resolve")):
     exit(HelperCommands.credentialsProbeForTests(origin: arguments[1], resolve: arguments.count == 3))
-case _ where arguments.first == "--dev-input-route" && (arguments.count == 2 || arguments.count == 4):
+case _ where arguments.first == "--dev-input-route" && [2, 4, 6].contains(arguments.count):
     exit(HelperCommands.inputRouteForTests(Array(arguments.dropFirst())))
 case ["--identifiers"]:
     do {

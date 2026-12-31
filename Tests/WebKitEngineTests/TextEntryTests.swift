@@ -606,6 +606,53 @@ struct TextEntryTests {
         }
     }
 
+    @Test("a dev pin's whole-text-key-press fault (ofs-57v.10): a secret's per-key entry goes as one key press, which WebKit types character by character; verified, with the text in no output",
+          .runLimit(.minutes(1)))
+    func wholeTextKeyPressFault() async throws {
+        try await exclusive {
+            var router = InputRouter.spiOnly
+            router.faults = [.wholeTextKeyPress]
+            let rig = try await rig(router)
+            try await rig.reset()
+            let fired = InputFaultLog.wholeTextKeyPresses
+            // The single autocomplete=one-time-code field: typed per key, so the whole code goes as one key press.
+            let code = "804317"
+            let field = try await rig.fill("One-time code", code, sensitivity: .carriesSecret)
+            #expect(field.summary == ActionOutcome.filledSummary)
+            #expect(field.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeField, verified: true, fieldKind: .input),
+                    "\(String(describing: field.textEntry))")
+            #expect(!String(describing: field).contains(code))
+            #expect(try await rig.values()["otpField"] as? String == code)
+            #expect(InputFaultLog.wholeTextKeyPresses == fired + 1, "the fault fired once")
+            #expect(try await rig.keydowns().count == code.count, "WebKit typed each character with a trusted key press")
+            // A password field that refuses pastes: the per-key retry goes as one key press too, and is verified.
+            let blocked = try await rig.fill("No paste password", "fx-Blocked-31", sensitivity: .carriesSecret)
+            #expect(blocked.summary == ActionOutcome.filledSummary)
+            #expect(blocked.textEntry == TextEntryReport(entry: .pasteStyleThenPerKey, attempts: 2, verified: true, fieldKind: .input),
+                    "\(String(describing: blocked.textEntry))")
+            #expect(!String(describing: blocked).contains("fx-Blocked"))
+            #expect(try await rig.values()["nopasteSecretLength"] as? Int == 13)
+            #expect(InputFaultLog.wholeTextKeyPresses == fired + 2, "the fault fired on the retry")
+            await rig.stop()
+        }
+    }
+
+    @Test("without the fault, per-key entry sends one key press per character and the fault never fires", .runLimit(.minutes(1)))
+    func noFaultByDefault() async throws {
+        try await exclusive {
+            let rig = try await rig(.spiOnly)
+            try await rig.reset()
+            let fired = InputFaultLog.wholeTextKeyPresses
+            let field = try await rig.fill("One-time code", "771205", sensitivity: .carriesSecret)
+            #expect(field.textEntry == TextEntryReport(entry: .perKey, target: .oneTimeCodeField, verified: true, fieldKind: .input))
+            #expect(InputFaultLog.wholeTextKeyPresses == fired)
+            #expect(InputRouter.standard.faults.isEmpty && WebKitEngine.router(pinnedBy: InputRoutePin(route: .spi, missing: []), from: .standard).faults.isEmpty)
+            #expect(WebKitEngine.router(pinnedBy: InputRoutePin(route: .spi, missing: [], faults: [.wholeTextKeyPress]), from: .standard).faults
+                    == [.wholeTextKeyPress])
+            await rig.stop()
+        }
+    }
+
     // MARK: The script route
 
     @Test("script route: paste-style through WebKit's editing command (trusted input events, its own label); per-key has no input route",

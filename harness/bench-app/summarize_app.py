@@ -24,12 +24,17 @@ def read_rows(run_dir: Path) -> list[dict]:
     return [json.loads(line) for line in (run_dir / "native.jsonl").read_text().splitlines() if line.strip()]
 
 
+def row_name(row: dict) -> str:
+    """The scenario, with its variant when it has one (unload_floor[network-kept])."""
+    return f'{row["scenario"]}[{row["variant"]}]' if row.get("variant") else row["scenario"]
+
+
 def step_table(rows: list[dict]) -> dict:
     """{scenario: {step label: [step dict per rep]}} in the order the rows were written."""
     table: dict = collections.defaultdict(lambda: collections.defaultdict(list))
     for row in rows:
         for step in row["steps"]:
-            table[row["scenario"]][step["label"]].append(step)
+            table[row_name(row)][step["label"]].append(step)
     return table
 
 
@@ -60,12 +65,12 @@ def summarize(rows: list[dict]) -> dict:
     launches = [row["launchMs"] for row in rows if row.get("launchMs") is not None]
     blanks = [row["firstBlankPageMs"] for row in rows if "firstBlankPageMs" in row]
     return {
-        "rows": len(rows), "errors": {f'{row["scenario"]}#{row["rep"]}': row["errors"] for row in rows if row["errors"]},
+        "rows": len(rows), "errors": {f'{row_name(row)}#{row["rep"]}': row["errors"] for row in rows if row["errors"]},
         "launchMs": {"median": rep_stats.median(launches), "spreadRel": rep_stats.relative_spread(launches),
                      "values": launches} if launches else None,
         "firstBlankPageMs": {"median": rep_stats.median(blanks), "spreadRel": rep_stats.relative_spread(blanks),
                              "values": blanks} if blanks else None,
-        "externalConnections": {f'{row["scenario"]}#{row["rep"]}': row["externalConnections"]
+        "externalConnections": {f'{row_name(row)}#{row["rep"]}': row["externalConnections"]
                                 for row in rows if row.get("externalConnections")},
         "invisibilityCounters": [row["counters"] for row in rows if any(row.get("counters", {}).values())],
         "loadAverages": [row.get("loadStart") for row in rows],

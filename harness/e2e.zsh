@@ -3,7 +3,7 @@
 # Offstage stayed invisible while it did (ofs-faf.15).
 #
 #   harness/e2e.zsh --suite <name|all> [--route spi|nsevent|js] [--provider fixture|1password] [--json]
-#                   [--only <case-id>[,<case-id>]] [--suites-dir <dir>]
+#                   [--only <case-id>[,<case-id>]] [--suites-dir <dir>] [--record <dir>]
 #
 # A suite is harness/suites/<name>.required (one case id per line; '#' starts a comment) plus an
 # optional harness/suites/<name>.py defining CASES = {id: function(ctx)}. The runner starts the
@@ -37,6 +37,16 @@
 # A build without dev hooks that is paused stops the run (exit 2) until the person chooses Resume All Sessions. The act
 # suite's pause-all-sessions case pauses every session of the app under test for a few seconds and turns the pause off
 # however it ends.
+#
+# --record <dir> keeps, in <dir> (a new or empty folder), what the run could have leaked a secret into, for the leak gate
+# (harness/leaks.zsh, ofs-57v.10; harness/e2e/record.py): every line each helper sent (the replies, unredacted), each
+# helper's trace and event log, copies of the sessions' spill folders (taken as each case ends, before its helpers stop)
+# and of the downloads folders the replies named, the app's and its WebKit processes' pids, each case's window, and
+# run.json and report.json. The gate's run is
+#   harness/e2e.zsh --suite credentials --provider fixture --record build/harness/leaks/<stamp>
+#   harness/leaks.zsh build/harness/leaks/<stamp>
+# The record holds whatever leaked, so keep it under build/ (ignored by git). An existing folder that is not empty is a
+# usage error (exit 2).
 #
 # --only runs just the named required cases; the rest of the suite is not run or reported. An id
 # that no selected suite requires is a usage error (exit 2), so a typo cannot pass vacuously.

@@ -102,7 +102,8 @@ struct StatusReporter: Sendable {
     static func process(from process: EngineProcess) -> ProcessStatus {
         ProcessStatus(
             pid: process.pid, role: process.role.rawValue, state: process.state.rawValue, cpuSeconds: process.cpuSeconds,
-            footprintMb: Double(process.footprintBytes) / FootprintStatus.bytesPerMegabyte, responsiblePid: process.responsiblePID)
+            footprintMb: Double(process.footprintBytes) / FootprintStatus.bytesPerMegabyte, responsiblePid: process.responsiblePID,
+            suspendedSeconds: process.suspendedSeconds)
     }
 
     // MARK: The app's own facts

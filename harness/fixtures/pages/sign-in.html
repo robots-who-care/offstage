@@ -2,7 +2,10 @@
 <!-- The sign_in tool's fixture (ofs-57v.8). A site search box above a sign-in form, a checkbox and a button. A submit posts
      the two values to the fixture server's /api/sign-in, which names the creds.json item they match (or none), and then
      goes to sign-in.html?signed-in=<item>; with ?fail every submit shows an error and keeps the fields, as a wrong password
-     does. The page counts every event on the two login fields (state login_field_events) and its submits (submits). -->
+     does. The page counts every event on the two login fields (state login_field_events) and its submits (submits).
+     With ?nopaste the password field refuses pastes, as some sites' do, so a fill's paste leaves it empty and the value
+     goes in again per key (ofs-57v.10); the page keeps the pastes it refused and the key presses in the field in
+     sessionStorage ('nopaste-record': pasteBlocks, keys, untrusted), which the signed-in page still holds. -->
 <header><input id="search" type="search" aria-label="Search the site"></header>
 <form id="login">
 <label for="user">Username</label><input id="user" name="username" autocomplete="username" type="text">
@@ -18,6 +21,17 @@ for (const id of ['user', 'pass']) {
   for (const type of ['keydown', 'beforeinput', 'input', 'paste', 'change']) {
     document.getElementById(id).addEventListener(type, () => __fixture.count('login_field_events'));
   }
+}
+if (params.has('nopaste')) {
+  const pass = document.getElementById('pass');
+  const record = () => JSON.parse(sessionStorage.getItem('nopaste-record') || '{"pasteBlocks":0,"keys":0,"untrusted":0}');
+  const keep = change => { const kept = record(); change(kept); sessionStorage.setItem('nopaste-record', JSON.stringify(kept)); };
+  const refuse = event => { event.preventDefault(); keep(kept => { kept.pasteBlocks += 1; }); };
+  pass.addEventListener('paste', refuse);
+  pass.addEventListener('beforeinput', event => {
+    if (event.inputType === 'insertFromPaste' || event.inputType === 'insertFromPasteAsQuotation') refuse(event);
+  });
+  pass.addEventListener('keydown', event => keep(kept => { kept.keys += 1; if (!event.isTrusted) kept.untrusted += 1; }));
 }
 form.addEventListener('submit', async event => {
   event.preventDefault();

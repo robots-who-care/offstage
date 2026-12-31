@@ -45,6 +45,9 @@ final class AttachmentLedger: Sendable {
         /// that moves a helper to a new session gives that session the helper's profile.
         var profileByConnection: [Int: ProfileChoice] = [:]
         var refusals = 0
+        /// Claude sessions the person ended from the menu (ofs-ml8.9) and that have not attached again: a call from one
+        /// is told so (`SessionRegistry.admit`). Cleared by the session's next hello. Ids only, memory only.
+        var endedByPerson: Set<String> = []
     }
 
     let state = Mutex(State())
@@ -87,6 +90,7 @@ final class AttachmentLedger: Sendable {
             guard let sessionID = hello.claudeSessionID else {
                 return Attachment(kind: .anonymous, connectionID: connectionID, profile: choice)
             }
+            state.endedByPerson.remove(sessionID)
             let known = state.sessions[sessionID]
             var record = known ?? SessionRecord(
                 claudeSessionID: sessionID, projectDirectory: hello.claudeProjectDirectory,

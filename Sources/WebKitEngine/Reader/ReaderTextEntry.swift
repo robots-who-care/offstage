@@ -461,21 +461,30 @@ extension ReaderBridge {
             return typing
         }
         do {
-            for (index, character) in text.enumerated() {
-                if index > 0 {
-                    guard try await focusReady(place, refs: refs, group: group, deadline: deadline) else {
-                        typing.focusLeftAfter = index
-                        break
-                    }
-                }
-                // A provider-resolved secret goes in only while its frame still holds the document it was bound to (ofs-57v.5).
+            if sender == nil, text.count > 1, InputAttempt.current?.faults.contains(.wholeTextKeyPress) == true {
+                // A dev pin's fault (ofs-57v.10): the whole text in one key press. WebKit types each character and its summary
+                // quotes the text; the input actor drops that summary as it drops every key press's.
                 try InputAttempt.checkSecretBinding()
-                if let sender {
-                    try await sender.typeKey(String(character), deadline: deadline.instant)
-                } else {
-                    try await input.typeKey(String(character), deadline: deadline.instant)
+                try await input.typeKey(text, deadline: deadline.instant)
+                typing.keys = text.count
+                InputFaultLog.wholeTextKeyPress(characters: typing.keys)
+            } else {
+                for (index, character) in text.enumerated() {
+                    if index > 0 {
+                        guard try await focusReady(place, refs: refs, group: group, deadline: deadline) else {
+                            typing.focusLeftAfter = index
+                            break
+                        }
+                    }
+                    // A provider-resolved secret goes in only while its frame still holds the document it was bound to (ofs-57v.5).
+                    try InputAttempt.checkSecretBinding()
+                    if let sender {
+                        try await sender.typeKey(String(character), deadline: deadline.instant)
+                    } else {
+                        try await input.typeKey(String(character), deadline: deadline.instant)
+                    }
+                    typing.keys += 1
                 }
-                typing.keys += 1
             }
         } catch {
             _ = await endKeyGuard(place)

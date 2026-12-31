@@ -75,7 +75,10 @@ class Helper:
     gets them: a case that asks for it removes the profile's store when it ends (`dev_forget_profile_store`).
 
     Requests may come from several threads at once, as subagents share their parent's connection: each takes the
-    next id and writes its line under one lock, and waits for the response with its own id."""
+    next id and writes its line under one lock, and waits for the response with its own id.
+
+    Every line the helper sends goes, as it came, to received-<id>.jsonl in the session's scratch folder too: the replies
+    Claude Code would get, which `harness/e2e.zsh --record` keeps for the leak gate (harness/leaks.zsh, ofs-57v.10)."""
 
     def __init__(self, binary=HELPER, session=None, trace=False, arguments=(), environment=None, project=None,
                  persistent=False):
@@ -87,6 +90,7 @@ class Helper:
         environment_.update(environment or {})
         self.trace_path = logs / f"trace-{uuid.uuid4().hex[:6]}.jsonl"
         self.log_path = logs / f"helper-{uuid.uuid4().hex[:6]}.jsonl"
+        self.received_path = logs / f"received-{uuid.uuid4().hex[:6]}.jsonl"
         environment_["OFFSTAGE_MCP_TRACE"] = str(self.trace_path)
         environment_["OFFSTAGE_MCP_HELPER_LOG"] = str(self.log_path)
         cwd = self.project if self.project.is_dir() else logs
@@ -100,10 +104,13 @@ class Helper:
         self._next_id = 0
 
     def _read(self):
-        for raw in self.process.stdout:
-            with self._condition:
-                self.lines.append((time.monotonic(), raw.rstrip(b"\n")))
-                self._condition.notify_all()
+        with open(self.received_path, "ab") as received:
+            for raw in self.process.stdout:
+                received.write(raw if raw.endswith(b"\n") else raw + b"\n")
+                received.flush()
+                with self._condition:
+                    self.lines.append((time.monotonic(), raw.rstrip(b"\n")))
+                    self._condition.notify_all()
 
     def send(self, message):
         raw = message if isinstance(message, bytes) else json.dumps(message, separators=(",", ":")).encode()
@@ -188,12 +195,15 @@ def dev_hosting(session, mode, binary=HELPER):
     return json.loads(result.stdout)
 
 
-def dev_input_route(session, route, missing=(), binary=HELPER):
+def dev_input_route(session, route, missing=(), binary=HELPER, faults=()):
     """Pins the input route of `session` (auto, spi, nsevent or script), with `missing` private symbols treated as
-    missing, in a dev-signed app, through `offstage-mcp --dev-input-route` (ofs-5uz.3). The pin waits for the session's
+    missing, in a dev-signed app, through `offstage-mcp --dev-input-route` (ofs-5uz.3). `faults` names dev input faults
+    for the pin (`whole-text-key-press`: per-key text entry sends the whole text as one key press, which WebKit types
+    character by character and answers with a summary that quotes the text; ofs-57v.10). The pin waits for the session's
     browser if it has none yet. Returns the app's JSON answer, or {"error": ...}."""
     environment = clean_environment(session, SCRATCH)
     arguments = ["--dev-input-route", route] + (["--missing", ",".join(missing)] if missing else [])
+    arguments += ["--fault", ",".join(faults)] if faults else []
     result = subprocess.run([str(binary), *arguments], capture_output=True, text=True, timeout=60, env=environment)
     if result.returncode != 0 or not result.stdout.strip():
         return {"error": f"exit {result.returncode}: {result.stderr.strip()}"}

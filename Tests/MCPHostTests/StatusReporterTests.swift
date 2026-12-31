@@ -60,6 +60,7 @@ struct StatusReporterTests {
         #expect(browser.processes.map(\.pid) == [900, 901])
         #expect(browser.footprintMb == 60)
         #expect(browser.processes[0].responsiblePid == 1 && browser.processes[0].state == "suspended")
+        #expect(browser.processes.map(\.suspendedSeconds) == [7, 1], "each process carries WebKit's own suspended total (ofs-3jg.1)")
         #expect(browser.isAudioMuted == true && browser.audioMuteMethod == "page-mute" && browser.beepsSuppressed == 3)
         #expect(report.app.iconState == "waiting")
         #expect(report.connections == 1)

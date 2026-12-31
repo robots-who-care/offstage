@@ -12,10 +12,15 @@ import AppKit
 /// its VoiceOver label and tooltip follow the title. Choosing it asks for the state its title names (`onSetPaused`), so a
 /// title that has not caught up yet never turns into the opposite of what the person read.
 ///
-/// The row is the view of one item (`StatusMenuActionRow`). Two hidden items follow it, Settings… (⌘,) and Quit
-/// Offstage (⌘Q). They allow their key equivalents while hidden, so ⌘, and ⌘Q work while the menu is open; they hold
-/// the actions the row's buttons send; and they are what the reopen fallback window shows as its two buttons. They stay
-/// the last two items, so `titles` ends with Settings… and Quit Offstage.
+/// The row is the view of one item (`StatusMenuActionRow`). Two items follow it, Settings… (⌘,) and Quit Offstage
+/// (⌘Q), hidden while the row shows. They allow their key equivalents while hidden, so ⌘, and ⌘Q work while the menu is
+/// open; they hold the actions the row's buttons send; and they are what the reopen fallback window shows as its two
+/// buttons. They stay the last two items, so `titles` ends with Settings… and Quit Offstage.
+///
+/// While VoiceOver runs (ofs-t1w) the row is hidden and those two items show instead, as ordinary menu items: VoiceOver
+/// reads the row as one item and reaches its two buttons only by interacting with it, while two plain items are each
+/// reached with VO-Down. The state comes from a `VoiceOverMonitoring` (the system's by default) and is followed as it
+/// changes; `showsPlainItems` says which is showing.
 ///
 /// Built apart from the status item, so the reopen fallback window can show the same items (ofs-ml8.18) and the tests
 /// can build the menu without putting anything in the menubar. Nothing here opens or draws the menu. What the
@@ -44,6 +49,14 @@ public final class StatusMenu {
     let actionRow: StatusMenuActionRow
     /// Pause All Sessions, or Resume All Sessions while paused (ofs-ml8.13).
     let pauseItem: NSMenuItem
+    /// The item whose view is the icon row, hidden while VoiceOver runs (ofs-t1w).
+    let rowItem: NSMenuItem
+    /// The Settings… and Quit Offstage items: hidden behind the icon row, shown instead of it while VoiceOver runs.
+    let settingsItem: NSMenuItem
+    let quitItem: NSMenuItem
+    private let voiceOver: any VoiceOverMonitoring
+    /// Whether the plain Settings… and Quit Offstage items show instead of the icon row (VoiceOver is running).
+    public private(set) var showsPlainItems = false
     private var sessionRows: [SessionMenuRow]?
     /// Whether the pause item shows the paused state (Resume All Sessions).
     public private(set) var showsPaused = false
@@ -54,9 +67,12 @@ public final class StatusMenu {
     private var setPaused: (@MainActor (Bool) -> Void)?
     private var revealSession: (@MainActor (String) -> Void)?
     private var turnOffReadOnly: (@MainActor (String) -> Void)?
+    private var setProfileKeepsSavedLogins: (@MainActor (SessionProfileLogins, Bool) -> Void)?
+    private var endSession: (@MainActor (String) -> Void)?
     private var answerApproval: (@MainActor (Int, SessionApprovalRow.Choice) -> Void)?
 
-    public init() {
+    public init(voiceOver: any VoiceOverMonitoring = ManualVoiceOverMonitor()) {
+        self.voiceOver = voiceOver
         menu = NSMenu(title: Self.title)
         // Informational items have no action; with auto-enabling off they still draw as live text.
         menu.autoenablesItems = false
@@ -81,20 +97,32 @@ public final class StatusMenu {
         quit.target = quitAction
         quit.representedObject = quitAction
         actionRow = StatusMenuActionRow([(.settings, settings), (.quit, quit)])
-        let rowItem = NSMenuItem(title: StatusMenuActionRow.itemTitle, action: nil, keyEquivalent: "")
+        rowItem = NSMenuItem(title: StatusMenuActionRow.itemTitle, action: nil, keyEquivalent: "")
         rowItem.view = actionRow
         menu.addItem(rowItem)
+        settingsItem = settings
+        quitItem = quit
         for item in [settings, quit] {
-            item.isHidden = true
             item.allowsKeyEquivalentWhenHidden = true
             menu.addItem(item)
         }
+        showPlainItems(voiceOver.isRunning)
+        voiceOver.onChange { [weak self] running in self?.showPlainItems(running) }
         showSessions([])
         describePauseItem()
         pauseAction.body = { [weak self] in
             guard let self else { return }
             self.setPaused?(!self.showsPaused)
         }
+    }
+
+    /// Shows the plain Settings… and Quit Offstage items instead of the icon row, or the icon row and not the items
+    /// (ofs-t1w). The same state leaves the menu alone.
+    func showPlainItems(_ plain: Bool) {
+        showsPlainItems = plain
+        rowItem.isHidden = plain
+        settingsItem.isHidden = !plain
+        quitItem.isHidden = !plain
     }
 
     /// What choosing the pause item does: `HostShell` points it at the app's pause, with the state the item's title
@@ -138,6 +166,31 @@ public final class StatusMenu {
         get { turnOffReadOnly }
         set {
             turnOffReadOnly = newValue
+            let rows = sessionRows ?? []
+            sessionRows = nil
+            showSessions(rows)
+        }
+    }
+
+    /// What choosing a session's saved-logins item does (ofs-ml8.9): `HostShell` points it at the app's write of the
+    /// profile's `savedLogins` setting, with the profile and the new state (true: its future browsers keep saved logins).
+    /// Unset, rows have no such item. Setting it rebuilds the rows showing now.
+    public var onSetProfileKeepsSavedLogins: (@MainActor (SessionProfileLogins, Bool) -> Void)? {
+        get { setProfileKeepsSavedLogins }
+        set {
+            setProfileKeepsSavedLogins = newValue
+            let rows = sessionRows ?? []
+            sessionRows = nil
+            showSessions(rows)
+        }
+    }
+
+    /// What choosing a session's End Session does (ofs-ml8.9): `HostShell` points it at the app's end of that session, with
+    /// its Claude session id. Unset, rows have no End Session item. Setting it rebuilds the rows showing now.
+    public var onEndSession: (@MainActor (String) -> Void)? {
+        get { endSession }
+        set {
+            endSession = newValue
             let rows = sessionRows ?? []
             sessionRows = nil
             showSessions(rows)
@@ -190,11 +243,20 @@ public final class StatusMenu {
         if turnOffReadOnly != nil {
             turnOff = { [weak self] claudeSessionID in self?.turnOffReadOnly?(claudeSessionID) }
         }
+        var setLogins: (@MainActor (SessionProfileLogins, Bool) -> Void)?
+        if setProfileKeepsSavedLogins != nil {
+            setLogins = { [weak self] logins, keeps in self?.setProfileKeepsSavedLogins?(logins, keeps) }
+        }
+        var end: (@MainActor (String) -> Void)?
+        if endSession != nil {
+            end = { [weak self] claudeSessionID in self?.endSession?(claudeSessionID) }
+        }
         var answer: (@MainActor (Int, SessionApprovalRow.Choice) -> Void)?
         if answerApproval != nil {
             answer = { [weak self] id, choice in self?.answerApproval?(id, choice) }
         }
-        for (offset, item) in SessionMenuItems.items(for: rows, choose: choose, answer: answer, turnOffReadOnly: turnOff).enumerated() {
+        for (offset, item) in SessionMenuItems.items(for: rows, choose: choose, answer: answer, turnOffReadOnly: turnOff,
+                                                       setProfileKeepsSavedLogins: setLogins, endSession: end).enumerated() {
             // A question's items keep their own tag; every other item is the session list's.
             if item.tag != SessionMenuItems.approvalItemTag { item.tag = Self.sessionItemTag }
             menu.insertItem(item, at: Self.firstSessionIndex + offset)

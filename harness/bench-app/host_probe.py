@@ -113,6 +113,11 @@ def session_hosting(status: dict) -> list[str]:
     return [s["browser"]["hosting"] for s in status["sessions"] if s.get("browser")]
 
 
+def session_saved_logins(status: dict) -> list:
+    """Per session with a browser, whether its store keeps logins (true: persistent), in the order of session_hosting."""
+    return [s.get("saved_logins") for s in status["sessions"] if s.get("browser")]
+
+
 def measurement(label: str, status: dict, cpu: float) -> dict:
     """One step in the shape of the spike's native.jsonl, so check.zsh reads it unchanged."""
     footprint = status["app"]["footprint"]
@@ -128,6 +133,7 @@ def measurement(label: str, status: dict, cpu: float) -> dict:
         "processes": [{"kind": KIND_BY_PROCESS_NAME.get(p["name"], f"other:{p['name']}"), "rusageMB": p["footprint_mb"]}
                       for p in footprint["responsible_processes"]],
         "hosting": session_hosting(status),
+        "savedLogins": session_saved_logins(status),
         "sessions": len(status["sessions"]),
     }
 

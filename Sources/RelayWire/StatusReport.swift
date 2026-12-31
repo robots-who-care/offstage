@@ -381,14 +381,21 @@ public struct ProcessStatus: Codable, Equatable, Sendable {
     /// The process macOS holds responsible for this one; the app's own pid when attribution works.
     /// Nil when the responsibility call is unavailable.
     public var responsiblePid: Int?
+    /// WebKit's own total of the seconds it has kept this process suspended over the process's life; absent for roles
+    /// that are never suspended and when it cannot be read. The wake bench (harness/bench.md) checks a page's dwell with it.
+    public var suspendedSeconds: Double?
 
-    public init(pid: Int, role: String, state: String, cpuSeconds: Double, footprintMb: Double, responsiblePid: Int?) {
+    public init(
+        pid: Int, role: String, state: String, cpuSeconds: Double, footprintMb: Double, responsiblePid: Int?,
+        suspendedSeconds: Double? = nil
+    ) {
         self.pid = pid
         self.role = role
         self.state = state
         self.cpuSeconds = cpuSeconds
         self.footprintMb = footprintMb
         self.responsiblePid = responsiblePid
+        self.suspendedSeconds = suspendedSeconds
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -396,6 +403,7 @@ public struct ProcessStatus: Codable, Equatable, Sendable {
         case cpuSeconds = "cpu_seconds"
         case footprintMb = "footprint_mb"
         case responsiblePid = "responsible_pid"
+        case suspendedSeconds = "suspended_seconds"
     }
 }
 

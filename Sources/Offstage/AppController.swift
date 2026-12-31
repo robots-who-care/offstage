@@ -452,15 +452,22 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         let reveal = reveal
         let registry = registry
+        let settings = shell?.settings
         shell?.setSessionRows {
             let now = Date()
+            let (stored, settingsProblem) = settings?.snapshot ?? (OffstageSettings(), nil)
             let paused = pause.pause.isPaused
             let questions = ApprovalWiring.rowsBySession(approvals.pending())
             return listener.activity().sessions.map { summary in
                 let id = summary.claudeSessionID
                 return SessionMenuRow(SessionMenuFacts(
                     summary, isPaused: paused, canReveal: registry.revealTarget(ofClaudeSession: id) != nil,
-                    isRevealed: reveal?.isShown(id) ?? false, approvals: questions[id] ?? []), now: now)
+                    isRevealed: reveal?.isShown(id) ?? false, approvals: questions[id] ?? [],
+                    profileLogins: summary.profileStoreKey.map { key in
+                        SessionProfileLogins(
+                            storeKey: key, name: summary.profile, keepsSavedLogins: stored.keepsSavedLogins(storeKey: key),
+                            isEditable: settings != nil && settingsProblem == nil)
+                    }), now: now)
             }
         }
         // A read-only session's Turn Off Read-Only (ofs-5uz.32): the one way read-only goes off, the person's choice.
@@ -469,6 +476,31 @@ final class AppController: NSObject, NSApplicationDelegate {
                 let wasOn = (try? await registry.turnOffReadOnly(ofClaudeSession: claudeSessionID)) ?? false
                 HostLog.host.notice("read-only: the person turned it off from the menu (it was \(wasOn ? "on" : "already off", privacy: .public))")
             }
+        }
+        // The menu's End Session (ofs-ml8.9): the person's own end of the session, as `close` ends one, with its reveal
+        // window taken down first. The agent's next call is told the person ended it.
+        shell?.setEndSessionHandler { claudeSessionID in
+            Task { @MainActor in
+                _ = reveal?.hide(claudeSessionID)
+                let ended = await registry.endByPerson(claudeSessionID: claudeSessionID)
+                HostLog.host.notice("session: the person ended it from the menu (\(ended ? "ended" : "already gone", privacy: .public))")
+            }
+        }
+        // The menu's saved-logins item (ofs-ml8.9): the profile's `savedLogins` setting, which each new browser on the
+        // profile reads when it is created. Not written while settings.json cannot be used (the item is dimmed then).
+        shell?.setSavedLoginsHandler { [weak shell] logins, keeps in
+            guard let settings, settings.problem == nil else { return }
+            do {
+                try settings.update { stored in
+                    var entry = stored.profiles[logins.storeKey] ?? ProfileToolSettings(name: logins.name)
+                    entry.keepsSavedLogins = keeps
+                    stored.profiles[logins.storeKey] = entry
+                }
+                HostLog.host.notice("saved logins: the person set a profile to \(keeps ? "keep" : "keep no", privacy: .public) saved logins from the menu")
+            } catch {
+                HostLog.host.error("saved logins: the profile's setting could not be written: \(String(describing: error), privacy: .public)")
+            }
+            shell?.refreshStatusIcon()
         }
         // The answers under a session's question (ofs-ml8.8): the person's choice goes to the approvals, and the menu and
         // the icon follow at once.
@@ -811,13 +843,14 @@ extension SessionMenuFacts {
     /// The host's summary of a session, as the menu row wants it, with whether every session is paused (ofs-ml8.13),
     /// whether the person can show it and has it shown (ofs-ml8.3), and the questions its calls wait on (ofs-ml8.8).
     init(_ summary: HostSessionSummary, isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false,
-         approvals: [SessionApprovalRow] = []) {
+         approvals: [SessionApprovalRow] = [], profileLogins: SessionProfileLogins? = nil) {
         self.init(
             claudeSessionID: summary.claudeSessionID, sessionName: summary.sessionName, projectFolder: summary.projectFolder,
             profile: summary.profile,
             tabTitle: summary.tabTitle, isDetached: summary.isDetached, keepUntil: summary.keepUntil,
             callsWorking: summary.callsWorking, callsWaitingForHuman: summary.callsWaitingForHuman, isPaused: isPaused,
-            canReveal: canReveal, isRevealed: isRevealed, isReadOnly: summary.isReadOnly, approvals: approvals)
+            canReveal: canReveal, isRevealed: isRevealed, isReadOnly: summary.isReadOnly, approvals: approvals,
+            profileLogins: profileLogins)
     }
 }
 

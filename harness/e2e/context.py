@@ -47,6 +47,11 @@ class Context:
                 self.pin_route(helper.session)
         return helper
 
+    @property
+    def helpers(self):
+        """The helpers this case started that are not stopped yet."""
+        return list(self._helpers)
+
     def pin_route(self, session):
         route = APP_ROUTES[self.route]
         missing = ["_performInteraction:"] if route == "nsevent" else []

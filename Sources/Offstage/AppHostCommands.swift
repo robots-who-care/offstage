@@ -26,7 +26,7 @@ import WebKitEngine
 /// | `dev-store=<store uuid>:<claude session id>` | `{"store":"<uuid>"}`: the session's browser, once created, uses that persistent store (dev builds only; ofs-1t4.22) |
 /// | `dev-end-session=<claude session id>` | `{"ended":true}` after the session was ended as `close` will end it: hard unload, record forgotten (dev builds only) |
 /// | `dev-forget-profile-store=<claude session id>` | `{"forgot":true,"store":"<uuid>"}` after the session was ended as `dev-end-session` ends it and its profile's entry was removed from `profile-stores.json`, so the profile's next browser gets a new, empty store; `{"forgot":false}` when the profile had no entry. The store stays on disk until the caller deletes it after a quit (dev builds only; ofs-5mq.2, the e2e case that makes a profile's store on purpose) |
-/// | `dev-input-route=<json>` | `{"session":"<claude session id>","route":"auto\|spi\|nsevent\|script","missing":["sym"]}` pins the session's input route; answers `{"route":"nsevent","missing":[...],"applied":"now"}` or `"at browser creation"` (dev builds only; ofs-5uz.3) |
+/// | `dev-input-route=<json>` | `{"session":"<claude session id>","route":"auto\|spi\|nsevent\|script","missing":["sym"],"faults":["whole-text-key-press"]}` pins the session's input route, and injects the named `InputFault`s into its input (`faults` optional; ofs-57v.10); answers `{"route":"nsevent","missing":[...],"applied":"now"}` or `"at browser creation"`, with `faults` when it named any (dev builds only; ofs-5uz.3) |
 /// | `dev-spi-disable=<name>[,<name>...]` | `{"entries":[...],"unusable":["persistence.cookie-flush",...]}`: adds the names to this process's SPI disable list, as `OFFSTAGE_SPI_DISABLE` would at launch, until the app quits; `entries` is the list now in effect, `unusable` every `SPIFeature` raw value not usable afterward. A name that matches no header symbol is an error and changes nothing (dev builds only; the e2e harness's cookie-quit stub) |
 /// | `dev-force-activation` | `{"posted":true}` after posting the did-become-active notification once |
 /// | `dev-silent-sound` | `{"played":true,"sound_id":4097}` after asking the system sound server to play a sound of all-zero samples, which it logs as a request from the app (dev builds only; ofs-285.15, `SilentSystemSound`) |
@@ -472,19 +472,22 @@ final class AppHostCommands: HostCommandAnswering {
         let store: String?
     }
 
-    /// `argument` is `{"session": "<claude session id>", "route": "auto|spi|nsevent|script", "missing": ["<symbol>", ...]}`
-    /// (`missing` optional): the session's actions take that route alone, with those interaction symbols treated as
-    /// missing (ofs-5uz.3). `auto` with no symbols clears the pin.
+    /// `argument` is `{"session": "<claude session id>", "route": "auto|spi|nsevent|script", "missing": ["<symbol>", ...],
+    /// "faults": ["whole-text-key-press"]}` (`missing` and `faults` optional): the session's actions take that route alone,
+    /// with those interaction symbols treated as missing (ofs-5uz.3) and those faults injected (`InputFault`, ofs-57v.10).
+    /// `auto` with no symbols and no faults clears the pin.
     private func pinInputRoute(_ argument: String) -> String {
         guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
         guard let request = DevInputRouteRequest(argument) else {
-            return Self.encode(["error": "dev-input-route needs {\"session\": \"<claude session id>\", \"route\": \"auto|spi|nsevent|script\", \"missing\": [\"<symbol>\"]}"])
+            let faults = InputFault.allCases.map(\.rawValue).joined(separator: "|")
+            return Self.encode(["error": "dev-input-route needs {\"session\": \"<claude session id>\", \"route\": \"auto|spi|nsevent|script\", \"missing\": [\"<symbol>\"], \"faults\": [\"\(faults)\"]}"])
         }
         let pinInputRoute = sessionHooks.pinInputRoute
         return waitForHook("the input route pin") {
             let now = try await pinInputRoute(request.pin, request.claudeSessionID)
+            let faults = request.pin.faults.map(\.rawValue)
             return Self.encode(DevInputRouteAnswer(route: request.pin.route?.rawValue ?? "auto", missing: request.pin.missing,
-                                                   applied: now ? "now" : "at browser creation"))
+                                                   faults: faults.isEmpty ? nil : faults, applied: now ? "now" : "at browser creation"))
         }
     }
 
@@ -591,8 +594,8 @@ struct DevInputRouteRequest: Equatable {
     var claudeSessionID: String
     var pin: InputRoutePin
 
-    /// Nil for anything but a JSON object with a non-empty session, a known route and an optional list of symbols (each
-    /// non-empty, with no comma).
+    /// Nil for anything but a JSON object with a non-empty session, a known route, an optional list of symbols (each
+    /// non-empty, with no comma) and an optional list of fault names (`InputFault`'s raw values, ofs-57v.10).
     init?(_ json: String) {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
               let session = object["session"] as? String, !session.isEmpty,
@@ -603,8 +606,17 @@ struct DevInputRouteRequest: Equatable {
         case let list as [String] where list.allSatisfy({ !$0.isEmpty && !$0.contains(",") }): missing = list
         default: return nil
         }
+        let faults: [InputFault]
+        switch object["faults"] {
+        case nil, is NSNull: faults = []
+        case let list as [String]:
+            let known = list.compactMap(InputFault.init(rawValue:))
+            guard known.count == list.count else { return nil }
+            faults = known
+        default: return nil
+        }
         claudeSessionID = session
-        pin = InputRoutePin(route: route, missing: missing)
+        pin = InputRoutePin(route: route, missing: missing, faults: faults)
     }
 }
 
@@ -622,6 +634,8 @@ private struct DevSPIDisableAnswer: Encodable {
 private struct DevInputRouteAnswer: Encodable {
     var route: String
     var missing: [String]
+    /// The faults the pin injects (ofs-57v.10); left out when it names none.
+    var faults: [String]?
     var applied: String
 }
 
