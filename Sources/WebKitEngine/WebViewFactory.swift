@@ -106,11 +106,17 @@ enum WebViewFactory {
     /// predicate. Tests pass their own, to leave the request switch on or to see the factory refuse.
     typealias DOMPasteGateStatus = @MainActor () -> DOMPasteGate.Status
 
+    /// What a session adds to a configuration before its view exists: the read-only switch's layers (ofs-5uz.32,
+    /// `ReadOnlyMode.prepare`), which must be in place before the first load.
+    typealias Preparation = @MainActor (WKWebViewConfiguration) -> Void
+
     /// A windowless web view with every per-view protection applied before its first load.
     static func makeWebView(dataStore: WKWebsiteDataStore, startsMuted: Bool,
-                            domPasteGate: DOMPasteGateStatus = { DOMPasteRefusal.ensureInstalled() }) throws(EngineError) -> WKWebView {
-        try makeWebView(configuration: makeConfiguration(dataStore: dataStore, startsMuted: startsMuted), startsMuted: startsMuted,
-                        domPasteGate: domPasteGate)
+                            domPasteGate: DOMPasteGateStatus = { DOMPasteRefusal.ensureInstalled() },
+                            prepare: Preparation = { _ in }) throws(EngineError) -> WKWebView {
+        let configuration = makeConfiguration(dataStore: dataStore, startsMuted: startsMuted)
+        prepare(configuration)
+        return try makeWebView(configuration: configuration, startsMuted: startsMuted, domPasteGate: domPasteGate)
     }
 
     /// The web view for a page-opened popup. `configuration` is the one WebKit passed to
@@ -118,8 +124,11 @@ enum WebViewFactory {
     /// `postMessage` work, and it carries the opener's data store. The same protections as any
     /// tab apply before the popup's first load.
     static func makePopupWebView(configuration: WKWebViewConfiguration, startsMuted: Bool,
-                                 domPasteGate: DOMPasteGateStatus = { DOMPasteRefusal.ensureInstalled() }) throws(EngineError) -> WKWebView {
+                                 domPasteGate: DOMPasteGateStatus = { DOMPasteRefusal.ensureInstalled() },
+                                 prepare: Preparation = { _ in }) throws(EngineError) -> WKWebView {
         configure(configuration, startsMuted: startsMuted, applicationName: SafariIdentity.applicationName)
+        // After `configure`, which gave the popup a new user content controller.
+        prepare(configuration)
         return try makeWebView(configuration: configuration, startsMuted: startsMuted, domPasteGate: domPasteGate)
     }
 
@@ -132,13 +141,14 @@ enum WebViewFactory {
     /// visibility-based process suppression on), since a flip on a loaded page does nothing to either
     /// (spikes/idle-transition). A view for live hosting gets timer throttling off instead.
     static func makeReplacementWebView(replacing old: WKWebView, startsMuted: Bool, hosting: HostingMode,
-                                       domPasteGate: DOMPasteGateStatus) throws(EngineError) -> WKWebView {
+                                       domPasteGate: DOMPasteGateStatus, prepare: Preparation = { _ in }) throws(EngineError) -> WKWebView {
         let configuration = old.configuration
         configuration.preferences.inactiveSchedulingPolicy = .suspend
         switch hosting {
         case .hidden: try? SPIConfiguration.setHiddenPageThrottling(true, in: configuration.preferences)
         case .live: try? SPIConfiguration.setHiddenPageTimerThrottling(false, in: configuration.preferences)
         }
+        prepare(configuration)
         return try makeWebView(configuration: configuration, startsMuted: startsMuted, domPasteGate: domPasteGate)
     }
 

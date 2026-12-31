@@ -41,12 +41,15 @@ struct ToolHost {
     ///     refused ("human active") before they reach the session gate or a page; reads still work.
     ///   - credentials: The credential provider sign_in fills from (ofs-57v.8): the app's, which registers every password it
     ///     resolves for redaction (`AppCredentials.provider`). Without one, sign_in is not implemented.
+    ///   - approvals: The person's approvals (ofs-ml8.8): sign_in and fill_totp ask before a login's first fill in each
+    ///     Claude session, and a session that ends forgets its allows.
     ///   - sessionNamed: Called (off the main actor) when a session gets a new name, so the menu
     ///     can show it at once.
     init(
         engine: any BrowserEngine & SessionAudioControl & SessionHostingControl, stateDirectory: StateDirectory,
         settings: SettingsStore, pause: SessionPause = SessionPause(), reveals: SessionReveals = SessionReveals(),
-        credentials: (any CredentialProvider)? = nil, sessionNamed: @escaping @Sendable () -> Void = {}
+        credentials: (any CredentialProvider)? = nil, approvals: PersonApprovals = PersonApprovals(),
+        sessionNamed: @escaping @Sendable () -> Void = {}
     ) {
         // Each session's profile is chosen when its helper attaches: --profile, OFFSTAGE_PROFILE, the state folder's
         // profile map, else the project folder's own.
@@ -55,7 +58,7 @@ struct ToolHost {
         let stores = Self.storeMap(in: stateDirectory)
         let spillPruner = StateSpillPruner(state: stateDirectory, log: { HostLog.host.info("\($0, privacy: .public)") })
         let registry = Self.makeRegistry(engine: engine, profiles: profiles, settings: settings, stores: stores, spill: spillPruner,
-                                         sessionNamed: sessionNamed)
+                                         sessionNamed: sessionNamed, sessionEnded: { approvals.endSession($0) })
         let contract = ResponseContract(spillStore: StateSpillStore(state: stateDirectory))
         self.registry = registry
         self.profiles = profiles
@@ -63,7 +66,7 @@ struct ToolHost {
         self.spillPruner = spillPruner
         // The steps tool (ofs-5uz.10) runs each step through the handler every other call goes to.
         // A file the session downloaded can go back out through the upload tool (ofs-xqd.6, ofs-xqd.7).
-        let router = ToolRouter.standard(engine: engine, tabs: registry, credentials: credentials,
+        let router = ToolRouter.standard(engine: engine, tabs: registry, credentials: credentials, approvals: approvals,
                                          extraUploadRoots: Self.uploadRoots(downloadsRoot: stateDirectory.downloadsRoot))
         handler = StepsToolHandler(around: ContractToolHandler(runner: router,
                                                                contract: contract, gate: registry, pause: pause,
@@ -76,12 +79,13 @@ struct ToolHost {
     /// cannot drift from what the test checks.
     static func makeRegistry(
         engine: any BrowserEngine, profiles: ProfileSelector, settings: SettingsStore, stores: ProfileStoreMap? = nil,
-        spill: (any SpillPruning)? = nil, sessionNamed: @escaping @Sendable () -> Void
+        spill: (any SpillPruning)? = nil, sessionNamed: @escaping @Sendable () -> Void,
+        sessionEnded: @escaping @Sendable (String) -> Void = { _ in }
     ) -> SessionRegistry {
         SessionRegistry(
             engine: engine, policies: StoredProfilePolicies(settings: settings), profiles: profiles,
             storage: ProfileStorage(stores: stores),
-            detachedRetention: { settings.detachedKeepSeconds }, spill: spill, sessionNamed: sessionNamed)
+            detachedRetention: { settings.detachedKeepSeconds }, spill: spill, sessionNamed: sessionNamed, sessionEnded: sessionEnded)
     }
 
     /// The extra folder a session's uploads may come from: that session's own downloads folder, the one the engine saves its

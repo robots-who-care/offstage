@@ -72,6 +72,24 @@ public enum HelperCommands {
         ["on", "off", "status"].contains(state) ? "dev-pause=\(state)" : nil
     }
 
+    /// `--dev-approval list|allow|deny`: in a dev-signed app, answers the oldest pending approval of the session named by
+    /// this process's `CLAUDE_CODE_SESSION_ID` as the person's Allow for This Session or Deny in the status menu would, or
+    /// only lists the session's pending approvals (ofs-ml8.8). The credentials suite answers a login's first fill with it.
+    /// Prints the app's answer as JSON.
+    public static func approvalForTests(_ action: String, environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
+        guard let command = approvalCommand(action: action, sessionID: environment["CLAUDE_CODE_SESSION_ID"]) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-approval takes list, allow or deny, and needs CLAUDE_CODE_SESSION_ID in the environment\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-approval`, or nil for an action other than `list`, `allow` or `deny`, or no session id.
+    static func approvalCommand(action: String, sessionID: String?) -> String? {
+        guard ["list", "allow", "deny"].contains(action), let sessionID, !sessionID.isEmpty else { return nil }
+        return "dev-approval=\(action):\(sessionID)"
+    }
+
     /// `--dev-status-item hidden|auto|status`: in a dev-signed app, makes a reopen count the menubar icon as hidden, so it
     /// shows the fallback window (`hidden`), follows the app's own reading again (`auto`), or only reads the switch
     /// (ofs-wfs). In memory only: nothing of the person's or the system's changes, and a relaunch is back to `auto`.

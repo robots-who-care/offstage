@@ -73,6 +73,15 @@ extension AttachmentLedger {
         /// The ids of the other sessions on its profile that the session's replies last told it about (ofs-5mq.17); nil
         /// until one was said. A change in who is on the profile is said again, in the next reply.
         var announcedPeers: [String]? = nil
+        /// Set while the session is read-only (ofs-5uz.32). Kept across browsers: a browser created later (after an unload,
+        /// or a profile change) starts read-only. Only the person's control clears it.
+        var readOnly: AttachmentLedger.ReadOnlyRecord? = nil
+        /// Whether the profile's read-only default has been applied (once per session, and again after a profile change),
+        /// so a session the person turned read-only off for stays off.
+        var readOnlyDefaultApplied = false
+        /// Set when a profile change cleared `readOnlyDefaultApplied` after the default had been applied, so the default
+        /// turning read-only on again says so in the next reply.
+        var readOnlyDefaultReapplies = false
     }
 
     /// The profile part of a hello and the profile chosen from it.
@@ -128,6 +137,9 @@ extension AttachmentLedger.SessionRecord {
         tabs = []
         currentTab = nil
         isPersistent = false
+        // The new profile's read-only default applies to the new browser; read-only already on stays on.
+        readOnlyDefaultReapplies = readOnlyDefaultApplied
+        readOnlyDefaultApplied = false
         notices.append(Self.switchNotice(closed, source: choice.resolution.source))
         return closed
     }

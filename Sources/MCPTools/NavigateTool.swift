@@ -15,6 +15,12 @@ import OffstageEngine
 /// `session_name` names the caller's browser session in the menubar. It is applied before the page loads, so the menu shows it while a slow page
 /// is still loading, and its outcome ends the reply whatever the navigation did: a name already in use is
 /// refused but the page still loads, and the reply asks the agent to choose another.
+///
+/// `read_only: true` turns the caller's session read-only (ofs-5uz.32, `ReadOnlySwitching`), after the name and before
+/// the page loads, so a URL in the same call loads read-only from its first request; with neither `url` nor `action`
+/// the call only turns it on. It is here, not in a tool of its own, because like `session_name` it is a setting of the
+/// whole session that belongs with the first navigation. `read_only: false` is refused: only the person turns it off,
+/// from the session's row in the menu bar menu. When it cannot be turned on, no page is loaded.
 public struct NavigateTool: ToolRunning {
     /// How long a navigation's load may take when the call gives no `timeoutMs`. The settle after it
     /// comes on top (`SettleAfterAction.longestWait`).
@@ -37,11 +43,41 @@ public struct NavigateTool: ToolRunning {
 
     public func run(_ call: ToolCall) async throws -> ToolReply {
         let arguments = ToolArguments(call.arguments)
-        let target = try Self.target(from: arguments)
+        let readOnly = try arguments.bool("read_only")
+        if readOnly == false { throw EngineError.invalidRequest(ReadOnlyText.cannotTurnOff) }
+        let target = try Self.target(from: arguments, optional: readOnly == true)
         let timeout = try Self.timeout(from: arguments)
         let requestedTab = try arguments.string("tab")
         let requestedName = try arguments.string("session_name")
-        let nameNote = await applySessionName(requestedName, for: call.caller)
+        let sessionNote = await applySessionName(requestedName, for: call.caller)
+        var readOnlyDetails: [String] = []
+        var readOnlyNote: String?
+        if readOnly == true {
+            do throws(EngineError) {
+                let turnOn = try await turnOnReadOnly(for: call.caller)
+                readOnlyNote = ReadOnlyText.turnedOn(turnOn)
+                readOnlyDetails = ReadOnlyText.details(for: turnOn)
+            } catch {
+                // No page loads without the read-only the call asked for.
+                return .failure(Self.joined(EngineToolCall.message(for: error), sessionNote))
+            }
+        }
+        let nameNote = [readOnlyNote, sessionNote].compactMap { $0 }.joined(separator: " ").nilIfEmpty
+        guard let target else { return ToolReply(outcome: nameNote ?? "", details: readOnlyDetails) }
+        var reply = try await navigate(to: target, timeout: timeout, requestedTab: requestedTab, nameNote: nameNote, call: call)
+        reply.details.insert(contentsOf: readOnlyDetails, at: 0)
+        return reply
+    }
+
+    private func turnOnReadOnly(for caller: CallerIdentity) async throws(EngineError) -> ReadOnlyTurnOn {
+        guard let switching = tabs as? any ReadOnlySwitching else {
+            throw .capabilityUnavailable("this Offstage has no read-only switch")
+        }
+        return try await switching.turnOnReadOnly(for: caller)
+    }
+
+    private func navigate(to target: NavigationTarget, timeout: Duration, requestedTab: String?, nameNote: String?,
+                          call: ToolCall) async throws -> ToolReply {
         let tab: TabTarget
         do {
             tab = try await tabs.resolveTab(for: call.caller, requested: requestedTab)
@@ -109,11 +145,13 @@ public struct NavigateTool: ToolRunning {
 
     // MARK: Arguments
 
-    /// The request as an engine target. Exactly one of `url` and `action` must be given.
-    static func target(from arguments: ToolArguments) throws(EngineError) -> NavigationTarget {
+    /// The request as an engine target. Exactly one of `url` and `action` must be given, or neither when `optional` (a
+    /// call that only turns read-only on): nil then.
+    static func target(from arguments: ToolArguments, optional: Bool = false) throws(EngineError) -> NavigationTarget? {
         let address = try arguments.string("url")
         let action = try arguments.string("action")
         switch (address, action) {
+        case (nil, nil) where optional: return nil
         case (nil, nil): throw .invalidRequest("give a url to open, or an action: back, forward or reload")
         case (.some, .some): throw .invalidRequest("give either a url or an action, not both")
         case (let address?, nil): return .url(try url(from: address))
@@ -202,4 +240,8 @@ struct PageFingerprint: Equatable {
         let text = try? await engine.read(tab.tab, as: .text, timeout: .seconds(5)).body
         return PageFingerprint(url: url, title: summary?.title, text: text)
     }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

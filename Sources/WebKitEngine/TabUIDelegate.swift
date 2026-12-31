@@ -33,6 +33,8 @@ protocol TabLifecycleHandling: TabPolicyReporting {
 final class TabUIDelegate: HiddenUIDelegate {
     private let tab: TabID
     private weak var lifecycle: (any TabLifecycleHandling)?
+    /// The session's read-only switch (ofs-5uz.32).
+    weak var readOnly: ReadOnlyMode?
     let dialogs: TabDialogs
     /// The file chooser held for the agent (ofs-xqd.6).
     let fileChoosers: TabFileChoosers
@@ -73,6 +75,9 @@ final class TabUIDelegate: HiddenUIDelegate {
         // `window.open` with an address WebKit cannot load (another app's link, `offstage:`) opens nothing: WebKit asks for
         // the window before it asks the policy, and the new tab could only stay empty (ofs-ml8.28).
         guard NavigationSchemePolicy.decide(navigationAction, in: webView) != .refuse else { return nil }
+        // Read-only (ofs-5uz.32): WebKit asks the opener's navigation policy first, which refuses a window opened with a
+        // write; this is the backstop.
+        guard readOnly?.refusesWrite(navigationAction, in: tab) != true else { return nil }
         return lifecycle?.tab(tab, wantsPopupWith: configuration)
     }
 

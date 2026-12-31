@@ -39,6 +39,18 @@ struct ToolSurfaceTests {
         }
     }
 
+    @Test("navigate takes an optional read_only, a Boolean that only turns read-only on; no other tool has it (ofs-5uz.32)")
+    func readOnlyParameter() throws {
+        let schema = try #require(V1Tool.navigate.definition.inputSchema.objectValue)
+        let property = try #require(schema["properties"]?.objectValue?["read_only"]?.objectValue)
+        #expect(property["type"]?.stringValue == "boolean")
+        #expect(property["description"]?.stringValue
+            == "True makes this session read-only: pages load, writes (POST, PUT, PATCH, DELETE) are refused. Only the person can turn it off.")
+        for tool in V1Tool.allCases where tool != .navigate {
+            #expect(tool.definition.inputSchema.objectValue?["properties"]?.objectValue?["read_only"] == nil, "\(tool)")
+        }
+    }
+
     @Test("tools whose arguments are required say so in their schema")
     func requiredArguments() {
         func required(_ tool: V1Tool) -> [String] {
@@ -275,8 +287,9 @@ struct ToolSurfaceTests {
     /// on 2026-12-28): Claude Code defers MCP tool schemas until they are searched for, so the token cost is in
     /// responses, not tool definitions. The wording stays tight anyway. Raised to 13,500 when sign_in's parameters shipped
     /// (ofs-57v.8), and to 16,000 for the console, pdf and upload tools (ofs-5uz.30, ofs-xqd.12, ofs-xqd.6: upload is 1,270
-    /// bytes, 558 of them the target fragment it shares with click), for the same reason.
-    static let definitionsBudget = 16_000
+    /// bytes, 558 of them the target fragment it shares with click), for the same reason; and to 16,500 for navigate's
+    /// `read_only` (ofs-5uz.32, about 160 bytes).
+    static let definitionsBudget = 16_500
     /// The dialog definition's budget.
     static let dialogBudget = 750
     /// The fill definition's budget: its fields carry the target fragment, as click does.

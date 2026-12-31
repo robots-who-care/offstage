@@ -60,6 +60,12 @@ final class ToolCallActivity: Sendable {
             defer { activity.setPhase(.working, ofCall: id) }
             return try await body()
         }
+
+        /// Marks the call as waiting for the human (true) or working again (false): the tool layer's `HumanWait.mark`, which a
+        /// call waiting for the person's approval sets around its wait (ofs-ml8.8).
+        func setWaitingForHuman(_ waiting: Bool) {
+            activity.setPhase(waiting ? .waitingForHuman : .working, ofCall: id)
+        }
     }
 
     private struct Entry {

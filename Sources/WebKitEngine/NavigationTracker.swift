@@ -1,5 +1,6 @@
 import Foundation
 import OffstageEngine
+import SPIGuard
 import WebKit
 
 /// One tab's WKNavigationDelegate: completes navigation waits and reports page events.
@@ -9,7 +10,7 @@ import WebKit
 /// finish (success, or an error for a 4xx or 5xx page) or on failure. Everything runs on the
 /// main actor, in the order WebKit calls it, so no callback needs a timer.
 @MainActor
-final class NavigationTracker: NSObject, WKNavigationDelegate {
+final class NavigationTracker: ContentRuleListReportingDelegate {
     /// What a finished navigation learned along the way.
     struct Report: Sendable, Equatable {
         var statusCode: Int?
@@ -52,6 +53,9 @@ final class NavigationTracker: NSObject, WKNavigationDelegate {
     var downloads: TabDownloads?
     /// Called when the page's web content process ends (a crash, or `killWebContentProcess`).
     var onWebContentProcessTerminated: (@MainActor () -> Void)?
+    /// The session's read-only switch (ofs-5uz.32): while it is on, a navigation that writes is canceled here, and the
+    /// loads its rule list blocked are reported.
+    weak var readOnly: ReadOnlyMode?
     private var records: [ObjectIdentifier: Record] = [:]
     /// The navigation whose provisional load is current: response callbacks do not name one.
     private var provisional: Record?
@@ -224,7 +228,17 @@ final class NavigationTracker: NSObject, WKNavigationDelegate {
         if decision == .refuse, refusedSchemes.count < Self.refusedSchemeLimit {
             refusedSchemes.append(navigationAction.request.url?.scheme?.lowercased() ?? "")
         }
+        // Read-only (ofs-5uz.32): any method but GET or HEAD, in any frame or for a new window, a redirect's re-ask included.
+        if decision != .refuse, readOnly?.refusesWrite(navigationAction, in: tab) == true {
+            decisionHandler(.cancel)
+            return
+        }
         decisionHandler(NavigationSchemePolicy.policy(decision))
+    }
+
+    /// A content rule list blocked a load (`network.content-rule-list-reports`): the read-only switch reports its own.
+    override func contentRuleList(_ identifier: String, blockedLoadOf url: URL, in webView: WKWebView) {
+        readOnly?.ruleListBlocked(url, list: identifier, in: tab)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

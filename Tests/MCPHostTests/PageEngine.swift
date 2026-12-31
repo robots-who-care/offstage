@@ -4,7 +4,7 @@ import OffstageEngine
 
 /// A `BrowserEngine` that serves scripted pages: enough to run the navigate tool and the registry
 /// without a browser. Addresses without a script fail the way an unreachable host does.
-actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl {
+actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl, SessionReadOnlyControl {
     struct Page: Sendable, Equatable {
         var url: URL
         var title: String
@@ -200,6 +200,7 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         guard sessionTabs[session] != nil else { throw .unknownSession(session) }
         counter += 1
         tabsOpened += 1
+        readOnlyLog.append("open tab \(readOnlySessions.contains(session) ? "read-only" : "writable")")
         let tab = TabID("tab-\(counter)")
         sessionTabs[session]?.append(tab)
         history[tab] = preloadedPage.map { [$0] } ?? []
@@ -606,6 +607,33 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
     func importState(_ state: SessionState, into session: SessionID, timeout: Duration) async throws(EngineError) {}
 
     func unload(_ session: SessionID, depth: UnloadDepth) async throws(EngineError) {}
+
+    // MARK: Read-only (ofs-5uz.32)
+
+    /// The sessions that are read-only now.
+    private(set) var readOnlySessions: Set<SessionID> = []
+    /// What the switch and tab opening did, in order: `on <session>`, `off <session>`, `open tab read-only|writable`.
+    private(set) var readOnlyLog: [String] = []
+    /// The layers a turn-on reports; every one by default.
+    var readOnlyLayers = ReadOnlyLayers(active: ReadOnlyLayer.allCases)
+    func setReadOnlyLayers(_ layers: ReadOnlyLayers) { readOnlyLayers = layers }
+
+    func turnOnReadOnly(in session: SessionID) async throws(EngineError) -> ReadOnlyChange {
+        guard let tabs = sessionTabs[session] else { throw .unknownSession(session) }
+        guard readOnlySessions.insert(session).inserted else { return ReadOnlyChange(wasAlreadyOn: true, layers: readOnlyLayers) }
+        readOnlyLog.append("on \(session)")
+        return ReadOnlyChange(wasAlreadyOn: false, layers: readOnlyLayers,
+                              tabs: tabs.map { current(of: $0) == nil ? .blank($0) : .reloaded($0) })
+    }
+
+    func turnOffReadOnly(in session: SessionID) async throws(EngineError) {
+        guard sessionTabs[session] != nil else { throw .unknownSession(session) }
+        if readOnlySessions.remove(session) != nil { readOnlyLog.append("off \(session)") }
+    }
+
+    func readOnlyState(of session: SessionID) async throws(EngineError) -> ReadOnlyState? {
+        readOnlySessions.contains(session) ? ReadOnlyState(since: Date(timeIntervalSince1970: 0), layers: readOnlyLayers) : nil
+    }
 
     func flushPersistentState(timeout: Duration) async -> PersistentStateFlush {
         PersistentStateFlush(method: .nothingToWrite, stores: 0, elapsed: .zero)

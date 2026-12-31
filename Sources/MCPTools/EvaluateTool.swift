@@ -48,6 +48,8 @@ public struct EvaluateTool: ToolRunning {
 
     public func run(_ call: ToolCall) async throws -> ToolReply {
         try await policies.requireEvaluateAllowed(for: call.caller)
+        // A read-only session refuses the agent's scripts in both worlds (ofs-5uz.32); the engine refuses them as well.
+        try await ReadOnlyCheck.refuse(.script, for: call.caller, using: policies)
         let arguments = ToolArguments(call.arguments)
         let script = try Self.script(from: arguments)
         let bindings = try Self.bindings(from: arguments)

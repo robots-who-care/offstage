@@ -117,6 +117,9 @@ final class ResourceLoadTracker {
     private(set) var documentBegan: ContinuousClock.Instant?
     /// Called after every change to the open set.
     var onChange: (@MainActor () -> Void)?
+    /// Called for every request reported sent, before it is counted: the read-only switch's backstop (ofs-5uz.32), which
+    /// reports a write that went out despite the switch.
+    var onSent: (@MainActor (ResourceLoadEvent) -> Void)?
     /// The latest main-frame document load sent since the last commit, and the document it becomes: what the next
     /// commit normally commits. `method` is the one its last request was sent with (see `lastCommittedDocumentMethod`).
     private var pendingMainDocument: (id: UInt64, document: UUID?, method: String)?
@@ -189,6 +192,7 @@ final class ResourceLoadTracker {
         let at = now()
         switch event.phase {
         case .sent:
+            onSent?(event)
             // A load id WebKit already reported is the same load (a redirect, or a repeated report): counted once.
             guard open[event.loadIdentifier] == nil, !overflowOpen.contains(event.loadIdentifier) else { return }
             let record = RequestRecord(id: event.loadIdentifier, kind: event.kind, method: event.method, url: event.url, start: at,

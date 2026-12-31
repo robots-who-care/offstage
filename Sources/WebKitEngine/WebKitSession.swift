@@ -55,6 +55,9 @@ final class WebKitSession: TabLifecycleHandling {
     /// Flushes the store's cookies shortly after each change while a page is open (ofs-9q7). Nil for a non-persistent
     /// store, and when the engine's change flush is off.
     private(set) var cookieChanges: CookieChangeFlush?
+    /// The read-only switch (ofs-5uz.32, `ReadOnly.swift`): off from creation. Its layers go on every view the session
+    /// makes while it is on, popups and replacement views included, before their first load.
+    let readOnly = ReadOnlyMode()
 
     /// `dataStore` is the engine's (`WebKitEngine.dataStore(for:)`): a fresh non-persistent store, or the one object the
     /// engine keeps for a persistent identifier and shares with every session on it. `redactor` is the engine's: the
@@ -80,6 +83,7 @@ final class WebKitSession: TabLifecycleHandling {
         self.domPasteGate = domPasteGate
         clipboard = ClipboardCapture.shared.register(label: id.rawValue, redactingWith: redactor)
         self.dataStore = dataStore
+        readOnly.session = self
         if let schedule = cookieChangeFlush, dataStore.isPersistent {
             cookieChanges = CookieChangeFlush(dataStore: dataStore, schedule: schedule, isUsable: isCookieFlushUsable) { [weak self] askedAt in
                 self?.noteCookieFlush(askedAt: askedAt)
@@ -144,7 +148,7 @@ final class WebKitSession: TabLifecycleHandling {
         try requireClipboardGate()
         let tab = try WebKitTab(id: Self.newTabID(), dataStore: dataStore, startsMuted: isAudioMuted,
                                 hosting: hosting, lifecycle: self, dialogHoldLimit: dialogHoldLimit, domPasteGate: domPasteGate,
-                                sessionWindow: sessionWindow, emit: eventSink)
+                                prepare: readOnly.prepare, sessionWindow: sessionWindow, emit: eventSink)
         tab.inputRouter = inputRouter
         tab.actionabilityCap = actionabilityCap
         if let passkeys { PasskeyShim.install(on: tab.webView, authenticator: passkeys) }
@@ -160,6 +164,7 @@ final class WebKitSession: TabLifecycleHandling {
         tab.onScriptCallAbandoned = { [weak self] tab, call in
             if let self { self.scriptCallAbandoned(call, on: tab) } else { tab.sendEnd(for: call) }
         }
+        tab.readOnly = readOnly
         tabs.append(tab)
         noteHostingState()
         // The page can change cookies from now on (ofs-9q7).
@@ -175,7 +180,7 @@ final class WebKitSession: TabLifecycleHandling {
     func tab(_ opener: TabID, wantsPopupWith configuration: WKWebViewConfiguration) -> WKWebView? {
         guard tabs.count < Self.maximumTabs, clipboardGate().isProtecting,
               let webView = try? WebViewFactory.makePopupWebView(configuration: configuration, startsMuted: isAudioMuted,
-                                                                 domPasteGate: domPasteGate)
+                                                                 domPasteGate: domPasteGate, prepare: readOnly.prepare)
         else { return nil }
         // The factory gave the popup a fresh user content controller, so the shim goes on again before its first load.
         if let passkeys { PasskeyShim.install(on: webView, authenticator: passkeys) }
@@ -277,6 +282,14 @@ final class WebKitSession: TabLifecycleHandling {
            case .surfaceRefused(var queued) = notices[index] {
             queued.count += refusal.count
             notices[index] = .surfaceRefused(queued)
+            return
+        }
+        // So is the same write refused again (ofs-5uz.32): a page that retries a POST in a loop fills no reply.
+        if case .writeRefused(let refusal) = notice,
+           let index = notices.lastIndex(where: { if case .writeRefused(let queued) = $0 { refusal.isRepeat(of: queued) } else { false } }),
+           case .writeRefused(var queued) = notices[index] {
+            queued.count += refusal.count
+            notices[index] = .writeRefused(queued)
             return
         }
         guard notices.count < Self.maximumNotices else {

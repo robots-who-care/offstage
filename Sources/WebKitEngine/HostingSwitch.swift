@@ -605,7 +605,7 @@ extension WebKitSession {
         let old = tab.webView
         let state = old.backForwardList.currentItem != nil ? old.interactionState : nil
         let replacement = try WebViewFactory.makeReplacementWebView(replacing: old, startsMuted: isAudioMuted, hosting: hosting,
-                                                                    domPasteGate: domPasteGate)
+                                                                    domPasteGate: domPasteGate, prepare: readOnly.prepare)
         let commitsBefore = tab.mainFrameCommits
         _ = tab.swapView(to: replacement, hosting: hosting)
         var outcome = ViewReplacement(restoreNavigations: 0, scroll: state == nil ? nil : scroll)

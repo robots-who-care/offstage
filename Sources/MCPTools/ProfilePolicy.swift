@@ -44,13 +44,21 @@ public struct ProfilePolicy: Sendable, Equatable {
     /// switch says, since a switch the
     /// person turned off can't be told from one left on.
     public var unreadableSettings: UnreadableSettings?
+    /// Whether the profile's sessions start read-only (ofs-5uz.32): the profile's `readOnly` setting. Off by default.
+    public var readOnlyByDefault: Bool
 
     public init(allowsEvaluate: Bool = true, settingsPlace: String = ProfilePolicy.defaultSettingsPlace,
-                unreadableSettings: UnreadableSettings? = nil) {
+                unreadableSettings: UnreadableSettings? = nil, readOnlyByDefault: Bool = false) {
         self.allowsEvaluate = allowsEvaluate
         self.settingsPlace = settingsPlace
         self.unreadableSettings = unreadableSettings
+        self.readOnlyByDefault = readOnlyByDefault
     }
+
+    /// Whether a session on this profile starts read-only: its setting says so, or the stored settings cannot be read, so a
+    /// profile the person set to start read-only cannot be told from one that does not (the safe side, as for the tool
+    /// switches). Applied once per session, when it first needs it; only the person turns it off.
+    public var startsReadOnly: Bool { readOnlyByDefault || unreadableSettings != nil }
 
     /// Why the stored switches cannot be read, and where the person sees it.
     public struct UnreadableSettings: Sendable, Equatable {

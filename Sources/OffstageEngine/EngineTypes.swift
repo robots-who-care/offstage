@@ -530,6 +530,9 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
     /// (input, a navigation, a script, a dialog answer, closing a tab) was refused before anything reached it. Calls that
     /// only read or watch a page still run.
     case humanActive
+    /// The session is read-only (ofs-5uz.32), and the call is one read-only refuses before it starts (`ReadOnlyRefusal`).
+    /// Only the person turns read-only off.
+    case readOnly(ReadOnlyRefusal)
 
     public var description: String {
         switch self {
@@ -590,6 +593,7 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
             "the page kept navigating: it loaded another document while the script ran, and again while it ran a second time in "
                 + "the new one, so no result came back; what the script did in each document stays done"
         case .humanActive: "human active: the person is using this session in a window they opened from Offstage's menu bar icon"
+        case .readOnly(let refusal): "read-only: this session is read-only, and read-only refuses \(refusal.rawValue); nothing was done"
         }
     }
 
@@ -923,6 +927,7 @@ public enum SecretActionFailure: String, Sendable, CaseIterable {
     /// typed); anything else becomes `actionFailed` with its category's message.
     public static func reduced(_ error: EngineError) -> EngineError {
         if case .humanActive = error { return error }
+        if case .readOnly = error { return error }
         if case .actionFailed(let message) = error, allCases.contains(where: { $0.message == message }) { return error }
         if case .invalidRequest(let message) = error, message.hasPrefix(TextEntryRules.perKeyUnsupported) { return error }
         return .actionFailed(message(for: error))
@@ -932,7 +937,7 @@ public enum SecretActionFailure: String, Sendable, CaseIterable {
         switch error {
         case .timedOut, .pageKeptNavigating, .scriptKeptNavigating: .timedOut
         case .capabilityUnavailable: .unavailable
-        case .invalidRequest, .humanActive: .invalidRequest
+        case .invalidRequest, .humanActive, .readOnly: .invalidRequest
         case .unknownTab, .unknownSession, .staleRef, .targetNotFound: .targetNotFound
         case .ambiguousTarget: .ambiguousTarget
         case .actionFailed, .scriptFailed, .scriptException, .navigationFailed, .httpStatus, .downloadBlocked, .optionMismatch: .rejected

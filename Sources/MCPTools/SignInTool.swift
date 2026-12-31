@@ -19,6 +19,10 @@ import Synchronization
 ///   opaque id, its title, its username, whether it has a one-time code and, with several accounts, the account's label (the
 ///   short name the person gave it in Settings, else the account as typed); never a secret. Accounts that did not answer
 ///   are named by position, label and error kind; the call fails only when no account answers.
+/// - **The person's approval** (ofs-ml8.8, `LoginApproval`): before a login's first fill in a Claude session, the call waits
+///   for the person's answer in the status menu, which names the frame's origin and the login's title. It is asked before
+///   the provider reads any secret, so a denial, the time limit or a pause reads none; Allow for This Session covers the
+///   login in that session from then on. Choosing among candidates does not ask.
 /// - **The fill.** Each field goes through `BrowserEngine.fillSecret` with the app's provider, which resolves it again for
 ///   the frame's origin as it is then (ofs-57v.5): the value crosses as an argument only, the field is marked and obscured,
 ///   and the tab's fill lock engages (ofs-57v.7). A login with no username fills the password alone.
@@ -54,21 +58,27 @@ public struct SignInTool: ToolRunning {
     private let tabs: any TabResolving
     private let provider: any CredentialProvider
     private let matcher: any OriginMatching
+    /// Asks the person before a login's first fill in each Claude session (ofs-ml8.8); nil fills without asking (tests of
+    /// the fill itself).
+    private let approvals: (any PersonApproving)?
 
     public init(engine: any BrowserEngine, tabs: any TabResolving, provider: any CredentialProvider,
-                matcher: any OriginMatching = RegistrableDomainMatcher()) {
+                matcher: any OriginMatching = RegistrableDomainMatcher(), approvals: (any PersonApproving)? = nil) {
         self.engine = engine
         self.tabs = tabs
         self.provider = provider
         self.matcher = matcher
+        self.approvals = approvals
     }
 
     public func run(_ call: ToolCall) async throws -> ToolReply {
         // Checked before the tab is resolved: a bad request takes no page notices.
         let request = try Request.parse(call.arguments)
+        // A read-only session refuses a sign-in before the password manager is asked (ofs-5uz.32): it submits a form.
+        try await ReadOnlyCheck.refuse(.secretFill, for: call.caller, using: tabs)
         let tab = try await tabs.resolveTab(for: call.caller, requested: request.tab)
         let recorder = ProviderRecorder(provider)
-        let reply = await signIn(request, on: tab, recorder: recorder)
+        let reply = await signIn(request, on: tab, caller: call.caller, recorder: recorder)
         // A username of one or two characters is not redacted: no page echo of it says anything, and it would rewrite the
         // reply's own words. Offstage's lines are redacted only from an engine error's free text on (`quotedSpans: false`),
         // so an item id or a title quoted in them stays usable; the page's URL, title and body are redacted in full.
@@ -153,7 +163,7 @@ public struct SignInTool: ToolRunning {
         }
     }
 
-    private func signIn(_ request: Request, on tab: TabTarget, recorder: ProviderRecorder) async -> ToolReply {
+    private func signIn(_ request: Request, on tab: TabTarget, caller: CallerIdentity, recorder: ProviderRecorder) async -> ToolReply {
         // 1. The form and its frame's origin.
         let form: SignInForm
         do {
@@ -202,6 +212,20 @@ public struct SignInTool: ToolRunning {
             item = search.candidates[0].id
         }
         details.insert(Self.loginLine(item: item, candidate: candidate), at: 0)
+
+        // The person's approval of the login's first fill in this Claude session, before the provider reads any secret.
+        if let approvals {
+            switch await LoginApproval(approver: approvals).decide(
+                item: item, candidate: candidate, origin: form.origin, caller: caller, purpose: .signIn, provider: provider,
+                searchTimeout: Self.searchTimeout, details: details) {
+            case .fill(let line):
+                if let line { details.append(line) }
+            case .refuse(let reply):
+                return reply
+            case .searchFailed(let error):
+                return credentialFailure(error, details: details, doing: "finding the login to ask the person about")
+            }
+        }
 
         // 4. Fill, submit and settle, inside one load watch.
         let fields = [form.username.map { Field(kind: .username, ref: $0) }, form.password.map { Field(kind: .password, ref: $0) }]

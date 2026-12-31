@@ -28,6 +28,8 @@ final class AppPause: Sendable {
     private let log: @Sendable (_ message: String, _ isError: Bool) -> Void
     /// One change at a time from the switch to the file, so two changes cannot leave the file holding the older one.
     private let changes = Mutex<Void>(())
+    /// Told each time a pause begins (`whenPaused`): the person approvals end the questions waiting (ofs-ml8.8).
+    private let pauseObserver = Mutex<(@Sendable () -> Void)?>(nil)
 
     /// Who changes the pause, for the log line.
     enum Origin: String, Sendable {
@@ -72,6 +74,11 @@ final class AppPause: Sendable {
         }
     }
 
+    /// Sets what is called, with no lock held, each time a pause begins (from off to on), whoever turned it on.
+    func whenPaused(_ handler: @escaping @Sendable () -> Void) {
+        pauseObserver.withLock { $0 = handler }
+    }
+
     /// Pauses (true) or resumes (false) every session, stores it and logs it. Asking for the state already in force
     /// changes, stores and logs nothing. A resume from a link changes nothing and logs an error line, since any local
     /// process can open a link. Returns the pause as `status` reports it, with whether this changed it.
@@ -96,6 +103,7 @@ final class AppPause: Sendable {
             }
             return true
         }
+        if changed, paused { pauseObserver.withLock { $0 }?() }
         return status(changed: changed)
     }
 

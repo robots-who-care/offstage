@@ -3,7 +3,7 @@
 #
 # Usage: scripts/test-mcp-relay.zsh [scenario ...]    (default: all)
 #   scenarios: roundtrip exits reattach concurrent activity peer-check crash-recovery quit-standdown cookie-quit quit-reason
-#              session-names hard-unload profiles
+#              session-names read-only hard-unload profiles
 #
 # It runs the signed helper from build/Offstage.app against the real app, which launchd starts on
 # demand through the registered launch agent (run scripts/bundle.zsh and `Offstage --register`
@@ -30,6 +30,10 @@
 # 1 s, a rename replaces it, the other session asking for it in another case and spacing gets the page but not the
 # name, then picks another; 0 activations and no window on screen. Ending the sessions afterward (and the
 # freed-name check) needs a dev-signed bundle. About 10 s.
+# read-only (ofs-5uz.32) turns a session read-only with navigate's read_only on harness/fixtures/pages/read-only.html:
+# status --json and the menu row (app.menu_sessions, never opened) show it, a click on the page's POST button is refused
+# and reported in the reply, a GET navigation loads, evaluate and read_only false are refused, and the fixture server's log
+# shows no write. 0 activations and no window on screen. Ending the session afterward needs a dev-signed bundle. About 10 s.
 # hard-unload (ofs-vhe.28, dev-signed bundle) ends a session with --dev-end-session (a hard unload, as close will) on a
 # fresh --dev-store store and polls the WebContent pids `status --json` reported for it: they must be gone within 5 s,
 # and within 0.5 s with the app's unload log line naming them (WebKit's termination, not the release's ~1 s reap).

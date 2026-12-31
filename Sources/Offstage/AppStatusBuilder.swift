@@ -49,7 +49,7 @@ struct AppStatusBuilder {
 
     private static func menuSessionStatus(from row: SessionMenuRow) -> MenuSessionStatus {
         MenuSessionStatus(title: row.title, subtitle: row.subtitle, badge: row.badge.rawValue, toolTip: row.toolTip,
-                          shown: row.isRevealed ? true : nil)
+                          shown: row.isRevealed ? true : nil, approvals: ApprovalWiring.status(of: row.approvals))
     }
 
     /// The counters by their snake_case keys, so the report and `--counters` agree.

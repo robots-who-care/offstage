@@ -52,7 +52,17 @@ struct StatusReporter: Sendable {
             profileProblem: record.profileChoice?.resolution.problem?.message,
             savedLogins: record.engineSessionID == nil ? nil : record.isPersistent,
             endsAt: record.state == .detached ? record.keepUntil : nil,
-            profilePeers: Optional(ledger.peerIDs(of: record)).flatMap { $0.isEmpty ? nil : $0 })
+            profilePeers: Optional(ledger.peerIDs(of: record)).flatMap { $0.isEmpty ? nil : $0 },
+            readOnly: record.readOnly.map(Self.readOnlyStatus))
+    }
+
+    /// The read-only switch as status shows it (ofs-5uz.32).
+    static func readOnlyStatus(_ readOnly: AttachmentLedger.ReadOnlyRecord) -> SessionStatus.ReadOnly {
+        SessionStatus.ReadOnly(
+            since: readOnly.since, turnedOnBy: readOnly.source.rawValue, layers: readOnly.layers.map { $0.active.map(\.rawValue) },
+            missingLayers: readOnly.layers.flatMap { layers in
+                layers.missing.isEmpty ? nil : layers.missing.map { SessionStatus.ReadOnly.MissingLayer(layer: $0.layer.rawValue, reason: $0.reason) }
+            })
     }
 
     private func browser(of record: AttachmentLedger.SessionRecord) async -> (SessionStatus.Browser?, String?) {

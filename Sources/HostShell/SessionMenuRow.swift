@@ -2,7 +2,8 @@ import Foundation
 
 /// What a session in the menubar list is doing, shown as the badge on its row.
 ///
-/// Only the badges the registry can tell today are produced: `driving`, `idle`, `needsYou`, `detached`,
+/// Only the badges the registry can tell today are produced: `driving`, `idle`, `needsYou` (a call waiting for the person,
+/// such as a login's first fill waiting for their approval, ofs-ml8.8), `detached`,
 /// `paused` (ofs-ml8.13) and `shown` (ofs-ml8.3). `suspended` and `unloaded` need the engine's hosting state, `waitingForApproval`
 /// needs the 1Password approval (ofs-ml8.7) and `optedOut` needs the opt-out action (ofs-ml8.9);
 /// each later task supplies its own input and the row already knows its wording.
@@ -20,6 +21,53 @@ public enum SessionBadge: String, CaseIterable, Sendable, Equatable {
     /// The person is looking at the session in a window they opened from its row (ofs-ml8.3): the agent's actions on it are
     /// refused until the window closes.
     case shown
+}
+
+/// A question one of the session's calls waits on the person for (ofs-ml8.8), shown beneath the session's row with its
+/// answers: for a login's first fill in the session, "Use the login "GitHub" on https://github.com?" with Allow for This
+/// Session and Deny. The app makes it from the tool layer's pending approval; the shell only shows it and reports the
+/// person's choice.
+public struct SessionApprovalRow: Sendable, Equatable {
+    /// An answer the person can choose, as a menu item.
+    public enum Choice: String, Sendable, Equatable, CaseIterable {
+        case allowOnce = "allow_once"
+        case allowForSession = "allow_for_session"
+        case deny
+
+        /// The menu item's title.
+        public var title: String {
+            switch self {
+            case .allowOnce: "Allow Once"
+            case .allowForSession: "Allow for This Session"
+            case .deny: "Deny"
+            }
+        }
+
+        /// The menu item's tooltip: what choosing it does.
+        public var toolTip: String {
+            switch self {
+            case .allowOnce: "Allow this request only. Offstage asks again the next time."
+            case .allowForSession: "Allow this, and the same request again until this Claude session ends."
+            case .deny: "Refuse. The agent's call fails and nothing is done."
+            }
+        }
+    }
+
+    /// The pending approval's id, which the answer names.
+    public var id: Int
+    /// The question, one line.
+    public var prompt: String
+    /// The line beneath it, nil when there is none.
+    public var detail: String?
+    /// The answers, in order.
+    public var choices: [Choice]
+
+    public init(id: Int, prompt: String, detail: String? = nil, choices: [Choice] = [.allowForSession, .deny]) {
+        self.id = id
+        self.prompt = prompt
+        self.detail = detail
+        self.choices = choices
+    }
 }
 
 /// The facts of one session that the menu row is made from.
@@ -40,12 +88,19 @@ public struct SessionMenuFacts: Sendable, Equatable {
     public var canReveal: Bool
     /// Whether the person is looking at the session in a window now (ofs-ml8.3).
     public var isRevealed: Bool
+    /// Whether the session is read-only (ofs-5uz.32): its pages' writes are refused until the person turns it off.
+    public var isReadOnly: Bool
+    /// The questions the session's calls wait on the person for (ofs-ml8.8), oldest first.
+    public var approvals: [SessionApprovalRow]
 
     public init(
         claudeSessionID: String, sessionName: String? = nil, projectFolder: String, profile: String, tabTitle: String? = nil,
         isDetached: Bool = false, keepUntil: Date? = nil, callsWorking: Int = 0, callsWaitingForHuman: Int = 0,
-        isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false
+        isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false, isReadOnly: Bool = false,
+        approvals: [SessionApprovalRow] = []
     ) {
+        self.isReadOnly = isReadOnly
+        self.approvals = approvals
         self.isPaused = isPaused
         self.canReveal = canReveal
         self.isRevealed = isRevealed
@@ -84,9 +139,21 @@ public struct SessionMenuRow: Sendable, Equatable {
     /// Whether the person is looking at the session in a reveal window now (ofs-ml8.3), whatever the badge says: `status`
     /// reports it (ofs-925).
     public let isRevealed: Bool
+    /// Whether the session is read-only (ofs-5uz.32). The subtitle then starts with `readOnlyLabel`, and the menu puts the
+    /// person's control to turn it off under the row (`SessionMenuItems`).
+    public let isReadOnly: Bool
+
+    /// The subtitle's first words for a read-only session.
+    public static let readOnlyLabel = "Read-only"
+
+    /// The questions shown beneath the row, each with its answers (ofs-ml8.8). A detached session shows none: no agent is
+    /// there to take the answer, and its calls give up at their time limit.
+    public let approvals: [SessionApprovalRow]
 
     public init(title: String, subtitle: String?, badge: SessionBadge, toolTip: String? = nil, claudeSessionID: String? = nil,
-                canReveal: Bool = false, isRevealed: Bool = false) {
+                canReveal: Bool = false, isRevealed: Bool = false, isReadOnly: Bool = false, approvals: [SessionApprovalRow] = []) {
+        self.isReadOnly = isReadOnly
+        self.approvals = approvals
         self.isRevealed = isRevealed
         self.title = title
         self.subtitle = subtitle
@@ -114,20 +181,23 @@ public struct SessionMenuRow: Sendable, Equatable {
         // A shown session can always be brought forward again, whatever its page does meanwhile.
         canReveal = facts.canReveal || facts.isRevealed
         isRevealed = facts.isRevealed
+        isReadOnly = facts.isReadOnly
+        approvals = facts.isDetached ? [] : facts.approvals
         let keptUntil = facts.isDetached
             ? facts.keepUntil.map { "kept until " + Self.keepUntilText($0, now: now, locale: locale, timeZone: timeZone) }
             : nil
-        let parts = [facts.tabTitle, keptUntil].compactMap { $0 }.filter { !$0.isEmpty }
+        let parts = [facts.isReadOnly ? Self.readOnlyLabel : nil, facts.tabTitle, keptUntil].compactMap { $0 }.filter { !$0.isEmpty }
         subtitle = parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// A detached session is shown as detached whatever it last did; a call waiting for the human
-    /// outranks everything else, because only it needs the person. A session the person is looking at says so next
+    /// A detached session is shown as detached whatever it last did; a call waiting for the human, or a question waiting
+    /// for the person's answer (ofs-ml8.8), outranks everything else, because only it needs the person. A session the
+    /// person is looking at says so next
     /// (ofs-ml8.3): its agent's actions are refused while it is shown, paused or not. While every session is paused an
     /// attached session says so, even with a call still finishing: no new action of its agent runs.
     private static func badge(for facts: SessionMenuFacts) -> SessionBadge {
         if facts.isDetached { return .detached }
-        if facts.callsWaitingForHuman > 0 { return .needsYou }
+        if facts.callsWaitingForHuman > 0 || !facts.approvals.isEmpty { return .needsYou }
         if facts.isRevealed { return .shown }
         if facts.isPaused { return .paused }
         return facts.callsWorking > 0 ? .driving : .idle

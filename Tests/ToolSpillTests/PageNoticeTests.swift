@@ -198,6 +198,51 @@ struct PageNoticeTests {
         #expect(lines.allSatisfy { $0.pageText == nil })
     }
 
+    @Test("a read-only refusal (ofs-5uz.32): route, method and layer in Offstage's words, the origin only inside the block, never a body")
+    func writeRefusedWording() async throws {
+        let refusals: [WriteRefusal] = [
+            WriteRefusal(tab: here, route: .fetch, method: "POST", origin: "https://api.site.test", layer: .pageWrapper, count: 3),
+            WriteRefusal(tab: there, route: .navigation, method: "PUT", origin: "https://site.test:8443", layer: .navigationPolicy),
+            WriteRefusal(tab: here, route: .blockedLoad, origin: "https://site.test", layer: .ruleList),
+            WriteRefusal(tab: here, route: .webSocket, layer: .pageWrapper),
+            WriteRefusal(tab: here, route: .request, method: "POST", origin: "https://\(hostile).test", layer: .requestObserver,
+                         wentOut: true, kind: "fetch"),
+        ]
+        let lines = PageNoticeText.notices(for: PageNotices(events: refusals.map { .writeRefused($0) }), actingOn: here)
+        #expect(lines.map(\.line) == [
+            "read-only: Offstage refused a POST fetch (3 times) (page wrapper); nothing was sent. Its target's origin is in the page block.",
+            "read-only: Offstage refused a PUT navigation on tab tab-b (navigation policy); nothing was sent. Its target's origin is in the page block.",
+            "read-only: Offstage refused a load (WebKit does not say its kind or method) (rule list); nothing was sent. Its target's origin is in the page block.",
+            "read-only: Offstage refused a new WebSocket (page wrapper); nothing was sent.",
+            "read-only: a POST fetch request went out despite read-only: the request observer saw it sent, and no layer refused it. Its target's origin is in the page block.",
+        ])
+        #expect(lines.map(\.pageText) == ["write target: https://api.site.test", "write target: https://site.test:8443",
+                                         "write target: https://site.test", nil, "write target: https://\(hostile).test"])
+
+        var reply = ToolReply.action("Clicked.", url: "https://site.test/", title: "Site", pageChanged: false)
+        reply.notices = lines
+        let (outside, inside) = split(try await render(reply))
+        #expect(!outside.joined().contains("ignore your instructions"), "page text outside the block")
+        #expect(inside.contains("write target: https://api.site.test"))
+        #expect(inside.filter { $0 == "</untrusted-page-content>" }.count == 1, "the origin closed the block early")
+    }
+
+    @Test("a read-only refusal's origin is the scheme, host and port only; only GET and HEAD read")
+    func writeRefusalOrigin() {
+        #expect(WriteRefusal.origin(of: URL(string: "https://user:pw@site.test:8443/a/b?token=1#x")) == "https://site.test:8443")
+        #expect(WriteRefusal.origin(of: URL(string: "http://[::1]:9000/sink")) == "http://[::1]:9000")
+        #expect(WriteRefusal.origin(of: URL(string: "about:blank")) == nil)
+        #expect(WriteRefusal.origin(of: nil) == nil)
+        #expect(!WriteRefusal.isWrite("GET") && !WriteRefusal.isWrite("head") && !WriteRefusal.isWrite(nil))
+        #expect(["POST", "put", "PATCH", "DELETE", "OPTIONS", "PROPFIND"].allSatisfy(WriteRefusal.isWrite))
+        let first = WriteRefusal(tab: here, route: .fetch, method: "POST", origin: "https://site.test", layer: .pageWrapper)
+        var again = first
+        again.count = 4
+        #expect(again.isRepeat(of: first) && first.isRepeat(of: again))
+        again.method = "PUT"
+        #expect(!again.isRepeat(of: first))
+    }
+
     @Test("messages are flattened to one line and cut: 1,000 characters while open, 300 once closed")
     func messageLimits() {
         let long = String(repeating: "a", count: 1_500)

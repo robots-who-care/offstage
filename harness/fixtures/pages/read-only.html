@@ -1,0 +1,116 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Fixture read-only</title></head><body>
+<h1>Read-only routes</h1>
+<p>Every way this page can send a write, one call each on <code>window.__readOnly</code>, for the read-only switch's tests. Each call answers what the page saw: an error, an API that is not there, or the answer of a request that went out. Every target is <code>read-only-sink.html</code> on this server with a <code>route</code> query naming the route, so a test reads what reached the server from its log. <code>?peer=&lt;origin&gt;</code> names the other origin for the cross-origin frame; <code>?auto=post</code> submits the POST form with <code>submit()</code> on load (the frame routes); <code>?ws=&lt;url&gt;</code> names the WebSocket server. No select, picker, dialog or clipboard.</p>
+<form id="post-form" method="post" action="/read-only-sink.html?route=form-post"><input name="field" value="write"><button id="post-submit" type="submit">Post</button></form>
+<form id="get-form" method="get" action="/read-only-sink.html"><input name="route" value="form-get"><button id="get-submit" type="submit">Get</button></form>
+<form id="blank-form" method="post" target="_blank" action="/read-only-sink.html?route=form-post-blank"><input name="field" value="write"></form>
+<form id="redirect-form" method="post" action="/redirect?status=307&amp;to=%2Fread-only-sink.html%3Froute%3Dform-post-307"><input name="field" value="write"></form>
+<p><a id="ping-link" href="/read-only-sink.html?route=ping-nav" ping="/read-only-sink.html?route=ping">Ping</a></p>
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const sink = (route) => '/read-only-sink.html?route=' + encodeURIComponent(route);
+  const body = 'field=write';
+  const failure = (e) => ({error: (e && e.name ? e.name + ': ' : '') + String(e && e.message !== undefined ? e.message : e)});
+  const within = (promise, ms, label) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve({timedOut: label}), ms))]);
+  const absent = (name) => typeof globalThis[name] !== 'function';
+
+  window.__readOnly = {
+    apis() {
+      return {sendBeacon: typeof navigator.sendBeacon, WebSocket: typeof window.WebSocket, WebTransport: typeof window.WebTransport,
+              RTCPeerConnection: typeof window.RTCPeerConnection, serviceWorker: 'serviceWorker' in navigator,
+              Worker: typeof window.Worker, SharedWorker: typeof window.SharedWorker};
+    },
+    async fetchWith(method) {
+      const reads = method === 'GET' || method === 'HEAD';
+      try {
+        const answer = await fetch(sink('fetch-' + method.toLowerCase()), {method, body: reads ? undefined : body});
+        return {status: answer.status};
+      } catch (e) { return failure(e); }
+    },
+    xhrWith(method) {
+      return within(new Promise((resolve) => {
+        try {
+          const request = new XMLHttpRequest();
+          request.open(method, sink('xhr-' + method.toLowerCase()));
+          request.onload = () => resolve({status: request.status});
+          request.onerror = () => resolve({error: 'network error'});
+          request.send(method === 'GET' ? null : body);
+        } catch (e) { resolve(failure(e)); }
+      }), 5000, 'xhr');
+    },
+    beacon() {
+      if (typeof navigator.sendBeacon !== 'function') return {absent: true};
+      try { return {queued: navigator.sendBeacon(sink('beacon'), body)}; } catch (e) { return failure(e); }
+    },
+    socket() {
+      if (absent('WebSocket')) return {absent: true};
+      let socket;
+      try { socket = new WebSocket(params.get('ws') || 'ws://127.0.0.1:9/socket'); } catch (e) { return failure(e); }
+      return within(new Promise((resolve) => {
+        socket.onopen = () => { resolve({opened: true}); socket.close(); };
+        socket.onerror = () => resolve({opened: false, error: 'socket error'});
+      }), 4000, 'socket');
+    },
+    worker() {
+      if (absent('Worker')) return {absent: true};
+      let worker;
+      try { worker = new Worker('/read-only-worker.js'); } catch (e) { return failure(e); }
+      return within(new Promise((resolve) => {
+        worker.onmessage = (event) => resolve({started: true, said: String(event.data)});
+        worker.onerror = () => resolve({started: false, error: 'worker error'});
+        worker.postMessage('hello');
+      }), 4000, 'worker');
+    },
+    sharedWorker() {
+      if (absent('SharedWorker')) return {absent: true};
+      try { new SharedWorker('/read-only-worker.js'); return {started: true}; } catch (e) { return failure(e); }
+    },
+    async serviceWorker() {
+      if (!('serviceWorker' in navigator)) return {absent: true};
+      try { await navigator.serviceWorker.register('/read-only-worker.js'); return {registered: true}; } catch (e) { return failure(e); }
+    },
+    rtc() {
+      if (absent('RTCPeerConnection')) return {absent: true};
+      try { new RTCPeerConnection(); return {made: true}; } catch (e) { return failure(e); }
+    },
+    webTransport() {
+      if (absent('WebTransport')) return {absent: true};
+      try { new WebTransport('https://127.0.0.1:9/transport'); return {made: true}; } catch (e) { return failure(e); }
+    },
+    eventSource() {
+      if (absent('EventSource')) return {absent: true};
+      const source = new EventSource('/events?route=event-source');
+      return within(new Promise((resolve) => {
+        source.onopen = () => { resolve({opened: true}); source.close(); };
+        source.onerror = () => { resolve({opened: false}); source.close(); };
+      }), 4000, 'event source');
+    },
+    requestSubmit() {
+      try { document.getElementById('post-form').requestSubmit(); return {submitted: true}; } catch (e) { return failure(e); }
+    },
+    submit() {
+      try { document.getElementById('post-form').submit(); return {submitted: true}; } catch (e) { return failure(e); }
+    },
+    pristineFrameFetch() {
+      const frame = document.createElement('iframe');
+      document.body.append(frame);
+      return frame.contentWindow.fetch(sink('pristine-frame-fetch'), {method: 'POST', body})
+        .then((answer) => ({status: answer.status}), failure);
+    },
+    crossOriginFrame() {
+      const peer = params.get('peer');
+      if (!peer) return {error: 'no peer origin'};
+      const frame = document.createElement('iframe');
+      frame.src = peer + '/read-only.html?auto=post';
+      return within(new Promise((resolve) => { frame.onload = () => resolve({framed: true}); document.body.append(frame); }), 5000, 'frame');
+    },
+    ping() {
+      document.getElementById('ping-link').click();
+      return {clicked: true};
+    },
+  };
+  if (params.get('auto') === 'post') addEventListener('load', () => document.getElementById('post-form').submit());
+})();
+</script>
+</body></html>

@@ -40,11 +40,17 @@ public struct TabsTool: ToolRunning {
         let others = peers.isEmpty ? ""
             : " Other sessions on this profile: \(peers.map(\.words).joined(separator: ", "))." + ProfilePeer.namesNote(for: peers)
         let named = ownName + others
-        guard !entries.isEmpty else { return .note("There are no open tabs. Navigate, or open one with action new." + named) }
+        // The mode (ofs-5uz.32), on its own line: a session turned read-only says so on every list.
+        let mode = await (tabs as? any ReadOnlySwitching)?.readOnlyStatus(for: caller).map { [ReadOnlyText.listLine($0)] } ?? []
+        guard !entries.isEmpty else {
+            return ToolReply(outcome: "There are no open tabs. Navigate, or open one with action new." + named, details: mode)
+        }
         let current = entries.first(where: \.isCurrent)?.id
         let outcome = "\(entries.count) open tab\(entries.count == 1 ? "" : "s")."
             + (current.map { " Current: \($0)." } ?? "") + named
-        return .content(outcome, url: nil, title: nil, body: entries.map(Self.line(for:)).joined(separator: "\n"))
+        var reply = ToolReply.content(outcome, url: nil, title: nil, body: entries.map(Self.line(for:)).joined(separator: "\n"))
+        reply.details = mode
+        return reply
     }
 
     private func open(for caller: CallerIdentity, url: String?) async throws -> ToolReply {

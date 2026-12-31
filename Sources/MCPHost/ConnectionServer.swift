@@ -47,15 +47,18 @@ struct ConnectionServerFactory: Sendable {
     }
 
     /// One call: counted against the caller's session, and holding the activity while it runs. Each step a steps call
-    /// starts is counted too (`StepCallObserver`, ofs-5uz.10), inside the steps call's one activity.
+    /// starts is counted too (`StepCallObserver`, ofs-5uz.10), inside the steps call's one activity. A call that waits for
+    /// the person (an approval, ofs-ml8.8) says so through `HumanWait`, and is counted as waiting for the human meanwhile.
     private func run(_ original: ToolCall) async throws -> CallTool.Result {
         let call = withCurrentSession(original)
         let mode = await hostingMode?(call.caller.claudeSessionID) ?? SessionRegistry.noBrowserMode
         // A fixed-time wait is counted as `wait_fixed` instead of `wait` (ofs-vhe.20), so the total stays one per call.
         ledger.recordCall(tool: ToolCallCount.key(for: call), mode: mode, connectionID: call.caller.connectionID)
-        return try await activity.hold(for: "\(call.tool.rawValue) call", session: call.caller.claudeSessionID) { _ in
-            try await StepCallObserver.$current.withValue({ step in await recordStep(step) }) {
-                try await handler.handle(call)
+        return try await activity.hold(for: "\(call.tool.rawValue) call", session: call.caller.claudeSessionID) { held in
+            try await HumanWait.$mark.withValue({ waiting in held.setWaitingForHuman(waiting) }) {
+                try await StepCallObserver.$current.withValue({ step in await recordStep(step) }) {
+                    try await handler.handle(call)
+                }
             }
         }
     }

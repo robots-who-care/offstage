@@ -41,6 +41,10 @@ public final class HostShell {
     private var pauseSwitch: PauseSwitch?
     /// What choosing a session row does (ofs-ml8.3): the app's reveal; nil until the app sets it.
     private var revealHandler: (@MainActor (String) -> Void)?
+    /// What a read-only session's Turn Off Read-Only does (ofs-5uz.32): the app's turn-off; nil until the app sets it.
+    private var readOnlyOffHandler: (@MainActor (String) -> Void)?
+    /// What choosing an answer under a session's question does (ofs-ml8.8): the app's approvals; nil until the app sets it.
+    private var approvalHandler: (@MainActor (Int, SessionApprovalRow.Choice) -> Void)?
     /// Told when the person has nothing of Offstage's open any more (`setPersonIdleHandler`, ofs-y16).
     private var personIdleHandler: (@MainActor () -> Void)?
     /// The dev switch that can make a reopen count the icon as hidden (ofs-wfs): `auto` until the dev hook says otherwise,
@@ -148,6 +152,8 @@ public final class HostShell {
         }
         statusItem?.onSettings = { [weak self] in self?.showSettings() }
         statusItem?.onRevealSession = revealHandler
+        statusItem?.onTurnOffReadOnly = readOnlyOffHandler
+        statusItem?.onAnswerApproval = approvalHandler
         statusItem?.onQuit = { [weak self] in self?.requestQuit() }
         statusItem?.onSetPaused = { [weak self] paused in self?.setAllSessionsPaused(paused) }
         refreshStatusIcon()
@@ -249,6 +255,20 @@ public final class HostShell {
     public func setRevealHandler(_ handler: @escaping @MainActor (String) -> Void) {
         revealHandler = handler
         statusItem?.onRevealSession = handler
+    }
+
+    /// Tells the shell what a read-only session's Turn Off Read-Only item does (ofs-5uz.32): the app's turn-off of that
+    /// session, with its Claude session id. Only the person's choice in the menu reaches it.
+    public func setReadOnlyOffHandler(_ handler: @escaping @MainActor (String) -> Void) {
+        readOnlyOffHandler = handler
+        statusItem?.onTurnOffReadOnly = handler
+    }
+
+    /// Tells the shell what choosing an answer under a session's question does (ofs-ml8.8): the app's answer to that
+    /// approval, with its id and the choice. Only the person's choice reaches it; the menu follows the change at once.
+    public func setApprovalHandler(_ handler: @escaping @MainActor (Int, SessionApprovalRow.Choice) -> Void) {
+        approvalHandler = handler
+        statusItem?.onAnswerApproval = handler
     }
 
     /// Shows a session's page in its reveal window (`PersonWindowCoordinator.showReveal`), or brings the open one forward.

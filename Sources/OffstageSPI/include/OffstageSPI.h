@@ -200,6 +200,23 @@ OFFSTAGE_SPI_MIRRORS_PROTOCOL(_WKResourceLoadDelegate)
                 response:(nullable NSURLResponse *)response;
 @end
 
+#pragma mark - Content rule list actions (macOS 11.0+)
+
+// What a content rule list did to one load (_WKContentRuleListAction.h). WebKit reports it to the navigation delegate's
+// private callback below for each load a list blocked: documents, fetch and XHR, a worker's fetch, pings and beacons,
+// in popups too; never for a blocked WebSocket, a blocked worker script or a service worker's own fetch (measured on
+// macOS 27.3, WebKit 22626.1.17.11.7). The read-only switch (ofs-5uz.32) tells the agent about each load its own list
+// blocked. The callback names the list and the URL, not the method or the kind of load.
+@interface _WKContentRuleListAction : NSObject
+@property (nonatomic, readonly) BOOL blockedLoad;
+@end
+
+OFFSTAGE_SPI_MIRRORS_PROTOCOL(WKNavigationDelegatePrivate)
+@protocol OffstageNavigationDelegate <WKNavigationDelegate>
+@optional
+- (void)_webView:(WKWebView *)webView contentRuleListWithIdentifier:(NSString *)identifier performedAction:(_WKContentRuleListAction *)action forURL:(NSURL *)url;
+@end
+
 #pragma mark - History (long-standing)
 
 OFFSTAGE_SPI_MIRRORS_PROTOCOL(WKHistoryDelegatePrivate)
@@ -330,11 +347,15 @@ OFFSTAGE_SPI_PRESENCE_ONLY(WKWebView, _activePopupButtonCell)
 #pragma mark - Preferences, configuration and data store
 
 // One of WebKit's feature flags (_WKFeature.h, macOS 13.3+), found by its key in +[WKPreferences _features]
-// and switched per preferences object below. Offstage switches one, DOMPasteAccessRequestsEnabled (internal,
-// on by default for mac: UnifiedWebPreferences.yaml), off on every web view (ofs-vhe.34). With it off,
+// and switched per preferences object below. Offstage switches DOMPasteAccessRequestsEnabled (internal,
+// on by default for mac: UnifiedWebPreferences.yaml) off on every web view (ofs-vhe.34). With it off,
 // LocalFrame::requestDOMPasteAccess refuses before it asks the app, so navigator.clipboard.read and readText
 // reject with NotAllowedError (Clipboard.cpp), and WebViewImpl::requestDOMPasteAccess never builds its native
 // Paste menu, which it would pop up at the pointer with +[NSMenu popUpContextMenu:withEvent:forView:].
+// The read-only switch (ofs-5uz.32) turns six more off before a view's first load: ServiceWorkersEnabled,
+// BeaconAPIEnabled, WebSocketEnabled, WebTransportEnabled, PeerConnectionEnabled and SharedWorkerEnabled, which
+// removes navigator.serviceWorker, sendBeacon, WebSocket, WebTransport, RTCPeerConnection and SharedWorker from the
+// page (measured: set on a page already loaded, they apply from the next document, except sendBeacon).
 @interface _WKFeature : NSObject
 @property (nonatomic, readonly, copy) NSString *key;
 @end

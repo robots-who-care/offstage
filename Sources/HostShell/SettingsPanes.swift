@@ -591,10 +591,13 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
             toolsTable.reloadData(forRowIndexes: [row], columnIndexes: IndexSet(integersIn: 0..<toolsTable.numberOfColumns))
             return
         }
+        // The entry's other settings (its read-only default) stay as they are.
+        var after = store.current.profiles[profile.storeKey] ?? ProfileToolSettings(name: profile.name)
+        after.name = profile.name
+        after.allowsEvaluate = allowed
         perform(ProfilesPaneChange(
             actionName: ProfilesPaneChange.Name.toolSwitch("Evaluate", on: allowed),
-            switches: [.init(storeKey: profile.storeKey, before: store.current.profiles[profile.storeKey],
-                             after: ProfileToolSettings(name: profile.name, allowsEvaluate: allowed))]))
+            switches: [.init(storeKey: profile.storeKey, before: store.current.profiles[profile.storeKey], after: after)]))
     }
 
     @objc func evaluateToggled(_ sender: NSButton) {

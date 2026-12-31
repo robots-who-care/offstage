@@ -15,9 +15,11 @@ public struct ToolRouter: ToolRunning {
     /// The runners of the tools that exist so far: `navigate`, `read`, `click`, `dialog`, `upload`, `fill`, `press`, `wait`,
     /// `evaluate`, `tabs`, `screenshot`, `console` and `pdf`, and `sign_in` and `fill_totp` when there is a credential provider (the app's,
     /// ofs-57v.8, .9).
-    /// The session registry is `tabs`: it finds tabs, names sessions and resolves each caller's profile policy.
+    /// The session registry is `tabs`: it finds tabs, names sessions and resolves each caller's profile policy. `approvals`
+    /// asks the person before a login's first fill in each Claude session (ofs-ml8.8; the app's `PersonApprovals`); without
+    /// it the credential tools fill without asking.
     public static func standard(engine: any BrowserEngine, tabs: any TabManaging & SessionNaming & ProfilePolicyResolving,
-                                credentials: (any CredentialProvider)? = nil,
+                                credentials: (any CredentialProvider)? = nil, approvals: (any PersonApproving)? = nil,
                                 extraUploadRoots: @escaping @Sendable (SessionID) -> [String] = { _ in [] }) -> ToolRouter {
         var runners: [V1Tool: any ToolRunning] = [
             .navigate: NavigateTool(engine: engine, tabs: tabs),
@@ -35,8 +37,8 @@ public struct ToolRouter: ToolRunning {
             .pdf: PDFTool(engine: engine, tabs: tabs),
         ]
         if let credentials {
-            runners[.signIn] = SignInTool(engine: engine, tabs: tabs, provider: credentials)
-            runners[.fillTotp] = TotpTool(engine: engine, tabs: tabs, provider: credentials)
+            runners[.signIn] = SignInTool(engine: engine, tabs: tabs, provider: credentials, approvals: approvals)
+            runners[.fillTotp] = TotpTool(engine: engine, tabs: tabs, provider: credentials, approvals: approvals)
         }
         return ToolRouter(runners)
     }

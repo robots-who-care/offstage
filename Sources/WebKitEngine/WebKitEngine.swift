@@ -278,6 +278,9 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     public func evaluate(_ script: String, arguments: [String: ScriptValue], world: ScriptWorld, repeatable: Bool, in tab: TabID,
                          timeout: Duration) async throws(EngineError) -> ScriptResult {
         let (session, target) = try lookup(tab)
+        // Read-only (ofs-5uz.32): the page wrapper does not reach an isolated world, so the agent's scripts are refused in
+        // both worlds.
+        if session.readOnly.isOn { throw .readOnly(.script) }
         if let lock = await session.fillLock(blocking: target, liftingSpentWithin: min(timeout, Self.filledFieldCheckLimit)) {
             throw .fillLocked(lock)
         }

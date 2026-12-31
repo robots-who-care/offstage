@@ -52,6 +52,16 @@ final class WebKitTab {
     private(set) var currentViewWasLive = false
     /// Set by `close`: a hosting switch that was waiting on the page stops before it touches the tab again.
     private(set) var isClosed = false
+    /// The session's read-only switch (ofs-5uz.32): the navigation policy, the popup backstop, the rule list's reports and
+    /// the observer backstop reach it through the tab's delegates and request tracker.
+    var readOnly: ReadOnlyMode? {
+        didSet {
+            navigationTracker.readOnly = readOnly
+            uiDelegate.readOnly = readOnly
+            let id = id
+            settle.requests.onSent = { [weak readOnly] event in readOnly?.requestSent(event, in: id) }
+        }
+    }
 
     /// A tab around a web view the factory built, either fresh or for a popup. `openedBy` is the tab
     /// whose page opened this one; a popup shares its opener's web content process.
@@ -232,8 +242,10 @@ final class WebKitTab {
     convenience init(id: TabID, dataStore: WKWebsiteDataStore, startsMuted: Bool, hosting: HostingMode,
                      lifecycle: (any TabLifecycleHandling)?, dialogHoldLimit: Duration = TabDialogs.defaultHoldLimit,
                      domPasteGate: @escaping WebViewFactory.DOMPasteGateStatus = { DOMPasteRefusal.ensureInstalled() },
+                     prepare: WebViewFactory.Preparation = { _ in },
                      sessionWindow: SessionWindow = SessionWindow(), emit: @escaping EventSink) throws(EngineError) {
-        let webView = try WebViewFactory.makeWebView(dataStore: dataStore, startsMuted: startsMuted, domPasteGate: domPasteGate)
+        let webView = try WebViewFactory.makeWebView(dataStore: dataStore, startsMuted: startsMuted, domPasteGate: domPasteGate,
+                                                     prepare: prepare)
         self.init(id: id, webView: webView, hosting: hosting, lifecycle: lifecycle, dialogHoldLimit: dialogHoldLimit,
                   sessionWindow: sessionWindow, emit: emit)
     }

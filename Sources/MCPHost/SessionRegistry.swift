@@ -47,7 +47,7 @@ public actor SessionRegistry {
     let engine: any BrowserEngine
     private let storage: ProfileStorage
     /// What each profile allows (ofs-5uz.7): read on every call that a profile can switch off.
-    private let policies: any ProfilePolicyProviding
+    let policies: any ProfilePolicyProviding
     /// Deletes the spill folder of a session that ended for good, and of a connection that ended; nil keeps every
     /// folder (tests that check no files).
     private let spill: (any SpillPruning)?
@@ -55,6 +55,10 @@ public actor SessionRegistry {
     /// Called after a session gets a new name, so the menubar can show it at once instead of at
     /// its next once-a-second refresh. Runs on the registry's actor; it must only schedule work.
     let sessionNamed: @Sendable () -> Void
+    /// Called with the Claude session id whenever `end` forgets a session (the `close` tool, expiry, the dev hook), before its
+    /// browser is unloaded: the app's approvals end the session's waiting questions and forget its allows (ofs-ml8.8). Runs
+    /// on the registry's actor; it must not wait.
+    let sessionEnded: @Sendable (String) -> Void
 
     private var creations: [String: Task<SessionID, any Error>] = [:]
     private var eventTasks: [String: Task<Void, Never>] = [:]
@@ -80,15 +84,16 @@ public actor SessionRegistry {
     /// every call; every profile allows everything by default. `detachedRetention` is how long a detached session is
     /// kept, read at each detach (24 h by default; the app reads the Settings window's keep time, ofs-ml8.19). `spill`
     /// deletes a session's spill folder when it ends for good (`end`) and a connection's when it ends
-    /// (`connectionEnded`); without one, nothing is deleted.
+    /// (`connectionEnded`); without one, nothing is deleted. `sessionEnded` is told each session `end` forgets.
     public init(engine: any BrowserEngine, policies: any ProfilePolicyProviding = StandardProfilePolicies(),
                 profiles: any SessionProfileResolving = ProfileSelector(),
                 storage: ProfileStorage = ProfileStorage(),
                 detachedRetention: @escaping @Sendable () -> TimeInterval = { SessionRegistry.defaultDetachedRetention },
                 spill: (any SpillPruning)? = nil,
-                sessionNamed: @escaping @Sendable () -> Void = {}) {
+                sessionNamed: @escaping @Sendable () -> Void = {},
+                sessionEnded: @escaping @Sendable (String) -> Void = { _ in }) {
         self.init(engine: engine, ledger: AttachmentLedger(profiles: profiles, detachedRetention: detachedRetention),
-                  storage: storage, policies: policies, spill: spill, sessionNamed: sessionNamed)
+                  storage: storage, policies: policies, spill: spill, sessionNamed: sessionNamed, sessionEnded: sessionEnded)
     }
 
     init(
@@ -97,7 +102,8 @@ public actor SessionRegistry {
         storage: ProfileStorage = ProfileStorage(),
         policies: any ProfilePolicyProviding = StandardProfilePolicies(),
         spill: (any SpillPruning)? = nil,
-        sessionNamed: @escaping @Sendable () -> Void = {}
+        sessionNamed: @escaping @Sendable () -> Void = {},
+        sessionEnded: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.engine = engine
         self.ledger = ledger
@@ -106,6 +112,7 @@ public actor SessionRegistry {
         self.spill = spill
         self.now = ledger.now
         self.sessionNamed = sessionNamed
+        self.sessionEnded = sessionEnded
     }
 
     /// The sessions as the menubar and `status --json` read them. Never waits on the engine.
@@ -244,6 +251,7 @@ public actor SessionRegistry {
         devInputPins[claudeSessionID] = nil
         eventTasks.removeValue(forKey: claudeSessionID)?.cancel()
         guard let record = ledger.remove(claudeSessionID) else { return }
+        sessionEnded(claudeSessionID)
         if let session = record.engineSessionID { try? await engine.unload(session, depth: .terminateProcesses) }
         removeSpillFolder(forKey: claudeSessionID)
     }
@@ -418,6 +426,8 @@ public actor SessionRegistry {
         if let pin = devInputPins[claudeSessionID], let control = engine as? any SessionInputRouteControl {
             _ = try await control.pinInputRoute(pin.route, treatingAsMissing: pin.missing, for: session)
         }
+        // Read-only (ofs-5uz.32) goes on before any tab opens, so every view starts with its layers.
+        try await applyReadOnly(toNewBrowser: session, claudeSessionID: claudeSessionID)
         await watchEvents(of: session, claudeSessionID: claudeSessionID)
         return session
     }

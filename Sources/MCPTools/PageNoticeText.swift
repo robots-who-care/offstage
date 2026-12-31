@@ -126,6 +126,8 @@ public enum PageNoticeText {
             return dismissedChooser(chooser, reason, actingOn: tab)
         case .download(let report):
             return download(report, actingOn: tab)
+        case .writeRefused(let refusal):
+            return ReadOnlyText.notice(refusal, actingOn: tab)
         case .pageReloaded(let reloaded, .abandonedScriptCall(let seconds)):
             let place = reloaded == tab ? "on this tab" : "on tab \(reloaded)"
             return ReplyNotice(line: "The page \(place) was loaded again: a script call that had timed out was still running in it "

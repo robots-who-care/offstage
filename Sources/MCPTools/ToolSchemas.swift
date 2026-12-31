@@ -73,6 +73,7 @@ enum ToolSchemas {
         "tab": tab,
         "timeoutMs": timeout,
         "session_name": string(ToolText.sessionNameDescription),
+        "read_only": boolean(ReadOnlyText.argumentDescription),
     ])
 
     private static let read = object([

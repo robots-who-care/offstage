@@ -14,6 +14,9 @@ import Synchronization
 /// - **Which login.** With `item`, that item. Without it, the provider's candidates for the frame's origin that may have a
 ///   one-time code: none is `no_matching_item`; exactly one, with every account answering, is used; several (or one while an
 ///   account did not answer) are listed and nothing is typed.
+/// - **The person's approval** (ofs-ml8.8, `LoginApproval`): as sign_in's, and shared with it: before a login's first fill
+///   in a Claude session the call waits for the person's answer, asked before the provider reads the code, so a denial reads
+///   none; a login the session already allowed (for a sign-in, say) does not ask again.
 /// - **The code.** `BrowserEngine.fillSecret` (a `SecretFillRequest.oneTimeCode`) asks the provider for the code bound to the
 ///   frame's origin as it is then, and types it per key: one trusted keydown and keyup per digit, verified by reading the field
 ///   back. It is never pasted: with no key-press route (no key-press interaction on this Mac, or a field inside a frame, where
@@ -48,21 +51,28 @@ public struct TotpTool: ToolRunning {
     private let provider: any CredentialProvider
     private let matcher: any OriginMatching
     private let clock: any CredentialClock
+    /// Asks the person before a login's first fill in each Claude session (ofs-ml8.8); nil fills without asking (tests of
+    /// the fill itself).
+    private let approvals: (any PersonApproving)?
 
     public init(engine: any BrowserEngine, tabs: any TabResolving, provider: any CredentialProvider,
-                matcher: any OriginMatching = RegistrableDomainMatcher(), clock: any CredentialClock = SystemCredentialClock()) {
+                matcher: any OriginMatching = RegistrableDomainMatcher(), clock: any CredentialClock = SystemCredentialClock(),
+                approvals: (any PersonApproving)? = nil) {
         self.engine = engine
         self.tabs = tabs
         self.provider = provider
         self.matcher = matcher
         self.clock = clock
+        self.approvals = approvals
     }
 
     public func run(_ call: ToolCall) async throws -> ToolReply {
         let request = try Request.parse(call.arguments)
+        // A read-only session refuses a one-time code before the password manager is asked (ofs-5uz.32): it submits a form.
+        try await ReadOnlyCheck.refuse(.secretFill, for: call.caller, using: tabs)
         let tab = try await tabs.resolveTab(for: call.caller, requested: request.tab)
         let recorder = CodeProvider(provider, clock: clock)
-        let reply = await fillCode(request, on: tab, recorder: recorder)
+        let reply = await fillCode(request, on: tab, caller: call.caller, recorder: recorder)
         let codes = recorder.codes
         return await reply.withPageNotices(from: engine, for: tab).redacting(codes, quotedSpans: false)
     }
@@ -131,7 +141,7 @@ public struct TotpTool: ToolRunning {
         }
     }
 
-    private func fillCode(_ request: Request, on tab: TabTarget, recorder: CodeProvider) async -> ToolReply {
+    private func fillCode(_ request: Request, on tab: TabTarget, caller: CallerIdentity, recorder: CodeProvider) async -> ToolReply {
         // 1. The field's frame and its origin.
         let origin: CredentialOrigin
         let isMainFrame: Bool
@@ -190,6 +200,20 @@ public struct TotpTool: ToolRunning {
             item = possible[0].id
         }
         details.insert(SignInTool.loginLine(item: item, candidate: candidate), at: 0)
+
+        // The person's approval of the login's first fill in this Claude session, before the provider reads the code.
+        if let approvals {
+            switch await LoginApproval(approver: approvals).decide(
+                item: item, candidate: candidate, origin: origin, caller: caller, purpose: .oneTimeCode, provider: provider,
+                searchTimeout: Self.searchTimeout, details: details) {
+            case .fill(let line):
+                if let line { details.append(line) }
+            case .refuse(let reply):
+                return reply
+            case .searchFailed(let error):
+                return credentialFailure(error, details: details, doing: "finding the login to ask the person about")
+            }
+        }
 
         // 4. Type, submit and settle, inside one load watch.
         let engine = self.engine

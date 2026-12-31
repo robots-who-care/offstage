@@ -5,7 +5,8 @@ import AppKit
 /// Settings.
 ///
 /// Choosing a session row shows that session's page to the person in a window (ofs-ml8.3; `onRevealSession`), or brings
-/// the window forward when it is already shown. A row whose session has no page yet is dimmed.
+/// the window forward when it is already shown. A row whose session has no page yet is dimmed. A question a session's call
+/// waits on (ofs-ml8.8) follows its row, indented, with its answers (`onAnswerApproval`).
 ///
 /// Pause All Sessions is one item whose title changes: it reads Resume All Sessions while every session is paused, and
 /// its VoiceOver label and tooltip follow the title. Choosing it asks for the state its title names (`onSetPaused`), so a
@@ -52,6 +53,8 @@ public final class StatusMenu {
     private let pauseAction = MenuClosureAction()
     private var setPaused: (@MainActor (Bool) -> Void)?
     private var revealSession: (@MainActor (String) -> Void)?
+    private var turnOffReadOnly: (@MainActor (String) -> Void)?
+    private var answerApproval: (@MainActor (Int, SessionApprovalRow.Choice) -> Void)?
 
     public init() {
         menu = NSMenu(title: Self.title)
@@ -129,6 +132,30 @@ public final class StatusMenu {
         }
     }
 
+    /// What choosing a read-only session's Turn Off Read-Only does (ofs-5uz.32): `HostShell` points it at the app's turn-off,
+    /// with the row's Claude session id. Unset, read-only rows have no such item. Setting it rebuilds the rows showing now.
+    public var onTurnOffReadOnly: (@MainActor (String) -> Void)? {
+        get { turnOffReadOnly }
+        set {
+            turnOffReadOnly = newValue
+            let rows = sessionRows ?? []
+            sessionRows = nil
+            showSessions(rows)
+        }
+    }
+
+    /// What choosing an answer under a session's question does (ofs-ml8.8): `HostShell` points it at the app's approvals,
+    /// with the question's id and the choice. Unset, the answers are dimmed. Setting it rebuilds the rows showing now.
+    public var onAnswerApproval: (@MainActor (Int, SessionApprovalRow.Choice) -> Void)? {
+        get { answerApproval }
+        set {
+            answerApproval = newValue
+            let rows = sessionRows ?? []
+            sessionRows = nil
+            showSessions(rows)
+        }
+    }
+
     /// What choosing Settings… does: `HostShell` points it at `PersonWindowCoordinator.showSettings()`.
     public var onSettings: (@MainActor () -> Void)? {
         get { settingsAction.body }
@@ -151,17 +178,31 @@ public final class StatusMenu {
     public func showSessions(_ rows: [SessionMenuRow]) {
         guard rows != sessionRows else { return }
         sessionRows = rows
-        for item in menu.items where item.tag == Self.sessionItemTag { menu.removeItem(item) }
+        for item in menu.items where item.tag == Self.sessionItemTag || item.tag == SessionMenuItems.approvalItemTag {
+            menu.removeItem(item)
+        }
         // The rows call through the menu, so a handler set later reaches rows built before it.
         var choose: (@MainActor (String) -> Void)?
         if revealSession != nil {
             choose = { [weak self] claudeSessionID in self?.revealSession?(claudeSessionID) }
         }
-        for (offset, item) in SessionMenuItems.items(for: rows, choose: choose).enumerated() {
-            item.tag = Self.sessionItemTag
+        var turnOff: (@MainActor (String) -> Void)?
+        if turnOffReadOnly != nil {
+            turnOff = { [weak self] claudeSessionID in self?.turnOffReadOnly?(claudeSessionID) }
+        }
+        var answer: (@MainActor (Int, SessionApprovalRow.Choice) -> Void)?
+        if answerApproval != nil {
+            answer = { [weak self] id, choice in self?.answerApproval?(id, choice) }
+        }
+        for (offset, item) in SessionMenuItems.items(for: rows, choose: choose, answer: answer, turnOffReadOnly: turnOff).enumerated() {
+            // A question's items keep their own tag; every other item is the session list's.
+            if item.tag != SessionMenuItems.approvalItemTag { item.tag = Self.sessionItemTag }
             menu.insertItem(item, at: Self.firstSessionIndex + offset)
         }
     }
+
+    /// Titles of the items of the sessions' questions and their answers (ofs-ml8.8), in order.
+    var approvalTitles: [String] { menu.items.filter { $0.tag == SessionMenuItems.approvalItemTag }.map(\.title) }
 
     /// Titles of the top-level items; separators appear as "-", the icon row as `StatusMenuActionRow.itemTitle`, and
     /// the hidden items by their titles.

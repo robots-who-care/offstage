@@ -7,6 +7,8 @@ import OffstageEngine
 extension SessionRegistry: SessionCallGate {
     public nonisolated func admit(_ caller: CallerIdentity) async throws {
         if let problem = ledger.profileProblem(of: caller) { throw SessionRefusal(message: problem.message) }
+        // The profile's read-only default (ofs-5uz.32) applies before the session's first call runs.
+        if let claudeSessionID = caller.claudeSessionID { applyReadOnlyDefault(claudeSessionID) }
     }
 
     public nonisolated func takeNotices(for caller: CallerIdentity) async -> [String] {

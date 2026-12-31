@@ -13,6 +13,12 @@ first box, reached from another). A submit asks the fixture server (/api/totp-ch
 for this period or a neighbor; the page then goes to <page>?verified=1. With the fixture provider a case checks that, and
 that no code (this period's or a neighbor's) is in any reply, the helper's trace or log, or the session's spill folder.
 
+Each call answers its own question: before a login's first fill in a Claude session the app asks the person (ofs-ml8.8),
+so `sign_in` and `fill_totp` here answer through the dev hook (`offstage-mcp --dev-approval`) while the call runs, as
+the menu's Allow for This Session does. sign-in-first-fill-approval and first-fill-approval-ends check the question
+itself: the menu row and its answers (read through `status --json`, the menu never opened), the icon, denial, allow, a
+second session, an id that is not the frame's, a pause and the session's end.
+
 The page is harness/fixtures/pages/sign-in.html on both fixture origins: 127.0.0.1, where the fixture provider has two
 logins (login-a, login-b), and localhost, where it has one (totp). A submit posts the two values to the fixture server,
 which names the creds.json item they match, and the page goes to sign-in.html?signed-in=<item>; so with the fixture
@@ -27,7 +33,9 @@ import json
 import os
 import re
 import sys
+import threading
 import time
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -44,8 +52,42 @@ MARKER_OPEN = "<untrusted-page-content>"
 SIGN_IN_TIMEOUT = 150  # the provider's 60 s approval window for each field, and the settle
 
 
-def sign_in(helper, **arguments):
-    return Reply(helper.call("sign_in", arguments, timeout=SIGN_IN_TIMEOUT))
+APPROVAL_POLL_S = 0.1  # between the dev hook's answers while a credential call runs
+
+
+def answered_call(ctx, helper, tool, arguments, timeout, answer="allow"):
+    """Calls `tool` while a thread answers each question the call asks the person (a login's first fill in a Claude session,
+    ofs-ml8.8) through the dev hook: `allow` as the menu's Allow for This Session, `deny` as its Deny. Returns the reply and
+    the choices given, in order; a call that asks nothing (a login the session allows, a listing, a refusal before the
+    fill) is answered nothing. An error from the dev hook fails the case."""
+    stop = threading.Event()
+    given, problems = [], []
+
+    def answer_questions():
+        while not stop.is_set():
+            answered = ctx.scenarios.dev_approval(helper.session, answer)
+            if "error" in answered:
+                problems.append(answered["error"])
+                return
+            if answered.get("answered"):
+                given.append(answered.get("choice"))
+            stop.wait(APPROVAL_POLL_S)
+
+    thread = threading.Thread(target=answer_questions, daemon=True)
+    thread.start()
+    try:
+        reply = Reply(helper.call(tool, arguments, timeout=timeout))
+    finally:
+        stop.set()
+        thread.join(timeout=60)
+    ctx.expect(not problems, f"the approval dev hook failed: {problems[0] if problems else ''}")
+    return reply, given
+
+
+def sign_in(ctx, helper, answer="allow", **arguments):
+    """sign_in, with each first-fill question answered as `answer` (`answered_call`)."""
+    reply, _ = answered_call(ctx, helper, "sign_in", arguments, SIGN_IN_TIMEOUT, answer)
+    return reply
 
 
 def navigate(ctx, helper, url):
@@ -132,12 +174,12 @@ def tool_sign_in(ctx):
     ensure_fixture_server()
     helper = ctx.helper()
     navigate(ctx, helper, f"{ORIGIN}/{PAGE}")
-    listed = sign_in(helper)
+    listed = sign_in(ctx, helper)
     ids = candidate_ids(listed)
     ctx.expect(not listed.is_error and listed.outcome.startswith("choose a login: 2 saved logins match"), f"{listed.text}")
     ctx.expect(len(ids) == 2, f"two candidates, got {ids}")
     chosen = ids[0] if ids else "fixture/login-a"
-    signed = sign_in(helper, item=chosen)
+    signed = sign_in(ctx, helper, item=chosen)
     ctx.expect(not signed.is_error, f"{signed.text}")
     ctx.expect("pressed Enter in the password field to submit. The page then loaded a new page." in signed.outcome, f"{signed.outcome}")
     ctx.expect(f'login: item "{chosen}"' in outside(signed), f"{outside(signed)}")
@@ -152,7 +194,7 @@ def sign_in_match(ctx):
     ensure_fixture_server()
     helper = ctx.helper()
     navigate(ctx, helper, f"{LOCAL_ORIGIN}/{PAGE}")
-    reply = sign_in(helper)
+    reply = sign_in(ctx, helper)
     ctx.expect(not reply.is_error and reply.outcome.startswith("Filled the username and the password of the saved login"), f"{reply.text}")
     ctx.expect("The page then loaded a new page." in reply.outcome, f"{reply.outcome}")
     ctx.expect(f"frame origin: {LOCAL_ORIGIN}" in outside(reply), f"{outside(reply)}")
@@ -166,14 +208,14 @@ def sign_in_candidates(ctx):
     ensure_fixture_server()
     helper = ctx.helper()
     navigate(ctx, helper, f"{ORIGIN}/{PAGE}")
-    listed = sign_in(helper)
+    listed = sign_in(ctx, helper)
     ids = candidate_ids(listed)
     ctx.expect(not listed.is_error and len(ids) == 2, f"{listed.text}")
     ctx.expect(all("one-time code: " in line for line in outside(listed) if line.startswith("login ")), f"{outside(listed)}")
     events, submits = field_events(helper)
     ctx.expect(events == 0 and submits == 0, f"listing typed into the page: {events} field events, {submits} submits")
     chosen = ids[1] if len(ids) > 1 else "fixture/login-b"
-    signed = sign_in(helper, item=chosen)
+    signed = sign_in(ctx, helper, item=chosen)
     ctx.expect(not signed.is_error and "The page then loaded a new page." in signed.outcome, f"{signed.text}")
     expect_item(ctx, signed, chosen)
     expect_passwords_nowhere(ctx, helper, [listed, signed])
@@ -185,12 +227,12 @@ def sign_in_origin_mismatch(ctx):
     ensure_fixture_server()
     helper = ctx.helper()
     navigate(ctx, helper, f"{LOCAL_ORIGIN}/{PAGE}")
-    learned = sign_in(helper, submit=False)
+    learned = sign_in(ctx, helper, submit=False)
     match = re.search(r'^login: item "([^"]+)"', learned.text, re.MULTILINE)
     ctx.expect(not learned.is_error and match is not None, f"the localhost login was not used: {learned.text}")
     item = match.group(1) if match else "fixture/totp"
     navigate(ctx, helper, f"{ORIGIN}/{PAGE}")
-    reply = sign_in(helper, item=item)
+    reply = sign_in(ctx, helper, item=item)
     ctx.expect(reply.is_error and reply.outcome == f'origin_mismatch: the login "{item}" is not for this frame\'s origin; nothing was filled.',
                f"{reply.text}")
     ctx.expect(f"frame_origin: {ORIGIN}" in outside(reply), f"{outside(reply)}")
@@ -208,7 +250,7 @@ def sign_in_http_refused(ctx):
     helper = ctx.helper()
     navigate(ctx, helper, f"{OFF_MAC_ORIGIN}/{PAGE}")
     for arguments in ({}, {"item": "fixture/login-a"}):
-        reply = sign_in(helper, **arguments)
+        reply = sign_in(ctx, helper, **arguments)
         ctx.expect(reply.is_error and reply.outcome.startswith(f"http_refused: the sign-in form's frame is {OFF_MAC_ORIGIN}"),
                    f"{arguments}: {reply.text}")
     events, submits = field_events(helper)
@@ -221,12 +263,12 @@ def sign_in_no_form_cleared(ctx):
     ensure_fixture_server()
     helper = ctx.helper()
     navigate(ctx, helper, f"{ORIGIN}/nav-target.html")
-    none = sign_in(helper)
+    none = sign_in(ctx, helper)
     ctx.expect(none.is_error and none.outcome.startswith("no_sign_in_form: "), f"{none.text}")
     navigate(ctx, helper, f"{ORIGIN}/{PAGE}?fail=1")
-    listed = sign_in(helper)
+    listed = sign_in(ctx, helper)
     ids = candidate_ids(listed)
-    failed = sign_in(helper, item=ids[0] if ids else "fixture/login-a")
+    failed = sign_in(ctx, helper, item=ids[0] if ids else "fixture/login-a")
     ctx.expect(not failed.is_error and "The sign-in did not move on" in failed.outcome and "so the fill lock lifted" in failed.text,
                f"{failed.text}")
     read = Reply(helper.call("read", {"mode": "text"}, timeout=60))
@@ -241,8 +283,10 @@ def sign_in_no_form_cleared(ctx):
 TOTP_TIMEOUT = 150  # the provider's approval window, the rollover wait (under 5 s), the typing and the settle
 
 
-def fill_totp(helper, **arguments):
-    return Reply(helper.call("fill_totp", arguments, timeout=TOTP_TIMEOUT))
+def fill_totp(ctx, helper, answer="allow", **arguments):
+    """fill_totp, with each first-fill question answered as `answer` (`answered_call`)."""
+    reply, _ = answered_call(ctx, helper, "fill_totp", arguments, TOTP_TIMEOUT, answer)
+    return reply
 
 
 def snapshot_ref(ctx, helper, name):
@@ -329,7 +373,7 @@ def tool_fill_totp(ctx):
     helper = ctx.helper()
     navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-single.html")
     ref = snapshot_ref(ctx, helper, "Verification code")
-    typed = fill_totp(helper, ref=ref)
+    typed = fill_totp(ctx, helper, ref=ref)
     ctx.expect(typed.outcome.startswith("Typed the one-time code of the saved login") and "pressed Enter in the field to submit" in typed.outcome,
                f"{typed.text}")
     expect_verified(ctx, helper, typed)
@@ -339,13 +383,13 @@ def tool_fill_totp(ctx):
     expect_codes_nowhere(ctx, helper, [typed])
 
     navigate(ctx, helper, f"{ORIGIN}/totp-single.html")
-    other = fill_totp(helper, ref=snapshot_ref(ctx, helper, "Verification code"))
+    other = fill_totp(ctx, helper, ref=snapshot_ref(ctx, helper, "Verification code"))
     ctx.expect(other.is_error and other.outcome.startswith(f"no_matching_item: no saved login with a one-time code matches {ORIGIN}"),
                f"{other.text}")
     ctx.expect(page_value(helper, "return window.__totp.keys.length") == 0, "a refused call typed into the page")
 
     navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-frame.html")
-    framed = fill_totp(helper, ref=snapshot_ref(ctx, helper, "Verification code"))
+    framed = fill_totp(ctx, helper, ref=snapshot_ref(ctx, helper, "Verification code"))
     ctx.expect(framed.is_error and framed.outcome == "fill failed: input unavailable.", f"{framed.text}")
     ctx.expect("never pasted" in framed.text, f"{framed.text}")
     expect_codes_nowhere(ctx, helper, [other, framed])
@@ -357,12 +401,12 @@ def totp_single(ctx):
     ensure_fixture_server()
     helper = ctx.helper()
     navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-single.html")
-    typed = fill_totp(helper, ref=snapshot_ref(ctx, helper, "Verification code"))
+    typed = fill_totp(ctx, helper, ref=snapshot_ref(ctx, helper, "Verification code"))
     expect_verified(ctx, helper, typed)
     expect_one_press_per_digit(ctx, stored_record(helper))
 
     navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-single.html?reject=1")
-    rejected = fill_totp(helper, ref=snapshot_ref(ctx, helper, "Verification code"))
+    rejected = fill_totp(ctx, helper, ref=snapshot_ref(ctx, helper, "Verification code"))
     ctx.expect(rejected.is_error and rejected.outcome == "fill failed: value not accepted.", f"{rejected.text}")
     read = Reply(helper.call("read", {"mode": "text"}, timeout=60))
     ctx.expect(not read.is_error and "fx-rejected" in read.text, f"the page does not show its rejection: {read.text[:300]!r}")
@@ -375,15 +419,233 @@ def totp_six_box(ctx):
     ensure_fixture_server()
     helper = ctx.helper()
     navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-six-box.html")
-    typed = fill_totp(helper, ref=snapshot_ref(ctx, helper, "Digit 4"))
+    typed = fill_totp(ctx, helper, ref=snapshot_ref(ctx, helper, "Digit 4"))
     expect_verified(ctx, helper, typed)
     ctx.expect("entry: per-key (a one-time-code group of 6 boxes, typed per key from the first box)" in outside(typed), f"{outside(typed)}")
     expect_one_press_per_digit(ctx, stored_record(helper), boxes=True)
 
     navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-six-box.html?reject=1")
-    rejected = fill_totp(helper, ref=snapshot_ref(ctx, helper, "Digit 1"))
+    rejected = fill_totp(ctx, helper, ref=snapshot_ref(ctx, helper, "Digit 1"))
     ctx.expect(rejected.is_error and rejected.outcome == "fill failed: value not accepted.", f"{rejected.text}")
     expect_codes_nowhere(ctx, helper, [typed, rejected])
+
+
+# The person's approval of a login's first fill in each Claude session (ofs-ml8.8).
+
+SIGN_IN_DETAIL = "An agent wants to sign in with it. It never sees the password."
+
+
+def first_fill_helper(ctx):
+    """A helper whose session id starts with 6 random hex characters, the part its menu row shows, so the row is this run's
+    (as menu-session-badges finds its row)."""
+    return ctx.helper(session=f"{uuid.uuid4().hex[:6]}-e2e-{uuid.uuid4().hex[:8]}")
+
+
+def candidate_titles(reply):
+    """The listing's titles by item id, unescaped (sign_in quotes them as JSON strings)."""
+    pairs = re.findall(r'^login \d+: item "((?:[^"\\]|\\.)*)", title "((?:[^"\\]|\\.)*)"', reply.text, re.MULTILINE)
+    return {json.loads(f'"{item}"'): json.loads(f'"{title}"') for item, title in pairs}
+
+
+def quoted(text):
+    """`text` as sign_in quotes it in a reply."""
+    return json.dumps(text, ensure_ascii=False)[1:-1]
+
+
+def call_in_thread(helper, tool, arguments, timeout):
+    """Starts `tool` on a thread, nobody answering its question. Returns (thread, box); box["reply"] is the reply."""
+    box = {}
+
+    def run():
+        try:
+            box["reply"] = Reply(helper.call(tool, arguments, timeout=timeout))
+        except Exception as error:  # noqa: BLE001 - reported by the case that joins the thread
+            box["error"] = repr(error)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, box
+
+
+def joined_reply(ctx, thread, box, timeout=60):
+    thread.join(timeout=timeout)
+    ctx.expect(not thread.is_alive(), f"the call did not return within {timeout} s of its answer")
+    ctx.expect("reply" in box, f"the call failed: {box.get('error')}")
+    return box["reply"]
+
+
+def wait_for_question(ctx, session, timeout=30):
+    """Polls the dev hook until `session` has a question waiting; returns its questions."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        listed = ctx.scenarios.dev_approval(session, "list")
+        ctx.expect("error" not in listed, f"the approval dev hook failed: {listed.get('error')}")
+        if listed.get("pending"):
+            return listed["pending"]
+        time.sleep(0.05)
+    ctx.expect(False, f"no question waited for the person within {timeout} s")
+
+
+def menu_row(ctx, session, condition, timeout=5):
+    """Polls `status --json` until this session's menu row meets `condition`; returns (row, app, seconds waited). The menu is
+    never opened: the rows are the ones the status item holds."""
+    short_id = session[:6]
+    started = time.monotonic()
+    row, app = None, {}
+    while time.monotonic() - started < timeout:
+        report = ctx.scenarios.status_report(windows=False)
+        app = (report or {}).get("app") or {}
+        row = next((candidate for candidate in app.get("menu_sessions") or []
+                    if f" \u00b7 {short_id} \u00b7 " in f"{candidate.get('title') or ''}|{candidate.get('tool_tip') or ''}"), None)
+        if row is not None and condition(row):
+            return row, app, time.monotonic() - started
+        time.sleep(0.05)
+    ctx.expect(False, f"the session's menu row did not change as expected within {timeout} s; last row {row}")
+
+
+def fixture_usernames(ctx):
+    if ctx.provider != "fixture":
+        return []
+    items = json.loads((ROOT / "harness/fixtures/creds.json").read_text()).get("items", [])
+    return [item["username"] for item in items if item.get("username")]
+
+
+def sign_in_first_fill_approval(ctx):
+    """ofs-ml8.8: listing logins asks nothing; the first fill of a login in a session waits for the person, with the
+    session's menu row saying needs you and showing the question (the frame's origin and the login's title, never a
+    username or password) and its two answers, and the icon showing needs-you. Deny fails the call with nothing typed and is
+    not remembered; Allow for This Session fills, and covers the session's later sign_in and fill_totp of that login without
+    asking. Another session asks again, and an id that is not one of the frame's logins is refused without asking. The menu
+    is read through `status --json`, never opened, and the app is never activated."""
+    ensure_fixture_server()
+    before = ctx.scenarios.status_report(windows=False)["app"]["counters"]
+    helper = first_fill_helper(ctx)
+    navigate(ctx, helper, f"{ORIGIN}/{PAGE}")
+    listed, asked = answered_call(ctx, helper, "sign_in", {}, SIGN_IN_TIMEOUT, answer="deny")
+    titles = candidate_titles(listed)
+    ctx.expect(not listed.is_error and len(titles) == 2 and not asked, f"listing asked {asked}: {listed.text}")
+    item, title = next(iter(titles.items()), ("fixture/login-a", "Login A"))
+    question = f"Use the login \u201c{title}\u201d on {ORIGIN}?"
+
+    # The first fill waits for the person: the row says needs you and shows the question.
+    thread, box = call_in_thread(helper, "sign_in", {"item": item}, SIGN_IN_TIMEOUT)
+    pending = wait_for_question(ctx, helper.session)
+    ctx.expect(len(pending) == 1 and pending[0].get("choices") == ["allow_for_session", "deny"], f"{pending}")
+    row, app, waited = menu_row(ctx, helper.session, lambda row: bool(row.get("approvals")))
+    ctx.record(question_on_menu_after_s=round(waited, 3), icon_state_while_asking=app.get("icon_state"))
+    ctx.expect(row.get("badge") == "needs you", f"the row's badge is {row.get('badge')!r}")
+    approvals = row.get("approvals") or []
+    ctx.expect(len(approvals) == 1 and approvals[0].get("choices") == ["Allow for This Session", "Deny"], f"{approvals}")
+    shown = approvals[0].get("prompt", "") if approvals else ""
+    if len(title) <= 60:
+        ctx.expect(shown == question, f"the question reads {shown!r}, wanted {question!r}")
+    ctx.expect(shown.endswith(f"\u201d on {ORIGIN}?"), f"the question does not name the frame's origin: {shown!r}")
+    ctx.expect(approvals[0].get("detail") == SIGN_IN_DETAIL if approvals else False, f"{approvals}")
+    ctx.expect(app.get("icon_state") in ("needs_you", "error"), f"the icon is {app.get('icon_state')!r} while the question waits")
+    secrets = fixture_passwords(ctx) + fixture_usernames(ctx)
+    ctx.expect(not any(value in json.dumps(approvals, ensure_ascii=False) for value in secrets), "the question holds a username or password")
+
+    answered = ctx.scenarios.dev_approval(helper.session, "deny")
+    ctx.expect(answered.get("answered") is True and answered.get("choice") == "deny", f"{answered}")
+    denied = joined_reply(ctx, thread, box)
+    ctx.expect(denied.is_error and denied.outcome == f'denied: the person denied the use of the saved login "{quoted(title)}" on {ORIGIN} in this '
+               f'session; nothing was filled. Do not try this login again unless the person asks you to.', f"{denied.text}")
+    events, submits = field_events(helper)
+    ctx.expect(events == 0 and submits == 0, f"a denied sign-in typed into the page: {events} field events, {submits} submits")
+    menu_row(ctx, helper.session, lambda row: not row.get("approvals") and row.get("badge") != "needs you")
+
+    # A denial is not remembered: the next fill asks again, and Allow for This Session fills.
+    signed, asked = answered_call(ctx, helper, "sign_in", {"item": item}, SIGN_IN_TIMEOUT, answer="allow")
+    ctx.expect(asked == ["allow_for_session"], f"the fill after a denial asked {asked}")
+    ctx.expect(not signed.is_error and "The page then loaded a new page." in signed.outcome, f"{signed.text}")
+    ctx.expect("approval: the person allowed this login for this Claude session" in outside(signed), f"{outside(signed)}")
+    expect_item(ctx, signed, item)
+
+    # The allow covers the session's next fill of that login: nothing asks (a question would be denied and fail the call).
+    navigate(ctx, helper, f"{ORIGIN}/{PAGE}")
+    again, asked = answered_call(ctx, helper, "sign_in", {"item": item}, SIGN_IN_TIMEOUT, answer="deny")
+    ctx.expect(not again.is_error and not asked, f"the allowed login asked {asked}: {again.text}")
+
+    # fill_totp asks too, and an allow from sign_in covers the login's code.
+    navigate(ctx, helper, f"{LOCAL_ORIGIN}/{PAGE}")
+    local, asked = answered_call(ctx, helper, "sign_in", {"submit": False}, SIGN_IN_TIMEOUT, answer="allow")
+    ctx.expect(not local.is_error and asked == ["allow_for_session"], f"the localhost login asked {asked}: {local.text}")
+    match = re.search(r'^login: item "([^"]+)"', local.text, re.MULTILINE)
+    local_item = match.group(1) if match else "fixture/totp"
+    navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-single.html")
+    typed, asked = answered_call(ctx, helper, "fill_totp", {"ref": snapshot_ref(ctx, helper, "Verification code")}, TOTP_TIMEOUT,
+                                 answer="deny")
+    ctx.expect(not asked, f"the code of a login the session allows asked {asked}")
+    expect_verified(ctx, helper, typed)
+
+    # Another session asks again; an id that is not one of the frame's logins is refused before anything is asked.
+    other = first_fill_helper(ctx)
+    navigate(ctx, other, f"{ORIGIN}/{PAGE}")
+    refused, asked = answered_call(ctx, other, "sign_in", {"item": item}, SIGN_IN_TIMEOUT, answer="deny")
+    ctx.expect(asked == ["deny"] and refused.outcome.startswith("denied: "), f"another session asked {asked}: {refused.text}")
+    unlisted, asked = answered_call(ctx, other, "sign_in", {"item": local_item}, SIGN_IN_TIMEOUT, answer="deny")
+    ctx.expect(not asked and unlisted.is_error and unlisted.outcome.startswith(
+        f'origin_mismatch: the login "{local_item}" is not one of the saved logins for {ORIGIN}, the sign-in form\'s frame'), f"{unlisted.text}")
+    events, submits = field_events(other)
+    ctx.expect(events == 0 and submits == 0, f"the other session's refusals typed into the page: {events} field events, {submits} submits")
+
+    expect_passwords_nowhere(ctx, helper, [listed, denied, signed, again, local])
+    expect_passwords_nowhere(ctx, other, [refused, unlisted])
+    expect_codes_nowhere(ctx, helper, [typed])
+    after = ctx.scenarios.status_report(windows=False)["app"]["counters"]
+    for key in ("activations", "frontmost_changes"):
+        ctx.record(**{f"{key}_before": before.get(key), f"{key}_after": after.get(key)})
+        ctx.expect(after.get(key) == before.get(key), f"{key} changed during the case: {before.get(key)} -> {after.get(key)}")
+
+
+def first_fill_approval_ends(ctx):
+    """ofs-ml8.8: a question ends with its call when the person pauses every session (`paused:`, nothing remembered) and
+    when the session ends (`session_ended:`, and the session's allows are forgotten, so its next fill asks again). Nothing
+    is typed in either case."""
+    ensure_fixture_server()
+    helper = first_fill_helper(ctx)
+    navigate(ctx, helper, f"{ORIGIN}/{PAGE}")
+    listed, _ = answered_call(ctx, helper, "sign_in", {}, SIGN_IN_TIMEOUT, answer="deny")
+    titles = candidate_titles(listed)
+    ctx.expect(len(titles) == 2, f"{listed.text}")
+    (first, _), (second, second_title) = list(titles.items())
+    allowed, asked = answered_call(ctx, helper, "sign_in", {"item": first, "submit": False}, SIGN_IN_TIMEOUT, answer="allow")
+    ctx.expect(not allowed.is_error and asked == ["allow_for_session"], f"{asked}: {allowed.text}")
+
+    # A pause ends the question; the call fails with paused and nothing is remembered.
+    navigate(ctx, helper, f"{ORIGIN}/{PAGE}")
+    thread, box = call_in_thread(helper, "sign_in", {"item": second}, SIGN_IN_TIMEOUT)
+    wait_for_question(ctx, helper.session)
+    try:
+        paused = ctx.scenarios.dev_pause("on")
+        ctx.expect(paused.get("paused") is True, f"the pause hook failed: {paused}")
+        ended = joined_reply(ctx, thread, box)
+    finally:
+        ctx.scenarios.dev_pause("off")
+    ctx.expect(ended.is_error and ended.outcome.startswith(
+        "paused: the person paused every session from Offstage's menu bar icon while this call waited for their approval of the "
+        f'saved login "{quoted(second_title)}" on {ORIGIN}; nothing was filled.'), f"{ended.text}")
+    ctx.expect(ctx.scenarios.dev_approval(helper.session, "list").get("pending") == [], "the question outlived the pause")
+
+    # The session's end ends the question (session_ended) and forgets the session's allows.
+    thread, box = call_in_thread(helper, "sign_in", {"item": second}, SIGN_IN_TIMEOUT)
+    wait_for_question(ctx, helper.session)
+    answer = ctx.scenarios.dev_session_hook(helper.session, "--dev-end-session")
+    ctx.expect(answer.get("ended") is True, f"the end-session hook failed: {answer}")
+    gone = joined_reply(ctx, thread, box)
+    ctx.expect(gone.is_error and gone.outcome == "session_ended: this Offstage session ended while the call waited for the person's "
+               "approval; nothing was filled.", f"{gone.text}")
+    # The ended session's helper is no longer attached; Claude Code reconnects with the same session id, as in
+    # reattach-same-id, and the new session starts with no allows.
+    session = helper.session
+    helper.stop()
+    helper = ctx.helper(session=session)
+    navigate(ctx, helper, f"{ORIGIN}/{PAGE}")
+    forgotten, asked = answered_call(ctx, helper, "sign_in", {"item": first}, SIGN_IN_TIMEOUT, answer="deny")
+    ctx.expect(asked == ["deny"] and forgotten.outcome.startswith("denied: "), f"after the session ended, its allow still held: {asked}")
+    events, submits = field_events(helper)
+    ctx.expect(events == 0 and submits == 0, f"a refused sign-in typed into the page: {events} field events, {submits} submits")
+    expect_passwords_nowhere(ctx, helper, [listed, allowed, ended, gone, forgotten])
 
 
 CASES = {
@@ -397,4 +659,7 @@ CASES = {
     "tool-fill-totp": tool_fill_totp,
     "totp-single": totp_single,
     "totp-six-box": totp_six_box,
+    # The person's approval of a login's first fill (ofs-ml8.8).
+    "sign-in-first-fill-approval": sign_in_first_fill_approval,
+    "first-fill-approval-ends": first_fill_approval_ends,
 }

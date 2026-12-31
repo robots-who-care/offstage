@@ -71,6 +71,26 @@ struct StatusReportTests {
         #expect(!unnamed.contains("session_name") && !unnamed.contains("menu_sessions"), "absent facts are left out, not invented")
     }
 
+    @Test("a session's read-only switch round-trips as read_only, shows in the listing with its layers, and is left out when off (ofs-5uz.32)")
+    func readOnly() throws {
+        var report = sampleReport()
+        report.sessions[0].readOnly = SessionStatus.ReadOnly(
+            since: Date(timeIntervalSince1970: 1_797_508_800), turnedOnBy: "agent",
+            layers: ["navigation-policy", "rule-list", "page-wrapper"],
+            missingLayers: [.init(layer: "feature-flags", reason: "network.write-apis-off is unavailable")])
+        let json = report.jsonString()
+        for key in ["read_only", "turned_on_by", "missing_layers"] { #expect(json.contains("\"\(key)\""), "missing \(key)") }
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+        #expect(StatusRenderer.render(report).contains(
+            "  read-only: on (turned on by agent, layers: navigation-policy, rule-list, page-wrapper); missing: feature-flags (network.write-apis-off is unavailable)"))
+
+        report.sessions[0].readOnly = SessionStatus.ReadOnly(since: Date(timeIntervalSince1970: 0), turnedOnBy: "profile", layers: nil, missingLayers: nil)
+        #expect(StatusRenderer.render(report).contains("  read-only: on (turned on by profile, layers when its browser opens)"))
+
+        let off = sampleReport()
+        #expect(!off.jsonString().contains("read_only") && !StatusRenderer.render(off).contains("read-only"))
+    }
+
     @Test("the credential provider's state round-trips, shows in the listing, and is left out when absent")
     func credentials() throws {
         var report = sampleReport()
@@ -119,6 +139,22 @@ struct StatusReportTests {
         #expect(StatusRenderer.render(report).contains("Reveal: 0 session(s) shown; 4 call(s) refused since launch; 2 paste(s) lent, 1 cut short; 1 paste command(s) refused into other views"))
         #expect(!sampleReport().jsonString().contains("reveal"), "an app that predates the reveal reports none")
         #expect(!StatusRenderer.render(sampleReport()).contains("Reveal:"))
+    }
+
+    @Test("a menu row's questions round-trip with their text and answers, and are left out when there are none (ofs-ml8.8)")
+    func approvals() throws {
+        var report = sampleReport()
+        report.app.menuSessions = [
+            MenuSessionStatus(title: "Docs research", subtitle: nil, badge: "needs you", toolTip: nil, approvals: [MenuApprovalStatus(
+                prompt: "Use the login \u{201C}Docs\u{201D} on https://docs.example?", detail: "An agent wants to sign in with it.",
+                choices: ["Allow for This Session", "Deny"])]),
+            MenuSessionStatus(title: "notes", subtitle: nil, badge: "idle", toolTip: nil),
+        ]
+        let json = report.jsonString()
+        #expect(json.contains(#""approvals":[{"choices":["Allow for This Session","Deny"],"detail":"An agent wants to sign in with it.","prompt":"Use the login"#), "\(json)")
+        #expect(json.components(separatedBy: #""approvals":"#).count == 2, "only the row with a question carries them")
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+        #expect(!sampleReport().jsonString().contains("approvals"))
     }
 
     @Test("the status item's presence and dev switch round-trip under snake_case keys, show in the listing, and are left out when absent (ofs-wfs)")

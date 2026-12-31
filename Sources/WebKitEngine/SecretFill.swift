@@ -45,6 +45,8 @@ extension WebKitEngine {
     /// What the page wrote to the clipboard meanwhile comes back as `perform` returns it, the value replaced as well.
     public func fillSecret(_ request: SecretFillRequest, from provider: any CredentialProvider, in tab: TabID,
                            timeout: Duration) async throws(EngineError) -> ActionOutcome {
+        // Read-only (ofs-5uz.32): a password manager fill is for a form to submit, which read-only refuses.
+        if (try? lookup(tab))?.session.readOnly.isOn == true { throw .readOnly(.secretFill) }
         do {
             let (session, page) = try lookup(tab)
             let redactor = redactor

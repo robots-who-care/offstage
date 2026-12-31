@@ -240,6 +240,23 @@ def dev_pause(state, binary=HELPER):
         return {"error": f"not JSON: {result.stdout[:200]!r}"}
 
 
+def dev_approval(session, action, binary=HELPER):
+    """Answers the person's approval of a login's first fill in `session` (ofs-ml8.8) as the status menu's answers do, in a
+    dev-signed app, through `offstage-mcp --dev-approval`: `allow` answers the session's oldest question as Allow for This
+    Session, `deny` as Deny, and `list` only reads them. The helper names the session by its CLAUDE_CODE_SESSION_ID.
+    Returns the app's JSON answer (`pending`, the session's questions with `id`, `prompt`, `detail` and `choices`;
+    `allowed`, how many logins the session allows; and for allow and deny `answered`, plus `choice` when it answered one),
+    or {"error": ...}."""
+    result = subprocess.run([str(binary), "--dev-approval", action], capture_output=True, text=True, timeout=60,
+                            env=clean_environment(session, SCRATCH))
+    if result.returncode != 0 or not result.stdout.strip():
+        return {"error": f"exit {result.returncode}: {result.stderr.strip()}"}
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return {"error": f"not JSON: {result.stdout[:200]!r}"}
+
+
 def status_report(windows=True, binary=HELPER):
     """`offstage-mcp status --json [--windows]` as a dict, or None when the app did not answer."""
     arguments = ["status", "--json"] + (["--windows"] if windows else [])
@@ -1537,6 +1554,106 @@ def scenario_session_names():
             dev_session_hook(helper.session, "--dev-end-session")
 
 
+# MARK: - Read-only (ofs-5uz.32)
+
+READ_ONLY_DESCRIPTION = ("True makes this session read-only: pages load, writes (POST, PUT, PATCH, DELETE) are refused. "
+                         "Only the person can turn it off.")
+
+
+def read_only_in_status(session):
+    """The session's `read_only` record in `status --json`, or None while it is off."""
+    report = status_report(windows=False) or {}
+    record = next((s for s in report.get("sessions", []) if s.get("claude_session_id") == session), {})
+    return record.get("read_only")
+
+
+def fixture_requests_since(origin, since_ms):
+    """The fixture server's request starts since `since_ms` (epoch ms): [(method, path)], from `/api/open-requests`."""
+    import urllib.request
+    with urllib.request.urlopen(f"{origin}/api/open-requests?since={since_ms}", timeout=5) as answer:
+        events = json.loads(answer.read()).get("events", [])
+    return [(event.get("method"), event.get("path")) for event in events if event.get("d") == 1]
+
+
+def scenario_read_only():
+    """ofs-5uz.32: navigate's read_only turns the session read-only before read-only.html loads; status --json and the
+    menu row (app.menu_sessions, never opened) show it; a click on the page's POST button is refused before it leaves,
+    and the next reply reports the refusal (route, method, layer; the origin only in the page block); a GET navigation
+    still loads; evaluate and read_only false are refused. The fixture server's own request log says no POST reached it.
+    0 activations and no window on screen. The person's turn-off is a menu item, which this case does not open; the
+    session is ended at the end (dev-signed bundle) so no read-only session is left in the menu. About 10 s."""
+    name = "read-only"
+    sys.path.insert(0, str(ROOT / "harness/suites"))
+    sys.path.insert(0, str(ROOT / "harness/e2e"))
+    import invariants
+    import skeleton
+
+    skeleton.ensure_fixture_server()
+    page = f"{skeleton.ORIGIN}/read-only.html"
+    sampler = invariants.WindowSampler(probe_path())
+    helper = Helper()
+    try:
+        helper.handshake()
+        sampler.wait_for_first_sample()
+        mark = sampler.mark()
+        before = invariants.read_counters(HELPER)
+        since = int(time.time() * 1000)
+
+        listed = helper.request("tools/list")
+        tools = (listed or {}).get("result", {}).get("tools", [])
+        navigate = next((tool for tool in tools if tool["name"] == "navigate"), {})
+        parameter = navigate.get("inputSchema", {}).get("properties", {}).get("read_only", {})
+        check(name, "tools/list keeps its tools; navigate offers read_only with the agreed description",
+              [tool["name"] for tool in tools] == V1_TOOLS and parameter.get("type") == "boolean"
+              and parameter.get("description") == READ_ONLY_DESCRIPTION, parameter)
+
+        reply = skeleton.Reply(helper.call("navigate", {"url": page, "read_only": True}, timeout=60))
+        check(name, "the page loaded read-only and the reply says so",
+              not reply.is_error and reply.title == "Fixture read-only" and "This session is read-only now" in reply.outcome,
+              reply.text[:400])
+        record = read_only_in_status(helper.session) or {}
+        check(name, "status --json reports read_only, turned on by the agent, with its layers",
+              record.get("turned_on_by") == "agent" and "navigation-policy" in (record.get("layers") or [])
+              and "page-wrapper" in (record.get("layers") or []), record)
+        row_ok = wait_until(lambda: any((r.get("subtitle") or "").startswith("Read-only") for r in menu_rows()
+                                        if helper.session[:6] in (r.get("title") or "")), timeout=3)
+        check(name, "the menu row's subtitle starts with Read-only", row_ok,
+              [r for r in menu_rows() if helper.session[:6] in (r.get("title") or "")])
+
+        clicked = skeleton.Reply(helper.call("click", {"role": "button", "name": "Post", "exact": True}, timeout=60))
+        notices = [line for line in clicked.text.splitlines() if line.startswith("read-only: ")]
+        check(name, "the POST form's click is refused, and the reply reports it with its layer, the origin only in the block",
+              any("refused a POST form submit" in line and "(page wrapper)" in line and "nothing was sent" in line for line in notices)
+              and f"write target: {skeleton.ORIGIN}" in clicked.text.split("<untrusted-page-content>", 1)[-1], clicked.text[:600])
+
+        moved = skeleton.Reply(helper.call("navigate", {"url": f"{skeleton.ORIGIN}/read-only-sink.html?route=e2e-get"}, timeout=60))
+        check(name, "a GET navigation still loads", not moved.is_error and moved.title == "Fixture read-only sink", moved.text[:300])
+
+        evaluated = skeleton.Reply(helper.call("evaluate", {"script": "return 1"}, timeout=30))
+        check(name, "evaluate is refused while read-only",
+              evaluated.is_error and "read-only refuses the agent's scripts" in evaluated.text, evaluated.text[:300])
+        refused = skeleton.Reply(helper.call("navigate", {"url": page, "read_only": False}, timeout=30))
+        check(name, "read_only false is refused, and read-only stays on",
+              refused.is_error and "only turns read-only on, never off" in refused.text
+              and read_only_in_status(helper.session) is not None, refused.text[:300])
+
+        writes = [entry for entry in fixture_requests_since(skeleton.ORIGIN, since) if entry[0] not in ("GET", "HEAD")]
+        check(name, "no write reached the fixture server", writes == [], writes)
+
+        time.sleep(invariants.SETTLE_SECONDS)
+        after = invariants.read_counters(HELPER)
+        findings = {f.name: f for f in invariants.evaluate(before, after, sampler.since(mark))}
+        for finding, label in (("never-active", "0 activations"), ("no-window-on-display", "no Offstage window on screen")):
+            result = findings[finding]
+            check(name, f"{label} (invariant {finding})", result.status == "ok", result.detail or result.status)
+    finally:
+        sampler.stop()
+        helper.stop()
+        ended = dev_session_hook(helper.session, "--dev-end-session")
+        if "dev hooks are disabled" in ended.get("error", ""):
+            print(json.dumps({"scenario": name, "info": "not dev-signed: the read-only session stays detached until it ages out"}), flush=True)
+
+
 # MARK: - Profile selection (ofs-5mq.1)
 
 STATE_FOLDER = Path.home() / "Library/Application Support/Offstage"
@@ -1769,6 +1886,7 @@ SCENARIOS = {
     "cookie-quit": scenario_cookie_quit,
     "quit-reason": scenario_quit_reason,
     "session-names": scenario_session_names,
+    "read-only": scenario_read_only,
     "hard-unload": scenario_hard_unload,
     "profiles": scenario_profiles,
 }

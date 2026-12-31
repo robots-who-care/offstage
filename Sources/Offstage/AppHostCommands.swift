@@ -17,6 +17,7 @@ import WebKitEngine
 /// | `app-status`, `app-status:windows` | `AppStatus` for `offstage-mcp status`, with or without the window listing |
 /// | `dev-icon-state=<state>` | forces the menubar icon to a `StatusIconState`, or `auto` to follow the registry (dev builds only) |
 /// | `dev-pause=<on\|off\|status>` | `{"paused":true,"changed":true,"refused_calls":0,"refused_since_paused":0,"refused_by_tool":{}}` (`PauseStatus`): pauses or resumes every session as the status menu's Pause All Sessions and Resume All Sessions do (stored in settings.json, logged, shown on the icon and the menu), or only reads the pause; `changed` is absent for `status` (dev builds only; ofs-ml8.13) |
+/// | `dev-approval=<list\|allow\|deny>:<claude session id>` | `{"answered":true,"choice":"allow_for_session","pending":[],"allowed":1}` (`DevApprovalAnswer`): answers the session's oldest pending approval as the person's Allow for This Session (`allow`) or Deny (`deny`) in the status menu would, or only lists its pending approvals (`list`, no `answered`); `answered` is false when none was pending. Each pending approval is its id, prompt, detail and choices; `allowed` counts the subjects the session allows (dev builds only; ofs-ml8.8) |
 /// | `dev-status-item=<hidden\|auto\|status>` | `{"changed":true,"mode":"hidden","real_reasons":[],"real_shown":true,"shown":false}` (`StatusItemStatus`): `hidden` makes a reopen count the menubar icon as hidden, so it shows the fallback window; `auto` returns to the app's own reading; `status` only reads it, with no `changed`. In memory only: no setting changes and the icon stays in the menu bar; each change is logged (dev builds only; ofs-wfs) |
 /// | `dev-gate-run=<json>`, `dev-gate-status` | start the input gate's cases inside this app, and read its state (dev builds only; `DevGateHook`) |
 /// | `dev-quit` | `{"quitting":true}`, then quits the app as the menubar's Quit item does, through `NSApp.terminate` (dev builds only; ofs-gck) |
@@ -53,6 +54,7 @@ final class AppHostCommands: HostCommandAnswering {
     private static let credentialProviderPrefix = "dev-credential-provider="
     private static let credentialsProbePrefix = "dev-credentials-probe="
     private static let pausePrefix = "dev-pause="
+    private static let approvalPrefix = "dev-approval="
     private static let statusItemPrefix = "dev-status-item="
 
     /// Switches a Claude session's hosting and returns what each tab's switch did; throws what went wrong. Runs off the
@@ -115,6 +117,8 @@ final class AppHostCommands: HostCommandAnswering {
     private let pause: AppPause?
     /// The sessions the person has in a reveal window (ofs-ml8.3), for `app-status` (ofs-925); nil in an app built without it.
     private let reveals: SessionReveals?
+    /// The person's approvals (ofs-ml8.8), for `dev-approval`; nil in an app built without them.
+    private let approvals: PersonApprovals?
     /// One gate run at a time, for the life of the app.
     @MainActor private static let gate = DevGateHook()
 
@@ -128,8 +132,10 @@ final class AppHostCommands: HostCommandAnswering {
         },
         credentials: CredentialHooks = .unavailable,
         pause: AppPause? = nil,
-        reveals: SessionReveals? = nil
+        reveals: SessionReveals? = nil,
+        approvals: PersonApprovals? = nil
     ) {
+        self.approvals = approvals
         self.reveals = reveals
         self.pause = pause
         self.credentials = credentials
@@ -162,6 +168,7 @@ final class AppHostCommands: HostCommandAnswering {
         case _ where command.hasPrefix(Self.credentialProviderPrefix):
             selectCredentialProvider(String(command.dropFirst(Self.credentialProviderPrefix.count)))
         case _ where command.hasPrefix(Self.pausePrefix): setPause(String(command.dropFirst(Self.pausePrefix.count)))
+        case _ where command.hasPrefix(Self.approvalPrefix): answerApproval(String(command.dropFirst(Self.approvalPrefix.count)))
         case _ where command.hasPrefix(Self.statusItemPrefix): setStatusItem(String(command.dropFirst(Self.statusItemPrefix.count)))
         case "dev-gate-status": gateHook { $0.statusJSON() }
         case _ where command.hasPrefix(Self.gateRunPrefix):
@@ -219,6 +226,33 @@ final class AppHostCommands: HostCommandAnswering {
             DispatchQueue.main.async { MainActor.assumeIsolated { shell.refreshStatusIcon() } }
         }
         return Self.encode(answer)
+    }
+
+    /// Answers a session's oldest pending approval as the person's choice in the status menu would (ofs-ml8.8), or lists
+    /// the session's pending approvals. `argument` is `<list|allow|deny>:<claude session id>`. The answer is logged by the
+    /// approvals as coming from the dev hook; the menu and the icon then follow at once, on the main thread.
+    private func answerApproval(_ argument: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        guard let approvals else { return Self.encode(["error": "this app has no approvals"]) }
+        let parts = argument.split(separator: ":", maxSplits: 1).map(String.init)
+        let choices: [String: ApprovalChoice] = ["allow": .allowForSession, "deny": .deny]
+        guard parts.count == 2, !parts[1].isEmpty, parts[0] == "list" || choices[parts[0]] != nil else {
+            return Self.encode(["error": "dev-approval needs <list|allow|deny>:<claude session id>"])
+        }
+        let session = parts[1]
+        var answered: Bool?
+        var given: String?
+        if let choice = choices[parts[0]] {
+            answered = false
+            if let oldest = approvals.pending(in: session).first, approvals.answer(oldest.id, with: choice, from: "the dev hook") {
+                answered = true
+                given = choice.rawValue
+                let shell = shell
+                DispatchQueue.main.async { MainActor.assumeIsolated { shell.refreshStatusIcon() } }
+            }
+        }
+        return Self.encode(DevApprovalAnswer(answered: answered, choice: given, pending: approvals.pending(in: session).map(ApprovalWiring.devStatus),
+                                             allowed: approvals.allowedCount(in: session)))
     }
 
     /// Counts the menubar icon as hidden for a reopen, or follows the app's own reading again, or reads the switch

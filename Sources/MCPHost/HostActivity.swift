@@ -39,14 +39,18 @@ public struct HostSessionSummary: Sendable, Equatable {
     public var keepUntil: Date?
     public var callsWorking: Int
     public var callsWaitingForHuman: Int
+    /// Whether the session is read-only (ofs-5uz.32).
+    public var isReadOnly: Bool
 
     /// What the menu shows for a session whose profile Offstage refused to choose (`status --json` says why).
     public static let noProfile = "no profile"
 
     public init(
         claudeSessionID: String, sessionName: String? = nil, projectFolder: String, profile: String, tabTitle: String? = nil,
-        isDetached: Bool = false, keepUntil: Date? = nil, callsWorking: Int = 0, callsWaitingForHuman: Int = 0
+        isDetached: Bool = false, keepUntil: Date? = nil, callsWorking: Int = 0, callsWaitingForHuman: Int = 0,
+        isReadOnly: Bool = false
     ) {
+        self.isReadOnly = isReadOnly
         self.claudeSessionID = claudeSessionID
         self.sessionName = sessionName
         self.projectFolder = projectFolder
@@ -82,7 +86,8 @@ extension MCPHostService {
                 claudeSessionID: record.claudeSessionID, sessionName: record.sessionName, projectFolder: projectFolder(of: record),
                 profile: record.profile ?? HostSessionSummary.noProfile, tabTitle: tabTitle(of: record),
                 isDetached: record.state == .detached, keepUntil: record.state == .detached ? record.keepUntil : nil,
-                callsWorking: sessionCalls.working, callsWaitingForHuman: sessionCalls.waitingForHuman)
+                callsWorking: sessionCalls.working, callsWaitingForHuman: sessionCalls.waitingForHuman,
+                isReadOnly: record.readOnly != nil)
         }
         return summaries.filter { !$0.isDetached } + summaries.filter(\.isDetached)
     }

@@ -263,6 +263,9 @@ public enum PageNotice: Sendable, Equatable {
     /// Offstage replaced the tab's web view and loaded its page again from its history, as the hosting switch does (the
     /// same store and address, refs from before stale, what the page held only in memory gone), for `cause` (ofs-zrb).
     case pageReloaded(tab: TabID, cause: PageReloadCause)
+    /// The session is read-only and a page's write was refused, or went out despite it (ofs-5uz.32). A refusal repeated
+    /// before the next reply is counted on the queued notice (`WriteRefusal.count`).
+    case writeRefused(WriteRefusal)
 }
 
 /// Why Offstage loaded a tab's page again on its own (`PageNotice.pageReloaded`).

@@ -40,6 +40,21 @@ struct SessionMenuRowTests {
         #expect(row(facts(revealed: false)).badge == .idle)
     }
 
+    @Test("a read-only session says so first in its subtitle, before the tab title and the keep-until (ofs-5uz.32)")
+    func readOnlyRow() {
+        func readOnly(tabTitle: String? = "Checkout", isDetached: Bool = false, keepUntil: Date? = nil) -> SessionMenuFacts {
+            var facts = facts(tabTitle: tabTitle, isDetached: isDetached, keepUntil: keepUntil)
+            facts.isReadOnly = true
+            return facts
+        }
+        #expect(row(readOnly()).subtitle == "Read-only · Checkout")
+        #expect(row(readOnly()).isReadOnly)
+        #expect(row(readOnly(tabTitle: nil)).subtitle == "Read-only")
+        #expect(subtitle(readOnly(isDetached: true, keepUntil: now.addingTimeInterval(3600))) == "Read-only · Checkout · kept until 1:00 PM")
+        #expect(row(readOnly()).badge == .idle, "read-only is not a badge: the badge still says what the session is doing")
+        #expect(row(facts()).subtitle == "Checkout" && !row(facts()).isReadOnly)
+    }
+
     @Test("a row carries its Claude session id, and can be chosen when the session has a page or is shown (ofs-ml8.3)")
     func revealFacts() {
         #expect(row(facts()).claudeSessionID == "9f3c1a7e-0000-4000-8000-000000000000")
@@ -176,6 +191,36 @@ struct SessionMenuItemTests {
         let entries = items.map(StatusMenuEntry.entry(for:))
         #expect(entries.map(\.kind) == [.action, .action])
         #expect(entries.map(\.isEnabled) == [true, false])
+    }
+
+    @Test("a read-only row has an indented Turn Off Read-Only item under it that names its session, only with a handler (ofs-5uz.32)")
+    func readOnlyTurnOffItem() throws {
+        _ = NSApplication.shared
+        let rows = [
+            SessionMenuRow(title: "Checkout bug", subtitle: "Read-only · Cart", badge: .idle, claudeSessionID: "claude-a", canReveal: true,
+                           isReadOnly: true),
+            SessionMenuRow(title: "notes · 0b2d44 · default", subtitle: nil, badge: .idle, claudeSessionID: "claude-b", canReveal: true),
+        ]
+        #expect(SessionMenuItems.items(for: rows).map(\.title) == ["Checkout bug", "notes · 0b2d44 · default"],
+                "without a handler there is no turn-off item")
+        var turnedOff: [String] = []
+        let items = SessionMenuItems.items(for: rows, choose: { _ in }, turnOffReadOnly: { turnedOff.append($0) })
+        #expect(items.map(\.title) == ["Checkout bug", "Turn Off Read-Only", "notes · 0b2d44 · default"])
+        let turnOff = items[1]
+        #expect(turnOff.indentationLevel == 1 && turnOff.isEnabled && turnOff.badge == nil)
+        #expect(turnOff.toolTip == "Let this session's pages write again (POST, PUT, PATCH, DELETE). Only you can turn read-only off.")
+        _ = NSApp.sendAction(try #require(turnOff.action), to: turnOff.target, from: turnOff)
+        #expect(turnedOff == ["claude-a"])
+
+        let menu = StatusMenu()
+        menu.showSessions(rows)
+        #expect(menu.sessionTitles == ["Checkout bug", "notes · 0b2d44 · default"])
+        var fromMenu: [String] = []
+        menu.onTurnOffReadOnly = { fromMenu.append($0) }
+        #expect(menu.sessionTitles == ["Checkout bug", "Turn Off Read-Only", "notes · 0b2d44 · default"])
+        let item = try #require(menu.menu.items.first { $0.title == "Turn Off Read-Only" })
+        _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+        #expect(fromMenu == ["claude-a"])
     }
 
     @Test("the status menu's rows send the reveal handler set at any time, with the chosen row's session (ofs-ml8.3)")

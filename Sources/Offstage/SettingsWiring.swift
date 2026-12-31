@@ -29,7 +29,8 @@ struct StoredProfilePolicies: ProfilePolicyProviding {
         return ProfilePolicy(
             allowsEvaluate: current.allowsEvaluate(storeKey: profile.identity.storeKey),
             settingsPlace: Self.settingsPlace(for: profile.name),
-            unreadableSettings: problem.map { ProfilePolicy.UnreadableSettings(problem: $0, place: Self.problemPlace) })
+            unreadableSettings: problem.map { ProfilePolicy.UnreadableSettings(problem: $0, place: Self.problemPlace) },
+            readOnlyByDefault: current.startsReadOnly(storeKey: profile.identity.storeKey))
     }
 }
 

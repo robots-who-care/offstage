@@ -35,6 +35,10 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// The sessions the person has open in a reveal window (ofs-ml8.3): read by every tool call, which refuses a revealed
     /// session's actions; changed only by the person's reveal (`AppReveal`).
     private let reveals = SessionReveals()
+    /// The person's approvals (ofs-ml8.8): sign_in and fill_totp wait here before a login's first fill in each Claude
+    /// session; the status menu shows each question under its session's row and the person's answer goes back here. A
+    /// pause ends the questions waiting, and a session that ends forgets its allows.
+    private let approvals: PersonApprovals
     /// The session registry, which the reveal asks for a session's current tab.
     private let registry: SessionRegistry
     /// Ends detached sessions when their keep time runs out; made for the app's own launch only.
@@ -135,11 +139,14 @@ final class AppController: NSObject, NSApplicationDelegate {
         let settings = shell?.settings ?? SettingsStore(stateDirectory: stateDirectory)
         let pause = AppPause(settings: settings)
         self.pause = pause
+        let approvals = PersonApprovals(isPaused: { pause.pause.isPaused }, log: { HostLog.host.notice("\($0, privacy: .public)") })
+        self.approvals = approvals
+        pause.whenPaused { approvals.pauseBegan() }
         // A new session name reaches the menu at once, not at the shell's next once-a-second refresh.
         LaunchClock.mark("settings ready")
         // sign_in fills from the provider that registers every password it resolves for redaction (ofs-57v.6, .8).
         let toolHost = ToolHost(engine: engine, stateDirectory: stateDirectory, settings: settings, pause: pause.pause,
-                                reveals: reveals, credentials: appCredentials.provider) { [weak shell] in
+                                reveals: reveals, credentials: appCredentials.provider, approvals: approvals) { [weak shell] in
             Task { @MainActor in shell?.refreshStatusIcon() }
         }
         LaunchClock.mark("tool host made")
@@ -198,7 +205,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                         return previous
                     },
                     provider: appCredentials.provider),
-                pause: pause, reveals: reveals)
+                pause: pause, reveals: reveals, approvals: approvals)
         })
         LaunchClock.mark("listener made")
     }
@@ -405,12 +412,13 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func followRegistryWithIcon() {
         let listener = serviceListener
         let pause = pause
+        let approvals = approvals
         shell?.setIconInputs {
             let activity = listener.activity()
             return StatusIconInputs(
                 sessionCount: activity.sessionCount, callsInFlight: activity.callsInFlight,
-                sessionsNeedingYou: activity.sessionsWaitingForHuman, isPausedByUser: pause.pause.isPaused,
-                deadHelperPIDs: activity.deadHelperPIDs)
+                sessionsNeedingYou: ApprovalWiring.sessionsNeedingYou(activity, pending: approvals.pending()),
+                isPausedByUser: pause.pause.isPaused, deadHelperPIDs: activity.deadHelperPIDs)
         }
         // Choosing a session's row shows it to the person (ofs-ml8.3): the one way a session's pages reach a display.
         if let shell {
@@ -427,12 +435,26 @@ final class AppController: NSObject, NSApplicationDelegate {
         shell?.setSessionRows {
             let now = Date()
             let paused = pause.pause.isPaused
+            let questions = ApprovalWiring.rowsBySession(approvals.pending())
             return listener.activity().sessions.map { summary in
                 let id = summary.claudeSessionID
                 return SessionMenuRow(SessionMenuFacts(
                     summary, isPaused: paused, canReveal: registry.revealTarget(ofClaudeSession: id) != nil,
-                    isRevealed: reveal?.isShown(id) ?? false), now: now)
+                    isRevealed: reveal?.isShown(id) ?? false, approvals: questions[id] ?? []), now: now)
             }
+        }
+        // A read-only session's Turn Off Read-Only (ofs-5uz.32): the one way read-only goes off, the person's choice.
+        shell?.setReadOnlyOffHandler { claudeSessionID in
+            Task {
+                let wasOn = (try? await registry.turnOffReadOnly(ofClaudeSession: claudeSessionID)) ?? false
+                HostLog.host.notice("read-only: the person turned it off from the menu (it was \(wasOn ? "on" : "already off", privacy: .public))")
+            }
+        }
+        // The answers under a session's question (ofs-ml8.8): the person's choice goes to the approvals, and the menu and
+        // the icon follow at once.
+        shell?.setApprovalHandler { [weak shell] id, choice in
+            approvals.answer(id, with: ApprovalWiring.approvalChoice(choice))
+            shell?.refreshStatusIcon()
         }
         // The menu's Pause All Sessions and Resume All Sessions (ofs-ml8.13); the icon above shows the pause over every
         // other state.
@@ -454,6 +476,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { shell?.refreshStatusIcon() }
         }
         serviceListener.setActivityChangeHandler { refresh.request() }
+        // A question asked, answered or ended (ofs-ml8.8) shows in the menu at once too.
+        approvals.setChangeHandler { refresh.request() }
     }
 
     /// Answers every terminate request. Who asks decides how (ofs-285.11; the full table is on
@@ -764,15 +788,16 @@ final class AppController: NSObject, NSApplicationDelegate {
 }
 
 extension SessionMenuFacts {
-    /// The host's summary of a session, as the menu row wants it, with whether every session is paused (ofs-ml8.13), and
-    /// whether the person can show it and has it shown (ofs-ml8.3).
-    init(_ summary: HostSessionSummary, isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false) {
+    /// The host's summary of a session, as the menu row wants it, with whether every session is paused (ofs-ml8.13),
+    /// whether the person can show it and has it shown (ofs-ml8.3), and the questions its calls wait on (ofs-ml8.8).
+    init(_ summary: HostSessionSummary, isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false,
+         approvals: [SessionApprovalRow] = []) {
         self.init(
             claudeSessionID: summary.claudeSessionID, sessionName: summary.sessionName, projectFolder: summary.projectFolder,
             profile: summary.profile,
             tabTitle: summary.tabTitle, isDetached: summary.isDetached, keepUntil: summary.keepUntil,
             callsWorking: summary.callsWorking, callsWaitingForHuman: summary.callsWaitingForHuman, isPaused: isPaused,
-            canReveal: canReveal, isRevealed: isRevealed)
+            canReveal: canReveal, isRevealed: isRevealed, isReadOnly: summary.isReadOnly, approvals: approvals)
     }
 }
 

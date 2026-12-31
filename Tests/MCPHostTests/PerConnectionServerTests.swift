@@ -5,6 +5,16 @@ import RelayWire
 import Testing
 @testable import MCPHost
 
+/// Waits for the person's approval, as sign_in does before a login's first fill (ofs-ml8.8), and answers with the outcome.
+private struct ApprovingHandler: ToolHandling {
+    let approvals: PersonApprovals
+
+    func handle(_ call: ToolCall) async throws -> CallTool.Result {
+        let outcome = await approvals.ask(ApprovalRequest(session: call.caller.claudeSessionID ?? "", subject: "login:x", prompt: "?"))
+        return .text(outcome == .allowed(.allowForSession) ? "allowed for the session" : "not allowed")
+    }
+}
+
 /// Answers with who is calling, after a pause that makes concurrent calls interleave.
 private struct WhoAmIHandler: ToolHandling {
     func handle(_ call: ToolCall) async throws -> CallTool.Result {
@@ -98,6 +108,21 @@ struct PerConnectionServerTests {
         #expect(await waitFor { counter.snapshot.ended == counter.snapshot.began && counter.snapshot.began >= 1 })
         #expect(activity.callsInFlight == 0)
         #expect(counter.reasons.allSatisfy { $0.hasPrefix("Offstage") })
+    }
+
+    @Test("a call waiting for the person's approval counts as waiting for the human, which the menu shows as needs you (ofs-ml8.8)")
+    func approvalWaitIsHumanWait() async throws {
+        let approvals = PersonApprovals()
+        let fixture = HostFixture(handler: ApprovingHandler(approvals: approvals))
+        let helper = try await connect(fixture, session: "echo")
+        async let reply = helper.request(id: 1, method: "tools/call", params: #"{"name":"sign_in","arguments":{}}"#)
+        #expect(await waitFor { !approvals.pending().isEmpty })
+        #expect(await waitFor { fixture.activity.callsBySession()["echo"]?.waitingForHuman == 1 })
+        #expect(fixture.activity.callsBySession()["echo"]?.working == 0)
+        let id = try #require(approvals.pending().first).id
+        approvals.answer(id, with: .allowForSession)
+        #expect(resultText(try await reply) == "allowed for the session")
+        #expect(await waitFor { fixture.activity.callsInFlight == 0 })
     }
 
     private func waitFor(_ condition: () -> Bool) async -> Bool {

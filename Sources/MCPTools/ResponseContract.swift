@@ -10,7 +10,7 @@ import OffstageEngine
 ///    each. The final URL and title are in the page block, and so is every notice's page text.
 /// 2. **Untrusted label and redaction.** Everything that came from the web (URL, title, text) sits
 ///    in one `<untrusted-page-content>` block, and every string passes the process-wide
-///    `RedactionSet` first.
+///    `RedactionSet` first, then `TokenRedactor` (OAuth and signature parameters in URLs, token fields in JSON).
 /// 3. **Spill.** A body over `spillLimit` characters (8,000, about 2,000 tokens at 4 per token)
 ///    is saved to a per-session file. The response carries the path, the size and a short preview.
 /// 4. **Attachments.** A reply with an attachment (the read snapshot's full snapshot, ofs-vhe.6)
@@ -123,19 +123,17 @@ public struct ResponseContract: Sendable {
 
     private func redacted(_ reply: ToolReply) -> ToolReply {
         var reply = callSecrets?.reply(reply) ?? reply
-        reply.outcome = redaction.redact(reply.outcome)
+        // Resolved secrets by value first, then token parameters and fields by name (`TokenRedactor`, ofs-5uz.8).
+        let redact: (String) -> String = { [redaction] in TokenRedactor.redact(redaction.redact($0)) }
+        reply.outcome = redact(reply.outcome)
         if let page = reply.page {
-            reply.page = PageContent(
-                url: page.url.map(redaction.redact), title: page.title.map(redaction.redact),
-                body: page.body.map(redaction.redact))
+            reply.page = PageContent(url: page.url.map(redact), title: page.title.map(redact), body: page.body.map(redact))
         }
-        reply.notices = reply.notices.map {
-            ReplyNotice(line: redaction.redact($0.line), pageText: $0.pageText.map(redaction.redact))
-        }
-        reply.details = reply.details.map(redaction.redact)
-        if let text = reply.attachment?.text { reply.attachment?.text = redaction.redact(text) }
+        reply.notices = reply.notices.map { ReplyNotice(line: redact($0.line), pageText: $0.pageText.map(redact)) }
+        reply.details = reply.details.map(redact)
+        if let text = reply.attachment?.text { reply.attachment?.text = redact(text) }
         // The raw text, before it is encoded as JSON, whose escapes would hide a secret holding a quote or a backslash.
-        reply.clipboard.writes = reply.clipboard.writes.map { $0.redacted(by: redaction.redact) }
+        reply.clipboard.writes = reply.clipboard.writes.map { $0.redacted(by: redact) }
         return reply
     }
 

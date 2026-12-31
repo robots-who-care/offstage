@@ -257,18 +257,36 @@ public struct MenuSessionStatus: Codable, Equatable, Sendable {
     /// True while the session is shown to the person in a reveal window (ofs-925), whatever its badge says; absent
     /// otherwise and from an app that predates it.
     public var shown: Bool?
+    /// The questions the session's calls wait on the person for, as the menu shows them under the row (ofs-ml8.8); absent
+    /// when there are none and from an app that predates them.
+    public var approvals: [MenuApprovalStatus]?
 
-    public init(title: String, subtitle: String?, badge: String, toolTip: String?, shown: Bool? = nil) {
+    public init(title: String, subtitle: String?, badge: String, toolTip: String?, shown: Bool? = nil,
+                approvals: [MenuApprovalStatus]? = nil) {
         self.title = title
         self.subtitle = subtitle
         self.badge = badge
         self.toolTip = toolTip
         self.shown = shown
+        self.approvals = approvals
     }
 
     private enum CodingKeys: String, CodingKey {
-        case title, subtitle, badge, shown
+        case title, subtitle, badge, shown, approvals
         case toolTip = "tool_tip"
+    }
+}
+
+/// A question under a session's menu row (ofs-ml8.8): its text, its second line and its answers' titles, as shown.
+public struct MenuApprovalStatus: Codable, Equatable, Sendable {
+    public var prompt: String
+    public var detail: String?
+    public var choices: [String]
+
+    public init(prompt: String, detail: String?, choices: [String]) {
+        self.prompt = prompt
+        self.detail = detail
+        self.choices = choices
     }
 }
 
@@ -489,9 +507,46 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         }
     }
 
+    /// The read-only switch (ofs-5uz.32) while it is on: when, who turned it on, and which layers are in place.
+    public struct ReadOnly: Codable, Equatable, Sendable {
+        /// A layer that is not in place, and why.
+        public struct MissingLayer: Codable, Equatable, Sendable {
+            public var layer: String
+            public var reason: String
+
+            public init(layer: String, reason: String) {
+                self.layer = layer
+                self.reason = reason
+            }
+        }
+
+        public var since: Date
+        /// `agent` (navigate's `read_only`) or `profile` (the profile's default).
+        public var turnedOnBy: String
+        /// The layers in place (`navigation-policy`, `rule-list`, `rule-list-reports`, `feature-flags`, `page-wrapper`,
+        /// `request-observer`); nil before the session has a browser.
+        public var layers: [String]?
+        public var missingLayers: [MissingLayer]?
+
+        public init(since: Date, turnedOnBy: String, layers: [String]?, missingLayers: [MissingLayer]?) {
+            self.since = since
+            self.turnedOnBy = turnedOnBy
+            self.layers = layers
+            self.missingLayers = missingLayers
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case since, layers
+            case turnedOnBy = "turned_on_by"
+            case missingLayers = "missing_layers"
+        }
+    }
+
     public var claudeSessionId: String
     /// The name the agent gave the session with `navigate`'s `session_name`; nil while it has none.
     public var sessionName: String?
+    /// Set while the session is read-only (ofs-5uz.32); nil while it is not.
+    public var readOnly: ReadOnly?
     public var projectDirectory: String?
     /// `attached` while a helper is connected, otherwise `detached`.
     public var state: String
@@ -534,8 +589,9 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         toolCallsInSteps: [String: Int]? = nil,
         tabs: [Tab], browser: Browser?, browserProblem: String?, sessionName: String? = nil,
         profileSource: String? = nil, profileProblem: String? = nil, savedLogins: Bool? = nil,
-        endsAt: Date? = nil, profilePeers: [String]? = nil
+        endsAt: Date? = nil, profilePeers: [String]? = nil, readOnly: ReadOnly? = nil
     ) {
+        self.readOnly = readOnly
         self.profilePeers = profilePeers
         self.endsAt = endsAt
         self.savedLogins = savedLogins
@@ -574,6 +630,7 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         case savedLogins = "saved_logins"
         case profilePeers = "profile_peers"
         case endsAt = "ends_at"
+        case readOnly = "read_only"
     }
 }
 

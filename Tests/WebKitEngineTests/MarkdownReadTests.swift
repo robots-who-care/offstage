@@ -422,7 +422,8 @@ struct MarkdownReadTests {
             let spilled = markdown.unicodeScalars.count > ResponseContract.defaultSpillLimit
             #expect(!reply.isError, "\(id): \(reply.outcome)")
             #expect(rendered.contains("\nspilled: the text is over 8000 characters") == spilled, "\(id): spilled \(spilled)")
-            if spilled { #expect(store.texts == [markdown], "\(id): the spill file holds the whole markdown") }
+            // The spill file holds the whole markdown as replies show it: token parameters in its links hidden (ofs-5uz.8).
+            if spilled { #expect(store.texts == [TokenRedactor.redact(markdown)], "\(id): the spill file holds the whole markdown") }
             #expect(fidelity.headings.ratio >= 0.95, "\(id): headings \(fidelity.headings.summary), missing \(fidelity.headings.missing.prefix(5))")
             #expect(fidelity.links.ratio >= 0.95, "\(id): rendered links \(fidelity.links.summary), missing \(fidelity.links.missing.prefix(5))")
             // The bar's size item: what the converter writes besides the link targets (text, markup, alt text) is at most

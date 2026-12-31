@@ -114,6 +114,18 @@ public final class StatusItemController {
         set { statusMenu.onRevealSession = newValue }
     }
 
+    /// What choosing a read-only session's Turn Off Read-Only does (ofs-5uz.32).
+    public var onTurnOffReadOnly: (@MainActor (String) -> Void)? {
+        get { statusMenu.onTurnOffReadOnly }
+        set { statusMenu.onTurnOffReadOnly = newValue }
+    }
+
+    /// What choosing an answer under a session's question does (ofs-ml8.8): answer the app's approval.
+    public var onAnswerApproval: (@MainActor (Int, SessionApprovalRow.Choice) -> Void)? {
+        get { statusMenu.onAnswerApproval }
+        set { statusMenu.onAnswerApproval = newValue }
+    }
+
     /// Whether the status menu is open now, however it was opened: a person's click on the icon or a reopen.
     public var isMenuOpen: Bool { menuTracker.isOpen }
 

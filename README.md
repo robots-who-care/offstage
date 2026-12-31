@@ -30,6 +30,29 @@ scripts/swiftpm.zsh test --filter ReaderBridgeTests
 
 The tests open hidden web views and serve fixture pages on loopback. They show no window and make no sound, and a full run takes several minutes. Tests that replay the recorded corpus (`harness/corpus/data`, third-party pages that are not published) are skipped. `harness/corpus/record.zsh` records the corpus again. The other scripts in `scripts/` and `harness/` are described in `docs/architecture.md` and in each script's header.
 
+## Read-only sessions
+
+A session can be made read-only: its pages load and can be read, clicked and filled, but they can't send writes. An agent turns it on with `read_only: true` on `navigate` (on its own, or with the page to open, which then loads read-only from its first request). A profile can start all its sessions read-only: for now, set `"readOnly": true` in that profile's entry in Offstage's `settings.json` (the Settings window has no switch for it yet). No agent can turn it off. You turn it off from the session's row in the menu bar menu (Turn Off Read-Only, under the row, which reads "Read-only"). `offstage-mcp status` shows it too.
+
+While a session is read-only, Offstage:
+
+- refuses every navigation whose method isn't GET or HEAD (form posts, in frames and new windows too, and a redirect that would post again);
+- refuses a page's fetch and XHR requests that write (POST, PUT, PATCH, DELETE), beacons, link pings, new WebSockets, workers, service workers, WebRTC, WebTransport and event streams;
+- refuses the agent's own scripts (`evaluate`), `sign_in` and `fill_totp`;
+- reports each refusal in the agent's next reply: the method, how the page tried, and the address's origin, never the data;
+- reports any write that still went out, if one gets past every layer.
+
+Turning it on loads each open page again, so connections the page opened earlier end. A page that is the answer to a form post isn't loaded again (that would post the form again), and neither is a page you have open in a window. Their earlier connections stay open until they load another page.
+
+**What it can't refuse:**
+
+- GET requests that change something: a logout link, a "delete" link, a tracking image. Offstage can't tell them from reads.
+- Data sent out in a GET: in the address, or an image's URL. Read-only doesn't stop a page from leaking what it shows.
+- A write a page's script gets out some way Offstage doesn't know of. Offstage reports it after it has gone out, but can't stop it.
+- Requests WebKit makes by itself, such as security reports and prefetches.
+
+Pages that need a worker or an event stream to show their content may not work while a session is read-only.
+
 ## Shortcuts
 
 Offstage works with the Shortcuts app through links and commands. Native Shortcuts actions will come with a later, prebuilt release.

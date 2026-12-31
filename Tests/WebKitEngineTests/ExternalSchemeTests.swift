@@ -98,8 +98,13 @@ struct ExternalSchemeTests {
     func delegatesAnswer() throws {
         #expect(NavigationTracker.instancesRespond(to: Self.policySelector))
         #expect(ClosedTabNavigationDelegate.shared.responds(to: Self.policySelector))
-        // Every WKNavigationDelegate in the product's sources, by declaration. The launch probe's page is a fixed string
-        // with no link, form or navigating script, loaded once with nothing reaching it but the probe's own click and key.
+        // Every WKNavigationDelegate in the product's sources, by declaration: directly, through the SPI protocol that
+        // extends it (OffstageNavigationDelegate), or as a subclass of the read-only switch's reporting base class. The base
+        // class itself only adds a private report and is never a web view's delegate on its own; its subclasses answer the
+        // policy. The launch probe's page is a fixed string with no link, form or navigating script, loaded once with nothing
+        // reaching it but the probe's own click and key.
+        let markers = ["WKNavigationDelegate", "OffstageNavigationDelegate", ": ContentRuleListReportingDelegate"]
+        let exempt: Set<String> = ["ProbeSession", "ContentRuleListReportingDelegate"]
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appending(path: "Sources")
         let files = (FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
@@ -108,17 +113,18 @@ struct ExternalSchemeTests {
         var conformers: [String: String] = [:]
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
-            for line in text.split(separator: "\n") where line.contains("class ") && line.contains("WKNavigationDelegate") {
+            for line in text.split(separator: "\n") where line.contains("class ") && markers.contains(where: { line.contains($0) }) {
                 let name = line.split(separator: "class ").last?.split(separator: ":").first.map(String.init) ?? "?"
                 conformers[name] = file.lastPathComponent
-                if name != "ProbeSession" {
+                if !exempt.contains(name) {
                     #expect(text.contains("@objc(webView:decidePolicyForNavigationAction:decisionHandler:)"),
                             "\(name) in \(file.lastPathComponent) leaves the navigation policy to WebKit's default")
                 }
             }
         }
         #expect(conformers == ["NavigationTracker": "NavigationTracker.swift", "ClosedTabNavigationDelegate": "NavigationTracker.swift",
-                               "ProbeSession": "LaunchProbe.swift"], "\(conformers)")
+                               "ProbeSession": "LaunchProbe.swift", "ContentRuleListReportingDelegate": "WriteBlocking.swift"],
+                "\(conformers)")
     }
 
     @Test("control: a web view left to WebKit's default policy hands an address it cannot load to NSWorkspace",

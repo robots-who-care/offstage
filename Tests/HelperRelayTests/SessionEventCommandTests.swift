@@ -111,6 +111,27 @@ struct DevPauseCommandTests {
     }
 }
 
+@Suite("offstage-mcp --dev-approval (ofs-ml8.8)")
+struct DevApprovalFlagTests {
+    @Test("list, allow and deny each become the app's dev-approval command for this process's Claude session")
+    func buildsCommand() {
+        #expect(HelperCommands.approvalCommand(action: "list", sessionID: "claude-a") == "dev-approval=list:claude-a")
+        #expect(HelperCommands.approvalCommand(action: "allow", sessionID: "claude-a") == "dev-approval=allow:claude-a")
+        #expect(HelperCommands.approvalCommand(action: "deny", sessionID: "claude-a") == "dev-approval=deny:claude-a")
+    }
+
+    @Test("another action, or no session id, builds nothing, and the command exits 64 without asking the app")
+    func refusesBadInput() {
+        for action in ["", "Allow", "allow-once", "yes", "allow "] {
+            #expect(HelperCommands.approvalCommand(action: action, sessionID: "claude-a") == nil, "\(action)")
+        }
+        #expect(HelperCommands.approvalCommand(action: "allow", sessionID: nil) == nil)
+        #expect(HelperCommands.approvalCommand(action: "allow", sessionID: "") == nil)
+        #expect(HelperCommands.approvalForTests("allow", environment: [:]) == 64)
+        #expect(HelperCommands.approvalForTests("maybe", environment: ["CLAUDE_CODE_SESSION_ID": "claude-a"]) == 64)
+    }
+}
+
 @Suite("offstage-mcp --dev-status-item (ofs-wfs)")
 struct DevStatusItemFlagTests {
     @Test("hidden, auto and status each become the app's dev-status-item command")

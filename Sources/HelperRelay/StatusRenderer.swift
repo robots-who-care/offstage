@@ -87,6 +87,11 @@ public enum StatusRenderer {
         let helper = session.isHelperAlive ? "" : " (helper \(session.helperPid) is gone)"
         var lines = ["", "\(session.claudeSessionId)  \(session.state)\(helper)  \(session.projectDirectory ?? "no project")"]
         if let name = session.sessionName { lines.append("  name: \(name)") }
+        if let readOnly = session.readOnly {
+            let layers = readOnly.layers.map { ", layers: " + $0.joined(separator: ", ") } ?? ", layers when its browser opens"
+            let missing = (readOnly.missingLayers ?? []).map { "\($0.layer) (\($0.reason))" }
+            lines.append("  read-only: on (turned on by \(readOnly.turnedOnBy)\(layers))" + (missing.isEmpty ? "" : "; missing: " + missing.joined(separator: "; ")))
+        }
         if let profile = session.profile {
             lines.append("  profile: \(profile)" + (session.profileSource.map { " (from \($0))" } ?? ""))
         } else if let problem = session.profileProblem {

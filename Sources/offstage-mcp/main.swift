@@ -15,6 +15,9 @@
 //        offstage-mcp --dev-gate <dev-gate-status|dev-gate-run=json>   run the input gate inside the app (dev builds only)
 //        offstage-mcp --dev-pause on|off|status  test hook: pause or resume every session as the menu does, or read it
 //                                              (dev-signed apps only; ofs-ml8.13)
+//        offstage-mcp --dev-approval list|allow|deny  test hook: answer this CLAUDE_CODE_SESSION_ID's oldest pending approval
+//                                              as the menu's Allow for This Session or Deny would, or list them
+//                                              (dev-signed apps only; ofs-ml8.8)
 //        offstage-mcp --dev-status-item hidden|auto|status  test hook: a reopen counts the menubar icon as hidden and shows
 //                                              the fallback window, or follows the real reading again, or read it; in memory
 //                                              only (dev-signed apps only; ofs-wfs)
@@ -78,6 +81,8 @@ func printUsage() -> Never {
            offstage-mcp --dev-gate <command>  dev-gate-status or dev-gate-run=<json>: the input gate inside the app (dev builds only)
            offstage-mcp --dev-pause <on|off|status>  pause or resume every session as the menu's Pause All Sessions and
                                                 Resume All Sessions do, or only read the pause; answers it as JSON (dev builds only)
+           offstage-mcp --dev-approval <list|allow|deny>  answer the oldest pending approval of $CLAUDE_CODE_SESSION_ID as the
+                                                menu's Allow for This Session or Deny would, or only list them (dev builds only)
            offstage-mcp --dev-status-item <hidden|auto|status>
                                                 make a reopen count the menubar icon as hidden, so it shows the fallback
                                                 window, or follow the app's own reading again (auto), or only read it; in
@@ -143,6 +148,8 @@ case ["--counters"]:
     exit(HelperCommands.printCounters())
 case _ where arguments.count == 2 && arguments[0] == "--dev-pause":
     exit(HelperCommands.pauseForTests(arguments[1]))
+case _ where arguments.count == 2 && arguments[0] == "--dev-approval":
+    exit(HelperCommands.approvalForTests(arguments[1]))
 case _ where arguments.count == 2 && arguments[0] == "--dev-status-item":
     exit(HelperCommands.statusItemForTests(arguments[1]))
 case ["--dev-force-activation"]:
