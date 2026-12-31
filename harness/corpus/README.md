@@ -179,4 +179,4 @@ other agents were compiling; every step records its own.
 218 and 165 MB; after 120 s idle 827 and 554 MB. No load errors, 0 unknown-host requests.
 
 To make a 3% gate meaningful, use more reps (5 to 7), take the median, and run on a quiet machine, or
-set the gate at `median + max(2 x spread, 5%)` as the roadmap's M8 criterion already does.
+set the gate at `median + max(2 x spread, 5%)` as the M8 milestone criterion already does.

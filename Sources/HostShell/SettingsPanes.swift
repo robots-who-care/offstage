@@ -214,8 +214,9 @@ extension SettingsPaneContent {
 
 // MARK: General
 
-/// The General pane, in two groups of rows: Sessions (how long a session is kept after Claude Code detaches, and whether
-/// Quit asks first while sessions are connected, ofs-aua) and 1Password (the accounts Offstage fills from, ofs-o8t). Each
+/// The General pane, in three groups of rows: Sessions (how long a session is kept after Claude Code detaches, and whether
+/// Quit asks first while sessions are connected, ofs-aua), 1Password (the accounts Offstage fills from, ofs-o8t) and Agent
+/// passkeys (the passkeys Offstage keeps for the agent, by site, with Remove, ofs-0y0.19). Each
 /// setting has one short gray line at most; the longer guidance (what the keep time does, what quitting closes, the
 /// 1Password setup steps) is behind a help button on the setting's row or the group's header.
 @MainActor
@@ -266,13 +267,16 @@ final class GeneralSettingsPane: SettingsPaneContent {
     let keepRow: SettingsRow
     let quitWarningRow: SettingsRow
     let passwords: PasswordsSettingsGroup
+    let passkeys: PasskeysSettingsGroup
     private let store: SettingsStore
     private let log: @MainActor (String) -> Void
 
-    init(store: SettingsStore, passwords: SettingsPasswordsSource? = nil, log: @escaping @MainActor (String) -> Void) {
+    init(store: SettingsStore, passwords: SettingsPasswordsSource? = nil, passkeys: SettingsPasskeysSource? = nil,
+         log: @escaping @MainActor (String) -> Void) {
         self.store = store
         self.log = log
         self.passwords = PasswordsSettingsGroup(source: passwords, log: log)
+        self.passkeys = PasskeysSettingsGroup(source: passkeys, log: log)
         keepPopUp.addItems(withTitles: DetachedKeep.allCases.map(\.title))
         keepRow = SettingsRow(
             title: Self.keepTitle, control: keepPopUp, note: Self.keepNote,
@@ -282,7 +286,7 @@ final class GeneralSettingsPane: SettingsPaneContent {
             help: SettingsHelpButton(
                 topic: Self.quitWarningHelpTopic, heading: Self.quitWarningHelpHeading, paragraphs: Self.quitWarningHelpParagraphs))
         sessions = SettingsGroup(title: Self.sessionsHeading, rows: [keepRow, quitWarningRow])
-        view = SettingsLayout.stack([sessions.view, problem, self.passwords.view])
+        view = SettingsLayout.stack([sessions.view, problem, self.passwords.view, self.passkeys.view])
         if let stack = view as? NSStackView {
             stack.spacing = Self.groupSpacing
             stack.setCustomSpacing(10, after: sessions.view)
@@ -300,7 +304,7 @@ final class GeneralSettingsPane: SettingsPaneContent {
     }
 
     /// The pane's groups, top to bottom.
-    var groups: [SettingsGroup] { [sessions, passwords.group] }
+    var groups: [SettingsGroup] { [sessions, passwords.group, passkeys.group] }
 
     func closeHelp() {
         for button in groups.flatMap(\.helpButtons) { button.closeHelp() }
@@ -317,6 +321,7 @@ final class GeneralSettingsPane: SettingsPaneContent {
         quitWarningSwitch.state = settings.warnsBeforeQuitting ? .on : .off
         SettingsLayout.show(store.problem.map(Self.problemText), in: problem)
         passwords.refresh()
+        passkeys.refresh()
     }
 
     /// Whether the switch shows the quit warning on.

@@ -5,7 +5,7 @@ struct CheckOptions: Equatable, Sendable {
     var extraProcessIDs: Set<Int32> = []
     /// Seconds each ScreenCaptureKit call may take before the run is declared invalid.
     var timeoutSeconds: Double = 10
-    /// Run with the `.accessory` activation policy (the shape spikes/capture-exclusion measured
+    /// Run with the `.accessory` activation policy (the shape the capture-exclusion spike measured
     /// capturing) instead of the default `.prohibited`. Never activated either way, and no windows.
     var accessoryPolicy = false
 

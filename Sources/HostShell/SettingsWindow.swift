@@ -9,16 +9,19 @@ public struct SettingsWindowSource {
     public var profiles: SettingsProfilesSource?
     /// Nil in runs without the app's credential provider; the 1Password group then says passwords are not available.
     public var passwords: SettingsPasswordsSource?
+    /// Nil in runs without the app's passkey store; the passkeys group then says passkeys are not available (ofs-0y0.19).
+    public var passkeys: SettingsPasskeysSource?
     public var capabilityRows: @MainActor () -> [CapabilityMenuRow]
     /// Read when a Settings window is built, never at launch: the app's own bundle by default.
     public var about: @MainActor () -> SettingsAboutSource
 
     public init(store: SettingsStore, profiles: SettingsProfilesSource?, passwords: SettingsPasswordsSource? = nil,
-                capabilityRows: @escaping @MainActor () -> [CapabilityMenuRow],
+                passkeys: SettingsPasskeysSource? = nil, capabilityRows: @escaping @MainActor () -> [CapabilityMenuRow],
                 about: @escaping @MainActor () -> SettingsAboutSource = { SettingsAboutSource(bundle: .main) }) {
         self.store = store
         self.profiles = profiles
         self.passwords = passwords
+        self.passkeys = passkeys
         self.capabilityRows = capabilityRows
         self.about = about
     }
@@ -61,7 +64,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         self.log = log
         self.onClose = onClose
         window = PersonWindowLayout.makeWindow(title: SettingsPane.general.title, width: SettingsLayout.width)
-        general = GeneralSettingsPane(store: source.store, passwords: source.passwords, log: log)
+        general = GeneralSettingsPane(store: source.store, passwords: source.passwords, passkeys: source.passkeys, log: log)
         profiles = ProfilesSettingsPane(store: source.store, source: source.profiles, log: log)
         advanced = AdvancedSettingsPane(rows: source.capabilityRows)
         about = AboutSettingsPane(source: source.about())

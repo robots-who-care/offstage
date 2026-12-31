@@ -94,14 +94,17 @@ public struct AppStatus: Codable, Equatable, Sendable {
     /// Whether a reopen counts the menubar icon as shown, and the dev switch that can count it as hidden (ofs-wfs). Nil
     /// from an app that predates it.
     public var statusItem: StatusItemStatus?
+    /// The agent's stored passkeys, counted per site (ofs-0y0.19). Nil from an app that predates it or has no store.
+    public var passkeys: PasskeyStatus?
 
     public init(
         pid: Int, version: String, iconState: String, iconReasons: [String], counters: [String: Int],
         suppression: [String: Int], footprint: FootprintStatus, sharedProcesses: [ProcessStatus],
         windows: [WindowStatus]?, launchMs: Double? = nil, menuSessions: [MenuSessionStatus]? = nil,
         credentials: CredentialStatus? = nil, iconDescription: String? = nil, iconDescriptions: [String: String]? = nil,
-        pause: PauseStatus? = nil, reveal: RevealStatus? = nil, statusItem: StatusItemStatus? = nil
+        pause: PauseStatus? = nil, reveal: RevealStatus? = nil, statusItem: StatusItemStatus? = nil, passkeys: PasskeyStatus? = nil
     ) {
+        self.passkeys = passkeys
         self.statusItem = statusItem
         self.reveal = reveal
         self.pause = pause
@@ -122,7 +125,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case pid, version, counters, suppression, footprint, windows, credentials, pause, reveal
+        case pid, version, counters, suppression, footprint, windows, credentials, pause, reveal, passkeys
         case launchMs = "launch_ms"
         case iconState = "icon_state"
         case iconReasons = "icon_reasons"
@@ -228,6 +231,38 @@ public struct RevealStatus: Codable, Equatable, Sendable {
         case personPastes = "person_pastes"
         case refusedPasteCommands = "refused_paste_commands"
         case cutShortPastes = "cut_short_pastes"
+    }
+}
+
+/// The agent's stored passkeys as `status` reports them (ofs-0y0.19): how many per site and profile, never a credential
+/// ID, an account or a key. Passkeys of a non-persistent session live in memory and are not listed.
+public struct PasskeyStatus: Codable, Equatable, Sendable {
+    /// One site's passkeys in one profile.
+    public struct Site: Codable, Equatable, Sendable {
+        /// The relying party ID.
+        public var site: String
+        /// The profile's name, or nil when no profile has the store any more.
+        public var profile: String?
+        public var passkeys: Int
+
+        public init(site: String, profile: String?, passkeys: Int) {
+            self.site = site
+            self.profile = profile
+            self.passkeys = passkeys
+        }
+    }
+
+    /// Every stored passkey.
+    public var total: Int
+    /// By site, then profile.
+    public var sites: [Site]
+    /// Why the store could not be listed (a locked Keychain); absent when it could.
+    public var problem: String?
+
+    public init(total: Int, sites: [Site], problem: String? = nil) {
+        self.total = total
+        self.sites = sites
+        self.problem = problem
     }
 }
 
@@ -563,6 +598,10 @@ public struct SessionStatus: Codable, Equatable, Sendable {
     /// Whether the session's browser keeps logins on disk (ofs-5mq.2): true on its profile's persistent store, false on a
     /// non-persistent one (a test harness's session, or a store map Offstage could not use); nil before it has a browser.
     public var savedLogins: Bool?
+    /// Why the session keeps no saved logins (ofs-5mq.3): `agent` (navigate's `saved_logins: false`), `profile` (its
+    /// `savedLogins` setting is off) or `settings` (the stored settings cannot be read); nil when it uses its profile's.
+    /// The agent's is set before the browser opens, the others when it is created.
+    public var savedLoginsOff: String?
     /// The ids of the other sessions on the same profile, which share its saved logins live (ofs-5mq.17); nil when there
     /// are none (a session alone, or a test session, which keeps no logins).
     public var profilePeers: [String]?
@@ -589,8 +628,9 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         toolCallsInSteps: [String: Int]? = nil,
         tabs: [Tab], browser: Browser?, browserProblem: String?, sessionName: String? = nil,
         profileSource: String? = nil, profileProblem: String? = nil, savedLogins: Bool? = nil,
-        endsAt: Date? = nil, profilePeers: [String]? = nil, readOnly: ReadOnly? = nil
+        endsAt: Date? = nil, profilePeers: [String]? = nil, readOnly: ReadOnly? = nil, savedLoginsOff: String? = nil
     ) {
+        self.savedLoginsOff = savedLoginsOff
         self.readOnly = readOnly
         self.profilePeers = profilePeers
         self.endsAt = endsAt
@@ -628,6 +668,7 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         case profileSource = "profile_source"
         case profileProblem = "profile_problem"
         case savedLogins = "saved_logins"
+        case savedLoginsOff = "saved_logins_off"
         case profilePeers = "profile_peers"
         case endsAt = "ends_at"
         case readOnly = "read_only"

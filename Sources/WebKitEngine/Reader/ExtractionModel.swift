@@ -7,7 +7,7 @@ import SPIGuard
 /// node that is not an object is skipped, so a WebKit change blanks a field rather than failing the read. The
 /// canary page and `ExtractionDocument.shapeProblems` catch such changes.
 ///
-/// What the JSON carries (measured on 27.3, spikes/06-reader/NATIVE.md "Evidence, A", and this task's exploration):
+/// What the JSON carries (measured on 27.3, the spike 6 notes "Evidence, A", and this task's exploration):
 /// - `type`: root, text, container, button, link, input, textarea, select, contentEditable, image, iframe, section,
 ///   navigation, list, list-item, form, superscript and others;
 /// - `nodeName` (with the tag-name switch), `uid` (interactive nodes; `<frame>_<process>_<n>` in subframes),

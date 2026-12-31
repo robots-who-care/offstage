@@ -17,7 +17,7 @@
 #   TRACK    the metric's enforce_from is after <n>, or its ceiling is null: shown, never judged
 #            (the line says what the verdict would have been)
 # Exit 0 unless a metric with enforce_from <= <n> is FAIL, MISSING or STALE (then 1); WARN
-# alone exits 0. Milestone exits run with --strict (harness/exit/M1.json), so they need a result
+# alone exits 0. Milestone exits run with --strict (the M1 exit gate), so they need a result
 # of the build under test; day-to-day runs only warn (harness/bench.md, "Product identity").
 # Exit 2: usage, or a malformed thresholds file (a median_plus_spread ceiling must equal
 # baseline * (1 + max(2 * spread_rel, memory_margin_floor)); see harness/bench.md).

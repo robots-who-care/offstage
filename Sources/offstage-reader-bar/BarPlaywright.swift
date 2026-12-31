@@ -1,7 +1,7 @@
 import Foundation
 import WebKit
 
-/// Playwright's side, as the confirming bake-off ran it (spikes/06-reader/native/confirm/Playwright.swift): the vendored
+/// Playwright's side, as the confirming bake-off ran it (the spike 6 confirm probe): the vendored
 /// bundle (harness/vendor/playwright/injectedScript.js, Playwright 1.66.0, unmodified) installed once per document in a
 /// private content world of the tab's view, `ariaSnapshot(body, {mode: 'ai'})` of the main frame, and aria-ref
 /// resolution. The world is this tool's own: page script cannot see it, and Offstage's world never sees the bundle.

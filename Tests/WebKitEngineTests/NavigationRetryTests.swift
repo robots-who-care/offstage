@@ -429,6 +429,8 @@ struct NavigationRetryTests {
         #expect(rig.webKitTab.mainFrameCommits == commits + 1)
         // The first run's call, if its old document still holds it open, is handed to the abandoned-call path.
         #expect(rig.webKitTab.recentAbandonedCalls.count - abandoned <= 1)
+        // ... and it is recorded as left by the navigation, not as a call that timed out (ofs-fm3).
+        #expect(rig.webKitTab.recentAbandonedCalls.dropFirst(abandoned).allSatisfy { $0.abandonment == .navigation })
         #expect(rig.webKitTab.abandonedCalls.allSatisfy { $0.abandonedAt != nil })
     }
 
@@ -554,6 +556,32 @@ struct NavigationRetryTests {
         #expect(rig.webKitTab.mainFrameCommits == commits + 2)
         #expect(EngineError.scriptKeptNavigating.description == "the page kept navigating: it loaded another document while the script "
             + "ran, and again while it ran a second time in the new one, so no result came back; what the script did in each document stays done")
+    }
+
+    /// The fill lock is checked again before the second run (`WebKitEngine.evaluate`'s `mayRunAgain`): a fill that engages
+    /// after the first run lost its document, while the new one is awaited, refuses the second run (ofs-fm3).
+    @Test("a fill that engages between the two runs of a repeatable evaluate refuses the second run with the fill-lock reply; the script began once",
+          .runLimit(.minutes(1)))
+    func repeatableSecondRunRefusedByFillLock() async throws {
+        let rig = try await rig("nav-retry.html")
+        defer { rig.finish() }
+        let mark = "locked-\(UInt32.random(in: 0...UInt32.max))"
+
+        let call = rig.evaluating(Self.witnessed(), arguments: ["mark": .string(mark), "waitIn": .array([.string("1")])], repeatable: true)
+        #expect(await rig.waitForWitnesses(mark, count: 1), "the script did not begin")
+        let commits = rig.webKitTab.mainFrameCommits
+        _ = try await rig.pageScript("window.__navRetry.go()")
+        // The commit releases any lock, so the fill engages after it, while the evaluate awaits the new document.
+        #expect(await rig.waitForCommit(after: commits), "the page did not load its next document")
+        try rig.engine.engageFillLock(on: rig.tab)
+        let outcome = await call.value
+
+        let lock = FillLock(tab: rig.tab)
+        #expect(outcome == .failure(.fillLocked(lock)), "\(outcome)")
+        #expect(rig.witnesses(mark) == ["1"], "the second run began: \(rig.witnesses(mark))")
+        #expect(try await rig.engine.fillLock(blocking: rig.tab) == lock, "the lock is still engaged")
+        try rig.engine.releaseFillLock(on: rig.tab)
+        #expect(EngineError.fillLocked(lock).description.hasPrefix("fill-locked: "))
     }
 
     // MARK: Signs of a lost document

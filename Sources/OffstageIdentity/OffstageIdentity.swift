@@ -32,6 +32,10 @@ public enum OffstageIdentity {
     /// `offstage://settings` and `offstage://pause`, for Shortcuts' Open URL action and the like. No link resumes.
     public static let urlScheme = "offstage"
 
+    /// The Keychain service of the passkeys Offstage keeps for the agent (ofs-0y0.19): one generic password item each, in
+    /// the login keychain. Offstage reads and writes no other Keychain item.
+    public static let passkeyKeychainService = bundleIdentifier + ".passkeys"
+
     /// All of the above by name, for `offstage-mcp --identifiers` and the docs.
     public static let all: KeyValuePairs<String, String> = [
         "bundleIdentifier": bundleIdentifier,
@@ -43,5 +47,6 @@ public enum OffstageIdentity {
         "helperExecutableName": helperExecutableName,
         "logSubsystem": logSubsystem,
         "urlScheme": urlScheme,
+        "passkeyKeychainService": passkeyKeychainService,
     ]
 }

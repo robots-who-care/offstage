@@ -31,7 +31,7 @@ root=${0:A:h:h}
 cd $root
 app=build/swiftpm/release/Offstage
 # Opt-in spike measurements (`*SpikeTests.swift`, run only with their spike's switch, e.g. spike 12's OFFSTAGE_SPIKE_WRITES)
-# reach WebKit's private names directly by design, as the spikes under spikes/ do; product code and the other tests may not.
+# reach WebKit's private names directly by design, as the spike code in the development repository does; product code and the other tests may not.
 outside_spi=(--glob '*.swift' --glob '*.h' --glob '*.m' --glob '!Sources/OffstageSPI/**' --glob '!Sources/SPIGuard/**'
   --glob '!Tests/**/*SpikeTests.swift')
 failures=0

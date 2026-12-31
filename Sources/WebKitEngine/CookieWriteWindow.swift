@@ -3,7 +3,7 @@ import Foundation
 /// The window in which a persistent cookie exists only in the network process's memory, and the
 /// timeouts Offstage uses to close it (bugs ofs-1t4.22, ofs-9q7).
 ///
-/// Measured on macOS 27.3 (WebKit 22626.1.17.11.6, spikes/07-persistence "Just-set cookie loss"):
+/// Measured on macOS 27.3 (WebKit 22626.1.17.11.6, spike 7 "Just-set cookie loss"):
 /// - The network process writes a cookie change to disk 1.97-2.09 s after it happens, when the
 ///   store's previous write was more than about 10 s before. A change within about 10 s of the
 ///   store's previous write is written 10 s after it, whatever the jar's size: 10.006-10.193 s for

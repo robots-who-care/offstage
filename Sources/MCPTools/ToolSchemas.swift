@@ -74,6 +74,7 @@ enum ToolSchemas {
         "timeoutMs": timeout,
         "session_name": string(ToolText.sessionNameDescription),
         "read_only": boolean(ReadOnlyText.argumentDescription),
+        "saved_logins": boolean(SavedLoginsText.argumentDescription),
     ])
 
     private static let read = object([

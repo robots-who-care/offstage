@@ -120,7 +120,7 @@ final class SettleSignals {
 @MainActor
 final class SettleWait {
     /// The longest the wait goes without reading the DOM. A hidden page is suspended a few seconds after its last
-    /// activity (spikes/idle-transition: 3.9 to 4.7 s), and a suspended page cannot handle a response, so a read
+    /// activity (the idle-transition spike: 3.9 to 4.7 s), and a suspended page cannot handle a response, so a read
     /// at least this often keeps it running. Kept at 1 s when ofs-1t4.5 fixed the window and cap:
     /// not part of that measurement, and open to change with the v1 history.
     static let maximumReadGap: Duration = .seconds(1)

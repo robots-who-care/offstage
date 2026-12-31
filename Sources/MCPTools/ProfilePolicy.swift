@@ -46,14 +46,23 @@ public struct ProfilePolicy: Sendable, Equatable {
     public var unreadableSettings: UnreadableSettings?
     /// Whether the profile's sessions start read-only (ofs-5uz.32): the profile's `readOnly` setting. Off by default.
     public var readOnlyByDefault: Bool
+    /// Whether the profile's browsers use its saved logins (ofs-5mq.3): false when its `savedLogins` setting is off. On by
+    /// default.
+    public var keepsSavedLogins: Bool
 
     public init(allowsEvaluate: Bool = true, settingsPlace: String = ProfilePolicy.defaultSettingsPlace,
-                unreadableSettings: UnreadableSettings? = nil, readOnlyByDefault: Bool = false) {
+                unreadableSettings: UnreadableSettings? = nil, readOnlyByDefault: Bool = false, keepsSavedLogins: Bool = true) {
         self.allowsEvaluate = allowsEvaluate
         self.settingsPlace = settingsPlace
         self.unreadableSettings = unreadableSettings
         self.readOnlyByDefault = readOnlyByDefault
+        self.keepsSavedLogins = keepsSavedLogins
     }
+
+    /// Whether a new browser on this profile keeps no saved logins: its setting says so, or the stored settings cannot be
+    /// read, so a profile the person set to keep none cannot be told from one that keeps them (the side that keeps less,
+    /// as for the tool switches). Read when each browser is created.
+    public var keepsNoSavedLogins: Bool { !keepsSavedLogins || unreadableSettings != nil }
 
     /// Whether a session on this profile starts read-only: its setting says so, or the stored settings cannot be read, so a
     /// profile the person set to start read-only cannot be told from one that does not (the safe side, as for the tool

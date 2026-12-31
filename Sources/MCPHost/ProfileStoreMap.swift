@@ -22,7 +22,8 @@ import Synchronization
 /// - A file that cannot be used (unreadable, not a JSON object, no `"version": 1`, a `stores` that is not an object of
 ///   identifiers, over 1 MiB) is never written over: that would orphan every profile's saved logins. `storeID(for:)`
 ///   throws instead, and the session runs without saved logins until the file is fixed.
-/// - Nothing here deletes a store or an entry by itself: the opt-out and the cleanup of unused stores are ofs-5mq.3's.
+/// - Nothing here deletes a store or an entry by itself. The launch's store sweep (ofs-5mq.3) reads every identifier here
+///   (`allStoreIDs`) and never moves one of them.
 public final class ProfileStoreMap: Sendable {
     /// The file's name in the state folder.
     public static let fileName = "profile-stores.json"
@@ -72,6 +73,18 @@ public final class ProfileStoreMap: Sendable {
     /// The identifier saved for `storeKey`'s profile; nil when it has none yet or the file cannot be used. Saves nothing.
     public func existingStoreID(for storeKey: String) -> UUID? {
         lock.withLock { _ in (try? read())?.stores[storeKey] }
+    }
+
+    /// Every entry, by store key; empty when the file is missing or cannot be used. Saves nothing. For the places that
+    /// name a store's profile (the passkeys Settings and `status` list, ofs-0y0.19), never for a log.
+    public func entries() -> [String: UUID] {
+        lock.withLock { _ in (try? read())?.stores ?? [:] }
+    }
+
+    /// Every store identifier the file names, for the launch's store sweep (ofs-5mq.3), which never moves one of them.
+    /// Throws when the file cannot be used, so the sweep moves nothing rather than take a profile's store for an orphan.
+    public func allStoreIDs() throws(Failure) -> Set<UUID> {
+        try lock.withLock { _ throws(Failure) in Set(try read().stores.values) }
     }
 
     /// Sets each key's entry to its identifier, or removes it for nil, in one write. Nothing is written when the file

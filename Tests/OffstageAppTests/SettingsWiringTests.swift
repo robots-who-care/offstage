@@ -4,6 +4,7 @@ import MCPHost
 import MCPTools
 import RelayWire
 import OffstageEngine
+import OffstageIdentity
 import Testing
 import ToolSpill
 
@@ -45,6 +46,21 @@ struct SettingsWiringTests {
         #expect(policies.policy(for: work).allowsEvaluate)
         try settings.update { $0.profiles[site.identity.storeKey]?.allowsEvaluate = true }
         #expect(policies.policy(for: site).allowsEvaluate)
+    }
+
+    @Test("a profile's savedLogins setting reaches the policy, keyed by identity; unreadable settings keep none (ofs-5mq.3)")
+    func savedLoginsSetting() throws {
+        let state = try scratchState()
+        let settings = SettingsStore(stateDirectory: state)
+        let policies = StoredProfilePolicies(settings: settings)
+        #expect(policies.policy(for: site).keepsSavedLogins && !policies.policy(for: site).keepsNoSavedLogins)
+        try settings.update { $0.profiles[site.identity.storeKey] = ProfileToolSettings(name: site.name, keepsSavedLogins: false) }
+        #expect(policies.policy(for: site).keepsNoSavedLogins)
+        #expect(!policies.policy(for: otherSite).keepsNoSavedLogins, "another folder whose name happens to match keeps its own")
+
+        try state.write(Data("not json".utf8), named: SettingsStore.fileName)
+        let unreadable = StoredProfilePolicies(settings: SettingsStore(stateDirectory: state))
+        #expect(unreadable.policy(for: work).keepsNoSavedLogins, "a profile set to keep none can't be told apart, so none is kept")
     }
 
     /// The refusal every switched tool gets while settings.json can't be used, whatever the profile.
@@ -220,6 +236,42 @@ struct ToolHostStoreWiringTests {
         let saved = try #require(toolHost.stores.existingStoreID(for: ProfileIdentity.named("work").storeKey))
         #expect(await engine.options == [SessionOptions(storage: .persistent(profile: saved))])
         #expect(FileManager.default.fileExists(atPath: state.root.appending(path: ProfileStoreMap.fileName).path))
+    }
+
+    @Test("the registry ToolHost builds records each store before it opens, in data-stores.json in its state folder (ofs-5mq.3)")
+    func registryRecordsStores() async throws {
+        let state = try scratchState()
+        let toolHost = ToolHost(engine: OptionsRecorder(), stateDirectory: state, settings: SettingsStore(stateDirectory: state))
+        let hello = HelperHello(
+            claudeSessionID: "claude-record", claudeProjectDirectory: "/work/p", currentDirectory: "/work/p", parentProcessID: 4000,
+            helperProcessID: 5000, isReconnect: false, profileFlag: "work", profileEnvironment: nil)
+        let attachment = toolHost.registry.ledger.attach(hello)
+        let caller = CallerIdentity(claudeSessionID: "claude-record", projectDirectory: "/work/p", connectionID: attachment.connectionID)
+        _ = try await toolHost.registry.engineSession(for: caller)
+        let saved = try #require(toolHost.stores.existingStoreID(for: ProfileIdentity.named("work").storeKey))
+        #expect(try toolHost.storeRecord.entries()[saved]?.purpose == .profile)
+        #expect(toolHost.storeRecord.isInUse(saved))
+        #expect(FileManager.default.fileExists(atPath: state.root.appending(path: DataStoreRecord.fileName).path))
+    }
+
+    @Test("the launch sweep is built only for Offstage's bundle, over its WebKit folders under the home passed in (ofs-5mq.3)")
+    func sweepRoots() throws {
+        let state = try scratchState()
+        let home = state.root.deletingLastPathComponent().appending(path: "home", directoryHint: .isDirectory)
+        let record = DataStoreRecord(stateDirectory: state)
+        let stores = ToolHost.storeMap(in: state)
+        let quiet: @Sendable (String) -> Void = { _ in }
+        let other = ToolHost.storeSweep(state: state, record: record, stores: stores, home: home, bundleIdentifier: "com.example.other", log: quiet)
+        let none = ToolHost.storeSweep(state: state, record: record, stores: stores, home: home, bundleIdentifier: nil, log: quiet)
+        #expect(other == nil && none == nil)
+        let offstage = ToolHost.storeSweep(state: state, record: record, stores: stores, home: home,
+                                           bundleIdentifier: OffstageIdentity.bundleIdentifier, log: quiet)
+        let sweep = try #require(offstage)
+        #expect(sweep.roots.data.path.hasPrefix(home.path + "/Library/WebKit/"))
+        #expect(sweep.roots.caches.path.hasPrefix(home.path + "/Library/Caches/"))
+        let report = sweep.run()
+        #expect(report.skipped == nil && report.moved.isEmpty && report.unrecognized.isEmpty, "the scratch home has no stores: \(report)")
+        #expect(!FileManager.default.fileExists(atPath: home.path), "the sweep made nothing in the home folder")
     }
 }
 

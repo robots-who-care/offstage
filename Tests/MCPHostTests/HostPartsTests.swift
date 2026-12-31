@@ -51,6 +51,18 @@ struct ToolSurfaceTests {
         }
     }
 
+    @Test("navigate takes an optional saved_logins, a Boolean that only turns saved logins off; no other tool has it (ofs-5mq.3)")
+    func savedLoginsParameter() throws {
+        let schema = try #require(V1Tool.navigate.definition.inputSchema.objectValue)
+        let property = try #require(schema["properties"]?.objectValue?["saved_logins"]?.objectValue)
+        #expect(property["type"]?.stringValue == "boolean")
+        #expect(property["description"]?.stringValue
+            == "False opens this session's browser without the profile's saved logins: signed out, and nothing kept after it ends. Set it before the first page.")
+        for tool in V1Tool.allCases where tool != .navigate {
+            #expect(tool.definition.inputSchema.objectValue?["properties"]?.objectValue?["saved_logins"] == nil, "\(tool)")
+        }
+    }
+
     @Test("tools whose arguments are required say so in their schema")
     func requiredArguments() {
         func required(_ tool: V1Tool) -> [String] {
@@ -288,8 +300,8 @@ struct ToolSurfaceTests {
     /// responses, not tool definitions. The wording stays tight anyway. Raised to 13,500 when sign_in's parameters shipped
     /// (ofs-57v.8), and to 16,000 for the console, pdf and upload tools (ofs-5uz.30, ofs-xqd.12, ofs-xqd.6: upload is 1,270
     /// bytes, 558 of them the target fragment it shares with click), for the same reason; and to 16,500 for navigate's
-    /// `read_only` (ofs-5uz.32, about 160 bytes).
-    static let definitionsBudget = 16_500
+    /// `read_only` (ofs-5uz.32, about 160 bytes), and to 16,750 for its `saved_logins` (ofs-5mq.3, about 190 bytes).
+    static let definitionsBudget = 16_750
     /// The dialog definition's budget.
     static let dialogBudget = 750
     /// The fill definition's budget: its fields carry the target fragment, as click does.

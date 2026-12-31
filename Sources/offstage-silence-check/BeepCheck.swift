@@ -215,7 +215,7 @@ struct BeepCheck {
         let tab = try await live.openTab(in: session)
         defer { Self.takeDownHostWindows() }
         let view = try live.webView(of: tab)
-        // Only a text field is clicked, but the rule holds for every live click: the menu gate first (CLAUDE.md).
+        // Only a text field is clicked, but the rule holds for every live click: the menu gate first (a rule of this project's test views).
         guard NativePopupSuppression.menuRoute == .menuGate else {
             throw CheckFailure("the native menu gate is not in place, so the live case clicks nothing")
         }

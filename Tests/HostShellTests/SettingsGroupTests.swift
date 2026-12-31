@@ -165,6 +165,7 @@ struct SettingsGroupTests {
         (GeneralSettingsPane.keepHelpHeading, GeneralSettingsPane.keepHelpParagraphs),
         (GeneralSettingsPane.quitWarningHelpHeading, GeneralSettingsPane.quitWarningHelpParagraphs),
         (PasswordsSettingsGroup.helpHeading, PasswordsSettingsGroup.helpParagraphs),
+        (PasskeysSettingsGroup.helpHeading, PasskeysSettingsGroup.helpParagraphs),
         (ProfilesSettingsPane.foldersHelpHeading, ProfilesSettingsPane.foldersHelpParagraphs),
         (ProfilesSettingsPane.toolsHelpHeading, ProfilesSettingsPane.toolsHelpParagraphs),
         ("A heading long enough that it has to wrap onto a second line at the popover's width",
@@ -214,14 +215,15 @@ struct GeneralPaneGroupsTests {
         GeneralSettingsPane(store: SettingsStore(stateDirectory: try groupScratchState()), passwords: passwords) { _ in }
     }
 
-    @Test("a Sessions group (the keep time, then Ask before quitting), then a 1Password group with the accounts table")
+    @Test("a Sessions group (the keep time, then Ask before quitting), a 1Password group with the accounts table, then Agent passkeys")
     func groupsInOrder() throws {
         let pane = try pane()
-        #expect(pane.groups.map(\.title) == ["Sessions", "1Password"])
+        #expect(pane.groups.map(\.title) == ["Sessions", "1Password", "Agent passkeys"])
         let stack = try #require(pane.view as? NSStackView)
         let sessionsIndex = try #require(stack.arrangedSubviews.firstIndex { $0 === pane.sessions.view })
         let passwordsIndex = try #require(stack.arrangedSubviews.firstIndex { $0 === pane.passwords.view })
-        #expect(sessionsIndex < passwordsIndex)
+        let passkeysIndex = try #require(stack.arrangedSubviews.firstIndex { $0 === pane.passkeys.view })
+        #expect(sessionsIndex < passwordsIndex && passwordsIndex < passkeysIndex)
         #expect(pane.sessions.rows.map(\.title) == ["Keep detached sessions", "Ask before quitting"])
         #expect(pane.sessions.rows[0].control === pane.keepPopUp && pane.sessions.rows[1].control === pane.quitWarningSwitch)
         #expect(pane.sessions.rows.map { $0.noteLabel?.stringValue } == [
@@ -258,7 +260,7 @@ struct GeneralPaneGroupsTests {
         content.layoutSubtreeIfNeeded()
         let notes = pane.groups.flatMap(\.rows).compactMap(\.noteLabel)
         #expect(notes.map(\.stringValue) == [GeneralSettingsPane.keepNote, GeneralSettingsPane.quitWarningNote,
-                                             PasswordsSettingsGroup.note])
+                                             PasswordsSettingsGroup.note, PasskeysSettingsGroup.note])
         for note in notes {
             #expect(note.textColor == .secondaryLabelColor && note.font?.pointSize == NSFont.smallSystemFontSize)
             #expect(note.preferredMaxLayoutWidth > 0)

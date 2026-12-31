@@ -6,7 +6,7 @@ import Testing
 @testable import offstage_capture_check
 
 /// The verdict rules on observations shaped like the 2026-12-22 measurements
-/// (spikes/capture-exclusion/RESULTS.md, harness/results/manual/mission-control-m1.json).
+/// (the capture-exclusion spike's results and the M1 Mission Control sitting).
 @Suite("Capture check verdict")
 struct CaptureVerdictTests {
     static let rule = MarkerRule()

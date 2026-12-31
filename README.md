@@ -53,6 +53,12 @@ Turning it on loads each open page again, so connections the page opened earlier
 
 Pages that need a worker or an event stream to show their content may not work while a session is read-only.
 
+## Sessions without saved logins
+
+Each profile keeps its own saved logins: its sessions share one WebKit store, so a sign-in lasts across sessions and restarts. A session can keep none instead: its browser starts signed out, and its cookies and site data are gone when the session ends. An agent asks for this with `saved_logins: false` on its first `navigate`, before the session's browser opens; once the browser is open on the profile's saved logins, the call is refused and loads no page. A profile can keep none for all its sessions: for now, set `"savedLogins": false` in that profile's entry in Offstage's `settings.json`. While `settings.json` can't be read, every new browser keeps none. `offstage-mcp status` shows why a session keeps none.
+
+At each launch, Offstage looks for stores of its own that nothing uses anymore. It considers only folders in its own WebKit data folder that it recorded creating, never a profile's store, a store in use or a store changed in the last day, and leaves everything else alone. It moves at most 10 per launch into `store-holding` in its state folder, logging each one's name and size, and deletes them 7 days later. Until then, a store can be moved back by hand while Offstage is not running.
+
 ## Shortcuts
 
 Offstage works with the Shortcuts app through links and commands. Native Shortcuts actions will come with a later, prebuilt release.
@@ -95,7 +101,7 @@ Offstage is distributed outside the Mac App Store, so it uses private WebKit API
 
 ## What this repository leaves out
 
-This is a filtered export of the development repository, not its history. Planning and process documents (the roadmap, the decision log, research and evaluation notes, milestone checklists) are kept in the development repository, as are its `research/` (raw evidence) and `spikes/` (prototypes) folders, raw harness results (`harness/results/`) and the recorded corpus (`harness/corpus/data/`). Code comments and `docs/architecture.md` still cite some of them, so those references point to files that are not here.
+This is a filtered export of the development repository, not its history. Planning and process documents (the roadmap, the decision log, research and evaluation notes, milestone checklists) are kept in the development repository, as are its raw evidence and prototype folders, the raw harness results and the recorded corpus. Code comments and `docs/architecture.md` state the measured facts in place instead of citing them; the harness recreates its results folder and the corpus recorder its data folder when they run.
 
 ## Third-party notices
 

@@ -29,7 +29,7 @@ let menuBarStripHeight: CGFloat = 40
 let shieldCoverage = 0.5
 
 /// The error ScreenCaptureKit returned for every capture of a window entirely off every display in
-/// spikes/capture-exclusion (WindowServer logged "Capture rect does not intersect any display"). The
+/// the capture-exclusion spike (WindowServer logged "Capture rect does not intersect any display"). The
 /// code is `SCStreamError.internalError`, a generic one: a window capture that fails with it counts as
 /// the protection working only when the window positive control shows that window captures from this
 /// process succeed. Any other error proves nothing.
@@ -112,7 +112,7 @@ private func overlap(_ frame: CGRect, _ display: CGRect) -> CGRect? {
 }
 
 /// Whether a frame overlaps any display by a positive area. A zero-size frame never does: the window
-/// server briefly reports (0,0 0x0) for a window just ordered in (spikes/capture-exclusion).
+/// server briefly reports (0,0 0x0) for a window just ordered in (the capture-exclusion spike).
 func frameIntersectsDisplay(_ frame: CGRect, displays: [CGRect]) -> Bool {
     displays.contains { overlap(frame, $0) != nil }
 }

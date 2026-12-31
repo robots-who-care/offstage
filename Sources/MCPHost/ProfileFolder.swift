@@ -143,7 +143,13 @@ enum FolderProfileName {
     static let digestLength = 12
 
     static func name(for folder: CanonicalFolder) -> String {
-        readable(folder.lastComponent) + String(separator) + digest(of: folder.key)
+        name(forKey: folder.key, lastComponent: folder.lastComponent)
+    }
+
+    /// The name from a folder's key alone (a store key's folder part): its last component reads the same as the on-disk
+    /// spelling's, since `readable` folds case and accents away.
+    static func name(forKey key: String, lastComponent: String? = nil) -> String {
+        readable(lastComponent ?? key.split(separator: "/").last.map(String.init) ?? "") + String(separator) + digest(of: key)
     }
 
     /// The folder's name in lowercase ASCII letters, digits, `.`, `_` and `-` (accents and width folded away, other

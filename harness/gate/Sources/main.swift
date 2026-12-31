@@ -2,7 +2,7 @@ import AppKit
 import WebKit
 
 // The standalone input gate: can an invisible web view still take trusted input without stealing
-// focus? Grown from spikes/01-hidden-input. See ../README.md; harness/gate.zsh drives it. The
+// focus? Grown from spike 1. See ../README.md; harness/gate.zsh drives it. The
 // same cases run inside the signed app through BundleEntry.swift (`harness/gate.zsh --bundle`).
 
 func fail(_ message: String) -> Never {

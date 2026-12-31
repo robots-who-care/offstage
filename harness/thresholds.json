@@ -95,7 +95,7 @@
     },
     {
       "id": "exit_m0_failures", "enforce_from": "M1", "status": "measured", "source": "exit",
-      "describe": "0 when harness/exit.zsh M0 last passed",
+      "describe": "0 when the M0 exit gate last passed",
       "value": "if .passed then 0 else 1 end", "unit": "count", "rule": "absolute", "baseline": 0, "ceiling": 0
     },
     {

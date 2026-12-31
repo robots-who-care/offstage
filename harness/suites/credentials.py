@@ -19,6 +19,13 @@ the menu's Allow for This Session does. sign-in-first-fill-approval and first-fi
 itself: the menu row and its answers (read through `status --json`, the menu never opened), the icon, denial, allow, a
 second session, an id that is not the frame's, a pause and the session's end.
 
+passkey-register-sign-in (ofs-0y0.19) runs the agent-owned passkey shim through the app on
+harness/fixtures/pages/passkey.html on localhost, a relying party that verifies its own answers with WebCrypto: Register
+asks the person (Allow Once, Deny) and is answered Allow Once through the dev hook; the first Sign in asks (Allow Once,
+Allow for This Session, Deny) and is answered Allow for This Session, which covers the second; a later Register is denied.
+The test session keeps no logins, so its passkey lives in memory only and never reaches the Keychain: `status --json`
+lists no localhost passkey.
+
 The page is harness/fixtures/pages/sign-in.html on both fixture origins: 127.0.0.1, where the fixture provider has two
 logins (login-a, login-b), and localhost, where it has one (totp). A submit posts the two values to the fixture server,
 which names the creds.json item they match, and the page goes to sign-in.html?signed-in=<item>; so with the fixture
@@ -648,6 +655,81 @@ def first_fill_approval_ends(ctx):
     expect_passwords_nowhere(ctx, helper, [listed, allowed, ended, gone, forgotten])
 
 
+PASSKEY_PAGE = "passkey.html"
+CREATE_PROMPT = "Create a passkey for localhost?"
+SIGN_IN_PROMPT = "Sign in to localhost with the agent's passkey?"
+
+
+def passkey_press(ctx, helper, button, answer, wanted):
+    """Clicks `button` on the passkey page while nobody answers, then answers the question it raises with `answer` through
+    the dev hook (none when `answer` is None: then no question may come), and waits for the status line `wanted`. Returns
+    the question asked (its id, prompt, detail and choices) or None."""
+    thread, box = call_in_thread(helper, "click", {"role": "button", "name": button}, 60)
+    question = None
+    if answer is not None:
+        pending = wait_for_question(ctx, helper.session)
+        question = pending[0] if pending else None
+        answered = ctx.scenarios.dev_approval(helper.session, answer)
+        ctx.expect(answered.get("answered") is True, f"{button}: the dev hook did not answer {answer}: {answered}")
+    clicked = joined_reply(ctx, thread, box)
+    ctx.expect(not clicked.is_error, f"{button}: {clicked.text}")
+    if answer is None:
+        listed = ctx.scenarios.dev_approval(helper.session, "list")
+        ctx.expect(listed.get("pending") == [], f"{button}: a question came when none should: {listed}")
+    reply = Reply(helper.call("wait", {"text": wanted, "timeoutMs": 15000}, timeout=60))
+    ctx.expect(not reply.is_error, f"{button}: the page never said {wanted!r}: {reply.text}")
+    return question
+
+
+def passkey_register_sign_in(ctx):
+    """ofs-0y0.19: the app sets the passkey shim on every session. On passkey.html (localhost) Register asks the person
+    (Allow Once, Deny; the question names the site, never key material, and shows on the session's menu row) and, allowed
+    once, registers; the page checks the attestation as a relying party. The first Sign in asks (Allow Once, Allow for This
+    Session, Deny); allowed for the session, it signs, and the second Sign in signs without a question, the page verifying
+    each ES256 signature and a rising count. A later Register still asks and, denied, is NotAllowedError. The test session's
+    passkey is kept in memory only, so status lists no localhost passkey. The app is never activated."""
+    ensure_fixture_server()
+    before = ctx.scenarios.status_report(windows=False)["app"]["counters"]
+    helper = first_fill_helper(ctx)
+    navigate(ctx, helper, f"{LOCAL_ORIGIN}/{PASSKEY_PAGE}")
+
+    thread, box = call_in_thread(helper, "click", {"role": "button", "name": "Register"}, 60)
+    pending = wait_for_question(ctx, helper.session)
+    created = pending[0] if pending else {}
+    ctx.expect(created.get("prompt") == CREATE_PROMPT and created.get("choices") == ["allow_once", "deny"], f"{pending}")
+    row, _, waited = menu_row(ctx, helper.session, lambda row: bool(row.get("approvals")))
+    ctx.record(passkey_question_on_menu_after_s=round(waited, 3))
+    approvals = row.get("approvals") or []
+    ctx.expect(len(approvals) == 1 and approvals[0].get("choices") == ["Allow Once", "Deny"], f"{approvals}")
+    answered = ctx.scenarios.dev_approval(helper.session, "allow-once")
+    ctx.expect(answered.get("answered") is True and answered.get("choice") == "allow_once", f"{answered}")
+    clicked = joined_reply(ctx, thread, box)
+    ctx.expect(not clicked.is_error, f"Register: {clicked.text}")
+    registered = Reply(helper.call("wait", {"text": "fx-registered", "timeoutMs": 15000}, timeout=60))
+    ctx.expect(not registered.is_error, f"the page did not register: {registered.text}")
+
+    first = passkey_press(ctx, helper, "Sign in", "allow", "fx-signed-in 1")
+    ctx.expect((first or {}).get("prompt") == SIGN_IN_PROMPT
+               and (first or {}).get("choices") == ["allow_once", "allow_for_session", "deny"], f"{first}")
+    passkey_press(ctx, helper, "Sign in", None, "fx-signed-in 2")
+    state = page_value(helper, "return window.__passkey") or {}
+    ctx.expect(state.get("checks") == ["registration verified", "sign-in 1 verified", "sign-in 2 verified"]
+               and not state.get("errors"), f"the page's own checks: {state}")
+
+    denied = passkey_press(ctx, helper, "Register", "deny", "fx-error NotAllowedError")
+    ctx.expect((denied or {}).get("choices") == ["allow_once", "deny"], f"creating asked {denied}")
+
+    report = ctx.scenarios.status_report(windows=False) or {}
+    passkeys = (report.get("app") or {}).get("passkeys")
+    ctx.record(passkeys_in_status=passkeys)
+    ctx.expect(isinstance(passkeys, dict), f"status --json has no passkeys object: {passkeys}")
+    ctx.expect(not any(site.get("site") == "localhost" for site in (passkeys or {}).get("sites") or []),
+               f"the test session's passkey reached the persistent store: {passkeys}")
+    after = report.get("app", {}).get("counters", {})
+    for key in ("activations", "frontmost_changes"):
+        ctx.expect(after.get(key) == before.get(key), f"{key} changed during the case: {before.get(key)} -> {after.get(key)}")
+
+
 CASES = {
     "tool-sign-in": tool_sign_in,
     "sign-in-match": sign_in_match,
@@ -662,4 +744,6 @@ CASES = {
     # The person's approval of a login's first fill (ofs-ml8.8).
     "sign-in-first-fill-approval": sign_in_first_fill_approval,
     "first-fill-approval-ends": first_fill_approval_ends,
+    # Agent-owned passkeys with the person's approval (ofs-0y0.19).
+    "passkey-register-sign-in": passkey_register_sign_in,
 }

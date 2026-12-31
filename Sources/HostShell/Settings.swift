@@ -36,11 +36,16 @@ public struct ProfileToolSettings: Sendable, Equatable {
     /// Whether this profile's sessions start read-only (ofs-5uz.32): the entry's `readOnly`. Off by default. Set in the
     /// file for now; the Profiles pane keeps it when it changes the entry's other switches.
     public var startsReadOnly: Bool
+    /// Whether this profile's browsers use its saved logins (ofs-5mq.3): false when the entry's `savedLogins` is false, and
+    /// then each new browser starts signed out and keeps nothing after its session ends. On by default. Set in the file
+    /// for now; the Profiles pane keeps it when it changes the entry's other switches.
+    public var keepsSavedLogins: Bool
 
-    public init(name: String, allowsEvaluate: Bool = true, startsReadOnly: Bool = false) {
+    public init(name: String, allowsEvaluate: Bool = true, startsReadOnly: Bool = false, keepsSavedLogins: Bool = true) {
         self.name = name
         self.allowsEvaluate = allowsEvaluate
         self.startsReadOnly = startsReadOnly
+        self.keepsSavedLogins = keepsSavedLogins
     }
 }
 
@@ -106,13 +111,18 @@ public struct OffstageSettings: Sendable, Equatable {
     public func startsReadOnly(storeKey: String) -> Bool {
         profiles[storeKey]?.startsReadOnly ?? false
     }
+
+    /// Whether the browsers of the profile with identity `storeKey` use its saved logins (ofs-5mq.3).
+    public func keepsSavedLogins(storeKey: String) -> Bool {
+        profiles[storeKey]?.keepsSavedLogins ?? true
+    }
 }
 
 /// Keeps `OffstageSettings` in `settings.json` in the state folder (0600, written atomically by `StateDirectory.write`).
 ///
 /// ```json
 /// {"version": 1, "detachedKeepSeconds": 86400,
-///  "profiles": {"name:work": {"name": "work", "tools": {"evaluate": false}, "readOnly": true}},
+///  "profiles": {"name:work": {"name": "work", "tools": {"evaluate": false}, "readOnly": true, "savedLogins": false}},
 ///  "settingsPane": "profiles", "warnBeforeQuitting": true, "allSessionsPaused": false}
 /// ```
 ///
@@ -259,7 +269,7 @@ public final class SettingsStore: Sendable {
             let tools = entry[Key.tools] as? [String: Any] ?? [:]
             settings.profiles[storeKey] = ProfileToolSettings(
                 name: entry[Key.name] as? String ?? storeKey, allowsEvaluate: boolean(tools[Key.evaluate]) ?? true,
-                startsReadOnly: boolean(entry[Key.readOnly]) ?? false)
+                startsReadOnly: boolean(entry[Key.readOnly]) ?? false, keepsSavedLogins: boolean(entry[Key.savedLogins]) ?? true)
         }
         settings.lastPane = (top[Key.pane] as? String).flatMap(SettingsPane.init(rawValue:))
         settings.warnsBeforeQuitting = boolean(top[Key.warnBeforeQuitting]) ?? true
@@ -288,6 +298,7 @@ public final class SettingsStore: Sendable {
             entry[Key.tools] = tools
             // Written only when on, so a file that never had it keeps its shape.
             if profile.startsReadOnly { entry[Key.readOnly] = true } else { entry.removeValue(forKey: Key.readOnly) }
+            if profile.keepsSavedLogins { entry.removeValue(forKey: Key.savedLogins) } else { entry[Key.savedLogins] = false }
             profiles[storeKey] = entry
         }
         top[Key.profiles] = profiles
@@ -316,6 +327,7 @@ public final class SettingsStore: Sendable {
         static let tools = "tools"
         static let evaluate = "evaluate"
         static let readOnly = "readOnly"
+        static let savedLogins = "savedLogins"
         static let pane = "settingsPane"
         static let warnBeforeQuitting = "warnBeforeQuitting"
         static let allSessionsPaused = "allSessionsPaused"

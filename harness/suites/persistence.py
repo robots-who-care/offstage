@@ -1,7 +1,6 @@
 """The persistence suite: what survives a quit and a relaunch (M6).
 
-Implemented: cookie-quit (ofs-5mq.15) and login-survives-relaunch (ofs-5mq.2). optout-leaves-no-trace is listed without
-a function (None) and reports as unimplemented until its task adds one.
+Implemented: cookie-quit (ofs-5mq.15), login-survives-relaunch (ofs-5mq.2) and optout-leaves-no-trace (ofs-5mq.3).
 
 login-survives-relaunch signs in on the fixture's cookie login page in a session on a profile made for the run
 (`--profile e2e-login-<tag>`, with saved logins: the helper is started without OFFSTAGE_TEST_EPHEMERAL), quits the app with
@@ -13,6 +12,17 @@ two stores, so the run leaves nothing behind; the store identifiers are never pr
 when the app is not:
 
     harness/e2e.zsh --suite persistence --only login-survives-relaunch
+
+optout-leaves-no-trace starts a session on a profile made for the run (`--profile e2e-optout-<tag>`, a helper with saved
+logins, so the opt-out is what keeps them) whose first navigate passes `saved_logins: false`, signs in on the cookie login
+page, and checks the reply and status (`saved_logins` false, `saved_logins_off` "agent"). It then ends that session with
+`--dev-forget-profile-store`, whose answer must be that the profile has no store, quits the app with `--dev-quit`, and
+checks that a new session on the same profile, keeping saved logins, in the relaunched app, is signed out and sees none of
+the page's storage, and that `saved_logins: false` on that session, whose browser is open on the profile's store, is
+refused without loading a page. Its cleanup forgets and deletes the one store the second session made, as
+login-survives-relaunch does. It needs a dev-signed app and skips when the app is not:
+
+    harness/e2e.zsh --suite persistence --only optout-leaves-no-trace
 
 cookie-quit plays every default variant of `COOKIE_QUIT_VARIANTS` (scripts/e2e/mcp_relay_scenarios.py, the same list
 `scripts/test-mcp-relay.zsh cookie-quit` runs: all but the by-name-only ones): a persistent cookie is set on a fresh
@@ -252,5 +262,122 @@ def login_survives_relaunch(ctx):
     ctx.expect(not failed, f"{len(failed)} login-survives-relaunch check(s) failed: " + "; ".join(failed))
 
 
-# None: listed, not written yet (the runner reports it as unimplemented).
-CASES = {"login-survives-relaunch": login_survives_relaunch, "optout-leaves-no-trace": None, "cookie-quit": cookie_quit}
+def session_status(scenarios, session):
+    """The app's status entry for a Claude session in `offstage-mcp status --json`, or {}."""
+    report = scenarios.status_report(windows=False) or {}
+    return next((entry for entry in report.get("sessions", []) if entry.get("claude_session_id") == session), {})
+
+
+def optout_leaves_no_trace(ctx):
+    """ofs-5mq.3: a session that passed `saved_logins: false` on its first navigate signs in, and after it ends and the app
+    is quit and relaunched, a new session on the same profile is signed out and sees none of its storage; the profile never
+    got a store from it, and the opt-out is refused once a browser is open on the profile's store. Fails listing every
+    failed check; leaves no store and no entry in profile-stores.json behind."""
+    scenarios = ctx.scenarios
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from skeleton import ORIGIN, Reply, ensure_fixture_server
+
+    ensure_fixture_server()
+    tag = uuid.uuid4().hex[:10]
+    profile = f"e2e-optout-{tag}"
+    page = f"{ORIGIN}/cookie-login.html"
+    helpers, failed, facts = [], [], {}
+
+    def check(name, passed, detail=""):
+        if not passed:
+            failed.append(f"{name} ({str(detail)[:300]})")
+
+    def start():
+        helper = scenarios.Helper(persistent=True, arguments=("--profile", profile))
+        helpers.append(helper)
+        ctx.expect(helper.handshake() is not None, "initialize was not answered")
+        return helper
+
+    def stop_all():
+        for helper in helpers:
+            helper.stop()
+
+    # A dev-signed app, and a profile with nothing saved yet: forgetting a fresh session's store answers forgot false.
+    probe = start()
+    first = scenarios.dev_forget_profile_store(probe.session)
+    probe.stop()
+    if isinstance(first, dict) and "dev hooks are disabled" in first.get("error", ""):
+        ctx.skip("the app is not signed for development, so the store and quit hooks are off")
+    # The answer is never printed when it is a store identifier.
+    ctx.expect(first is None, "the run's new profile already had saved logins" if isinstance(first, str)
+               else f"--dev-forget-profile-store failed: {first}")
+
+    try:
+        writer = start()
+        opened = Reply(writer.call("navigate", {"url": page, "saved_logins": False}, timeout=60))
+        check("the opted-out session's first navigate loaded the page", not opened.is_error, opened.text[:300])
+        check("its reply says the session keeps no saved logins", "This session keeps no saved logins" in opened.text, opened.text[:300])
+        signed = page_value(writer, SIGN_IN_SCRIPT, arguments={"tag": tag})
+        check("the opted-out session signed in and wrote the page's storage", signed.get("login") == 200 and signed.get("local"), signed)
+        state = page_value(writer, LOGIN_STATE_SCRIPT)
+        check("the opted-out session's page is signed in", state.get("signedIn") is True, state)
+        status = session_status(scenarios, writer.session)
+        facts["writer_status"] = {key: status.get(key) for key in ("saved_logins", "saved_logins_off")}
+        check("status says it keeps no saved logins because the agent asked (saved_logins false, saved_logins_off agent)",
+              status.get("saved_logins") is False and status.get("saved_logins_off") == "agent", facts["writer_status"])
+        again = Reply(writer.call("navigate", {"saved_logins": False}, timeout=60))
+        check("asking again answers that it already keeps none", not again.is_error and "already keeps no saved logins" in again.text,
+              again.text[:300])
+        time.sleep(STORAGE_SETTLE_SECONDS)  # as long as login-survives-relaunch gives storage to reach disk
+
+        # Ends the opted-out session as close does; the profile has no store to forget, since none was made for it.
+        made = scenarios.dev_forget_profile_store(writer.session)
+        check("the opted-out session made no store for its profile", made is None,
+              "a store was made" if isinstance(made, str) else made)
+        stop_all()  # no helper of ours is attached at the quit, so none stands down and the next one starts the app
+        app_pid = scenarios.app_pid_from_launchd()
+        ctx.app_will_quit()
+        answer, exited = scenarios.dev_quit_and_wait()
+        check("--dev-quit was accepted", '"quitting":true' in answer.replace(" ", ""), answer)
+        ctx.expect(exited, f"the app did not exit after --dev-quit: {answer}")
+
+        reader = start()  # launchd starts the app on demand; this session keeps saved logins
+        new_pid = scenarios.app_pid_from_launchd()
+        check("the app was started again under a new pid", new_pid is not None and new_pid != app_pid, f"{app_pid} -> {new_pid}")
+        loaded = Reply(reader.call("navigate", {"url": page}, timeout=60))
+        check("the new session loaded the cookie login page", not loaded.is_error, loaded.text[:200])
+        after = page_value(reader, LOGIN_STATE_SCRIPT)
+        facts["reader"] = {key: after.get(key) for key in ("signedIn", "present", "scriptCookie")}
+        check("after the relaunch a new session on the same profile is signed out",
+              after.get("signedIn") is False and not any((after.get("present") or {}).values()), after)
+        check("it sees none of the opted-out session's page storage",
+              not after.get("scriptCookie") and not after.get("local") and not after.get("tag"), after)
+        check("the new session keeps saved logins", saved_logins(scenarios, reader.session) is True,
+              saved_logins(scenarios, reader.session))
+        late = Reply(reader.call("navigate", {"url": f"{page}?late=1", "saved_logins": False}, timeout=60))
+        check("saved_logins false once the browser is open on the profile's store is refused",
+              late.is_error and "already open on the saved logins" in late.text, late.text[:300])
+        where = page_value(reader, "return {href: location.href};")
+        check("the refused call loaded no page", "late=1" not in str(where.get("href", where)), where)
+    finally:
+        stop_all()
+        # The second session's browser made the profile's store; a fresh session forgets it, and it is deleted after the
+        # quit, as the app holds it until then.
+        stores = []
+        cleaner = start()
+        store = scenarios.dev_forget_profile_store(cleaner.session)
+        cleaner.stop()
+        if isinstance(store, dict):
+            failed.append(f"the cleanup could not forget the profile's store ({store.get('error', '')[:200]})")
+        elif store:
+            stores.append(store)
+        stop_all()
+        ctx.app_will_quit()
+        _, exited = scenarios.dev_quit_and_wait()
+        if exited:
+            for store in stores:
+                scenarios.delete_store(store)
+        facts["stores_made"] = len(stores)
+        facts["stores_deleted"] = exited and not any(scenarios.store_folders(store) for store in stores)
+        ctx.record(**facts)
+        check("the run's store was deleted after the cleanup's quit", facts["stores_deleted"], f"{len(stores)} store(s)")
+    ctx.expect(not failed, f"{len(failed)} optout-leaves-no-trace check(s) failed: " + "; ".join(failed))
+
+
+CASES = {"login-survives-relaunch": login_survives_relaunch, "optout-leaves-no-trace": optout_leaves_no_trace,
+         "cookie-quit": cookie_quit}

@@ -54,7 +54,7 @@ public enum SPIConfiguration {
     }
 
     /// Sets only whether a hidden page's DOM timers are throttled; process suppression is left alone. It
-    /// applies to a page already loaded, at once (spikes/idle-transition). The settle wait turns it off while
+    /// applies to a page already loaded, at once (the idle-transition spike). The settle wait turns it off while
     /// it runs (ofs-vhe.14).
     public static func setHiddenPageTimerThrottling(_ isEnabled: Bool, in preferences: WKPreferences) throws(SPIError) {
         try SPIRegistry.require(.hiddenPageThrottling)

@@ -97,7 +97,7 @@ struct ReaderBridgeTests {
             .compactMapValues { $0 as? String }
     }
 
-    /// The confirm probe's unrendered check (spikes/06-reader/native/confirm/Judge.swift), ported: every interactive
+    /// The confirm probe's unrendered check (the spike 6 confirm probe), ported: every interactive
     /// line with a ref, resolved to its element and checked with `checkVisibility({visibilityProperty: true})`.
     /// Lines the join did not reach are not judged.
     private func unrendered(_ read: ReaderRead, bridge: ReaderBridge) async throws -> (interactive: Int, judged: Int, unrendered: Int) {

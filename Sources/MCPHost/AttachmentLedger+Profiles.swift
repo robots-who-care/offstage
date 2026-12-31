@@ -74,7 +74,8 @@ extension AttachmentLedger {
     }
 
     /// Sessions share saved logins when they are on one profile identity (never compared by name), and a test
-    /// session (`OFFSTAGE_TEST_EPHEMERAL`) keeps none, so it neither counts as sharing nor is counted by the others.
+    /// session (`OFFSTAGE_TEST_EPHEMERAL`) or one that keeps no saved logins (ofs-5mq.3) keeps none, so it neither counts
+    /// as sharing nor is counted by the others.
     private static func peers(of record: SessionRecord, in sessions: [String: SessionRecord]) -> [ProfilePeer] {
         guard let identity = record.profileChoice?.resolution.profile?.identity, !record.sharesNothing else { return [] }
         return sessions.values

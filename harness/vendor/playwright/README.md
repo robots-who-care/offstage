@@ -17,7 +17,7 @@
 
 `build.zsh` rebuilds it from the pinned commit (a sparse clone into `build/reader-playwright/`, which git ignores) and rewrites `BUILD.json`. `build-injected.mjs` is adapted from Playwright's `utils/generate_injected.js`. Node and esbuild are needed only to rebuild.
 
-This folder was `spikes/06-reader/injected/` in the development repository, where the reader spike first vendored it.
+This folder was the spike 6 injected folder in the development repository, where the reader spike first vendored it.
 
 ## License
 

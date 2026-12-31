@@ -33,7 +33,16 @@ public enum StatusRenderer {
         if let pause = app.pause { lines.append(pauseLine(pause)) }
         if let reveal = app.reveal { lines.append(revealLine(reveal)) }
         if let statusItem = app.statusItem { lines.append(statusItemLine(statusItem)) }
+        if let passkeys = app.passkeys { lines.append(passkeysLine(passkeys)) }
         return lines
+    }
+
+    /// The agent's stored passkeys per site (ofs-0y0.19): counts only.
+    static func passkeysLine(_ passkeys: PasskeyStatus) -> String {
+        if let problem = passkeys.problem { return "Passkeys: not listed (\(problem))" }
+        guard !passkeys.sites.isEmpty else { return "Passkeys: none stored" }
+        let sites = passkeys.sites.map { "\($0.site) \($0.passkeys)" + ($0.profile.map { " (\($0))" } ?? "") }
+        return "Passkeys: \(passkeys.total) stored: " + sites.joined(separator: ", ")
     }
 
     /// Whether a reopen counts the menubar icon as shown, and the dev switch that can count it as hidden (ofs-wfs).
@@ -83,6 +92,16 @@ public enum StatusRenderer {
         return lines
     }
 
+    /// Why a session keeps no saved logins, from `saved_logins_off` (ofs-5mq.3).
+    static func savedLoginsOffWords(_ reason: String) -> String {
+        switch reason {
+        case "agent": "the agent asked"
+        case "profile": "the profile's savedLogins setting is off"
+        case "settings": "Offstage's settings can't be read"
+        default: reason
+        }
+    }
+
     private static func sessionLines(of session: SessionStatus) -> [String] {
         let helper = session.isHelperAlive ? "" : " (helper \(session.helperPid) is gone)"
         var lines = ["", "\(session.claudeSessionId)  \(session.state)\(helper)  \(session.projectDirectory ?? "no project")"]
@@ -97,6 +116,7 @@ public enum StatusRenderer {
         } else if let problem = session.profileProblem {
             lines.append("  profile refused" + (session.profileSource.map { " (\($0))" } ?? "") + ": \(problem)")
         }
+        if let off = session.savedLoginsOff { lines.append("  saved logins: none (\(Self.savedLoginsOffWords(off)))") }
         if let peers = session.profilePeers { lines.append("  shares its profile with: \(peers.joined(separator: ", "))") }
         let calls = session.toolCalls.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
         lines.append("  tool calls: \(session.toolCallsTotal)" + (calls.isEmpty ? "" : " (\(calls))"))

@@ -100,7 +100,8 @@ struct ApprovalWiringTests {
     }
 }
 
-/// `dev-approval=<list|allow|deny>:<session>` (ofs-ml8.8): what the credentials suite answers a first fill with.
+/// `dev-approval=<list|allow|allow-once|deny>:<session>` (ofs-ml8.8, ofs-0y0.19): what the credentials suite answers a
+/// first fill and a passkey's questions with.
 @MainActor
 @Suite("Dev approval command")
 struct DevApprovalCommandTests {
@@ -128,14 +129,32 @@ struct DevApprovalCommandTests {
         #expect(await other == .denied)
     }
 
+    @Test("allow-once answers as Allow Once when the question offers it; a question without it is left waiting")
+    func allowOnce() async throws {
+        let approvals = PersonApprovals()
+        let target = Self.commands(hooksAreEnabled: true, approvals: approvals)
+        async let offered = approvals.ask(ApprovalRequest(session: "claude-a", subject: "passkey-create:localhost", prompt: "Create?",
+                                                          choices: [.allowOnce, .deny]))
+        _ = await pending(approvals)
+        #expect(target.answer(command: "dev-approval=allow:claude-a") == #"{"allowed":0,"answered":false,"pending":[{"choices":["allow_once","deny"],"id":1,"prompt":"Create?"}]}"#,
+                "Allow for This Session is not offered")
+        #expect(target.answer(command: "dev-approval=allow-once:claude-a") == #"{"allowed":0,"answered":true,"choice":"allow_once","pending":[]}"#)
+        #expect(await offered == .allowed(.allowOnce))
+        async let login = approvals.ask(request("claude-a"))
+        _ = await pending(approvals)
+        #expect(target.answer(command: "dev-approval=allow-once:claude-a")?.contains(#""answered":false"#) == true, "a login offers no Allow Once")
+        approvals.pauseBegan()
+        #expect(await login == .paused)
+    }
+
     @Test("a malformed argument, a release build and an app without approvals are refused, changing nothing")
     func refused() async throws {
         let approvals = PersonApprovals()
         async let waiting = approvals.ask(request("claude-a"))
         _ = await pending(approvals)
         let target = Self.commands(hooksAreEnabled: true, approvals: approvals)
-        for argument in ["", "allow", "allow:", "yes:claude-a", "ALLOW:claude-a"] {
-            #expect(target.answer(command: "dev-approval=\(argument)") == #"{"error":"dev-approval needs <list|allow|deny>:<claude session id>"}"#, "\(argument)")
+        for argument in ["", "allow", "allow:", "yes:claude-a", "ALLOW:claude-a", "allow_once:claude-a"] {
+            #expect(target.answer(command: "dev-approval=\(argument)") == #"{"error":"dev-approval needs <list|allow|allow-once|deny>:<claude session id>"}"#, "\(argument)")
         }
         #expect(Self.commands(hooksAreEnabled: false, approvals: approvals).answer(command: "dev-approval=allow:claude-a")
             == #"{"error":"dev hooks are disabled in this build"}"#)

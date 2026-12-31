@@ -670,12 +670,29 @@ struct NativeSurfaceTests {
     /// main actor) for 0.9 to 1.7 s in full runs (the main-thread stall recorder, `MainThreadStalls.swift`), and it needs
     /// nothing of the main actor. A synchronous `nonisolated` test in this `@MainActor` suite still ran on the main thread
     /// (the recorder's stacks: the main queue's drain, the test's thunk, `String(contentsOf:)`).
+    ///
+    /// One file is let through on purpose (ofs-0y0.19): the agent's passkey items, `Credentials/Passkeys/KeychainPasskeyItems.swift`,
+    /// the only Keychain code in Offstage. It may name generic password items only, every query begun in one place
+    /// (`baseQuery`, its one `kSecClass`), which also names Offstage's passkey service; it names no identity, credential
+    /// storage or authentication context. Every other source still names none of them.
     @Test("no Offstage source calls a keychain, identity or credential storage API or makes a credential: Offstage looks up nothing to answer a challenge with")
     @concurrent nonisolated func noCredentialLookups() async throws {
         let (scanned, hits) = try Self.credentialLookups()
         #expect(scanned > 100, "the scan found the sources: \(scanned) files")
-        #expect(hits.isEmpty, "\(hits)")
+        let outside = hits.filter { !$0.hasPrefix(Self.passkeyItemsFile + ":") }
+        #expect(outside.isEmpty, "\(outside)")
+        let inside = hits.filter { $0.hasPrefix(Self.passkeyItemsFile + ":") }
+        #expect(inside.filter { $0.hasSuffix(" kSecClass") }.count == 1, "one kSecClass, in baseQuery: \(inside)")
+        let allowed: Set<String> = ["SecItem", "kSecClass", "kSecMatch"]
+        #expect(inside.allSatisfy { allowed.contains(String($0.split(separator: " ").last ?? "")) }, "\(inside)")
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/" + Self.passkeyItemsFile), encoding: .utf8)
+        #expect(source.contains("[kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]"))
+        #expect(!source.contains("kSecClassInternetPassword") && !source.contains("kSecClassIdentity") && !source.contains("kSecClassKey"))
     }
+
+    /// The one source that may call the Keychain: the agent's passkey items (ofs-0y0.19).
+    nonisolated static let passkeyItemsFile = "Credentials/Passkeys/KeychainPasskeyItems.swift"
 
     /// The scan itself, synchronous (a directory enumerator cannot be iterated in an async function): how many source files
     /// it read, and each line that names a banned API.

@@ -240,7 +240,7 @@
 
 <script>
   // The cross-origin frame: the second fixture origin is this one's port + 1 on "localhost"
-  // (spikes/06-reader/native/confirm/run.zsh serves the same folder on both).
+  // (the spike 6 confirm runner serves the same folder on both).
   document.getElementById('cross-frame').src = 'http://localhost:' + (Number(location.port) + 1) + '/aria-frame.html?origin=cross';
 
   // Event bookkeeping the probe reads back from the DOM (data attributes are visible from any world).

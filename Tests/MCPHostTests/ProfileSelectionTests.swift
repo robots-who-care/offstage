@@ -133,6 +133,23 @@ struct ProfilePrecedenceTests {
         #expect(fromCwd.name == folderName(elsewhere) && fromCwd.name.hasPrefix("elsewhere~"), "an empty CLAUDE_PROJECT_DIR counts as unset")
         #expect(selector.resolve(request(project: nil, cwd: elsewhere)).profile == fromCwd)
     }
+
+    @Test("a store key gives back its identity, which names the profile as the selector did: the name, or the folder's derived name (ofs-0y0.19)")
+    func identityFromStoreKey() throws {
+        let tree = try TemporaryTree()
+        let selector = ProfileSelector(mapFile: URL(fileURLWithPath: tree.root + "/no-such-profiles.json"))
+        for folder in ["Proj", "Café Ünïcode", "with space"] {
+            let path = try tree.folder(folder)
+            let profile = try #require(selector.resolve(request(project: path)).profile)
+            let identity = try #require(ProfileIdentity(storeKey: profile.identity.storeKey))
+            #expect(identity == profile.identity)
+            #expect(identity.shownName == profile.name, "\(folder)")
+            #expect(!identity.shownName.contains("/"))
+        }
+        let named = try #require(selector.resolve(request(flag: "Work")).profile)
+        #expect(ProfileIdentity(storeKey: named.identity.storeKey)?.shownName == named.name)
+        #expect(ProfileIdentity(storeKey: "work") == nil && ProfileIdentity(storeKey: "") == nil)
+    }
 }
 
 // MARK: - Invalid values

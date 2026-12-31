@@ -59,14 +59,21 @@ public struct PasskeySignature: Equatable, Sendable {
 }
 
 /// Why a key store could not answer.
-public enum PasskeyStoreError: Error, Equatable, Sendable {
+public enum PasskeyStoreError: Error, Equatable, Sendable, CustomStringConvertible {
     /// No credential with that ID for that relying party (it was removed, or never existed).
     case unknownCredential
     /// The store could not be read or written; the text says why and names no key material.
     case unavailable(String)
+
+    public var description: String {
+        switch self {
+        case .unknownCredential: "no such passkey is stored"
+        case .unavailable(let reason): reason
+        }
+    }
 }
 
-/// Where agent-owned passkeys live (ofs-0y0.18 defines it; ofs-0y0.19 adds the persistent store and approval).
+/// Where agent-owned passkeys live (ofs-0y0.18 defines it; ofs-0y0.19 adds the persistent store, `PersistentPasskeyKeyStore`).
 ///
 /// A store makes and keeps P-256 key pairs and signs with them; the private key never crosses this interface, so a
 /// store may keep keys wherever it likes (in memory for tests, the Keychain or the Secure Enclave for the app). Every
@@ -85,14 +92,14 @@ public protocol PasskeyKeyStore: Sendable {
     /// Advances the credential's sign count by one, signs `message(newCount)` with its private key, and keeps the new
     /// count and the time, all as one step: two signatures never carry the same count.
     func sign(credentialID: Data, relyingPartyID: String,
-              message: @Sendable (_ signCount: UInt32) -> Data) async throws(PasskeyStoreError) -> PasskeySignature
+              message: @escaping @Sendable (_ signCount: UInt32) -> Data) async throws(PasskeyStoreError) -> PasskeySignature
 
     /// Removes the credential. Removing one the store does not hold is `unknownCredential`.
     func removeCredential(credentialID: Data, relyingPartyID: String) async throws(PasskeyStoreError)
 }
 
-/// A key store in memory: keys live as long as the object, and nothing touches the disk or the Keychain. For tests and
-/// for the shim before the persistent store exists (ofs-0y0.19).
+/// A key store in memory: keys live as long as the object, and nothing touches the disk or the Keychain. For tests, and
+/// for a non-persistent session, whose passkeys go when the session does (ofs-0y0.19).
 public final class InMemoryPasskeyKeyStore: PasskeyKeyStore {
     private struct Entry {
         var record: PasskeyRecord
@@ -133,7 +140,7 @@ public final class InMemoryPasskeyKeyStore: PasskeyKeyStore {
     }
 
     public func sign(credentialID: Data, relyingPartyID: String,
-                     message: @Sendable (_ signCount: UInt32) -> Data) async throws(PasskeyStoreError) -> PasskeySignature {
+                     message: @escaping @Sendable (_ signCount: UInt32) -> Data) async throws(PasskeyStoreError) -> PasskeySignature {
         let date = now()
         let result: Result<PasskeySignature, PasskeyStoreError> = entries.withLock { entries in
             guard let index = entries.firstIndex(where: {

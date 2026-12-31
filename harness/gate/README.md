@@ -1,6 +1,6 @@
 # Input-and-invisibility gate
 
-The gate answers one question, quickly and repeatably: **can a web view the user cannot see still take trusted input, without stealing focus or putting a window on screen?** It is grown from spike 1 (`spikes/01-hidden-input/`, which stays untouched as the historical record). It is the post-macOS-update check: the design rests on private WebKit and AppKit SPI, so every OS update can break it.
+The gate answers one question, quickly and repeatably: **can a web view the user cannot see still take trusted input, without stealing focus or putting a window on screen?** It is grown from spike 1 (which stays untouched in the development repository as the historical record). It is the post-macOS-update check: the design rests on private WebKit and AppKit SPI, so every OS update can break it.
 
 ## Run it
 

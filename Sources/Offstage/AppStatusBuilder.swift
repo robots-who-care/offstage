@@ -19,6 +19,8 @@ struct AppStatusBuilder {
     var pause: PauseStatus? = nil
     /// The person's reveals: sessions shown, calls refused, pastes lent (ofs-925), read by the caller.
     var reveal: RevealStatus? = nil
+    /// The agent's stored passkeys per site (ofs-0y0.19), read by the caller off the main thread.
+    var passkeys: PasskeyStatus? = nil
 
     func build(includeWindows: Bool) -> AppStatus {
         let assessment = shell.iconAssessment()
@@ -32,7 +34,7 @@ struct AppStatusBuilder {
             menuSessions: shell.shownSessionRows()?.map(Self.menuSessionStatus(from:)),
             credentials: credentials, iconDescription: shell.iconDescription(),
             iconDescriptions: Dictionary(uniqueKeysWithValues: StatusIconState.allCases.map { ($0.rawValue, $0.accessibilityDescription) }),
-            pause: pause, reveal: reveal, statusItem: Self.statusItemStatus(of: shell))
+            pause: pause, reveal: reveal, statusItem: Self.statusItemStatus(of: shell), passkeys: passkeys)
     }
 
     /// The icon's presence and the dev switch (ofs-wfs), as `status` and `--dev-status-item` report them. Without a status

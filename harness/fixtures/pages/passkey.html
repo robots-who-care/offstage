@@ -1,0 +1,132 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}button{display:block;margin:6px 0;height:34px;font-size:16px;min-width:300px}</style><title>Fixture passkey</title></head><body>
+<!-- The agent-owned passkey fixture (ofs-0y0.19), a relying party that checks its own answers. Register asks
+     navigator.credentials.create for a discoverable ES256 passkey (user handle 1 2 3 4, name fixture-agent); Sign in asks
+     navigator.credentials.get with no allowCredentials. The page then checks each answer as a relying party would, with
+     WebCrypto: the client data's type, challenge and origin; the authenticator data's RP ID hash (SHA-256 of
+     location.hostname), the user-present flag (and the attested-credential flag at registration); and at sign-in the ES256
+     signature over the authenticator data and the client data's hash, with the public key from registration, the
+     signature's DER turned into the raw r and s WebCrypto takes, and a sign count above the last one.
+     window.__passkey records it all (registered, id, counts, errors, the last check); the status line reads
+     fx-registered, fx-signed-in <count>, or fx-error <name>: <message>. It needs a secure context: use http://localhost:*.
+     Nothing goes to the server. -->
+<button id="register" type="button" aria-label="Register">Register</button>
+<button id="sign-in" type="button" aria-label="Sign in">Sign in</button>
+<p id="msg" role="status">fx-ready</p>
+<script>
+const message = document.getElementById('msg');
+const state = window.__passkey = JSON.parse(sessionStorage.getItem('passkey-record') || 'null')
+  || { registered: false, id: null, publicKey: null, counts: [], errors: [], checks: [] };
+const keep = () => sessionStorage.setItem('passkey-record', JSON.stringify(state));
+const b64 = (buffer) => {
+  let text = '';
+  for (const byte of new Uint8Array(buffer)) text += String.fromCharCode(byte);
+  return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+const unb64 = (text) => {
+  const raw = atob(text.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((text.length + 3) % 4));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+};
+const equal = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
+const challenge = () => crypto.getRandomValues(new Uint8Array(32));
+const fail = (text) => { throw new Error(text); };
+
+// The client data as a relying party checks it.
+function checkClientData(buffer, type, sent) {
+  const data = JSON.parse(new TextDecoder().decode(buffer));
+  if (data.type !== type) fail(`client data type ${data.type}`);
+  if (data.challenge !== b64(sent)) fail('client data challenge differs');
+  if (data.origin !== location.origin) fail(`client data origin ${data.origin}`);
+  return data;
+}
+
+// The RP ID hash and flags; answers the sign count.
+async function checkAuthenticatorData(bytes, attested) {
+  const rpHash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(location.hostname)));
+  if (!equal(Array.from(bytes.slice(0, 32)), Array.from(rpHash))) fail('RP ID hash differs');
+  const flags = bytes[32];
+  if (!(flags & 0x01)) fail('user-present flag missing');
+  if (attested && !(flags & 0x40)) fail('attested-credential flag missing');
+  return new DataView(bytes.buffer, bytes.byteOffset + 33, 4).getUint32(0);
+}
+
+// An ASN.1 DER ECDSA signature as the 64 raw bytes WebCrypto verifies.
+function rawSignature(der) {
+  let offset = 2;
+  const part = () => {
+    if (der[offset] !== 0x02) fail('signature is not DER');
+    const length = der[offset + 1];
+    let value = der.slice(offset + 2, offset + 2 + length);
+    offset += 2 + length;
+    while (value.length > 32 && value[0] === 0) value = value.slice(1);
+    const padded = new Uint8Array(32);
+    padded.set(value, 32 - value.length);
+    return padded;
+  };
+  if (der[0] !== 0x30) fail('signature is not DER');
+  const raw = new Uint8Array(64);
+  raw.set(part(), 0);
+  raw.set(part(), 32);
+  return raw;
+}
+
+function report(kind, error) {
+  state.errors.push({ kind, name: error.name, message: error.message });
+  keep();
+  message.textContent = `fx-error ${error.name}: ${error.message}`;
+}
+
+async function register() {
+  const sent = challenge();
+  try {
+    const credential = await navigator.credentials.create({ publicKey: {
+      rp: { name: 'Fixture' },
+      user: { id: new Uint8Array([1, 2, 3, 4]), name: 'fixture-agent', displayName: 'Fixture agent' },
+      challenge: sent,
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+      authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
+      timeout: 120000,
+    } });
+    checkClientData(credential.response.clientDataJSON, 'webauthn.create', sent);
+    if (credential.response.getPublicKeyAlgorithm() !== -7) fail('not ES256');
+    const count = await checkAuthenticatorData(new Uint8Array(credential.response.getAuthenticatorData()), true);
+    state.registered = true;
+    state.id = credential.id;
+    state.publicKey = b64(credential.response.getPublicKey());
+    state.counts = [count];
+    state.checks.push('registration verified');
+    keep();
+    message.textContent = 'fx-registered';
+  } catch (error) { report('register', error); }
+}
+
+async function signIn() {
+  const sent = challenge();
+  try {
+    const credential = await navigator.credentials.get({ publicKey: { challenge: sent, userVerification: 'preferred', timeout: 120000 } });
+    if (!state.publicKey) fail('no registration to check against');
+    if (credential.id !== state.id) fail('another credential answered');
+    checkClientData(credential.response.clientDataJSON, 'webauthn.get', sent);
+    const authenticatorData = new Uint8Array(credential.response.authenticatorData);
+    const count = await checkAuthenticatorData(authenticatorData, false);
+    const last = state.counts[state.counts.length - 1];
+    if (!(count > last)) fail(`sign count ${count} is not above ${last}`);
+    if (!equal(Array.from(new Uint8Array(credential.response.userHandle)), [1, 2, 3, 4])) fail('user handle differs');
+    const key = await crypto.subtle.importKey('spki', unb64(state.publicKey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    const clientHash = new Uint8Array(await crypto.subtle.digest('SHA-256', credential.response.clientDataJSON));
+    const signed = new Uint8Array(authenticatorData.length + clientHash.length);
+    signed.set(authenticatorData, 0);
+    signed.set(clientHash, authenticatorData.length);
+    const good = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key,
+                                            rawSignature(new Uint8Array(credential.response.signature)), signed);
+    if (!good) fail('signature does not verify');
+    state.counts.push(count);
+    state.checks.push(`sign-in ${count} verified`);
+    keep();
+    message.textContent = `fx-signed-in ${count}`;
+  } catch (error) { report('sign-in', error); }
+}
+
+document.getElementById('register').addEventListener('click', register);
+document.getElementById('sign-in').addEventListener('click', signIn);
+</script>
+</body></html>

@@ -8,7 +8,7 @@ import Testing
 import WebKit
 @_spi(Check) @testable import WebKitEngine
 
-/// What a driven page reports about its own focus (ofs-xqd.21; spikes/01-hidden-input/README.md, section 2026-12-27):
+/// What a driven page reports about its own focus (ofs-xqd.21; the spike 1 results, section 2026-12-27):
 /// `document.hasFocus()`, `document.visibilityState`, `:focus`, the active element, and which focus, blur and
 /// visibilitychange events fire, before and after the product's input routes move focus into a field. Product tabs
 /// (`WebKitEngine`, web views from `WebViewFactory` with beep and native popup suppression) on a loopback page, in each
@@ -477,7 +477,7 @@ struct PageFocusTests {
     /// only read state or call back: `_doAfterActivityStateUpdate:` (a sync point) and `WKFrameInfo._isFocused` (WebKit's
     /// focused-frame flag). Neither is declared in Sources/OffstageSPI or used by the product. Result on 2026-12-27:
     /// first responder makes WebKit treat the page as focused (focus and blur events as on a focused page) but never as
-    /// active, so `hasFocus()` stays false (spikes/01-hidden-input/README.md, section 2026-12-27).
+    /// active, so `hasFocus()` stays false (the spike 1 results, section 2026-12-27).
     nonisolated static let measuresCandidates = ProcessInfo.processInfo.environment["OFFSTAGE_MEASURE_PAGE_FOCUS"] == "1"
 
     /// Selectors whose names mention focus, activity, key status, first responder, in-window or visibility: WKWebView's own,

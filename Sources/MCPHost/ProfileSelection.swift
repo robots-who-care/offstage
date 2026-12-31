@@ -46,6 +46,26 @@ public enum ProfileIdentity: Codable, Hashable, Sendable {
         case .folder(let key): "folder:" + key
         }
     }
+
+    /// The identity `storeKey` was made from, or nil for a key of neither kind.
+    public init?(storeKey: String) {
+        if storeKey.hasPrefix("name:") {
+            self = .named(String(storeKey.dropFirst(5)))
+        } else if storeKey.hasPrefix("folder:") {
+            self = .folder(key: String(storeKey.dropFirst(7)))
+        } else {
+            return nil
+        }
+    }
+
+    /// What a profile of this identity is called where people read it (`ResolvedProfile.name`): the person's name, or the
+    /// folder's derived name, which holds no path.
+    public var shownName: String {
+        switch self {
+        case .named(let name): name
+        case .folder(let key): FolderProfileName.name(forKey: key)
+        }
+    }
 }
 
 /// The profile a session uses.

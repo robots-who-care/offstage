@@ -218,7 +218,7 @@ public actor SessionRegistry {
     /// the old profile's store again. Only this session's browser is unloaded: the engine keeps the old profile's store
     /// open for its other sessions and later ones (ofs-5mq.2).
     func retireBrowser(_ closed: AttachmentLedger.ProfileSwitch) async {
-        try? await engine.unload(closed.engineSession, depth: .terminateProcesses)
+        await engine.endSession(closed.engineSession)
     }
 
     // MARK: Lifetime
@@ -233,9 +233,10 @@ public actor SessionRegistry {
         return kept
     }
 
-    /// Ends one session: unloads its engine session, forgets it and deletes its spill folder. A
+    /// Ends one session: ends its engine session (`BrowserEngine.endSession`), forgets it and deletes its spill folder. A
     /// later hello with the same id starts fresh (this is what `/clear` and the `close` tool use). The profile's store
-    /// stays open in the engine, so the profile's other sessions, and the next one, keep its logins (ofs-5mq.2).
+    /// stays open in the engine, so the profile's other sessions, and the next one, keep its logins (ofs-5mq.2); a session
+    /// that kept no saved logins (ofs-5mq.3) leaves nothing: the engine removes its non-persistent store's data and lets it go.
     ///
     /// Every path that forgets a session record comes through here (the `close` tool, expiry,
     /// `endKnownSession`), so this is where a session's spilled files go: once the record is gone no
@@ -252,7 +253,7 @@ public actor SessionRegistry {
         eventTasks.removeValue(forKey: claudeSessionID)?.cancel()
         guard let record = ledger.remove(claudeSessionID) else { return }
         sessionEnded(claudeSessionID)
-        if let session = record.engineSessionID { try? await engine.unload(session, depth: .terminateProcesses) }
+        if let session = record.engineSessionID { await engine.endSession(session) }
         removeSpillFolder(forKey: claudeSessionID)
     }
 
@@ -365,9 +366,10 @@ public actor SessionRegistry {
 
     /// Ends a session the ledger knows as `endKnownSession` does, then removes its profile's entry from the store map,
     /// so the profile's next browser gets a new, empty store. Returns the identifier the entry had, or nil when it had
-    /// none. The store stays on disk, and open in the engine, until the app quits; the caller deletes it then. The dev
-    /// hook behind `offstage-mcp --dev-forget-profile-store`, for an end-to-end run that made a profile's store on purpose
-    /// and must leave nothing behind (ofs-5mq.2).
+    /// none. The store stays on disk, and open in the engine, until the app quits; the caller deletes it then. The record
+    /// of Offstage's stores marks it released, so a launch's sweep may move it once it has been untouched for a day
+    /// (ofs-5mq.3), should the caller not delete it. The dev hook behind `offstage-mcp --dev-forget-profile-store`, for an
+    /// end-to-end run that made a profile's store on purpose and must leave nothing behind (ofs-5mq.2).
     public func forgetProfileStore(ofClaudeSession claudeSessionID: String) async throws(SessionRegistryError) -> UUID? {
         guard let record = ledger.record(for: claudeSessionID) else { throw .unknownSession(claudeSessionID) }
         guard let profile = record.profileChoice?.resolution.profile else {
@@ -382,6 +384,7 @@ public actor SessionRegistry {
         } catch {
             throw .engine(.invalidRequest(String(describing: error)))
         }
+        storage.noteReleased(saved)
         return saved
     }
 
@@ -393,13 +396,32 @@ public actor SessionRegistry {
         return id
     }
 
+    /// Waits for the browser being created for the session, if one is; it has its store by then.
+    func awaitCreation(of claudeSessionID: String) async {
+        _ = try? await creations[claudeSessionID]?.value
+    }
+
+    /// Why a browser created now for the session keeps no saved logins (ofs-5mq.3), or nil: the agent's request first,
+    /// then the profile's setting, read now (and the settings' problem, while they cannot be read).
+    private func savedLoginsOptOut(of record: AttachmentLedger.SessionRecord?, on profile: ResolvedProfile) -> ProfileStorage.OptOut? {
+        if record?.savedLoginsOff == .agent { return .agent }
+        let policy = policies.policy(for: profile)
+        if let unreadable = policy.unreadableSettings { return .settingsUnreadable(problem: unreadable.problem, place: unreadable.place) }
+        return policy.keepsSavedLogins ? nil : .profile
+    }
+
     private func startCreation(on profile: ResolvedProfile, claudeSessionID: String) -> Task<SessionID, any Error> {
+        let record = ledger.record(for: claudeSessionID)
+        let optOut = savedLoginsOptOut(of: record, on: profile)
         let options: SessionOptions
-        if let devStore = devStores[claudeSessionID] {
+        if optOut == nil, let devStore = devStores[claudeSessionID] {
             options = SessionOptions(storage: .persistent(profile: devStore))
+            storage.noteOpening(devStore, purpose: .dev)
         } else {
-            let choice = storage.choice(for: profile, request: ledger.record(for: claudeSessionID)?.profileChoice?.request)
+            let choice = storage.choice(for: profile, request: record?.profileChoice?.request, optOut: optOut)
             options = choice.options
+            ledger.noteSavedLoginsOff(choice.savedLoginsOff, for: claudeSessionID)
+            if case .persistent(let store) = options.storage { storage.noteOpening(store, purpose: .profile) }
             if let notice = choice.notice { ledger.addNotice(notice, for: claudeSessionID) }
         }
         let task = Task {
@@ -420,7 +442,7 @@ public actor SessionRegistry {
         guard !Task.isCancelled,
               ledger.setEngineSession(session, profile: profile, isPersistent: isPersistent, for: claudeSessionID)
         else {
-            try? await engine.unload(session, depth: .releasePages)
+            await engine.endSession(session)
             throw .invalidRequest("session \(claudeSessionID) ended, or its profile changed, while its browser session was being created")
         }
         if let pin = devInputPins[claudeSessionID], let control = engine as? any SessionInputRouteControl {

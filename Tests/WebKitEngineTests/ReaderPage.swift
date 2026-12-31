@@ -20,7 +20,7 @@ final class ReaderPage: NSObject, WKNavigationDelegate {
         return WKContentWorld(configuration: configuration)
     }()
 
-    /// The probes' network fence (spikes/06-reader/native/confirm/Setup.swift): block everything, then allow loopback.
+    /// The probes' network fence (the spike 6 confirm probe): block everything, then allow loopback.
     private static let rules = #"""
     [
       {"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},

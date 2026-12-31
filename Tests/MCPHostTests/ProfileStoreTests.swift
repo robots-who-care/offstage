@@ -87,6 +87,32 @@ struct ProfileStoreMapTests {
         #expect(try scratch.mode() == 0o600)
     }
 
+    @Test("entries lists every key's store, and is empty without a file or with one it cannot use (ofs-0y0.19)")
+    func entries() throws {
+        let scratch = try ScratchState()
+        let map = scratch.map()
+        #expect(map.entries().isEmpty)
+        #expect(scratch.bytes() == nil, "listing makes no file")
+        let work = try map.storeID(for: "name:work")
+        let folder = try map.storeID(for: secretFolderKey)
+        #expect(map.entries() == ["name:work": work, secretFolderKey: folder])
+        try scratch.write("not json")
+        #expect(scratch.map().entries().isEmpty)
+    }
+
+    @Test("every identifier the file names, for the store sweep: none for no file; an unusable file throws (ofs-5mq.3)")
+    func allStoreIDs() throws {
+        let scratch = try ScratchState()
+        let map = scratch.map()
+        #expect(try map.allStoreIDs().isEmpty)
+        #expect(scratch.bytes() == nil, "asking makes no file")
+        let work = try map.storeID(for: "name:work")
+        let folder = try map.storeID(for: secretFolderKey)
+        #expect(try map.allStoreIDs() == [work, folder])
+        try scratch.write("not json")
+        #expect(throws: ProfileStoreMap.Failure.self) { try map.allStoreIDs() }
+    }
+
     @Test("update moves and removes entries in one write and keeps the file's other keys")
     func updateKeepsOtherKeys() throws {
         let scratch = try ScratchState()

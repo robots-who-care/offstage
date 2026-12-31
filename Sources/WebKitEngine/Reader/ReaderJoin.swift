@@ -3,7 +3,7 @@ import OffstageEngine
 import SPIGuard
 import WebKit
 
-/// The uid join measured in ofs-vhe.1 (spikes/06-reader/native/join): from an extraction uid to its element in the
+/// The uid join measured in ofs-vhe.1 (the spike 6 uid join): from an extraction uid to its element in the
 /// reader script's world, writing nothing into the page. The page-world mark `ElementMarker` uses writes an
 /// attribute page script can see and redirect; this join does not.
 ///
@@ -95,7 +95,7 @@ struct ReaderJoin {
 
     /// WebKit's selector path for each main-frame uid (the join's fallback), by uid. Uids it has no path for, or
     /// that are in a subframe, are missing from the result. The lookups are two WebKit round trips each (about 1.2 ms
-    /// a node, IPC-bound: spikes/06-reader/native/join), so up to `batch` run at once.
+    /// a node, IPC-bound: the spike 6 uid join), so up to `batch` run at once.
     func selectorPaths(for uids: [String], in extraction: TextExtraction, batch: Int = 32) async -> [String: String] {
         let mainFrame = uids.filter { !$0.contains("_") }
         var paths: [String: String] = [:]

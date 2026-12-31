@@ -17,7 +17,7 @@ import WebKitEngine
 /// | `app-status`, `app-status:windows` | `AppStatus` for `offstage-mcp status`, with or without the window listing |
 /// | `dev-icon-state=<state>` | forces the menubar icon to a `StatusIconState`, or `auto` to follow the registry (dev builds only) |
 /// | `dev-pause=<on\|off\|status>` | `{"paused":true,"changed":true,"refused_calls":0,"refused_since_paused":0,"refused_by_tool":{}}` (`PauseStatus`): pauses or resumes every session as the status menu's Pause All Sessions and Resume All Sessions do (stored in settings.json, logged, shown on the icon and the menu), or only reads the pause; `changed` is absent for `status` (dev builds only; ofs-ml8.13) |
-/// | `dev-approval=<list\|allow\|deny>:<claude session id>` | `{"answered":true,"choice":"allow_for_session","pending":[],"allowed":1}` (`DevApprovalAnswer`): answers the session's oldest pending approval as the person's Allow for This Session (`allow`) or Deny (`deny`) in the status menu would, or only lists its pending approvals (`list`, no `answered`); `answered` is false when none was pending. Each pending approval is its id, prompt, detail and choices; `allowed` counts the subjects the session allows (dev builds only; ofs-ml8.8) |
+/// | `dev-approval=<list\|allow\|allow-once\|deny>:<claude session id>` | `{"answered":true,"choice":"allow_for_session","pending":[],"allowed":1}` (`DevApprovalAnswer`): answers the session's oldest pending approval as the person's Allow for This Session (`allow`), Allow Once (`allow-once`) or Deny (`deny`) in the status menu would, or only lists its pending approvals (`list`, no `answered`); `answered` is false when none was pending or the oldest does not offer that answer. Each pending approval is its id, prompt, detail and choices; `allowed` counts the subjects the session allows (dev builds only; ofs-ml8.8, ofs-0y0.19) |
 /// | `dev-status-item=<hidden\|auto\|status>` | `{"changed":true,"mode":"hidden","real_reasons":[],"real_shown":true,"shown":false}` (`StatusItemStatus`): `hidden` makes a reopen count the menubar icon as hidden, so it shows the fallback window; `auto` returns to the app's own reading; `status` only reads it, with no `changed`. In memory only: no setting changes and the icon stays in the menu bar; each change is logged (dev builds only; ofs-wfs) |
 /// | `dev-gate-run=<json>`, `dev-gate-status` | start the input gate's cases inside this app, and read its state (dev builds only; `DevGateHook`) |
 /// | `dev-quit` | `{"quitting":true}`, then quits the app as the menubar's Quit item does, through `NSApp.terminate` (dev builds only; ofs-gck) |
@@ -119,6 +119,9 @@ final class AppHostCommands: HostCommandAnswering {
     private let reveals: SessionReveals?
     /// The person's approvals (ofs-ml8.8), for `dev-approval`; nil in an app built without them.
     private let approvals: PersonApprovals?
+    /// The agent's stored passkeys per site (ofs-0y0.19), for `app-status`, read off the main thread; nil in an app built
+    /// without a passkey store.
+    private let passkeys: (@Sendable () -> PasskeyStatus)?
     /// One gate run at a time, for the life of the app.
     @MainActor private static let gate = DevGateHook()
 
@@ -133,8 +136,10 @@ final class AppHostCommands: HostCommandAnswering {
         credentials: CredentialHooks = .unavailable,
         pause: AppPause? = nil,
         reveals: SessionReveals? = nil,
-        approvals: PersonApprovals? = nil
+        approvals: PersonApprovals? = nil,
+        passkeys: (@Sendable () -> PasskeyStatus)? = nil
     ) {
+        self.passkeys = passkeys
         self.approvals = approvals
         self.reveals = reveals
         self.pause = pause
@@ -187,14 +192,17 @@ final class AppHostCommands: HostCommandAnswering {
     }
 
     /// The credential state is read here, off the main thread: it reads a small file and the session's lock state, and
-    /// never creates a client.
+    /// never creates a client. So are the passkey counts: the passkey store's kept list, read from the Keychain's attributes
+    /// the first time (never a key, never a prompt).
     private func appStatusJSON(includeWindows: Bool) -> String {
         let credentialStatus = credentials.status()
         let pauseStatus = pause?.status()
         let revealStatus = reveals.map(Self.revealStatus(of:))
+        let passkeyStatus = passkeys?()
         let status = DispatchQueue.main.sync {
             MainActor.assumeIsolated {
-                AppStatusBuilder(shell: shell, version: version, credentials: credentialStatus, pause: pauseStatus, reveal: revealStatus)
+                AppStatusBuilder(shell: shell, version: version, credentials: credentialStatus, pause: pauseStatus, reveal: revealStatus,
+                                 passkeys: passkeyStatus)
                     .build(includeWindows: includeWindows)
             }
         }
@@ -229,15 +237,15 @@ final class AppHostCommands: HostCommandAnswering {
     }
 
     /// Answers a session's oldest pending approval as the person's choice in the status menu would (ofs-ml8.8), or lists
-    /// the session's pending approvals. `argument` is `<list|allow|deny>:<claude session id>`. The answer is logged by the
+    /// the session's pending approvals. `argument` is `<list|allow|allow-once|deny>:<claude session id>`. The answer is logged by the
     /// approvals as coming from the dev hook; the menu and the icon then follow at once, on the main thread.
     private func answerApproval(_ argument: String) -> String {
         guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
         guard let approvals else { return Self.encode(["error": "this app has no approvals"]) }
         let parts = argument.split(separator: ":", maxSplits: 1).map(String.init)
-        let choices: [String: ApprovalChoice] = ["allow": .allowForSession, "deny": .deny]
+        let choices: [String: ApprovalChoice] = ["allow": .allowForSession, "allow-once": .allowOnce, "deny": .deny]
         guard parts.count == 2, !parts[1].isEmpty, parts[0] == "list" || choices[parts[0]] != nil else {
-            return Self.encode(["error": "dev-approval needs <list|allow|deny>:<claude session id>"])
+            return Self.encode(["error": "dev-approval needs <list|allow|allow-once|deny>:<claude session id>"])
         }
         let session = parts[1]
         var answered: Bool?

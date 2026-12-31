@@ -1,6 +1,6 @@
 # Native memory bench (copy of spike 2)
 
-`Sources/` and `disclaim.c` are copied from `spikes/02-memory-bench/` (which stays a historical
+`Sources/` and `disclaim.c` are copied from the spike 2 memory benchmark (which stays a historical
 record), plus `harness/lib/spi/` and `harness/lib/swift/AlertBeepSuppression.swift` compiled in place.
 Build with `build.zsh` (output in `build/bench-native/`). Run through `harness/bench.zsh`.
 

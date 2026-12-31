@@ -2,7 +2,7 @@
 // the production read (ofs-vhe.6). For each page it opens a hidden tab of the real WebKitEngine, reads it through the
 // engine's snapshot read (what the read tool's snapshot mode returns) and through Playwright's AI snapshot (the
 // vendored bundle, harness/vendor/playwright, in a private content world of the same view), and judges the six bar
-// items the confirming bake-off judged (spikes/06-reader/native/confirm), with its rules except items 3 to 5, which are
+// items the confirming bake-off judged (the spike 6 confirm probe), with its rules except items 3 to 5, which are
 // judged on reachable lines matched by element (the change of 2026-12-24, ofs-vhe.30; BarReachable.swift), and
 // with the census hit test shadow-aware (ofs-vhe.33). A page's declared preparation steps (harness/corpus/pages.json,
 // those naming "reader-bar": BBC's consent banner, ofs-vhe.6) are applied after its load, before either reader reads

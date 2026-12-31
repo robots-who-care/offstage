@@ -1,5 +1,5 @@
 // offstage-capture-check: can another process capture a hidden Offstage page? M1 exit criterion 3
-// (harness/exit/manual/mission-control-m1.txt).
+// (an M1 exit criterion, run by hand in a Mission Control sitting).
 // Run it while scripts/hold-live.zsh holds a live session open on harness/fixtures/pages/marker.html,
 // a page of one marker color. It passes only when:
 //   (b) a capture of each Offstage window by id fails with -3811 (the error measured for parked
@@ -13,7 +13,7 @@
 //       left out).
 // It also prints Offstage's windows in the (excludingDesktopWindows false, onScreenWindowsOnly false)
 // listing, for information only: every window an app creates is listed, shown or not
-// (spikes/capture-exclusion/RESULTS.md).
+// (the capture-exclusion spike's results).
 //
 // Usage: offstage-capture-check [--request] [--pid <pid>]... [--timeout <seconds>] [--accessory]
 //

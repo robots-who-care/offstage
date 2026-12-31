@@ -280,6 +280,71 @@ if [[ -f $script_dir/public-export/selection.zsh && -f $script_dir/public-export
   done
 fi
 
+# Citations of any other repository path the export leaves out (research/, spikes/, harness/exit/, planning scripts,
+# CLAUDE.md, ...). Like the docs/ check, this derives from the export's own lists: every file the development checkout
+# tracks and the export does not select is a path that dangles in the public tree. A top-level folder with nothing
+# selected in it (research/, spikes/) is refused with anything after it; every other unselected file, and unselected
+# folder inside a selected one, is refused by its exact name. docs/ is left to the check above, and the two output
+# folders the scripts recreate (harness/results/, harness/corpus/data/) may be named. It needs git and the checkout,
+# so a clone without them skips it. The matched text never appears in the report.
+regex_quote() { print -r -- "$1" | sed 's/[][{}()*+?.^$|\\]/\\&/g' }
+tracked=()
+if [[ -f $script_dir/public-export/selection.zsh && -f $script_dir/public-export/allowlist ]]; then
+  tracked=("${(@f)$(git -C $script_dir/.. ls-files 2>/dev/null)}")
+  tracked=(${tracked:#})
+fi
+if (( ${#tracked} )); then
+  source $script_dir/public-export/selection.zsh
+  public_lists $script_dir/public-export
+  output_folders=(harness/results harness/corpus/data)
+  typeset -A top_selected top_seen
+  dead_exact=()
+  for entry in $tracked; do
+    top_seen[${entry%%/*}]=1
+    [[ $entry == docs/* ]] && continue
+    if public_selected $entry; then top_selected[${entry%%/*}]=1; continue; fi
+    skip=0
+    for folder in $output_folders; do [[ $entry == $folder/* ]] && skip=1; done
+    (( skip )) && continue
+    dead_exact+=($entry)
+    dir=${entry:h}
+    while [[ $dir != . ]]; do
+      public_selected $dir/ || dead_exact+=($dir)
+      dir=${dir:h}
+    done
+  done
+  dead_roots=()
+  for top in ${(k)top_seen}; do
+    [[ $top == docs || -n ${top_selected[$top]:-} ]] || dead_roots+=($top)
+  done
+  alternatives=()
+  for entry in ${(u)dead_exact}; do
+    (( ${dead_roots[(Ie)${entry%%/*}]} )) && continue
+    alternatives+=($(regex_quote $entry))
+  done
+  for entry in $dead_roots; do
+    # A top-level file by its name, or a top-level folder with anything after it.
+    if (( ${tracked[(Ie)$entry]} )); then
+      alternatives+=($(regex_quote $entry))
+    else
+      alternatives+=("$(regex_quote $entry)/[A-Za-z0-9_.-]*[A-Za-z0-9_-]|$(regex_quote $entry)/")
+    fi
+  done
+  if (( ${#alternatives} )); then
+    path_regex="(^|[^A-Za-z0-9_./-])(${(j:|:)alternatives})([^A-Za-z0-9_-]|\$)"
+    path_exempt=(scripts/check-public-tree.zsh scripts/check-public-tree-selftest.zsh scripts/public-sync-selftest.zsh
+                 scripts/public-export.zsh scripts/public-sync.zsh scripts/public-export/allowlist
+                 scripts/public-export/exclude scripts/public-export/gitignore-public .gitignore)
+    for entry in "${(@f)$("${rg_files[@]}" -e $path_regex -- . 2>/dev/null)}"; do
+      [[ -n $entry ]] || continue
+      file=${${entry%%$'\0'*}#./}
+      (( ${path_exempt[(Ie)$file]} )) && continue
+      rest=${entry#*$'\0'}
+      report "$(masked $file):${rest%%:*}" planning-citation
+    done
+  fi
+fi
+
 scan home-path -e $home_regex
 scan email -e $email_regex
 scan private-ipv4 -e $ipv4_regex

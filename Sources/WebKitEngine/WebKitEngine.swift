@@ -37,10 +37,11 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     public var downloadsRoot: URL?
 
     /// The agent-owned passkey authenticator a new session's pages answer `navigator.credentials` from (ofs-0y0.18,
-    /// `PasskeyShim`), asked once per session as it is created, with the session's storage, so a profile can have its own
-    /// store. Nil, the default, or a nil answer installs no shim: the session's pages keep WebKit's own WebAuthn, which
-    /// refuses an app without Apple's browser entitlement.
-    public var passkeys: (@MainActor (SessionOptions.Storage) -> PasskeyAuthenticator?)?
+    /// `PasskeyShim`), asked once per session as it is created, with the session's id (so its approvals can find the
+    /// session's owner, ofs-0y0.19) and its storage (so a persistent profile keeps its passkeys and a non-persistent
+    /// session's go with it). Nil, the default, or a nil answer installs no shim: the session's pages keep WebKit's own
+    /// WebAuthn, which refuses an app without Apple's browser entitlement. The app sets it for every session.
+    public var passkeys: (@MainActor (SessionID, SessionOptions.Storage) -> PasskeyAuthenticator?)?
 
     /// The most bytes one download may be, for sessions created after it is set (`DownloadPolicy.maximumBytes`).
     var downloadByteLimit: Int64 = DownloadPolicy.maximumBytes
@@ -116,7 +117,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
                                      abandonedCallGrace: abandonedCallGrace, cookieChangeFlush: cookieChangeFlush,
                                      isCookieFlushUsable: { [weak self] in self?.isCookieFlushUsable() ?? false }, redactor: redactor,
                                      downloadsFolder: downloadsRoot.map { DownloadPolicy.sessionFolder(in: $0, for: id) },
-                                     downloadByteLimit: downloadByteLimit, passkeys: passkeys?(options.storage))
+                                     downloadByteLimit: downloadByteLimit, passkeys: passkeys?(id, options.storage))
         return id
     }
 
@@ -705,6 +706,36 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     }
 
     public func unload(_ session: SessionID, depth: UnloadDepth) async throws(EngineError) {
+        _ = try await unloadReportingNetwork(session, depth: depth)
+    }
+
+    /// Ends a session for good (ofs-5mq.3): a hard unload, then, for a session on a non-persistent store, its cookies and
+    /// site data are removed and the session is forgotten, so the store object goes with it. Releasing a non-persistent
+    /// store ends its network session and everything it held in memory; the removal comes first when the shared network
+    /// process is still running for another page, in case anything else still holds the store. When the unload ended the
+    /// network process, the store's data went with it, and asking for a removal would only start a new one. A persistent
+    /// store is a profile's: it stays open (`persistentStores`), and so does the session, as after any unload.
+    public func endSession(_ id: SessionID) async {
+        guard let target = sessions[id] else { return }
+        let networkKept = (try? await unloadReportingNetwork(id, depth: .terminateProcesses)) ?? nil
+        guard !target.isPersistent else { return }
+        if networkKept == true { await Self.removeAllData(of: target.dataStore) }
+        sessions[id] = nil
+    }
+
+    /// How long `endSession` waits for WebKit to remove a non-persistent store's data.
+    static let endRemovalTimeout: Duration = .seconds(2)
+
+    /// Removes every kind of website data from `store`, waiting at most `endRemovalTimeout`.
+    private static func removeAllData(of store: WKWebsiteDataStore) async {
+        _ = try? await awaitCallback("store data removal", timeout: endRemovalTimeout) { (done: @escaping @Sendable (Bool) -> Void) in
+            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { done(true) }
+        }
+    }
+
+    /// `unload`, returning for a hard unload whether the shared network process was left running for another page (nil
+    /// for a soft one).
+    private func unloadReportingNetwork(_ session: SessionID, depth: UnloadDepth) async throws(EngineError) -> Bool? {
         let target = try self.session(session)
         let isHard = depth == .terminateProcesses
         closePages(of: target, endingProcesses: isHard)
@@ -725,11 +756,11 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         _ = await flushCookies(of: target, timeout: CookieWriteWindow.unloadFlushTimeout)
         // The network process serves every store of every engine in this process, so end it only
         // when no engine has a page loaded, checked after the wait.
-        if isHard {
-            let keep = Self.anyEngineHasLoadedPages
-            lastHardUnloadKeptNetworkProcess = keep
-            if !keep { try? SPIConfiguration.terminateNetworkProcess(of: target.dataStore) }
-        }
+        guard isHard else { return nil }
+        let keep = Self.anyEngineHasLoadedPages
+        lastHardUnloadKeptNetworkProcess = keep
+        if !keep { try? SPIConfiguration.terminateNetworkProcess(of: target.dataStore) }
+        return keep
     }
 
     /// Whether a session of any engine in this process has a page loaded.

@@ -157,6 +157,24 @@ variant doc-citation-ok
 print -r -- "// See docs/architecture.md, Tabs. The roadmap-notes.md fixture and harness/roadmap.md path; README.md; xroadmap.md." > $REPLY/Sources/note.swift
 expect "docs/architecture.md and look-alike names pass" 0 "" $REPLY
 
+# Citations of any other repository path the export leaves out: derived from the files this checkout tracks. A whole
+# top-level folder the export leaves out is refused with anything after it; a folder or file inside a published
+# folder is refused by name; published paths, the output folders the scripts recreate, look-alike names and the
+# prose word "research" pass. (Uses this checkout's tracked files, so it needs git.)
+tracked_dead=$(git -C $root ls-files -- research spikes harness/exit scripts/progress.py harness/exit.zsh | head -1)
+if [[ -n $tracked_dead ]]; then
+  for phrase in "see spikes/01-hidden-input/README.md for the numbers" "(research/notes, section 2)" "spikes/made-up/x.swift" \
+                "checklist in harness/exit/M1.json" "run harness/exit.zsh M1" "scripts/progress.py reads it" "see CLAUDE.md"; do
+    variant path-citation; print -r -- "// $phrase" > $REPLY/Sources/note.swift
+    expect "path citation: $phrase" 1 planning-citation $REPLY
+  done
+  variant path-citation-ok
+  print -r -- "// See harness/bench.md, scripts/check-spelling.zsh, Sources/WebKitEngine and docs/architecture.md. Results go to harness/results/gate/r.json and harness/corpus/data/. The research notes and the spikes; harness/exit-code.txt; myspikes/x." > $REPLY/Sources/note.swift
+  expect "published paths, output folders and look-alikes pass" 0 "" $REPLY
+else
+  print -u2 "note: no tracked unpublished paths here; the path-citation cases are skipped"
+fi
+
 variant prose-listed; print x > $REPLY/harness/bench.md
 expect "a listed prose file passes" 0 "" $REPLY
 variant link-planning; mkdir -p $REPLY/harness $REPLY/scripts; print x > $REPLY/harness/exit.zsh; ln -s ../harness/exit.zsh $REPLY/scripts/lnk

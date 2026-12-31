@@ -139,7 +139,7 @@ enum WebViewFactory {
     /// tab. The creation-time settings that decide whether a hidden page can be suspended are put back to WebKit's and the
     /// factory's before the view exists (`inactiveSchedulingPolicy` `.suspend`; hidden-page timer throttling and
     /// visibility-based process suppression on), since a flip on a loaded page does nothing to either
-    /// (spikes/idle-transition). A view for live hosting gets timer throttling off instead.
+    /// (the idle-transition spike). A view for live hosting gets timer throttling off instead.
     static func makeReplacementWebView(replacing old: WKWebView, startsMuted: Bool, hosting: HostingMode,
                                        domPasteGate: DOMPasteGateStatus, prepare: Preparation = { _ in }) throws(EngineError) -> WKWebView {
         let configuration = old.configuration

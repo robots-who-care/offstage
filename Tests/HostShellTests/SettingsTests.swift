@@ -114,6 +114,32 @@ struct SettingsStoreTests {
         #expect(SettingsStore(stateDirectory: state).current == store.current)
     }
 
+    @Test("a profile keeps saved logins unless set, written as savedLogins false only while off, and read back (ofs-5mq.3)")
+    func savedLoginsSetting() throws {
+        let state = try settingsScratchState()
+        let file = """
+            {"version": 1, "profiles": {"name:private": {"name": "private", "savedLogins": false},
+                                        "name:odd": {"name": "odd", "savedLogins": "no"}}}
+            """
+        try state.write(Data(file.utf8), named: SettingsStore.fileName)
+        let store = SettingsStore(stateDirectory: state)
+        #expect(!store.current.keepsSavedLogins(storeKey: "name:private"))
+        #expect(store.current.keepsSavedLogins(storeKey: "name:odd"), "a value that is not a Boolean reads as on")
+        #expect(store.current.keepsSavedLogins(storeKey: "name:unknown"))
+
+        try store.update { $0.profiles["name:private"]?.allowsEvaluate = false }
+        let kept = try #require((try json(store.fileURL)["profiles"] as? [String: Any])?["name:private"] as? [String: Any])
+        #expect(kept["savedLogins"] as? Bool == false, "a change to another switch keeps it")
+        try store.update {
+            $0.profiles["name:private"]?.keepsSavedLogins = true
+            $0.profiles["name:new"] = ProfileToolSettings(name: "new")
+        }
+        let profiles = try #require(try json(store.fileURL)["profiles"] as? [String: Any])
+        #expect((profiles["name:private"] as? [String: Any])?["savedLogins"] == nil, "on is written by leaving it out")
+        #expect((profiles["name:new"] as? [String: Any])?["savedLogins"] == nil)
+        #expect(SettingsStore(stateDirectory: state).current == store.current)
+    }
+
     @Test("keys this version does not know survive a write: at the top, in a profile and in its tools")
     func keepsUnknownKeys() throws {
         let state = try settingsScratchState()
@@ -570,15 +596,16 @@ struct SettingsWindowTests {
         #expect(rig.store.current.allowsEvaluate(storeKey: pane.profiles[0].storeKey))
     }
 
-    @Test("Profiles: switching evaluate keeps the profile's read-only default (ofs-5uz.32)")
+    @Test("Profiles: switching evaluate keeps the profile's read-only default (ofs-5uz.32) and saved-logins setting (ofs-5mq.3)")
     func evaluateSwitchKeepsReadOnly() throws {
         let rig = try SettingsRig()
         rig.profiles.profiles = [.init(storeKey: "name:work", name: "work", detail: "")]
-        try rig.store.update { $0.profiles["name:work"] = ProfileToolSettings(name: "work", startsReadOnly: true) }
+        try rig.store.update { $0.profiles["name:work"] = ProfileToolSettings(name: "work", startsReadOnly: true, keepsSavedLogins: false) }
         let controller = rig.window()
         controller.profiles.setEvaluate(false, row: 0)
         #expect(!rig.store.current.allowsEvaluate(storeKey: "name:work"))
         #expect(rig.store.current.startsReadOnly(storeKey: "name:work"))
+        #expect(!rig.store.current.keepsSavedLogins(storeKey: "name:work"))
     }
 
     @Test("Profiles: + adds the chosen folder with a profile named after it; a folder already listed is selected instead")

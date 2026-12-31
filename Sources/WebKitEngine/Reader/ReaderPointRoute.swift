@@ -81,7 +81,7 @@ enum ReaderPointerKind: String, Sendable {
 /// trusted event then takes; what page script can still do is change the page itself, which the hit test sees and the
 /// guard catches. A WebKit-side hit test (`_hitTestAtPoint:inFrameCoordinateSpace:inContentWorld:`) would see the
 /// same layout, but it is another private symbol, covers only the first viewport, returns text nodes about half the
-/// time and was never mapped across frames (spikes/06-reader/native/join), so the private world's hit test is used.
+/// time and was never mapped across frames (the spike 6 uid join), so the private world's hit test is used.
 extension ReaderBridge {
     // MARK: Actions at a ref
 

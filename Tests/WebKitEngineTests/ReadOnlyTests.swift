@@ -171,7 +171,9 @@ struct ReadOnlyTests {
         try await rig.load()
         _ = try await rig.call("requestSubmit()")
         let deadline = ContinuousClock.now + .seconds(10)
-        while try rig.view().url?.query()?.contains("route=form-post") != true, ContinuousClock.now < deadline {
+        // The answer must have finished loading, not only started: the URL changes at the provisional load, and under load
+        // the commit can come later, when the tab still shows the form page and is rightly reloaded (ofs-5uz.32).
+        while try rig.view().url?.query()?.contains("route=form-post") != true || rig.view().isLoading, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(rig.reached("form-post") == ["POST"], "the form was posted before read-only")

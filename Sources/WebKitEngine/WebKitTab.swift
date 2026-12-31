@@ -48,7 +48,7 @@ final class WebKitTab {
     /// Views this tab has had replaced by the hosting switch.
     private(set) var replacedViews = 0
     /// Whether the current view has been in the live host window. Such a view never reaches `suspended` again
-    /// (spikes/idle-transition), even hidden in place.
+    /// (the idle-transition spike), even hidden in place.
     private(set) var currentViewWasLive = false
     /// Set by `close`: a hosting switch that was waiting on the page stops before it touches the tab again.
     private(set) var isClosed = false
@@ -728,7 +728,7 @@ final class WebKitTab {
                 }
             }
         } catch {
-            if case .timedOut = error { abandon(run.call) }
+            if case .timedOut = error { abandon(run.call, because: .timeout) }
             throw EngineError(error)
         }
     }
@@ -754,9 +754,9 @@ final class WebKitTab {
     /// Offstage gave up on `call`: at its timeout, or, for a repeatable script, when the page loaded another document while
     /// the call was unanswered and the evaluate it belonged to ended with the call still open (ofs-5uz.4). Unless WebKit
     /// answered it meanwhile, it is ended from inside the page (`sendEnd`) and the session watches it. Once per call.
-    func abandon(_ call: AgentScriptCall) {
+    func abandon(_ call: AgentScriptCall, because reason: AgentScriptCall.Abandonment = .timeout) {
         guard call.isOpen, call.abandonedAt == nil, !isClosed else { return }
-        call.abandoned()
+        call.abandoned(because: reason)
         openAbandonedCalls.append(call)
         recentAbandonedCalls.append(call)
         if recentAbandonedCalls.count > 8 { recentAbandonedCalls.removeFirst(recentAbandonedCalls.count - 8) }

@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Builds the fixture driver. Compiles the hidden-input trial sources (harness/lib/hidden-input,
-# spike 1's Sources minus its main.swift, moved there so the public tree builds without spikes/)
+# spike 1's Sources minus its main.swift, moved there so the public tree builds without the spike folders)
 # and harness/lib/spi/* read-only, together with driver/*.swift and the harness beep
 # suppression (harness/lib/swift holds other tools' scripts too, so it is named, not globbed).
 #

@@ -7,18 +7,18 @@ import Testing
 import WebKit
 @testable import WebKitEngine
 
-/// Spike 7's network checks (ofs-1t4.18; spikes/07-persistence/README.md, "Network checks (ofs-1t4.18)"):
+/// Spike 7's network checks (ofs-1t4.18; the spike 7 results, "Network checks (ofs-1t4.18)"):
 /// - fetch through a session's login: page-context `fetch` on the same origin, page-context `fetch` across origins, and
 ///   `URLSession` with the cookies copied from the web view's `WKHTTPCookieStore`;
 /// - self-signed HTTPS hosts behind a per-host trust exception pinned to (host, port, SHA-256 of the leaf certificate's
 ///   DER), in the web view's navigation delegate and in an ephemeral `URLSession`'s delegate.
 ///
 /// Loopback only: 127.0.0.1 and localhost stand in for LAN hosts (a real LAN host raises the Local Network prompt,
-/// ofs-5mq.5). Opt-in and runner-driven: spikes/07-persistence/run-network-checks.zsh starts
-/// spikes/07-persistence/network_server.py, makes the certificates under build/, picks random cookie values and runs
+/// ofs-5mq.5). Opt-in and runner-driven: the spike 7 network-checks runner starts
+/// the spike 7 network server, makes the certificates under build/, picks random cookie values and runs
 /// `OFFSTAGE_SPIKE_NETWORK=1 scripts/swiftpm.zsh test --filter NetworkChecksTests` with the origins, certificate paths and
 /// values in the environment (`Config`). Each check prints one `network-check:` JSON line; the runner collects them into
-/// spikes/07-persistence/results/network-checks.json.
+/// the spike 7 network-checks results.
 ///
 /// No cookie value is printed, interpolated, put in a URL or handed to an expectation macro (which would print it on a
 /// failure). The values reach the server in a POST body from page script; the server compares what comes back and answers
@@ -271,7 +271,7 @@ struct NetworkChecksTests {
             let environment = ProcessInfo.processInfo.environment
             func origin(_ key: String) throws -> URL {
                 guard let url = environment[key].flatMap(URL.init(string:)), let host = url.host, url.port != nil else {
-                    throw Missing(description: "\(key) is not set to an origin with a port (run spikes/07-persistence/run-network-checks.zsh)")
+                    throw Missing(description: "\(key) is not set to an origin with a port (run the spike 7 network-checks runner)")
                 }
                 guard host == "127.0.0.1" || host == "localhost" else { throw Missing(description: "\(key) is not a loopback origin") }
                 return url

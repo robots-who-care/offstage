@@ -81,7 +81,7 @@ enum StableCheck {
     static let defaultTimeout: Duration = .seconds(5)
     /// How much of the time limit is kept after the in-page bound for the page's answer, with timers unthrottled: the
     /// sample that ends the check comes up to one timer gap after the bound (252 ms was the slowest unthrottled gap
-    /// measured), and a call wakes a suspended page in 2 to 4 ms (spikes/idle-transition).
+    /// measured), and a call wakes a suspended page in 2 to 4 ms (the idle-transition spike).
     static let answerMargin: Duration = .milliseconds(500)
     /// The same without the timer switch: throttled timers fire up to 1,199 ms apart (measured).
     static let throttledAnswerMargin: Duration = .milliseconds(1500)

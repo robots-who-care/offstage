@@ -273,6 +273,10 @@ public enum PageReloadCause: Sendable, Equatable {
     /// A script call (`evaluate`) that timed out was still open in the hidden page this many seconds after its timeout,
     /// keeping the page's process awake, and the page did not run the end Offstage sent it.
     case abandonedScriptCall(secondsAfterTimeout: Int)
+    /// A repeatable script's first run was cut off by the page loading another document (the second run went on in the
+    /// new one), and its call was still open in the old document, in a hidden page, this many seconds after the evaluate
+    /// ended, keeping the page's process awake (ofs-fm3). A navigation left it open; no time limit was involved.
+    case scriptCallLeftByNavigation(secondsAfterEnd: Int)
 }
 
 /// A session's dialogs still open and its notices since the last `takePageNotices`.

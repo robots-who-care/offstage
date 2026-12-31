@@ -92,7 +92,7 @@ enum ReaderMerge {
 
     /// Whether a line asks the script for a name under the default policy: an empty or icon-only extraction name, an
     /// aria-labelledby key (WebKit's labelledby text can be short), or a form control with no key that labels it.
-    /// Picked from the JSON alone (spikes/06-reader/native/join: 15% of Wikipedia's uid lines, 8% of GitHub's). The
+    /// Picked from the JSON alone (the spike 6 uid join: 15% of Wikipedia's uid lines, 8% of GitHub's). The
     /// page adds two hints in the same call (`ReaderBridge`): aria-hidden text inside the element (gap 5), and an
     /// aria-labelledby attribute, since WebKit drops the key altogether when the text is long or hidden (gap 2).
     static func isSuspect(_ line: ReaderLine) -> Bool {

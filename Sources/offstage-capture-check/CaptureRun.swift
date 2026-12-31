@@ -89,7 +89,7 @@ struct CaptureRun {
 
         // After the first capture that times out the run is already invalid, so no new capture is
         // started: ScreenCaptureKit calls left pending are the pattern closest to the replayd
-        // reconnect storm in spikes/capture-exclusion/RESULTS.md. What was collected is still judged,
+        // reconnect storm in the capture-exclusion spike's results. What was collected is still judged,
         // so a marker already seen still fails the run.
         var stopped = false
         func stopIfTimedOut(_ outcome: CaptureOutcome) {

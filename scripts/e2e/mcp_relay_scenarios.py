@@ -241,9 +241,10 @@ def dev_pause(state, binary=HELPER):
 
 
 def dev_approval(session, action, binary=HELPER):
-    """Answers the person's approval of a login's first fill in `session` (ofs-ml8.8) as the status menu's answers do, in a
-    dev-signed app, through `offstage-mcp --dev-approval`: `allow` answers the session's oldest question as Allow for This
-    Session, `deny` as Deny, and `list` only reads them. The helper names the session by its CLAUDE_CODE_SESSION_ID.
+    """Answers the person's approval of a login's first fill or a passkey (ofs-ml8.8, ofs-0y0.19) in `session` as the status
+    menu's answers do, in a dev-signed app, through `offstage-mcp --dev-approval`: `allow` answers the session's oldest
+    question as Allow for This Session, `allow-once` as Allow Once, `deny` as Deny, and `list` only reads them. The helper
+    names the session by its CLAUDE_CODE_SESSION_ID.
     Returns the app's JSON answer (`pending`, the session's questions with `id`, `prompt`, `detail` and `choices`;
     `allowed`, how many logins the session allows; and for allow and deny `answered`, plus `choice` when it answered one),
     or {"error": ...}."""
@@ -777,7 +778,7 @@ def events_after(events, name):
 def cookie_quit_run(variant, report, quit=None, bystander=False, quit_label="--dev-quit was accepted",
                     before_quit=None, before_write=None):
     """Plays one cookie-quit variant against the running bundle. `report(check, passed, detail)` gets
-    each check; the facts of the run come back as a dict (for spikes/07-persistence, which records
+    each check; the facts of the run come back as a dict (for spike 7, which records
     them). Quits the app twice and deletes the store at the end.
 
     `quit` makes the first quit and returns (answer, exited, facts); the default is --dev-quit, and
@@ -796,7 +797,7 @@ def cookie_quit_run(variant, report, quit=None, bystander=False, quit_label="--d
     None) is called with the writer's Claude session id after the writer's store is set and before its page sets the
     cookie, on the app process that will write it; it returns the app's JSON answer, and an {"error": ...} fails a check
     (the harness stubs the cookie flush there with `dev_spi_disable`, so the run must fail). The facts get its answer
-    as facts["before_write"]. Neither is used by test-mcp-relay.zsh or spikes/07-persistence."""
+    as facts["before_write"]. Neither is used by test-mcp-relay.zsh or spike 7."""
     spec = COOKIE_QUIT_VARIANTS[variant]
     sigterm = spec.get("quit") == "sigterm"
     if quit is None and sigterm:
@@ -978,7 +979,7 @@ def scenario_cookie_quit():
     """ofs-1t4.22: a persistent cookie set moments before a quit is there after the relaunch.
 
     On macOS 27.3 the network process writes a cookie change about 2 s after it happens, and a quit
-    inside that window discards it (spikes/07-persistence, "Just-set cookie loss"). Each variant in
+    inside that window discards it (spike 7, "Just-set cookie loss"). Each variant in
     `COOKIE_QUIT_VARIANTS` sets the cookie on a fresh store (`--dev-store`), quits through
     `--dev-quit` well inside that window, and after launchd starts the app again a reader on the
     same store must get the cookie back from /api/cookies. The app's log must show what the quit

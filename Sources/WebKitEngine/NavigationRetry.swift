@@ -165,7 +165,7 @@ extension WebKitTab {
         }
         let deadline = ContinuousClock.now + timeout
         var runs: [AgentScriptRun] = []
-        defer { for run in runs where run.call.isOpen { abandon(run.call) } }
+        defer { for run in runs where run.call.isOpen { abandon(run.call, because: .navigation) } }
         let first = try startAgentScript(body, arguments: arguments, world: world)
         runs.append(first)
         _ = try await wait(for: first, timeout: timeout, stoppingAtCommit: true)

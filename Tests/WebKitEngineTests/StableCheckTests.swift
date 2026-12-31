@@ -84,7 +84,7 @@ struct StableCheckTests {
         }
 
         /// Waits, without touching the page, until WebKit suspends its process; true when it did within `timeout`. A hidden
-        /// page is suspended a few seconds after its last activity (spikes/idle-transition: 3.8 to 8.1 s).
+        /// page is suspended a few seconds after its last activity (the idle-transition spike: 3.8 to 8.1 s).
         func waitUntilSuspended(timeout: Duration = .seconds(45)) async throws -> Bool {
             let deadline = ContinuousClock.now + timeout
             while ContinuousClock.now < deadline {

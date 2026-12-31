@@ -8,8 +8,8 @@
 // WKPreferencesPrivate.h, WKWebViewConfigurationPrivate.h, WKProcessPoolPrivate.h,
 // WKWebsiteDataStorePrivate.h, WKHTTPCookieStorePrivate.h, _WKTextExtraction.h,
 // _WKResourceLoadDelegate.h, _WKResourceLoadInfo.h, _WKFeature.h, WKHistoryDelegatePrivate.h,
-// WKUIDelegatePrivate.h. Spike evidence: spikes/01-hidden-input, spikes/09-frames,
-// spikes/07-persistence, harness/fixtures/notes.
+// WKUIDelegatePrivate.h. Spike evidence: spike 1, spike 9,
+// spike 7, harness/fixtures/notes.
 //
 // Rules (docs/architecture.md, "The SPI module"):
 //   - Only the SPIGuard target imports this header. Everything else calls SPIGuard's wrappers.
@@ -96,7 +96,7 @@ typedef NS_ENUM(NSInteger, _WKTextExtractionAction) {
 // degrades instead of failing. A missing switch changes the output silently, which the reader's canary page
 // catches (docs/architecture.md, "Reader bridge"). includeClippedContent is newer than this header's tag: it is
 // absent at WebKit-7625.1.29.11.27 and .18.27, present at WebKit-7626.1.17.10.8 and on the macOS 27.3 runtime
-// (spikes/06-reader/NATIVE.md, criterion 5). Off, it drops content an ancestor clips away (a zero-height overflow:hidden
+// (the spike 6 notes, criterion 5). Off, it drops content an ancestor clips away (a zero-height overflow:hidden
 // box); WebKit's default keeps it.
 // skipNearlyTransparentContent off keeps content under 0.05 opacity (GitHub's heading permalinks).
 @property (nonatomic) BOOL includeClippedContent;
@@ -110,13 +110,13 @@ typedef NS_ENUM(NSInteger, _WKTextExtractionAction) {
 // Adds `attributeName: attributeValue` to the node's entry in the JSON output (macOS 27.0). `node`
 // must be a handle made in a content world that may create handles; one made by Offstage's
 // private world works, so the reader script's candidates come back tagged next to their uids
-// and nothing is written into the page (ofs-vhe.1, spikes/06-reader/native/join).
+// and nothing is written into the page (ofs-vhe.1, the spike 6 uid join).
 - (void)addClientAttribute:(NSString *)attributeName value:(NSString *)attributeValue forNode:(WKJSHandle *)node
     NS_SWIFT_NAME(offstageAddClientAttribute(_:value:forNode:));
 // Extracts only the subtree rooted at this node (macOS 27.0). With a handle made by Offstage's private world, the
 // element's own node (found by a client attribute on the same handle) carries its uid when it counts as interactive,
 // a subframe node's without its frame prefix: WebKit's answer to "which uid is this element", the identity check
-// ofs-vhe.8 runs before input at a point (spikes/06-reader/native/join: 25 of 25 misdirected marks caught, 0 false
+// ofs-vhe.8 runs before input at a point (the spike 6 uid join: 25 of 25 misdirected marks caught, 0 false
 // alarms in 1,484 honest checks, 0.1 to 0.5 ms per extraction).
 @property (nonatomic, strong, nullable) WKJSHandle *targetNodeHandle;
 @end

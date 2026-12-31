@@ -83,7 +83,7 @@ final class ProbeSession {
             parking.park(webView, occlusionDetection: true)
             placement = .offscreen
         case .live:
-            // Timer throttling applies at once on a created view (spikes/idle-transition);
+            // Timer throttling applies at once on a created view (the idle-transition spike);
             // process suppression is a creation-time setting there, so it may not.
             try SPIConfiguration.setHiddenPageThrottling(false, in: webView.configuration.preferences)
             try await engine.setHostingMode(.live, for: sessionID)

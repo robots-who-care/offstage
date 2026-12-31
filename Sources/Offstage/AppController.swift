@@ -152,6 +152,13 @@ final class AppController: NSObject, NSApplicationDelegate {
         LaunchClock.mark("tool host made")
         let registry = toolHost.registry
         self.registry = registry
+        // Agent-owned passkeys (ofs-0y0.19): every session's pages answer navigator.credentials from its profile's storage,
+        // after the person's approval in the menu. Nothing queries the Keychain until the agent has made a passkey here.
+        let passkeyVault = PasskeyWiring.appVault(stateFolder: stateDirectory.root)
+        engine.passkeys = PasskeyWiring.authenticators(
+            vault: passkeyVault, approvals: approvals, claudeSession: { registry.claudeSession(ofEngineSession: $0) },
+            isPaused: { pause.pause.isPaused }, log: { HostLog.credentials.notice("\($0, privacy: .public)") })
+        let passkeyStores = toolHost.stores
         // Spill files older than 7 days go at launch, off the launch path, before the state folder's mode walk; a folder a
         // session or connection uses now stays even when empty. Only the app itself prunes: a report run (`--shell-report`)
         // knows none of a running app's sessions, so it deletes nothing.
@@ -165,6 +172,17 @@ final class AppController: NSObject, NSApplicationDelegate {
                 if result.removedFiles > 0 || result.removedFolders > 0 {
                     HostLog.host.info("downloads: launch age-out removed \(result.removedFiles, privacy: .public) files and \(result.removedFolders, privacy: .public) folders, skipped \(result.skipped, privacy: .public)")
                 }
+            }
+            // Orphaned data stores go to the state folder's store-holding at launch, and what was held 7 days is deleted
+            // (ofs-5mq.3). Only stores Offstage recorded opening, that no profile names, that this process has not opened and
+            // that nothing changed for a day; at most 10 per launch, each logged by name and size.
+            if let sweep = ToolHost.storeSweep(state: stateDirectory, record: toolHost.storeRecord, stores: toolHost.stores,
+                                               home: FileManager.default.homeDirectoryForCurrentUser,
+                                               bundleIdentifier: Bundle.main.bundleIdentifier,
+                                               log: { HostLog.host.notice("\($0, privacy: .public)") }) {
+                shell?.addStateMaintenance { _ = sweep.run() }
+            } else {
+                HostLog.host.notice("store sweep: off, since this process is not Offstage's bundle")
             }
             // Detached sessions end when their keep time runs out: every minute, and at once when the General pane's keep
             // time changes. A session the person has open in a reveal window waits until it is hidden. A report run knows
@@ -180,6 +198,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             selector: toolHost.profiles, sessionProfiles: { registry.knownProfiles() }, stateDirectory: stateDirectory,
             stores: toolHost.stores))
         shell?.setPasswordsSource(SettingsPasswordsWiring.source(provider: onePassword, stateDirectory: stateDirectory))
+        shell?.setPasskeysSource(PasskeyWiring.settingsSource(vault: passkeyVault, stores: passkeyStores))
         let reveals = self.reveals
         serviceListener = ServiceListener(toolHost: toolHost, commands: shell.map { shell in
             let registry = toolHost.registry
@@ -205,7 +224,8 @@ final class AppController: NSObject, NSApplicationDelegate {
                         return previous
                     },
                     provider: appCredentials.provider),
-                pause: pause, reveals: reveals, approvals: approvals)
+                pause: pause, reveals: reveals, approvals: approvals,
+                passkeys: { PasskeyWiring.status(of: passkeyVault, names: PasskeyWiring.profileNames(stores: passkeyStores)) })
         })
         LaunchClock.mark("listener made")
     }

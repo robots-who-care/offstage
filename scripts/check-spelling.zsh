@@ -11,7 +11,7 @@
 # Scope: every tracked file plus untracked files git does not ignore (a file renamed with mv is
 # untracked until it is committed), text files only.
 # Not scanned: captured or recorded data (harness/vendor, harness/corpus, harness/results, any
-# results/ folder, research/evidence, *.log, *.ndjson, Package.resolved), third-party texts
+# results/ folder, any evidence/ folder, *.log, *.ndjson, Package.resolved), third-party texts
 # (LICENSE and NOTICE files, the Public Suffix List, patches against vendored SDKs, go.sum),
 # .beads and build/.
 # A line that names a British spelling on purpose (a note listing them, this list) carries the marker
@@ -31,7 +31,7 @@ esac
 
 # Repo-relative path patterns (zsh globs) that are not ours to respell.
 excluded=(
-  'harness/vendor/*' 'harness/corpus/*' 'harness/results/*' '*/results/*' 'research/evidence/*'
+  'harness/vendor/*' 'harness/corpus/*' 'harness/results/*' '*/results/*' '*/evidence/*'
   '*.log' '*.ndjson' '*.patch' 'go.sum' '*/go.sum' 'Package.resolved' '*/Package.resolved'
   'LICENSE' '*/LICENSE' '*/LICENSE-*' 'NOTICE' '*/NOTICE'
   'Sources/Credentials/PublicSuffixData/*'

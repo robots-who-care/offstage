@@ -82,6 +82,9 @@ extension AttachmentLedger {
         /// Set when a profile change cleared `readOnlyDefaultApplied` after the default had been applied, so the default
         /// turning read-only on again says so in the next reply.
         var readOnlyDefaultReapplies = false
+        /// Why the session keeps no saved logins (ofs-5mq.3); nil when it uses its profile's. The agent's opt-out is set
+        /// before the browser opens and kept for the session's life; the profile's is set when a browser is created.
+        var savedLoginsOff: SavedLoginsOff? = nil
     }
 
     /// The profile part of a hello and the profile chosen from it.
@@ -102,8 +105,9 @@ extension AttachmentLedger {
 }
 
 extension AttachmentLedger.SessionRecord {
-    /// Whether the session's browser keeps no logins and shares none (a test harness's session, `OFFSTAGE_TEST_EPHEMERAL=1`).
-    var sharesNothing: Bool { profileChoice?.request.testEphemeral == true }
+    /// Whether the session's browser keeps no logins and shares none: a test harness's session (`OFFSTAGE_TEST_EPHEMERAL=1`),
+    /// or one that keeps no saved logins (ofs-5mq.3) and has no browser on its profile's store.
+    var sharesNothing: Bool { profileChoice?.request.testEphemeral == true || (savedLoginsOff != nil && !isPersistent) }
 
     /// How many open tabs the agent opened (`TabRecord.openedByAgent`); popups are left out.
     var agentTabCount: Int { tabs.count(where: \.openedByAgent) }
@@ -140,6 +144,8 @@ extension AttachmentLedger.SessionRecord {
         // The new profile's read-only default applies to the new browser; read-only already on stays on.
         readOnlyDefaultReapplies = readOnlyDefaultApplied
         readOnlyDefaultApplied = false
+        // The new browser's store follows the new profile's setting; the agent's own opt-out stays.
+        if savedLoginsOff != .agent { savedLoginsOff = nil }
         notices.append(Self.switchNotice(closed, source: choice.resolution.source))
         return closed
     }

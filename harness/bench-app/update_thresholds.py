@@ -7,7 +7,7 @@ native.jsonl, this sets baseline (median), baseline_reps, spread_rel (relative s
 deviation), ceiling (baseline x (1 + max(2 x spread, memory_margin_floor)), the rule check.zsh
 validates), status "measured" and measured_run. Only those fields change, and the file is edited
 in place so the rest of its layout stays as written. A metric with fewer than 5 samples is left
-alone and named. A metric with a `budget` (the roadmap's M1 figure) gets a warning when the rule's
+alone and named. A metric with a `budget` (the M1 milestone figure) gets a warning when the rule's
 ceiling lands above it; the ceiling itself always follows the rule.
 
 Exit 0 when every metric was updated, 1 when any was skipped.

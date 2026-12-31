@@ -232,7 +232,7 @@ final class RefOracle {
             return row
         }
         // A live tab's native menu would open on a real display, so the NSEvent route clicks nothing without the menu gate
-        // (CLAUDE.md; the gate is in place once the product's first web view is made). The route also refuses a select
+        // (a rule of this project's test views; the gate is in place once the product's first web view is made). The route also refuses a select
         // click by itself (a route gap), and the recorder cancels every press.
         if options.route.hostsTabsLive, NativePopupSuppression.menuRoute != .menuGate {
             row.fail("the native menu gate is not in place, so nothing is clicked in a live tab (ofs-b29)")

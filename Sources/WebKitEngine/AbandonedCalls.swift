@@ -31,6 +31,14 @@ final class AgentScriptCall {
         case failed
     }
 
+    /// Why Offstage gave up on the call (`abandon(_:because:)`).
+    enum Abandonment: Sendable, Equatable {
+        /// The evaluate's time limit ran out.
+        case timeout
+        /// A repeatable evaluate ended with the call open: the page's navigation cut the run off.
+        case navigation
+    }
+
     let id = AgentScript.newEndToken()
     let key = AgentScript.newEndToken()
     let world: ScriptWorld
@@ -38,6 +46,7 @@ final class AgentScriptCall {
     private(set) weak var view: WKWebView?
     let started = ContinuousClock.now
     private(set) var abandonedAt: ContinuousClock.Instant?
+    private(set) var abandonment: Abandonment?
     private(set) var endSentAt: ContinuousClock.Instant?
     /// What the end found when it ran: true when it found the call's end and called it.
     private(set) var endFound: Bool?
@@ -53,7 +62,10 @@ final class AgentScriptCall {
     /// WebKit still holds the call: it has not answered and its view is alive.
     var isOpen: Bool { answeredAt == nil && view != nil }
 
-    func abandoned() { abandonedAt = .now }
+    func abandoned(because reason: Abandonment) {
+        abandonedAt = .now
+        abandonment = reason
+    }
 
     func endSent() { endSentAt = .now }
 
@@ -126,7 +138,10 @@ extension WebKitSession {
         guard call.isOpen, call.view === tab.webView, self.tab(tab.id) === tab, !tab.isClosed else { return nil }
         let grace = abandonedCallGrace.components
         let held = Int((Double(grace.seconds) + Double(grace.attoseconds) / 1e18).rounded())
-        let cause = "a script call that timed out still held the page's process awake \(held) s after its timeout"
+        let afterNavigation = call.abandonment == .navigation
+        let cause = afterNavigation
+            ? "a script call left open by a navigation still held the page's process awake \(held) s after the evaluate ended"
+            : "a script call that timed out still held the page's process awake \(held) s after its timeout"
         let report = try? await hostingSwitches.serialized { () async throws(EngineError) -> HostingSwitchReport? in
             // Checked again: the call may have ended, or the tab moved, while an earlier switch ran.
             guard call.isOpen, call.view === tab.webView, self.tab(tab.id) === tab, !tab.isClosed else { return nil }
@@ -184,7 +199,8 @@ extension WebKitSession {
         guard let report else { return nil }
         recordAutomaticSwitch(report)
         if report.method == HostingSwitchReport.Method.replaced {
-            record(.pageReloaded(tab: tab.id, cause: .abandonedScriptCall(secondsAfterTimeout: held)))
+            record(.pageReloaded(tab: tab.id, cause: afterNavigation ? .scriptCallLeftByNavigation(secondsAfterEnd: held)
+                                                                     : .abandonedScriptCall(secondsAfterTimeout: held)))
         }
         return report
     }

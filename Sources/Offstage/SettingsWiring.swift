@@ -30,7 +30,8 @@ struct StoredProfilePolicies: ProfilePolicyProviding {
             allowsEvaluate: current.allowsEvaluate(storeKey: profile.identity.storeKey),
             settingsPlace: Self.settingsPlace(for: profile.name),
             unreadableSettings: problem.map { ProfilePolicy.UnreadableSettings(problem: $0, place: Self.problemPlace) },
-            readOnlyByDefault: current.startsReadOnly(storeKey: profile.identity.storeKey))
+            readOnlyByDefault: current.startsReadOnly(storeKey: profile.identity.storeKey),
+            keepsSavedLogins: current.keepsSavedLogins(storeKey: profile.identity.storeKey))
     }
 }
 

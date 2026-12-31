@@ -150,7 +150,7 @@ struct PasskeyShimTests {
             let engine = WebKitEngine()
             if passkeys {
                 let authenticator = PasskeyAuthenticator(store: store, approval: approval)
-                engine.passkeys = { _ in authenticator }
+                engine.passkeys = { _, _ in authenticator }
             }
             let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
             let tab = try await engine.openTab(in: session)

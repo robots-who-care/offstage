@@ -144,6 +144,12 @@ public protocol BrowserEngine: AnyObject, Sendable {
     /// (ofs-1t4.22). One that cannot leaves the job to `flushPersistentState`.
     func unload(_ session: SessionID, depth: UnloadDepth) async throws(EngineError)
 
+    /// The session is over (ofs-5mq.3): its pages close and their processes end, as at a hard unload, and a session on a
+    /// non-persistent store leaves nothing behind: the store's cookies and site data are removed and the engine forgets
+    /// the session. A persistent store stays, since it is a profile's and its other sessions, and later ones, use it.
+    /// Never throws: an unknown session has nothing left to end.
+    func endSession(_ session: SessionID) async
+
     /// Writes to disk whatever the persistent stores hold only in memory, so the app can quit
     /// without losing it. The app calls it once, before it terminates. Never throws: a store that
     /// does not confirm within `timeout` is listed in the result, and the quit goes on.
@@ -227,6 +233,11 @@ public protocol BrowserEngine: AnyObject, Sendable {
 }
 
 extension BrowserEngine {
+    /// An engine that keeps nothing of a session beyond its pages ends it with a hard unload.
+    public func endSession(_ session: SessionID) async {
+        try? await unload(session, depth: .terminateProcesses)
+    }
+
     // An engine whose pages raise no dialogs and ask for no permissions has nothing to hold or report.
 
     public func openDialogs(in tab: TabID) async throws(EngineError) -> [PageDialog] { [] }

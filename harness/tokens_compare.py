@@ -6,7 +6,7 @@ Playwright baseline (committed data, never measured here)
     An earlier Safari evaluation of Playwright MCP reports Playwright MCP 0.0.87's snapshot sizes as 46k, 52k, 974k,
     49k and 36k characters for BBC, GitHub, Wikipedia, react.dev and MDN, a 224 to 502-character stub from
     browser_navigate, and each engine's navigator.webdriver and user agent. The repo holds no exact counts behind the
-    rounded ones (searched docs/, spikes/, harness/ and harness/results/), so the figures below are the rounded ones and
+    rounded ones (searched across the repository's documents, spikes and harness results), so the figures below are the rounded ones and
     `rounded` says so. They were measured on the live sites in December 2026; the corpus here is a recording of the same
     five pages (harness/corpus), so a ratio is an order of magnitude, not a precise one.
 

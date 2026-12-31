@@ -77,7 +77,7 @@ let package = Package(
         ),
 
         /// Spikes 6 and 8, the reader bake-off: the vendored Playwright snapshot against WebKit's
-        /// text extraction on hidden tabs (spikes/06-reader). Dev only, never bundled.
+        /// text extraction on hidden tabs (spike 6). Dev only, never bundled.
         .executableTarget(
             name: "offstage-reader-spike",
             dependencies: ["OffstageEngine", "WebKitEngine", "SPIGuard"]
@@ -107,7 +107,7 @@ let package = Package(
 
         /// Captures each display and each Offstage window in memory while a live session shows the
         /// marker page, and fails if any capture holds the marker or an on-screen Offstage window lies
-        /// on a display (M1 exit criterion 3, harness/exit/manual/mission-control-m1.txt). Dev only,
+        /// on a display (an M1 exit criterion). Dev only,
         /// never bundled.
         .executableTarget(
             name: "offstage-capture-check",

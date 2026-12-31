@@ -10,7 +10,7 @@ import WebKit
 ///
 /// Moving a view back to hidden here (`apply(.hidden, to:)`) is the in-place path: the view leaves the session window
 /// (which closes with its last view), the page reports hidden and its timers are throttled again, but a view that has
-/// been live never reaches `suspended` (spikes/idle-transition), so the hosting switch replaces the view instead whenever
+/// been live never reaches `suspended` (the idle-transition spike), so the hosting switch replaces the view instead whenever
 /// it is asked to go hidden and that is safe (`WebKitSession.replaceView`, ofs-3jg.3).
 @MainActor
 final class TabHost {
@@ -38,7 +38,7 @@ final class TabHost {
         case .hidden:
             sessionWindow.detach(webView)
             // Back to the hidden settings: occlusion detection on (WebKit's default) and the page's timers throttled
-            // (applies at once on a loaded page, spikes/idle-transition).
+            // (applies at once on a loaded page, the idle-transition spike).
             try? SPIWebView(webView).setOcclusionDetectionEnabled(true)
             try? SPIConfiguration.setHiddenPageTimerThrottling(true, in: webView.configuration.preferences)
         }
@@ -69,7 +69,7 @@ final class TabHost {
 
     /// The live settings, before the view enters the window so the attach sees them. Without the SPI the window stays
     /// occluded and the page reports hidden; nothing public can change that, and the page still works. A live page's
-    /// timers run at full rate; it applies at once (spikes/idle-transition).
+    /// timers run at full rate; it applies at once (the idle-transition spike).
     private func prepareForLive(_ webView: WKWebView) {
         try? SPIWebView(webView).setOcclusionDetectionEnabled(false)
         try? SPIConfiguration.setHiddenPageTimerThrottling(false, in: webView.configuration.preferences)
@@ -78,7 +78,7 @@ final class TabHost {
 
 /// What every Offstage window gets. `transient` and `ignoresCycle` keep it out of Mission Control
 /// and the window cycle. Sharing type `.none` does not keep it out of ScreenCaptureKit's window list:
-/// every window an app creates is listed, shown or not. In spikes/capture-exclusion, parking off every
+/// every window an app creates is listed, shown or not. In the capture-exclusion spike, parking off every
 /// display and alpha 0 kept page content out of captures: a capture of a parked window failed, an
 /// alpha-0 window on a display captured transparent, and with `.none` such a capture became a blank
 /// placeholder, which is why `.none` stays as a second guard. All three were measured on 27.3 with

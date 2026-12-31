@@ -21,6 +21,13 @@ import OffstageEngine
 /// the call only turns it on. It is here, not in a tool of its own, because like `session_name` it is a setting of the
 /// whole session that belongs with the first navigation. `read_only: false` is refused: only the person turns it off,
 /// from the session's row in the menu bar menu. When it cannot be turned on, no page is loaded.
+///
+/// `saved_logins: false` gives the caller's session a store that keeps nothing (ofs-5mq.3, `SavedLoginsSwitching`): its
+/// browser starts signed out and its cookies and site data are gone when the session ends. It is applied after the name
+/// and before read-only and the page, and only while the session's browser is not open yet, since a browser never changes
+/// its store: once it is open on the profile's saved logins, the call loads no page and says the opt-out applies to a
+/// session that asks before its first page. With neither `url` nor `action` the call only opts out. `saved_logins: true`
+/// is refused: nothing turns saved logins back on for a session that keeps none.
 public struct NavigateTool: ToolRunning {
     /// How long a navigation's load may take when the call gives no `timeoutMs`. The settle after it
     /// comes on top (`SettleAfterAction.longestWait`).
@@ -45,11 +52,26 @@ public struct NavigateTool: ToolRunning {
         let arguments = ToolArguments(call.arguments)
         let readOnly = try arguments.bool("read_only")
         if readOnly == false { throw EngineError.invalidRequest(ReadOnlyText.cannotTurnOff) }
-        let target = try Self.target(from: arguments, optional: readOnly == true)
+        let savedLogins = try arguments.bool("saved_logins")
+        if savedLogins == true { throw EngineError.invalidRequest(SavedLoginsText.cannotTurnOn) }
+        let target = try Self.target(from: arguments, optional: readOnly == true || savedLogins == false)
         let timeout = try Self.timeout(from: arguments)
         let requestedTab = try arguments.string("tab")
         let requestedName = try arguments.string("session_name")
         let sessionNote = await applySessionName(requestedName, for: call.caller)
+        var savedLoginsNote: String?
+        if savedLogins == false {
+            do throws(EngineError) {
+                let optOut = try await turnOffSavedLogins(for: call.caller)
+                // No page loads on a store the call asked not to use.
+                if case .browserOpen(let profile) = optOut {
+                    return .failure(Self.joined(SavedLoginsText.tooLate(profile: profile), sessionNote))
+                }
+                savedLoginsNote = SavedLoginsText.sentence(for: optOut)
+            } catch {
+                return .failure(Self.joined(EngineToolCall.message(for: error), sessionNote))
+            }
+        }
         var readOnlyDetails: [String] = []
         var readOnlyNote: String?
         if readOnly == true {
@@ -62,11 +84,18 @@ public struct NavigateTool: ToolRunning {
                 return .failure(Self.joined(EngineToolCall.message(for: error), sessionNote))
             }
         }
-        let nameNote = [readOnlyNote, sessionNote].compactMap { $0 }.joined(separator: " ").nilIfEmpty
+        let nameNote = [savedLoginsNote, readOnlyNote, sessionNote].compactMap { $0 }.joined(separator: " ").nilIfEmpty
         guard let target else { return ToolReply(outcome: nameNote ?? "", details: readOnlyDetails) }
         var reply = try await navigate(to: target, timeout: timeout, requestedTab: requestedTab, nameNote: nameNote, call: call)
         reply.details.insert(contentsOf: readOnlyDetails, at: 0)
         return reply
+    }
+
+    private func turnOffSavedLogins(for caller: CallerIdentity) async throws(EngineError) -> SavedLoginsOptOut {
+        guard let switching = tabs as? any SavedLoginsSwitching else {
+            throw .capabilityUnavailable("this Offstage cannot open a session without saved logins")
+        }
+        return try await switching.turnOffSavedLogins(for: caller)
     }
 
     private func turnOnReadOnly(for caller: CallerIdentity) async throws(EngineError) -> ReadOnlyTurnOn {
@@ -146,7 +175,7 @@ public struct NavigateTool: ToolRunning {
     // MARK: Arguments
 
     /// The request as an engine target. Exactly one of `url` and `action` must be given, or neither when `optional` (a
-    /// call that only turns read-only on): nil then.
+    /// call that only turns read-only on, or only opts out of saved logins): nil then.
     static func target(from arguments: ToolArguments, optional: Bool = false) throws(EngineError) -> NavigationTarget? {
         let address = try arguments.string("url")
         let action = try arguments.string("action")

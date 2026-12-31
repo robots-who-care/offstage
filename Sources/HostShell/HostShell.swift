@@ -35,6 +35,8 @@ public final class HostShell {
     private var profilesSource: SettingsProfilesSource?
     /// The app's side of the General pane's 1Password group, set before `start()`.
     private var passwordsSource: SettingsPasswordsSource?
+    /// The app's side of the General pane's passkeys group (ofs-0y0.19), set before `start()`.
+    private var passkeysSource: SettingsPasskeysSource?
     private var iconOverride: StatusIconState?
     private var iconTimer: DispatchSourceTimer?
     /// The app's pause of every session (ofs-ml8.13), which lives in the tool layer; nil until the app sets it.
@@ -90,6 +92,13 @@ public final class HostShell {
         personWindows?.settingsSource = settingsSource()
     }
 
+    /// Gives the General pane's passkeys group the app's side: the agent's passkeys by site, and Remove, through the
+    /// credentials layer, which the shell does not import (ofs-0y0.19). Call before `start()`.
+    public func setPasskeysSource(_ source: SettingsPasskeysSource) {
+        passkeysSource = source
+        personWindows?.settingsSource = settingsSource()
+    }
+
     /// Adds work to the state folder's launch check: it runs once, off the launch path, on the utility queue that then
     /// walks the folder's modes, and before that walk, so the walk does not visit what it removes (the app's spill
     /// age-out, which the shell does not import). Nothing runs when the root could not be made private. Call before
@@ -99,7 +108,7 @@ public final class HostShell {
     }
 
     private func settingsSource() -> SettingsWindowSource {
-        SettingsWindowSource(store: settings, profiles: profilesSource, passwords: passwordsSource,
+        SettingsWindowSource(store: settings, profiles: profilesSource, passwords: passwordsSource, passkeys: passkeysSource,
                              capabilityRows: { [weak self] in self?.capabilityRows ?? [] })
     }
 

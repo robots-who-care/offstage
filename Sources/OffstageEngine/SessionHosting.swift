@@ -16,7 +16,7 @@ public struct HostingSwitchReport: Sendable, Equatable, Codable {
         /// It was already there; nothing changed.
         case unchanged
         /// The same web view moved: into the live host window, or out of it. A once-live view moved out in place stays
-        /// hidden but never reaches `suspended` (spikes/idle-transition), so `willSuspend` is false then.
+        /// hidden but never reaches `suspended` (the idle-transition spike), so `willSuspend` is false then.
         case inPlace = "in-place"
         /// A fresh web view on the same store and configuration took over, with the tab's history restored.
         case replaced

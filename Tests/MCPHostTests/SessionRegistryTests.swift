@@ -90,6 +90,18 @@ struct SessionRegistryAttachTests {
         #expect(await fixture.engine.createdOptions.count == 1)
     }
 
+    @Test("an engine session leads back to the Claude session that owns it; an unknown one to none (ofs-0y0.19)")
+    func claudeSessionOfEngineSession() async throws {
+        let fixture = RegistryFixture()
+        let a = fixture.attach("claude-a")
+        let b = fixture.attach("claude-b")
+        let sessionA = try await fixture.registry.engineSession(for: a)
+        let sessionB = try await fixture.registry.engineSession(for: b)
+        #expect(fixture.registry.claudeSession(ofEngineSession: sessionA) == "claude-a")
+        #expect(fixture.registry.claudeSession(ofEngineSession: sessionB) == "claude-b")
+        #expect(fixture.registry.claudeSession(ofEngineSession: SessionID("no-such-session")) == nil)
+    }
+
     @Test("no engine session exists until a call needs one")
     func lazyCreation() async {
         let fixture = RegistryFixture()

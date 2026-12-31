@@ -56,7 +56,7 @@ enum WindowCensus {
 /// once on a display change, it counts this process's windows on a display. More than the
 /// revealed sessions account for, outside a short grace after a hide, ends the process with
 /// status 3 after writing `abort.json`. A display change first re-parks every parked window,
-/// because display sleep can move parked windows on screen (spikes/idle-transition).
+/// because display sleep can move parked windows on screen (the idle-transition spike).
 @MainActor
 final class WindowWatchdog {
     private var allowedOnDisplay: () -> Int = { 0 }

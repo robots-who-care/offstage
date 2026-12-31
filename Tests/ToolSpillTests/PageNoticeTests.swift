@@ -198,6 +198,25 @@ struct PageNoticeTests {
         #expect(lines.allSatisfy { $0.pageText == nil })
     }
 
+    @Test("a page reloaded after a call a navigation left open (ofs-fm3): the notice names the navigation, not a timeout")
+    func pageReloadedAfterNavigationWording() {
+        let notices = PageNotices(events: [
+            .pageReloaded(tab: here, cause: .scriptCallLeftByNavigation(secondsAfterEnd: 10)),
+            .pageReloaded(tab: there, cause: .scriptCallLeftByNavigation(secondsAfterEnd: 12)),
+        ])
+        let lines = PageNoticeText.notices(for: notices, actingOn: here)
+        let tail = "kept its process awake, so Offstage replaced the tab's view and restored its history (the same address; the session's "
+            + "logins are kept). What the page held only in memory is gone, the globals your scripts set included, and refs from "
+            + "before are stale: read the page again."
+        #expect(lines.map(\.line) == [
+            "The page on this tab was loaded again: the page's navigation had cut off the first run of your repeatable script, and "
+                + "that run's call was still open in the old document 10 s after the navigation and " + tail,
+            "The page on tab tab-b was loaded again: the page's navigation had cut off the first run of your repeatable script, and "
+                + "that run's call was still open in the old document 12 s after the navigation and " + tail,
+        ])
+        #expect(lines.allSatisfy { !$0.line.contains("timed out") && !$0.line.contains("timeout") && $0.pageText == nil })
+    }
+
     @Test("a read-only refusal (ofs-5uz.32): route, method and layer in Offstage's words, the origin only inside the block, never a body")
     func writeRefusedWording() async throws {
         let refusals: [WriteRefusal] = [

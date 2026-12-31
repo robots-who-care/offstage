@@ -1,7 +1,7 @@
 // offstage-reader-spike: spikes 6 and 8, the reader bake-off (bead ofs-1t4.1). Compares the
 // vendored Playwright injected script, run in a private content world, with WebKit's text
 // extraction (filters off) on hidden windowless and suspended tabs from WebKitEngine, whose
-// web views come from WebViewFactory. Results and method: spikes/06-reader/README.md.
+// web views come from WebViewFactory. Results and method: the spike 6 write-up.
 //
 //   offstage-reader-spike bakeoff  --page ID --url URL --bundle PATH --out FILE [--samples N] [--raw-dir DIR]
 //   offstage-reader-spike lifetime --fixture-base URL --bundle PATH --out FILE

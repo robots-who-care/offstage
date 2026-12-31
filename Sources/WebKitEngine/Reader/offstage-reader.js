@@ -8,7 +8,7 @@
 // no property on a page object. WebKit's text extraction is the reader; this
 // script fills in what the extraction leaves out:
 //
-//   - names (spikes/06-reader/NATIVE.md, "What the first-party name filler must close", gaps 1 to 5): CSS
+//   - names (the spike 6 notes, "What the first-party name filler must close", gaps 1 to 5): CSS
 //     ::before and ::after content, the full text of aria-labelledby, a control's <label> elements, visually
 //     hidden text, and aria-hidden subtrees left out, each name with the step that produced it;
 //   - script refs for widgets WebKit gives no uid (options under a delegated listener, a role=tab in a shadow
@@ -22,7 +22,7 @@
 //   - the element's actionability state (ofs-vhe.13): visible, enabled, editable, and whether it can take typing at all,
 //     with the one definition of disabled and read-only that the reader's element state and the script input route's
 //     dispatcher use too;
-//   - the script half of the uid join (spikes/06-reader/native/join): candidate elements become handles of
+//   - the script half of the uid join (the spike 6 uid join): candidate elements become handles of
 //     this world, Swift tags each with a client attribute before the extraction, and the extraction's JSON then
 //     carries the candidate's index next to the uid. No page-world mark is needed.
 //
@@ -144,7 +144,7 @@
   const POINT_CANDIDATES = 24;
   /** A guard removes itself at its first event after this many milliseconds, judged or not. */
   const GUARD_LIFETIME_MS = 5000;
-  /** The join's candidates: what page script can tell is interactive (measured in spikes/06-reader/native/join). */
+  /** The join's candidates: what page script can tell is interactive (measured in the spike 6 uid join). */
   const CANDIDATES = 'a[href],area[href],img,svg,td,th,button,input,select,textarea,summary,details,option,' +
     'iframe,frame,label,[role],[tabindex],[contenteditable],[onclick],[aria-labelledby],[aria-label]';
 

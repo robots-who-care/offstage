@@ -47,7 +47,7 @@ aborts with exit 3 if any window of its own process is visible on a display (pol
 `harness/results/bench/<timestamp>/` holds `meta.json` (git sha, macOS build, WebKit version,
 timestamp, Playwright version and browser revisions, reps, engines, corpus manifest hash), `native.jsonl`,
 `playwright/results.jsonl` and, for `--corpus local`, `corpus-pages.json` and `corpus-stats.json` (requests,
-served and missed). Summarize with `spikes/02-memory-bench/summarize.py`.
+served and missed). Summarize with the spike 2 summary script.
 Numbers are only valid on a quiet machine (no other WebKit or heavy work running).
 
 ## The real host (`--target app`)
@@ -109,7 +109,7 @@ through the `host(sc)` jq definition.
 - **Thresholds.** With `--reps` 5 or more, `bench-app/update_thresholds.py` writes the median,
   relative standard deviation, ceiling (rule above), `status: "measured"` and `measured_run` of
   every metric that has a `samples` jq expression into `thresholds.json`, editing in place. Launch
-  and first-page metrics also carry the roadmap budget (`budget`: 300 ms and 500 ms); the updater
+  and first-page metrics also carry the milestone budget (`budget`: 300 ms and 500 ms); the updater
   warns when the rule's ceiling lands above it.
 
 ## Thresholds and the repeatability rule
@@ -331,7 +331,7 @@ none, is **WARN**, and the line says why. WARN never fails the run. A value over
 still FAIL. With `--strict` the same condition is **STALE**, which fails.
 
 Why WARN by default: with STALE, every `Sources/` edit would need a 13-22 minute bench rerun
-before `check.zsh` is green. Milestone exits use `--strict` (criterion 5 of `harness/exit/M1.json`),
+before `check.zsh` is green. Milestone exits use `--strict` (the M1 exit criterion on benchmark results),
 so an exit needs a bench result of the build under test.
 
 To make the result fresh, run `harness/bench.zsh --target app --corpus local --reps 3`: it records

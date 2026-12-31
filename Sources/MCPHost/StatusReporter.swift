@@ -53,7 +53,7 @@ struct StatusReporter: Sendable {
             savedLogins: record.engineSessionID == nil ? nil : record.isPersistent,
             endsAt: record.state == .detached ? record.keepUntil : nil,
             profilePeers: Optional(ledger.peerIDs(of: record)).flatMap { $0.isEmpty ? nil : $0 },
-            readOnly: record.readOnly.map(Self.readOnlyStatus))
+            readOnly: record.readOnly.map(Self.readOnlyStatus), savedLoginsOff: record.savedLoginsOff?.rawValue)
     }
 
     /// The read-only switch as status shows it (ofs-5uz.32).

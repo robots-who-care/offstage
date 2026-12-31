@@ -91,6 +91,24 @@ struct StatusReportTests {
         #expect(!off.jsonString().contains("read_only") && !StatusRenderer.render(off).contains("read-only"))
     }
 
+    @Test("why a session keeps no saved logins round-trips as saved_logins_off, shows in the listing, and is left out when it keeps them (ofs-5mq.3)")
+    func savedLoginsOff() throws {
+        var report = sampleReport()
+        report.sessions[0].savedLogins = false
+        report.sessions[0].savedLoginsOff = "agent"
+        let json = report.jsonString()
+        #expect(json.contains(#""saved_logins_off":"agent""#))
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+        #expect(StatusRenderer.render(report).contains("  saved logins: none (the agent asked)"))
+        report.sessions[0].savedLoginsOff = "profile"
+        #expect(StatusRenderer.render(report).contains("  saved logins: none (the profile's savedLogins setting is off)"))
+        report.sessions[0].savedLoginsOff = "settings"
+        #expect(StatusRenderer.render(report).contains("  saved logins: none (Offstage's settings can't be read)"))
+
+        let kept = sampleReport()
+        #expect(!kept.jsonString().contains("saved_logins_off") && !StatusRenderer.render(kept).contains("saved logins: none"))
+    }
+
     @Test("the credential provider's state round-trips, shows in the listing, and is left out when absent")
     func credentials() throws {
         var report = sampleReport()
@@ -175,6 +193,25 @@ struct StatusReportTests {
         #expect(StatusJSON.string(from: answer) == #"{"changed":true,"mode":"auto","real_reasons":[],"real_shown":true,"shown":true}"#)
         #expect(!sampleReport().jsonString().contains("status_item"), "an app that predates the switch reports none")
         #expect(!StatusRenderer.render(sampleReport()).contains("Status item:"))
+    }
+
+    @Test("the agent's passkeys round-trip as counts per site, show in the listing, and are left out when absent (ofs-0y0.19)")
+    func passkeys() throws {
+        #expect(!sampleReport().jsonString().contains("passkeys"), "an app that predates the store reports none")
+        #expect(!StatusRenderer.render(sampleReport()).contains("Passkeys:"))
+        var report = sampleReport()
+        report.app.passkeys = PasskeyStatus(total: 3, sites: [.init(site: "a.test", profile: nil, passkeys: 1),
+                                                             .init(site: "example.com", profile: "work", passkeys: 2)])
+        let json = report.jsonString()
+        #expect(json.contains(#""passkeys":{"sites":[{"passkeys":1,"site":"a.test"},{"passkeys":2,"profile":"work","site":"example.com"}],"total":3}"#),
+                "\(json)")
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+        #expect(StatusRenderer.render(report).contains("Passkeys: 3 stored: a.test 1, example.com 2 (work)"))
+        report.app.passkeys = PasskeyStatus(total: 0, sites: [])
+        #expect(StatusRenderer.render(report).contains("Passkeys: none stored"))
+        report.app.passkeys = PasskeyStatus(total: 0, sites: [], problem: "the Keychain is locked")
+        #expect(StatusRenderer.render(report).contains("Passkeys: not listed (the Keychain is locked)"))
+        #expect(report.jsonString().contains(#""problem":"the Keychain is locked""#))
     }
 
     @Test("the listing names the processes, footprints, state times and non-zero counters")

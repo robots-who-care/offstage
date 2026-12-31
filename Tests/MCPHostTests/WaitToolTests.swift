@@ -255,6 +255,6 @@ struct WaitToolTests {
         #expect(key(.wait, ["timeMs": .null, "urlMatches": "x"]) == "wait")
         #expect(key(.wait, [:]) == "wait")
         #expect(key(.press, ["key": "Enter"]) == "press" && key(.navigate, ["timeMs": 5]) == "navigate")
-        #expect(ToolCallCount.fixedWaitKey == "wait_fixed", "harness/dogfood/dogfood.py reads WAIT_FIXED_KEY")
+        #expect(ToolCallCount.fixedWaitKey == "wait_fixed", "the dogfood harness reads WAIT_FIXED_KEY")
     }
 }

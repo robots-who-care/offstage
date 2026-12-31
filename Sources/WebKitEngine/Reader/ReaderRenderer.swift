@@ -195,7 +195,7 @@ enum ReaderNameSource: Equatable {
 }
 
 /// The renderer: WebKit's extraction JSON to the lines an agent reads (ported from
-/// spikes/06-reader/native/confirm/Render.swift, the bake-off's candidate renderer; ofs-vhe.3).
+/// the spike 6 confirm probe, the bake-off's candidate renderer; ofs-vhe.3).
 ///
 /// Line format, two spaces of indent per level:
 ///

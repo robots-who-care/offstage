@@ -131,11 +131,19 @@ public enum PageNoticeText {
         case .pageReloaded(let reloaded, .abandonedScriptCall(let seconds)):
             let place = reloaded == tab ? "on this tab" : "on tab \(reloaded)"
             return ReplyNotice(line: "The page \(place) was loaded again: a script call that had timed out was still running in it "
-                + "\(seconds) s after its timeout and kept its process awake, so Offstage replaced the tab's view and restored its "
-                + "history (the same address; the session's logins are kept). What the page held only in memory is gone, the "
-                + "globals your scripts set included, and refs from before are stale: read the page again.")
+                + "\(seconds) s after its timeout and " + reloadedTail)
+        case .pageReloaded(let reloaded, .scriptCallLeftByNavigation(let seconds)):
+            let place = reloaded == tab ? "on this tab" : "on tab \(reloaded)"
+            return ReplyNotice(line: "The page \(place) was loaded again: the page's navigation had cut off the first run of your "
+                + "repeatable script, and that run's call was still open in the old document \(seconds) s after the navigation "
+                + "and " + reloadedTail)
         }
     }
+
+    /// The end of a reload notice, the same for every cause.
+    private static let reloadedTail = "kept its process awake, so Offstage replaced the tab's view and restored its "
+        + "history (the same address; the session's logins are kept). What the page held only in memory is gone, the "
+        + "globals your scripts set included, and refs from before are stale: read the page again."
 
     // MARK: File choosers (ofs-xqd.6)
 

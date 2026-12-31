@@ -1,6 +1,6 @@
 """Drives the M2 spike probe (offstage-probe) from Python, one command per call.
 
-The local spike runners (spikes/07-persistence/local_fixture.py, spikes/10-handoff/local_fixture.py)
+The local spike runners (the spike 7 local fixture, the spike 10 local fixture)
 use it; the sitting itself uses the same commands from the shell.
 """
 import hashlib

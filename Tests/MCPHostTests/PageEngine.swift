@@ -26,6 +26,8 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
     /// New tabs open already showing this page, as a tab does when the engine restores one.
     private(set) var preloadedPage: Page?
     private(set) var tabsOpened = 0
+    /// Every new session's storage, in order (ofs-5mq.3).
+    private(set) var createdOptions: [SessionOptions] = []
     private var sessionTabs: [SessionID: [TabID]] = [:]
     private var history: [TabID: [Page]] = [:]
     private var position: [TabID: Int] = [:]
@@ -190,6 +192,7 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
     }
 
     func createSession(_ options: SessionOptions) async throws(EngineError) -> SessionID {
+        createdOptions.append(options)
         counter += 1
         let session = SessionID("session-\(counter)")
         sessionTabs[session] = []

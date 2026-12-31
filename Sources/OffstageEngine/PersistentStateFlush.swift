@@ -4,7 +4,7 @@ import Foundation
 ///
 /// An engine can hold a change to a persistent store in memory for a while before it writes it.
 /// WebKit on macOS 27.3 writes a cookie change about 2 s after it happens, and a quit in that
-/// window discards it (bug ofs-1t4.22, spikes/07-persistence "Just-set cookie loss").
+/// window discards it (bug ofs-1t4.22, spike 7 "Just-set cookie loss").
 public struct PersistentStateFlush: Sendable, Equatable, CustomStringConvertible {
     /// How the engine made its stores durable.
     public enum Method: String, Sendable, Equatable {

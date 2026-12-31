@@ -15,7 +15,7 @@ public struct RegistrationReport: Codable, Equatable, Sendable {
 /// Registers the launch agent so a connection to the Mach service starts the app from wherever
 /// it is installed, and repairs the registration when launchd stops accepting the app.
 ///
-/// What spike 5a learned (`spikes/05-launch/README.md`):
+/// What spike 5a learned:
 /// - an ad-hoc rebuild makes launchd refuse the app (EX_CONFIG) until the agent is unregistered and
 ///   registered again, and the first cycle sometimes keeps the old launch constraint, so cycles repeat;
 /// - an Apple Development rebuild keeps launching with no re-registration, so a registered agent

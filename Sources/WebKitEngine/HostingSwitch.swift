@@ -8,7 +8,7 @@ import WebKit
 // run time.
 //
 // - Hidden to live moves the same web view into the live host window (`TabHost`), then measures that the page reports
-//   itself visible and paints animation frames at 55 fps or more. In place is enough there (spikes/idle-transition: a
+//   itself visible and paints animation frames at 55 fps or more. In place is enough there (the idle-transition spike: a
 //   re-attached view applied occlusion detection within 0.1 s); a view that does not render live in place is replaced by
 //   one made for live hosting, through the same restore as below.
 // - Live to hidden replaces the web view: a view that has been live never reaches `suspended` again (0 of 23 in the
@@ -96,7 +96,7 @@ struct RenderingProbe: Equatable {
     var frames: Int
     var framesPerSecond: Double
 
-    /// The bar for "live" (spikes/idle-transition): visible, and 55 frames a second or more.
+    /// The bar for "live" (the idle-transition spike): visible, and 55 frames a second or more.
     static let minimumFramesPerSecond = 55.0
     var isRendering: Bool { visibility == "visible" && framesPerSecond >= Self.minimumFramesPerSecond }
 }
