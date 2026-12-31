@@ -62,19 +62,20 @@ public struct ResourceLoadEvent: Sendable, Equatable {
 public final class ResourceLoadObserver: NSObject, @MainActor OffstageResourceLoadDelegate {
     private let onEvent: @MainActor (ResourceLoadEvent) -> Void
     /// Whether loads say which document and frame issued them (`network.resource-load-documents`),
-    /// as the registry stood when the observer was made.
+    /// as the observer's view (`SPIFeatures`) stood when it was made.
     public let readsDocuments: Bool
-    /// Whether server redirects are reported (`network.resource-load-redirects`), as the registry stood when the
-    /// observer was made. Without it the redirect callback is withheld from WebKit and no `.redirected` event comes.
+    /// Whether server redirects are reported (`network.resource-load-redirects`), as the observer's view stood when it
+    /// was made. Without it the redirect callback is withheld from WebKit and no `.redirected` event comes.
     public let readsRedirects: Bool
     /// Private callbacks hidden from WebKit because their feature is unavailable. Fixed at creation.
     nonisolated private let withheldCallbacks: Set<String>
 
-    public init(onEvent: @escaping @MainActor (ResourceLoadEvent) -> Void) {
+    /// `features` is the view of the web view the observer goes on (`SPIFeatures.of`); the process-wide registry by default.
+    public init(features: SPIFeatures = .processWide, onEvent: @escaping @MainActor (ResourceLoadEvent) -> Void) {
         self.onEvent = onEvent
-        readsDocuments = SPIRegistry.isUsable(.resourceLoadDocuments)
-        readsRedirects = SPIRegistry.isUsable(.resourceLoadRedirects)
-        withheldCallbacks = SPIDelegateCallbacks.withheldCallbacks(of: .resourceLoadRedirects)
+        readsDocuments = features.isUsable(.resourceLoadDocuments)
+        readsRedirects = features.isUsable(.resourceLoadRedirects)
+        withheldCallbacks = SPIDelegateCallbacks.withheldCallbacks(of: .resourceLoadRedirects, in: features)
     }
 
     public func webView(_ webView: WKWebView, resourceLoad: _WKResourceLoadInfo, didSend request: URLRequest) {
@@ -196,9 +197,16 @@ open class HiddenUIDelegate: NSObject, OffstageUIDelegate {
     /// creation: no launch-probe step decides these features.
     nonisolated private let withheldCallbacks: Set<String>
 
-    override public init() {
-        withheldCallbacks = Self.callbackFeatures.reduce(into: Set<String>()) { $0.formUnion(SPIDelegateCallbacks.withheldCallbacks(of: $1)) }
+    /// `features` is the view of the web views the delegate serves (`SPIFeatures`); the process-wide registry by default.
+    public init(features: SPIFeatures = .processWide) {
+        withheldCallbacks = Self.callbackFeatures.reduce(into: Set<String>()) {
+            $0.formUnion(SPIDelegateCallbacks.withheldCallbacks(of: $1, in: features))
+        }
         super.init()
+    }
+
+    override public convenience init() {
+        self.init(features: .processWide)
     }
 
     /// Decides a beforeunload prompt. The default leaves, as a user pressing Leave would.
@@ -258,9 +266,9 @@ open class HiddenUIDelegate: NSObject, OffstageUIDelegate {
 /// Decides which private delegate callbacks are hidden from WebKit.
 @MainActor
 enum SPIDelegateCallbacks {
-    /// The feature's callback selectors when the feature is unavailable; empty otherwise.
-    static func withheldCallbacks(of feature: SPIFeature) -> Set<String> {
-        guard !SPIRegistry.isUsable(feature) else { return [] }
+    /// The feature's callback selectors when the feature is unavailable in `features`; empty otherwise.
+    static func withheldCallbacks(of feature: SPIFeature, in features: SPIFeatures) -> Set<String> {
+        guard !features.isUsable(feature) else { return [] }
         return Set(feature.delegateCallbacks)
     }
 }

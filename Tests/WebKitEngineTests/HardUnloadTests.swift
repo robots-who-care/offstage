@@ -74,8 +74,8 @@ struct HardUnloadTests {
 
     /// An engine with a keeper session holding `nav-target.html`, and the session under test with one tab, on
     /// `page` when given. Holds no web view, so nothing here keeps a closed page alive.
-    private func rig(page: String?) async throws -> Rig {
-        let engine = WebKitEngine()
+    private func rig(page: String?, features: SPIFeatures = .processWide) async throws -> Rig {
+        let engine = WebKitEngine(spiFeatures: features)
         let server = try await FixtureServer.start()
         let keeperSession = try await engine.createSession(SessionOptions(storage: .ephemeral))
         let keeper = try await engine.openTab(in: keeperSession)
@@ -258,12 +258,13 @@ struct HardUnloadTests {
         #expect(!NSApp.isActive)
     }
 
-    @Test("without the SPI the closed pages are released and WebKit still ends the process within 5 s", .runLimit(.minutes(1)), .stubsRegistry)
+    @Test("without the SPI the closed pages are released and WebKit still ends the process within 5 s", .runLimit(.minutes(1)))
     func publicFallback() async throws {
-        RegistrySwap.stub(disabling: .hardUnload)
-        defer { RegistrySwap.restore() }
-        #expect(!SPIRegistry.isUsable(.hardUnload))
-        let rig = try await rig(page: "nav-target.html")
+        // Stubbed in this test's own engine alone, before its sessions exist, as a launch without the SPI would be.
+        let features = RegistrySwap.ownFeatures()
+        RegistrySwap.stub(disabling: .hardUnload, in: features)
+        #expect(!features.isUsable(.hardUnload))
+        let rig = try await rig(page: "nav-target.html", features: features)
         let pid = try pid(of: rig.tab, in: rig.engine)
 
         try await rig.engine.unload(rig.session, depth: .terminateProcesses)

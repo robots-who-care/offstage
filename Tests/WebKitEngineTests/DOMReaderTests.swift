@@ -59,7 +59,8 @@ struct DOMReaderTests {
         }
     }
 
-    private func rig(_ page: String, pair: Bool = false, directory: URL = FixtureServer.pagesDirectory) async throws -> Rig {
+    private func rig(_ page: String, pair: Bool = false, directory: URL = FixtureServer.pagesDirectory,
+                     features: SPIFeatures = .processWide) async throws -> Rig {
         AppKitPatches.suppressAlertBeeps()
         let servers: [FixtureServer]
         if pair {
@@ -68,7 +69,7 @@ struct DOMReaderTests {
         } else {
             servers = [try await FixtureServer.start(serving: directory)]
         }
-        let engine = WebKitEngine()
+        let engine = WebKitEngine(spiFeatures: features)
         let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
         let tab = try await engine.openTab(in: session)
         let view = try engine.webView(of: tab)
@@ -90,14 +91,15 @@ struct DOMReaderTests {
     // MARK: The extraction missing
 
     @Test("with only the extraction call stubbed, read snapshot is the DOM reader's: marked, lines with script refs that resolve, and clicks land by the SPI route",
-          .runLimit(.minutes(1)), .stubsRegistry)
+          .runLimit(.minutes(1)))
     func extractionCallMissing() async throws {
-        let rig = try await rig("snapshot.html")
+        // Stubbed in this test's own engine alone, after its page loaded.
+        let features = RegistrySwap.ownFeatures()
+        let rig = try await rig("snapshot.html", features: features)
         defer { rig.stop() }
         #expect(Self.extractionCall.count == 1)
-        RegistrySwap.stub(entries: Self.extractionCall)
-        defer { RegistrySwap.restore() }
-        #expect(!SPIRegistry.isUsable(.textExtraction) && SPIRegistry.isUsable(.interactionClick))
+        RegistrySwap.stub(entries: Self.extractionCall, in: features)
+        #expect(!features.isUsable(.textExtraction) && features.isUsable(.interactionClick))
 
         let content = try await rig.snapshot()
         let snapshot = try #require(content.snapshot)
@@ -155,13 +157,14 @@ struct DOMReaderTests {
     }
 
     @Test("with the whole extraction feature stubbed, its setting too, the DOM reader reads the ARIA fixture, and clicks go by the script route",
-          .runLimit(.minutes(1)), .stubsRegistry)
+          .runLimit(.minutes(1)))
     func extractionFeatureMissing() async throws {
-        let rig = try await rig("aria.html", pair: true, directory: FixtureServer.readerFixtureDirectory)
+        // Stubbed in this test's own engine alone, after its page loaded.
+        let features = RegistrySwap.ownFeatures()
+        let rig = try await rig("aria.html", pair: true, directory: FixtureServer.readerFixtureDirectory, features: features)
         defer { rig.stop() }
-        RegistrySwap.stub(disabling: .textExtraction)
-        defer { RegistrySwap.restore() }
-        #expect(!SPIRegistry.isUsable(.textExtraction) && !SPIRegistry.isUsable(.interactionClick))
+        RegistrySwap.stub(disabling: .textExtraction, in: features)
+        #expect(!features.isUsable(.textExtraction) && !features.isUsable(.interactionClick))
 
         let snapshot = try #require(try await rig.snapshot().snapshot)
         #expect(snapshot.reader == .domReader(.extractionUnavailable))

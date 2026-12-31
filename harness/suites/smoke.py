@@ -24,3 +24,7 @@ def stub_ping(ctx):
 
 
 CASES = {"initialize": initialize, "tools-list": tools_list, "stub-ping": stub_ping}
+
+# How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
+# the pages of the sessions it starts, "app-global: <why>" when it must run alone.
+SCOPES = {"initialize": "session-local", "tools-list": "session-local", "stub-ping": "session-local"}

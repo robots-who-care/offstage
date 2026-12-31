@@ -381,3 +381,11 @@ def optout_leaves_no_trace(ctx):
 
 CASES = {"login-survives-relaunch": login_survives_relaunch, "optout-leaves-no-trace": optout_leaves_no_trace,
          "cookie-quit": cookie_quit}
+
+# How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
+# the pages of the sessions it starts, "app-global: <why>" when it must run alone.
+SCOPES = {
+    "login-survives-relaunch": "app-global: quits the app and lets launchd start it again",
+    "optout-leaves-no-trace": "app-global: quits the app and lets launchd start it again",
+    "cookie-quit": "app-global: quits the app and lets launchd start it again",
+}

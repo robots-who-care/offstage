@@ -56,15 +56,21 @@ final class TabUIDelegate: HiddenUIDelegate {
     /// What shows the person an open panel (ofs-ml8.3); tests put a stand-in here, so no panel appears.
     static var fileChooserPresenter: any FileChooserPresenting = OpenPanelPresenter()
 
-    init(tab: TabID, lifecycle: (any TabLifecycleHandling)?, dialogs: TabDialogs, fileChoosers: TabFileChoosers? = nil,
-         surfaces: SurfaceReports.Reporter? = nil, emit: @escaping EventSink) {
+    /// The SPI view of the tab's web view.
+    private let features: SPIFeatures
+
+    /// `features` is the SPI view of the tab's web view (`SPIFeatures.of`): which private callbacks WebKit is offered, and
+    /// whether a file chooser's accepted types can be read.
+    init(tab: TabID, features: SPIFeatures = .processWide, lifecycle: (any TabLifecycleHandling)?, dialogs: TabDialogs,
+         fileChoosers: TabFileChoosers? = nil, surfaces: SurfaceReports.Reporter? = nil, emit: @escaping EventSink) {
+        self.features = features
         self.tab = tab
         self.lifecycle = lifecycle
         self.dialogs = dialogs
         self.fileChoosers = fileChoosers ?? TabFileChoosers(tab: tab, reporter: lifecycle)
         self.surfaces = surfaces ?? SurfaceReports.Reporter(tab: tab, policies: lifecycle)
         self.emit = emit
-        super.init()
+        super.init(features: features)
     }
 
     // MARK: Popups
@@ -150,7 +156,7 @@ final class TabUIDelegate: HiddenUIDelegate {
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
         let request = FileChooserRequest(allowsMultipleSelection: parameters.allowsMultipleSelection,
                                          allowsDirectories: parameters.allowsDirectories,
-                                         acceptedTypes: SPIOpenPanel.acceptedTypes(of: parameters))
+                                         acceptedTypes: SPIOpenPanel.acceptedTypes(of: parameters, features: features))
         answerFileChooser(request, for: webView, frame: Self.facts(of: frame), complete: completionHandler)
     }
 

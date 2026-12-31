@@ -377,14 +377,20 @@ struct MarkdownReadTests {
 
     // MARK: Corpus
 
+    /// The page's body text as `innerText` gives it, or nil when the script does not return a string.
+    private func bodyText(_ rig: Rig) async throws -> String? {
+        guard case .string(let text) = try await rig.engine.evaluate("return document.body ? document.body.innerText : ''", arguments: [:],
+                                                                     in: rig.tab, timeout: .seconds(20)) else { return nil }
+        return text
+    }
+
     /// `navigate` returns on the navigation-finished signal; scripts may still add text after it, so wait until the body
     /// text reads the same three times, 250 ms apart (20 s at most), as FrameTextTests does.
     private func waitForStableText(_ rig: Rig, address: String) async throws {
-        let script = "return document.body ? document.body.innerText : ''"
         var previous: String?
         var unchangedReads = 0
         for _ in 0..<80 {
-            guard case .string(let current) = try await rig.engine.evaluate(script, arguments: [:], in: rig.tab, timeout: .seconds(20)) else { break }
+            guard let current = try await bodyText(rig) else { break }
             unchangedReads = (current == previous && !current.isEmpty) ? unchangedReads + 1 : 0
             if unchangedReads >= 3 { return }
             previous = current
@@ -406,17 +412,35 @@ struct MarkdownReadTests {
             let id = ids.first { address.lowercased().contains($0.key) }?.value ?? "page\(rows.count + 1)"
             let rig = try await rig(url: try #require(URL(string: address)), servers: [])
             defer { rig.stop() }
-            try await waitForStableText(rig, address: address)
 
-            let store = MemorySpill()
-            let reply = try await ReadTool(engine: rig.engine, tabs: MarkdownFixedTab(target: TabTarget(session: rig.session, tab: rig.tab)))
-                .run(ToolCall(tool: .read, arguments: ["mode": "markdown"], caller: Self.caller))
+            // Markdown, text mode and the reference are read one after another, so a page that changes between them is
+            // compared with itself as it was before the change. A settled text can still change: react.dev's sandboxes add
+            // an "error" heading late, after the settle under full-suite load (ofs-6e7). So the three are read again, at
+            // most twice more, until the body text reads the same before and after them; past that the reads stand.
+            var store = MemorySpill()
+            var reply: ToolReply
+            var text: String
+            var reference: MarkdownReference
+            var attempt = 1
+            while true {
+                try await waitForStableText(rig, address: address)
+                let before = try await bodyText(rig)
+                store = MemorySpill()
+                reply = try await ReadTool(engine: rig.engine, tabs: MarkdownFixedTab(target: TabTarget(session: rig.session, tab: rig.tab)))
+                    .run(ToolCall(tool: .read, arguments: ["mode": "markdown"], caller: Self.caller))
+                let readMarkdown = try #require(reply.page?.body)
+                let readPage = try #require(reply.page?.url.flatMap { URL(string: $0) })
+                text = try await rig.text()
+                reference = try await MarkdownReference.read(in: rig.view, markdown: readMarkdown, page: readPage)
+                let after = try await bodyText(rig)
+                if before == after || attempt == 3 { break }
+                print("markdown-fidelity \(id): the page changed during the reads (attempt \(attempt)), reading again")
+                attempt += 1
+            }
             let rendered = Self.text(ResponseContract(redaction: RedactionSet(), spillStore: store).render(reply, tool: .read, caller: Self.caller))
             let markdown = try #require(reply.page?.body)
             let address = try #require(reply.page?.url)
             let page = try #require(URL(string: address))
-            let text = try await rig.text()
-            let reference = try await MarkdownReference.read(in: rig.view, markdown: markdown, page: page)
             let fidelity = MarkdownFidelity(reference: reference, markdown: markdown, text: text, page: page)
 
             let spilled = markdown.unicodeScalars.count > ResponseContract.defaultSpillLimit

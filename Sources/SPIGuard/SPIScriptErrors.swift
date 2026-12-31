@@ -8,8 +8,9 @@ public enum SPIScriptErrors {
     /// whose public description says only "A JavaScript exception occurred"), read from the private userInfo key the
     /// header declares. Nil when the feature is unavailable, the key cannot be read or the error holds no message under
     /// it: callers keep an answer built from the public error for that.
-    public static func exceptionMessage(of error: any Error) -> String? {
-        guard SPIRegistry.isUsable(.scriptExceptionMessage), let key = exceptionMessageKey() else { return nil }
+    /// `features` is the view of the web view the call ran in (`SPIFeatures.of`); the process-wide registry by default.
+    public static func exceptionMessage(of error: any Error, features: SPIFeatures = .processWide) -> String? {
+        guard features.isUsable(.scriptExceptionMessage), let key = exceptionMessageKey() else { return nil }
         return (error as NSError).userInfo[key] as? String
     }
 

@@ -133,7 +133,7 @@ extension ReaderBridge {
         var place = EntryPlace(ref: ref, scriptRef: scriptRef, frame: frame)
         let judgment = try await judge(&place, text: text, replacing: replacing, carriesSecret: carriesSecret, deadline: deadline)
         let secret = carriesSecret || judgment.held
-        let plan = try Self.plan(judgment, text: text, replacing: replacing, mode: mode, keyPress: SPIRegistry.isUsable(.interactionKeyPress),
+        let plan = try Self.plan(judgment, text: text, replacing: replacing, mode: mode, keyPress: SPIFeatures.of(webView).isUsable(.interactionKeyPress),
                                  route: .spi, inFrame: !frame.isMainFrame)
         // A group's boxes take one character each: the plan has already held the text to the group's size.
         if plan.groupRefs == nil { try Self.refuseSecretTooLong(judgment, text: text, replacing: replacing, secret: secret) }

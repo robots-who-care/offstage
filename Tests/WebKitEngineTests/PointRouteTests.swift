@@ -27,6 +27,8 @@ struct PointRouteTests {
         let view: WKWebView
         let bridge: ReaderBridge
         let servers: [FixtureServer]
+        /// The engine's own SPI view (`RegistrySwap.ownFeatures()`): it reads the registry until a test stubs it.
+        let features: SPIFeatures
 
         /// The snapshot read, as the read tool makes it; the bridge holds it and refs resolve against it.
         @discardableResult
@@ -104,7 +106,8 @@ struct PointRouteTests {
         } else {
             servers = [try await FixtureServer.start()]
         }
-        let engine = WebKitEngine()
+        let features = RegistrySwap.ownFeatures()
+        let engine = WebKitEngine(spiFeatures: features)
         engine.inputRouter = .spiOnly
         // One pass of the actionability checks and no wait (ofs-vhe.13): these tests ask what the route refuses, which
         // ActionabilityTests waits out.
@@ -114,7 +117,7 @@ struct PointRouteTests {
         let view = try engine.webView(of: tab)
         view.configuration.userContentController.add(try await ReaderPage.fence())
         _ = try await engine.navigate(tab, to: .url(servers[0].url(page)), timeout: .seconds(60))
-        let rig = Rig(engine: engine, tab: tab, view: view, bridge: try engine.readerBridge(for: tab), servers: servers)
+        let rig = Rig(engine: engine, tab: tab, view: view, bridge: try engine.readerBridge(for: tab), servers: servers, features: features)
         try await rig.read()
         return rig
     }
@@ -126,10 +129,10 @@ struct PointRouteTests {
         try await RegistrySwap.unstubbed(body)
     }
 
-    /// Stubs `feature` for the rest of a test marked `.stubsRegistry`, and returns the restore.
-    private func stub(_ feature: SPIFeature) -> () -> Void {
-        RegistrySwap.stub(disabling: feature)
-        return { RegistrySwap.restore() }
+    /// Stubs `feature` in the rig's engine alone, and returns the restore.
+    private func stub(_ feature: SPIFeature, in rig: Rig) -> () -> Void {
+        RegistrySwap.stub(disabling: feature, in: rig.features)
+        return { RegistrySwap.restore(rig.features) }
     }
 
     /// The refusal `action` must end with: refused at once (`targetRefused`), or the last finding of one pass of the
@@ -452,7 +455,7 @@ struct PointRouteTests {
     // MARK: The menu gate
 
     @Test("with the menu gate stubbed, a click at a <select> in a same-origin or cross-origin frame is a capability error, by ref or by point; other clicks there go through",
-          .runLimit(.minutes(1)), .stubsRegistry)
+          .runLimit(.minutes(1)))
     func menuGateInFrames() async throws {
         try await unstubbed {
             let rig = try await rig("point-route-frames.html", pair: true)
@@ -473,9 +476,9 @@ struct PointRouteTests {
             let inner = try rig.line("button", "Inner button")
             let innerPoint = try await rig.bridge.pointTarget(inner.ref!).point
             // The views were made with the gate, so it still holds any menu a failed refusal would open (MenuWatch).
-            let restore = stub(.popupMenuGate)
+            let restore = stub(.popupMenuGate, in: rig)
             defer { restore() }
-            #expect(!SPIRegistry.isUsable(.popupMenuGate))
+            #expect(!rig.features.isUsable(.popupMenuGate))
             for (menu, point) in zip(menus, points) {
                 for action in [PageAction.click(.ref(menu.ref!)), .click(.point(x: point.x, y: point.y))] {
                     do {

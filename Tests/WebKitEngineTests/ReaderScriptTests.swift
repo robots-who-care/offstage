@@ -690,11 +690,14 @@ struct ReaderScriptTests {
 
     // MARK: Guards
 
-    @Test("the join's private calls throw instead of running when their selectors are stubbed", .runLimit(.minutes(1)), .stubsRegistry)
+    @Test("the join's private calls throw instead of running when their selectors are stubbed", .runLimit(.minutes(1)))
     func stubbedJoinThrows() async throws {
         let server = try await FixtureServer.start()
         defer { server.stop() }
         let page = try await ReaderPage.make()
+        // The page's web view carries a view of this test's own, so the stub below reaches its guards alone.
+        let features = RegistrySwap.ownFeatures()
+        features.attach(to: page.webView)
         #expect(try await page.load(server.url("reader-names.html")))
         let join = ReaderJoin(webView: page.webView, world: ReaderPage.world)
         let attributes = Array(try await join.tagCandidates(frameKey: "main", token: "stub").prefix(1))
@@ -706,10 +709,9 @@ struct ReaderScriptTests {
         let core = Set(SPIFeature.textExtraction.requiredSymbols)
         let extras = (SPIFeature.clientAttributes.requiredSymbols + SPIFeature.selectorPath.requiredSymbols).filter { !core.contains($0) }
         #expect(extras.count == 2)
-        RegistrySwap.stub(entries: extras)
-        defer { RegistrySwap.restore() }
-        #expect(!SPIRegistry.isUsable(.clientAttributes) && !SPIRegistry.isUsable(.selectorPath))
-        #expect(SPIRegistry.isUsable(.textExtraction))
+        RegistrySwap.stub(entries: extras, in: features)
+        #expect(!features.isUsable(.clientAttributes) && !features.isUsable(.selectorPath))
+        #expect(features.isUsable(.textExtraction))
         await #expect(throws: SPIError.self) { _ = try await page.extract(attributes) }
         await #expect(throws: SPIError.self) { _ = try await SPIWebView(page.webView).selectorPath(for: handle) }
         #expect(ReaderPage.noWindowVisible)

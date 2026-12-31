@@ -13,13 +13,14 @@ struct CookieFlushTests {
         try await SPIConfiguration.flushCookiesToDisk(of: .nonPersistent(), timeout: .seconds(10))
     }
 
-    @Test("a stubbed flush selector makes the wrapper throw instead of calling WebKit", .stubsRegistry)
+    @Test("a stubbed flush selector makes the wrapper throw instead of calling WebKit")
     func stubbedFlushThrows() async {
-        RegistrySwap.stub(disabling: .cookieFlush)
-        defer { RegistrySwap.restore() }
-        #expect(!SPIRegistry.isUsable(.cookieFlush))
+        // Stubbed in a view of this test's own, the one the wrapper is given, as an engine gives its sessions' stores theirs.
+        let features = RegistrySwap.ownFeatures()
+        RegistrySwap.stub(disabling: .cookieFlush, in: features)
+        #expect(!features.isUsable(.cookieFlush))
         await #expect(throws: SPIError.self) {
-            try await SPIConfiguration.flushCookiesToDisk(of: .nonPersistent())
+            try await SPIConfiguration.flushCookiesToDisk(of: .nonPersistent(), features: features)
         }
     }
 }

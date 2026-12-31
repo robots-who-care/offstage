@@ -2,14 +2,33 @@
 # End-to-end runner: plays Claude Code's side of MCP against the real, signed app and checks that
 # Offstage stayed invisible while it did (ofs-faf.15).
 #
-#   harness/e2e.zsh --suite <name|all> [--route spi|nsevent|js] [--provider fixture|1password] [--json]
-#                   [--only <case-id>[,<case-id>]] [--suites-dir <dir>] [--record <dir>]
+#   harness/e2e.zsh --suite <name[,name...]|all> [--parallel N] [--durations <report.json>] [--route spi|nsevent|js]
+#                   [--provider fixture|1password] [--json] [--only <case-id>[,<case-id>]] [--suites-dir <dir>] [--record <dir>]
 #
 # A suite is harness/suites/<name>.required (one case id per line; '#' starts a comment) plus an
-# optional harness/suites/<name>.py defining CASES = {id: function(ctx)}. The runner starts the
+# optional harness/suites/<name>.py defining CASES = {id: function(ctx)} and SCOPES = {id: scope} (below). The runner starts the
 # real helper (build/Offstage.app/Contents/MacOS/offstage-mcp) through the client code in
 # scripts/e2e/mcp_relay_scenarios.py; launchd starts the app on demand. Suites: smoke skeleton
 # act credentials tools-power invisibility persistence handoff idle release.
+#
+# --suite takes one suite, several separated by commas (run in that order in one run, so they share the app, its credential
+# provider switch, the pause reset and the fixture server, and give one report), or all.
+#
+# --parallel N (ofs-2vk; default 1, at most 8) runs up to N session-local cases at once, each on its own thread in its own
+# sessions. Each case's SCOPES entry says how it may run (harness/e2e/scopes.py): "session-local" when it touches only the
+# pages of the sessions it starts, "app-global: <why>" when it restarts or quits the app, pauses, switches the provider, ends
+# sessions, or reads the app's counters or other app-wide state; harness/e2e/test_scopes.py fails for a case with no entry,
+# and a case without one runs alone. App-global cases run alone, as every case does without --parallel; the session-local
+# cases between two of them (which must not depend on their order) run in groups of up to N, in their order, or slowest first with --durations <report> (an
+# earlier run's --json report), so a group's cases take about the same time. The invariants below are judged once for a
+# group's window (its counters, its window samples, and after the run the sound server's log). When one is violated there,
+# every case of the group runs again alone, so the violation is named by case; when no case violates it alone, every case
+# of the group fails with it, named. A sound request in a group's window runs that group again alone before the run ends,
+# for the same reason. A case that fails in a group runs again alone, and its result is that run's; the group's run stays
+# in its result (parallel_attempt) and the text output names each case that failed in its group and passed alone.
+#
+# Timing: each case's line gives its seconds; after the cases, one line per suite gives its wall time, its cases' seconds
+# summed, its parallel groups and its five slowest cases (--json: each result's seconds, and timing).
 #
 # --route pins each case's sessions to one input route, right after each helper's handshake, through the app's dev
 # hook (`offstage-mcp --dev-input-route`, dev-signed apps only; ofs-5uz.3): actions take that route alone, with no
@@ -46,12 +65,13 @@
 #   harness/e2e.zsh --suite credentials --provider fixture --record build/harness/leaks/<stamp>
 #   harness/leaks.zsh build/harness/leaks/<stamp>
 # The record holds whatever leaked, so keep it under build/ (ignored by git). An existing folder that is not empty is a
-# usage error (exit 2).
+# usage error (exit 2). With --parallel the windows of a group's cases overlap, and the gate names every case whose window
+# holds a log line.
 #
 # --only runs just the named required cases; the rest of the suite is not run or reported. An id
 # that no selected suite requires is a usage error (exit 2), so a typo cannot pass vacuously.
 #
-# Output: per-case lines, then   cases=N required=M skipped=S passed=.. failed=.. unimplemented=..
+# Output: per-case lines, the timing lines, then   cases=N required=M skipped=S passed=.. failed=.. unimplemented=..
 #   missing=.. invariants_unattributed=.. invariants_attributed=.. invariants_logged=..   (--json prints one document
 #   with the same fields and every case's invariant findings, for harness/check.zsh).
 #   cases     cases that ran          required   ids in the .required files
@@ -60,11 +80,12 @@
 #   missing   required ids absent from an existing scenario file: fails the run
 #
 # Exit 0 only if every required case passed and no invariant was violated without attribution.
-# Exit 1 otherwise. Exit 2: usage, the bundle or probe could not be set up, the running app is
+# Exit 1 otherwise. Exit 2: usage (an unknown suite, --parallel outside 1 to 8, an unreadable --durations report), the
+# bundle or probe could not be set up, the running app is
 # older than the bundle's executable (ofs-ueh), the app would not switch to the --provider asked for, or the app stays
 # paused (ofs-ml8.13).
 #
-# Invariants, checked around every case (harness/e2e/invariants.py): Offstage never becomes
+# Invariants, checked around every case, or every parallel group (harness/e2e/invariants.py): Offstage never becomes
 # active, no Offstage window is on a display, and Offstage does not take the front. They are
 # read from the app's own counters (offstage-mcp --counters, as deltas, so earlier runs never
 # leak into this one) and from the window server (build/harness/e2e-probe, 50 ms samples). A

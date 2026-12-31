@@ -41,7 +41,7 @@ final class InputActor {
     // MARK: Running
 
     private func run(_ action: PageAction, timeout: Duration, menuChecked: Bool) async throws(EngineError) -> String? {
-        guard SPIConfiguration.isTextExtractionSettingOn(in: webView.configuration.preferences) else {
+        guard SPIConfiguration.isTextExtractionSettingOn(in: webView.configuration.preferences, features: SPIFeatures.of(webView)) else {
             throw InputAttempt.routeCannot(.unavailable("text extraction on this web view"),
                                            .capabilityUnavailable("text extraction is not enabled on this web view"))
         }
@@ -61,7 +61,7 @@ final class InputActor {
     /// summary quotes the key, so it is dropped here; a refusal or a missing key route reports that the SPI route cannot
     /// type, as `send` does.
     func typeKey(_ key: String, deadline: ContinuousClock.Instant) async throws(EngineError) {
-        guard SPIConfiguration.isTextExtractionSettingOn(in: webView.configuration.preferences) else {
+        guard SPIConfiguration.isTextExtractionSettingOn(in: webView.configuration.preferences, features: SPIFeatures.of(webView)) else {
             throw InputAttempt.routeCannot(.unavailable("text extraction on this web view"),
                                            .capabilityUnavailable("text extraction is not enabled on this web view"))
         }
@@ -75,7 +75,7 @@ final class InputActor {
         let remaining = ContinuousClock.now.duration(to: deadline)
         guard remaining > .zero else { throw .timedOut(operation: "interaction") }
         do throws(SPIError) {
-            try SPIRegistry.require(request.feature)
+            try SPIFeatures.of(webView).require(request.feature)
         } catch {
             throw InputAttempt.routeCannot(.unavailable(request.feature.rawValue), EngineError(error))
         }

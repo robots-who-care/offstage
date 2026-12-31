@@ -175,9 +175,10 @@ struct NativeSurfaceTests {
         }
     }
 
-    private func rig(_ hosting: HostingMode, routing: InputRouter = .spiOnly, label: String) async throws -> Rig {
+    private func rig(_ hosting: HostingMode, routing: InputRouter = .spiOnly, label: String,
+                     features: SPIFeatures = .processWide) async throws -> Rig {
         let sentinel = ScreenSentinel(label: label)
-        let engine = WebKitEngine()
+        let engine = WebKitEngine(spiFeatures: features)
         engine.inputRouter = routing
         engine.actionabilityCap = .zero
         let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
@@ -396,13 +397,14 @@ struct NativeSurfaceTests {
     }
 
     @Test("window.print() with the delegate's print callback withheld (dialogs.print stubbed, as on a macOS without it): WebKit completes the request itself, nothing printed, the backstop refuses nothing, no panel, nothing reported",
-          .runLimit(.minutes(2)), .stubsRegistry, arguments: [HostingMode.hidden, .live])
+          .runLimit(.minutes(2)), .runsAlone, arguments: [HostingMode.hidden, .live])
     func printWithCallbackWithheld(hosting: HostingMode) async throws {
         // The backstop is checked in place before the page prints, as in printRequest; this run is what WebKit does when no
-        // delegate answers, which the "no panel can appear" argument otherwise took from a reading of WebKit's sources.
-        RegistrySwap.stub(disabling: .printRequests)
-        defer { RegistrySwap.restore() }
-        let rig = try await rig(hosting, label: "print withheld \(hosting)")
+        // delegate answers, which the "no panel can appear" argument otherwise took from a reading of WebKit's sources. The
+        // feature is stubbed in this test's own engine alone; the test runs alone for its live case's host window.
+        let features = RegistrySwap.ownFeatures()
+        RegistrySwap.stub(disabling: .printRequests, in: features)
+        let rig = try await rig(hosting, label: "print withheld \(hosting)", features: features)
         try #require(PrintGate.isInstalled && PrintGate.replacedMethods.count == 6, "\(PrintGate.replacedMethods)")
         let printCallback = try #require(SPIFeature.printRequests.delegateCallbacks.first)
         try #require(rig.view.uiDelegate?.responds(to: NSSelectorFromString(printCallback)) == false, "the print callback is withheld")

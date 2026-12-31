@@ -22,16 +22,16 @@ public enum WriteAPIFlags {
     /// Turns each flag off in `preferences` and returns the keys WebKit does not list, which stay as they are. Throws when
     /// the feature is unavailable or WebKit lists none of the six.
     @discardableResult
-    public static func turnOff(in preferences: WKPreferences) throws(SPIError) -> [String] {
-        let found = try features()
+    public static func turnOff(in preferences: WKPreferences, features view: SPIFeatures = .processWide) throws(SPIError) -> [String] {
+        let found = try features(view)
         for key in keys { if let feature = found[key] { preferences._setEnabled(false, for: feature) } }
         return keys.filter { found[$0] == nil }
     }
 
     /// Puts each flag back to its value in a fresh `WKPreferences`, WebKit's default for an app. Does nothing when the
     /// flags are unavailable.
-    public static func restoreDefaults(in preferences: WKPreferences) {
-        guard let found = try? features() else { return }
+    public static func restoreDefaults(in preferences: WKPreferences, features view: SPIFeatures = .processWide) {
+        guard let found = try? features(view) else { return }
         let fresh = WKPreferences()
         for key in keys {
             if let feature = found[key] { preferences._setEnabled(fresh._isEnabled(for: feature), for: feature) }
@@ -39,15 +39,18 @@ public enum WriteAPIFlags {
     }
 
     /// The keys that are off in `preferences`, in `keys` order, or nil when the flags cannot be read.
-    public static func keysOff(in preferences: WKPreferences) -> [String]? {
-        guard let found = try? features() else { return nil }
+    public static func keysOff(in preferences: WKPreferences, features view: SPIFeatures = .processWide) -> [String]? {
+        guard let found = try? features(view) else { return nil }
         return keys.filter { key in found[key].map { !preferences._isEnabled(for: $0) } ?? false }
     }
 
     /// Why the flags cannot be set, or nil when they can.
-    public static var problem: String? {
+    public static var problem: String? { problem(in: .processWide) }
+
+    /// Why the flags cannot be set in `view`, or nil when they can.
+    public static func problem(in view: SPIFeatures) -> String? {
         do {
-            let found = try features()
+            let found = try features(view)
             let missing = keys.filter { found[$0] == nil }
             return missing.isEmpty ? nil : "WebKit lists no feature flag " + missing.joined(separator: ", ")
         } catch {
@@ -58,8 +61,8 @@ public enum WriteAPIFlags {
     /// WebKit's flag objects by key, found once.
     private static var cached: [String: _WKFeature]?
 
-    private static func features() throws(SPIError) -> [String: _WKFeature] {
-        try SPIRegistry.require(.writeAPIsOff)
+    private static func features(_ view: SPIFeatures) throws(SPIError) -> [String: _WKFeature] {
+        try view.require(.writeAPIsOff)
         if let cached { return cached }
         var found: [String: _WKFeature] = [:]
         for feature in WKPreferences._features() where keys.contains(feature.key) { found[feature.key] = feature }
@@ -83,13 +86,18 @@ open class ContentRuleListReportingDelegate: NSObject, OffstageNavigationDelegat
     /// Private callbacks hidden from WebKit because their feature is unavailable. Fixed at creation.
     nonisolated private let withheldCallbacks: Set<String>
 
-    /// Whether WebKit is told this delegate hears the reports, as the registry stood when it was made.
+    /// Whether WebKit is told this delegate hears the reports, as its view (`SPIFeatures`) stood when it was made.
     public let hearsRuleListReports: Bool
 
-    override public init() {
-        withheldCallbacks = SPIDelegateCallbacks.withheldCallbacks(of: .contentRuleListReports)
+    /// `features` is the view of the web views the delegate serves; the process-wide registry by default.
+    public init(features: SPIFeatures = .processWide) {
+        withheldCallbacks = SPIDelegateCallbacks.withheldCallbacks(of: .contentRuleListReports, in: features)
         hearsRuleListReports = withheldCallbacks.isEmpty
         super.init()
+    }
+
+    override public convenience init() {
+        self.init(features: .processWide)
     }
 
     /// A content rule list blocked a load of `url` in `webView`. The default does nothing.

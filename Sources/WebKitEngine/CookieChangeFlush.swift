@@ -139,6 +139,7 @@ final class CookieChangeFlush: NSObject, WKHTTPCookieStoreObserver {
 
     private let dataStore: WKWebsiteDataStore
     private let isUsable: @MainActor () -> Bool
+    private let features: SPIFeatures
     private let flushConfirmed: @MainActor (ContinuousClock.Instant) -> Void
     private var plan: CookieFlushPlan
     /// The cookie store this observes, while it does.
@@ -161,9 +162,11 @@ final class CookieChangeFlush: NSObject, WKHTTPCookieStoreObserver {
     var listNetworkProcesses: @MainActor () -> [pid_t]? = { try? SPIProcesses.networkingProcesses().map(\.pid) }
 
     /// `flushConfirmed` gets the instant a confirmed flush was asked for: the changes before it are on disk.
-    init(dataStore: WKWebsiteDataStore, schedule: CookieFlushPlan.Schedule, isUsable: @escaping @MainActor () -> Bool,
-         flushConfirmed: @escaping @MainActor (ContinuousClock.Instant) -> Void) {
+    /// `features` is the session's SPI view (`WebKitSession.spiFeatures`), which the flush call reads.
+    init(dataStore: WKWebsiteDataStore, schedule: CookieFlushPlan.Schedule, features: SPIFeatures = .processWide,
+         isUsable: @escaping @MainActor () -> Bool, flushConfirmed: @escaping @MainActor (ContinuousClock.Instant) -> Void) {
         self.dataStore = dataStore
+        self.features = features
         self.isUsable = isUsable
         self.flushConfirmed = flushConfirmed
         plan = CookieFlushPlan(schedule: schedule)
@@ -306,7 +309,7 @@ final class CookieChangeFlush: NSObject, WKHTTPCookieStoreObserver {
         stats.flushes += 1
         record(.asked)
         do {
-            try SPIConfiguration.startCookieFlush(of: dataStore) { [weak self] in
+            try SPIConfiguration.startCookieFlush(of: dataStore, features: features) { [weak self] in
                 let ended: @MainActor @Sendable () -> Void = {
                     self?.flushDidEnd(number, askedAt: askedAt, exitsBefore: exitsBefore, askedOf: askedOf)
                 }

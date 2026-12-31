@@ -78,7 +78,9 @@ struct SecretRedactionTests {
     @Test("a value resolved for one session's fill is [redacted] in another session's evaluate error, script result, read and status, and absent from this process's unified log",
           .runLimit(.minutes(3)))
     func resolvedValueRedactedEverywhere() async throws {
-        try await RegistrySwap.unstubbed {
+        // The page work holds unstubbed's turn; the log read below does not, since it runs off the main actor and takes
+        // seconds in a full run (18 to 121 s measured), which the other page tests waited out in turn (ofs-6e7).
+        let (started, value, marker) = try await RegistrySwap.unstubbed { () async throws -> (Date, String, String) in
             try #require(SPIRegistry.isUsable(.interactionByNode))
             let started = Date()
             let value = "OfsRedact-\(UUID().uuidString.prefix(13))&<x>"
@@ -163,14 +165,9 @@ struct SecretRedactionTests {
             let statusLeaked = statusTabs.contains { tab in ToolReply.spellings(of: value).contains { (tab.title ?? "").contains($0) || (tab.url ?? "").contains($0) } }
             #expect(!statusLeaked, "the status report holds a spelling of the value")
 
-            // This process's unified log since the test began: a line of our own is found (the store is readable), the value
-            // in none of its spellings. Debug lines are not stored, so they are not read here; the e2e check reads the app's.
+            // A line of our own for the log check below.
             let marker = "fx-redaction-log-control-\(suffix)"
             Logger(subsystem: "offstage.tests", category: "redaction").notice("\(marker, privacy: .public)")
-            let messages = try await Self.logLines(since: started)
-            #expect(messages.contains { $0.contains(marker) }, "the log store did not give back this process's own line (\(messages.count) lines)")
-            let logged = messages.filter { message in ToolReply.spellings(of: value).contains { message.contains($0) } }.count
-            #expect(logged == 0, "\(logged) of \(messages.count) log lines hold a spelling of the value")
 
             for id in [signingIn, echoing].compactMap(\.identity.claudeSessionID) { await registry.end(claudeSessionID: id) }
             server.stop()
@@ -179,7 +176,15 @@ struct SecretRedactionTests {
             #expect(NSApp.modalWindow == nil, "a modal window was running")
             #expect(!NSApp.isActive)
             for view in [echoView] { #expect(BeepAttribution.suppressedBeepCount(for: view) == 0, "a page beeped") }
+            return (started, value, marker)
         }
+
+        // This process's unified log since the test began: a line of our own is found (the store is readable), the value
+        // in none of its spellings. Debug lines are not stored, so they are not read here; the e2e check reads the app's.
+        let messages = try await Self.logLines(since: started)
+        #expect(messages.contains { $0.contains(marker) }, "the log store did not give back this process's own line (\(messages.count) lines)")
+        let logged = messages.filter { message in ToolReply.spellings(of: value).contains { message.contains($0) } }.count
+        #expect(logged == 0, "\(logged) of \(messages.count) log lines hold a spelling of the value")
     }
 
     /// This process's unified log lines since `date`, read off the main actor: in a full run the store takes seconds to

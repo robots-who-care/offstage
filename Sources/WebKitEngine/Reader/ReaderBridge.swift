@@ -199,6 +199,8 @@ struct ReaderHitTarget: Equatable, Sendable {
 @MainActor
 final class ReaderBridge {
     private(set) var webView: WKWebView
+    /// The SPI view the web view carries (`SPIFeatures.of`), read live: the hosting switch's replacement carries the same.
+    private var spiFeatures: SPIFeatures { SPIFeatures.of(webView) }
     let input: InputActor
     var world: WKContentWorld = WebViewFactory.agentWorld
 
@@ -303,7 +305,7 @@ final class ReaderBridge {
         sequence += 1
         let number = sequence
         // The DOM reader (ofs-xqd.23) when the capability record or this web view says the extraction cannot be used.
-        guard SPIConfiguration.isTextExtractionEnabled(in: webView.configuration.preferences) else {
+        guard SPIConfiguration.isTextExtractionEnabled(in: webView.configuration.preferences, features: spiFeatures) else {
             return try await readByDOM(because: .extractionUnavailable, sequence: number, timeout: timeout)
         }
         let holders = TokenHolders(token: "ofs\(number)r\(UInt32.random(in: 0...UInt32.max))")
@@ -351,7 +353,7 @@ final class ReaderBridge {
         var timings = ReaderReadTimings()
         var stats = ReaderReadStats()
         var degraded: [String] = []
-        let canTag = SPIRegistry.isUsable(.clientAttributes)
+        let canTag = spiFeatures.isUsable(.clientAttributes)
         if !canTag { degraded.append("no uid join: \(SPIFeature.clientAttributes.rawValue) is unavailable") }
 
         // 1, 2: frames and their candidates.
@@ -380,12 +382,12 @@ final class ReaderBridge {
         phase = clock.now
         var omitted = list.omitted
         var additional = list.frames.filter(\.isCrossOrigin).compactMap(\.info)
-        if !additional.isEmpty && !SPIRegistry.isUsable(.frameExtraction) {
+        if !additional.isEmpty && !spiFeatures.isUsable(.frameExtraction) {
             degraded.append("\(additional.count) cross-origin frames left out: \(SPIFeature.frameExtraction.rawValue) is unavailable")
             omitted += additional.count
             additional = []
         }
-        if !SPIRegistry.isUsable(.clientAttributes) { attributes = [] }
+        if !spiFeatures.isUsable(.clientAttributes) { attributes = [] }
         let request = Self.extractionRequest
         let extraction: TextExtraction
         do {
@@ -448,7 +450,7 @@ final class ReaderBridge {
                 plans[key, default: FramePlan()].addOrphan(line: index, description: Self.description(of: line))
             }
         }
-        if !pathMisses.isEmpty, let mainKey, SPIRegistry.isUsable(.selectorPath), SPIRegistry.isUsable(.nodeHandle) {
+        if !pathMisses.isEmpty, let mainKey, spiFeatures.isUsable(.selectorPath), spiFeatures.isUsable(.nodeHandle) {
             let uids = pathMisses.compactMap { lines[$0].uid }
             let paths = await join.selectorPaths(for: uids, in: extraction)
             for index in pathMisses {
@@ -617,7 +619,7 @@ final class ReaderBridge {
     /// `frames.convert-rect` or when WebKit cannot map it.
     func liveOffset(of info: WKFrameInfo?) async -> CGPoint? {
         guard let info else { return .zero }
-        guard SPIRegistry.isUsable(.frameRectConversion) else { return nil }
+        guard spiFeatures.isUsable(.frameRectConversion) else { return nil }
         return try? await SPIWebView(webView).convertRect(CGRect(x: 0, y: 0, width: 1, height: 1), from: info).origin
     }
 
@@ -762,11 +764,11 @@ final class ReaderBridge {
     /// with the script route (ofs-vhe.10): the SPI missing, a select with no uid, and WebKit refusing the selection.
     func select(_ ref: String, value: String, redact: @Sendable (String) -> String = { $0 },
                 timeout: Duration = .seconds(10)) async throws(EngineError) -> ActionOutcome {
-        guard SPIConfiguration.isTextExtractionSettingOn(in: webView.configuration.preferences) else {
+        guard SPIConfiguration.isTextExtractionSettingOn(in: webView.configuration.preferences, features: spiFeatures) else {
             throw InputAttempt.routeCannot(.unavailable("text extraction on this web view"),
                                            .capabilityUnavailable("text extraction is not enabled on this web view"))
         }
-        do { try SPIRegistry.require(.interactionByNode) } catch {
+        do { try spiFeatures.require(.interactionByNode) } catch {
             throw InputAttempt.routeCannot(.unavailable(SPIFeature.interactionByNode.rawValue), EngineError(error))
         }
         let target = try await resolve(ref, timeout: timeout)

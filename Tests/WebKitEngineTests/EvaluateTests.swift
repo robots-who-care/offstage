@@ -428,15 +428,16 @@ struct EvaluateTests {
 
     /// The public fallback: with the private message stubbed out, a discarded promise still gets its answer from the public
     /// signs (the error code and a body that parses).
-    @Test("with WebKit's exception message stubbed, a discarded promise still gets its answer", .runLimit(.minutes(1)), .stubsRegistry)
+    @Test("with WebKit's exception message stubbed, a discarded promise still gets its answer", .runLimit(.minutes(1)))
     func discardedPromiseWithoutExceptionMessage() async throws {
-        let rig = try await rig()
+        // Stubbed in this test's own engine alone: its web view carries the view, and the evaluate path reads it there.
+        let features = RegistrySwap.ownFeatures()
+        let rig = try await rig(engine: WebKitEngine(spiFeatures: features))
         defer { finish(rig) }
-        RegistrySwap.stub(disabling: .scriptExceptionMessage)
-        defer { RegistrySwap.restore() }
-        #expect(!SPIRegistry.isUsable(.scriptExceptionMessage))
+        RegistrySwap.stub(disabling: .scriptExceptionMessage, in: features)
+        #expect(SPIFeatures.of(rig.view) === features && !features.isUsable(.scriptExceptionMessage))
         let error = try #require(await rawError("throw new Error('fx-thrown-message')", in: rig))
-        #expect(SPIScriptErrors.exceptionMessage(of: error) == nil)
+        #expect(SPIScriptErrors.exceptionMessage(of: error, features: SPIFeatures.of(rig.view)) == nil)
         let (outcome, elapsed, rounds) = await runWhileCollecting("await new Promise(() => {}); return 1", in: rig, world: .isolated)
         print("EVALUATE-RECORD discarded promise, message stubbed: elapsed=\(MainActorLag.milliseconds(elapsed)) ms rounds=\(rounds) outcome=\(outcome)")
         #expect(outcome == .failure(.scriptFailed(AgentScript.discardedPromiseMessage)))

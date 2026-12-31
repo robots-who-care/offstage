@@ -29,8 +29,8 @@ struct ReadOnlyTests {
         private(set) var refusals: [WriteRefusal] = []
 
         @MainActor
-        static func make() async throws -> Rig {
-            let engine = WebKitEngine()
+        static func make(features: SPIFeatures = .processWide) async throws -> Rig {
+            let engine = WebKitEngine(spiFeatures: features)
             let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
             let tab = try await engine.openTab(in: session)
             let (server, peer) = try await FixtureServer.startPair()
@@ -357,11 +357,12 @@ struct ReadOnlyTests {
     // MARK: The public layers alone
 
     @Test("with only the public layers, read-only refuses every route, the wrapper reports what the flags would remove, and the switch says which layers are missing",
-          .runLimit(.minutes(1)), .stubsRegistry)
+          .runLimit(.minutes(1)))
     func publicLayersOnly() async throws {
-        RegistrySwap.stub(entries: SPIFeature.writeAPIsOff.requiredSymbols + SPIFeature.contentRuleListReports.requiredSymbols)
-        defer { RegistrySwap.restore() }
-        let rig = try await Rig.make()
+        // Stubbed in this test's own engine alone, before its session and tab exist.
+        let features = RegistrySwap.ownFeatures()
+        RegistrySwap.stub(entries: SPIFeature.writeAPIsOff.requiredSymbols + SPIFeature.contentRuleListReports.requiredSymbols, in: features)
+        let rig = try await Rig.make(features: features)
         defer { rig.stop() }
         let change = try await rig.engine.turnOnReadOnly(in: rig.session)
         print("READ-ONLY-RECORD public layers: \(change.layers.active.map(\.rawValue)) missing: \(change.layers.missing)")

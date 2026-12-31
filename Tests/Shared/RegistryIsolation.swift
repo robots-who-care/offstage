@@ -24,7 +24,14 @@ import Testing
 /// - Swaps go only through `RegistrySwap.stub(...)` and `restore()`, which record an issue when the calling test is not
 ///   exclusive (a swap outside the lock would race exactly as before).
 /// - `RegistryIsolationRuleTests` scans the target's sources: every `@Suite` carries `.registryIsolated`, no `@Test` sits
-///   outside a suite or in a type that is not one, and `reevaluate(` appears only in this file.
+///   outside a suite or in a type that is not one, `reevaluate(` appears only in this file, and so does `SPIFeatures(`.
+///
+/// Most tests that need a feature missing stub only their own engine (ofs-6e7): a view of the registry that belongs to one
+/// test case (`RegistrySwap.ownFeatures()`, an `SPIFeatures`), given to the engine the test builds or attached to a web view
+/// it made, and stubbed with `RegistrySwap.stub(_:in:)`. The guards on that engine's web views, configurations and stores
+/// read the view, and nothing else does, so such a test holds the lock shared and runs beside the others. `stub(_:in:)`
+/// records an issue for the process-wide view and for a view another case made. `.stubsRegistry` stays for a test whose stub
+/// must reach a process-wide guard that has no engine to ask.
 ///
 /// The stubbing tests wait for the readers to drain and then run one after another (see `Gate`). The lock is not reentrant
 /// and a test cannot be upgraded, so a test never takes it itself; the trait does.
@@ -156,6 +163,55 @@ enum RegistrySwap {
         SPIRegistry.reevaluate(disableList: .fromEnvironment())
     }
 
+    // MARK: What a test that stubs its own engine calls
+
+    /// A view of the SPI registry for one test case alone (`SPIFeatures`): give it to the engine the test builds
+    /// (`WebKitEngine(spiFeatures:)`) or attach it to a web view the test made, then stub it with `stub(_:in:)`. It reads the
+    /// registry until stubbed, and a stub of it changes nothing any other test sees, so the test needs no `.stubsRegistry`.
+    /// Tests make their views only here (`RegistryIsolationRuleTests`), so each belongs to the case that made it.
+    static func ownFeatures() -> SPIFeatures {
+        let features = SPIFeatures()
+        if let runClock { owners.setObject(runClock, forKey: features) }
+        return features
+    }
+
+    /// Stubs the symbols `feature` needs in `view` alone, as an `OFFSTAGE_SPI_DISABLE` entry would for the process. `view`
+    /// must be one this test case made with `ownFeatures()`.
+    static func stub(disabling feature: SPIFeature, in view: SPIFeatures, sourceLocation: SourceLocation = #_sourceLocation) {
+        guard requireOwn(view, sourceLocation) else { return }
+        view.reevaluate(disabling: feature)
+    }
+
+    /// Stubs exactly the symbols in `entries` in `view` alone. `view` must be one this test case made with `ownFeatures()`.
+    static func stub(entries: [String], in view: SPIFeatures, sourceLocation: SourceLocation = #_sourceLocation) {
+        guard requireOwn(view, sourceLocation) else { return }
+        view.reevaluate(disableList: SPIDisableList(entries: entries))
+    }
+
+    /// Puts `view` back to reading the registry.
+    static func restore(_ view: SPIFeatures, sourceLocation: SourceLocation = #_sourceLocation) {
+        guard requireOwn(view, sourceLocation) else { return }
+        view.restore()
+    }
+
+    /// The test case each view was made for, by its run clock.
+    private static let owners = NSMapTable<SPIFeatures, RunClock>(keyOptions: .weakMemory, valueOptions: .weakMemory)
+
+    /// Records an issue unless `view` is a view the current test case made: never the process-wide registry, and never a
+    /// view another test made or one kept past its test (a shared view would carry one test's stub into another).
+    private static func requireOwn(_ view: SPIFeatures, _ sourceLocation: SourceLocation) -> Bool {
+        if view.isProcessWide {
+            Issue.record("the process-wide SPI registry was stubbed as a view; give the engine RegistrySwap.ownFeatures()",
+                         sourceLocation: sourceLocation)
+            return false
+        }
+        guard let runClock, owners.object(forKey: view) === runClock else {
+            Issue.record("an SPI view not made by this test case with RegistrySwap.ownFeatures() was stubbed", sourceLocation: sourceLocation)
+            return false
+        }
+        return true
+    }
+
     /// Records an issue when the registry is not the environment's, which a test that reads it (for the join, the selector
     /// path, a gate) counts on. Held shared or exclusive, nothing else stubs while the test runs, so this only fails when the
     /// test's own earlier code left a stub in place.
@@ -164,10 +220,10 @@ enum RegistrySwap {
                 "the registry is stubbed: \(SPIRegistry.availability.disableList.entries)", sourceLocation: sourceLocation)
     }
 
-    /// Runs `body` after `expectUnstubbed`, one such body at a time in the process. The registry guarantee is the suite
-    /// trait's; the one-at-a-time part keeps the load these tests had before the trait, when the lock they held without
-    /// stubbing ran them in turn: the page tests of PointRouteTests, ScriptInputTests, InputRouterTests, TargetingTests and
-    /// StableCheckTests each open several hidden product tabs, and run side by side with each other and the rest of the
+    /// Runs `body` after `expectUnstubbed`, at most `turnWidth` such bodies at a time in the process. The registry guarantee
+    /// is the suite trait's; the turn bounds the load these tests had before the trait, when the lock they held without
+    /// stubbing ran them one at a time: the page tests of PointRouteTests, ScriptInputTests, InputRouterTests, TargetingTests
+    /// and StableCheckTests each open several hidden product tabs, and run side by side with each other and the rest of the
     /// target they starve the main actor for seconds, which other tests' timeouts then trip over (EvaluateTests' script
     /// timeout was seen at 5.6 s instead of 0.5 s).
     ///
@@ -176,14 +232,76 @@ enum RegistrySwap {
         expectUnstubbed(sourceLocation: sourceLocation)
         let clock = runClock
         clock?.turnWaitBegan()
-        await turn.enter(.exclusive)
+        await turn.enter()
         clock?.turnWaitEnded()
-        defer { turn.leave(.exclusive) }
+        defer { turn.leave() }
         return try await body()
     }
 
-    /// One at a time, first come first served: a `Gate` that only writers use.
-    private nonisolated static let turn = Gate()
+    /// How many `unstubbed` bodies run at once. The bodies hold the target's longest chain: one at a time they summed about
+    /// 241 s of a 425 s run of WebKitEngineTests (ofs-6e7), and nothing that runs alone can start until they are done, so the
+    /// run was that chain plus the chain of tests that run alone. Two at a time ended the chain at about 130 s instead of
+    /// 225 s; most of a body's time is waiting on WebKit, a settle or a timer, not the main actor. `OFFSTAGE_UNSTUBBED_TURNS`
+    /// (1 to 4) sets it for a measurement.
+    nonisolated static let turnWidth: Int = {
+        guard let value = ProcessInfo.processInfo.environment["OFFSTAGE_UNSTUBBED_TURNS"].flatMap(Int.init), (1...4).contains(value)
+        else { return 2 }
+        return value
+    }()
+
+    /// `turnWidth` at a time, first come first served.
+    private nonisolated static let turn = Turns(width: turnWidth)
+
+    /// A counting lock: up to `width` holders, and the rest wait in the order they asked. A leaving holder hands its place
+    /// straight to the longest waiter, so one that asks later never goes first. Internal so `RegistryIsolationRuleTests` can
+    /// check it on an instance of its own.
+    final class Turns: Sendable {
+        let width: Int
+
+        private struct State {
+            var holders = 0
+            var waiting: [CheckedContinuation<Void, Never>] = []
+        }
+
+        private let state = Mutex(State())
+
+        init(width: Int) {
+            self.width = max(1, width)
+        }
+
+        private func tryTake(_ state: inout State) -> Bool {
+            guard state.holders < width else { return false }
+            state.holders += 1
+            return true
+        }
+
+        func enter() async {
+            if state.withLock({ tryTake(&$0) }) { return }
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let taken = state.withLock { state -> Bool in
+                    if tryTake(&state) { return true }
+                    state.waiting.append(continuation)
+                    return false
+                }
+                if taken { continuation.resume() }
+            }
+        }
+
+        /// How many hold a turn, and how many wait for one.
+        var counts: (holders: Int, waiting: Int) {
+            state.withLock { ($0.holders, $0.waiting.count) }
+        }
+
+        func leave() {
+            let next = state.withLock { state -> CheckedContinuation<Void, Never>? in
+                // The place passes to the next waiter as it is, so the holder count stays.
+                guard state.waiting.isEmpty else { return state.waiting.removeFirst() }
+                state.holders -= 1
+                return nil
+            }
+            next?.resume()
+        }
+    }
 
     private static func requireExclusive(_ sourceLocation: SourceLocation) -> Bool {
         if held == .exclusive { return true }
@@ -541,7 +659,7 @@ struct RegistryIsolationRuleTests {
         #expect(!suites.isEmpty, "the scan found no suites in \(Self.targetDirectory.path)")
     }
 
-    @Test("SPIRegistry.reevaluate is called only from RegistrySwap, so every stub is checked against the lock")
+    @Test("reevaluate, of SPIRegistry or of an SPIFeatures view, is called only from RegistrySwap, so every stub is checked against the lock or the view's owner")
     func swapsGoThroughRegistrySwap() async throws {
         var problems: [String] = []
         for file in try await Self.sources() where file.name != "RegistryIsolation.swift" {
@@ -549,7 +667,56 @@ struct RegistryIsolationRuleTests {
                 problems.append("\(file.name):\(index + 1): \(line.trimmingCharacters(in: .whitespaces))")
             }
         }
-        #expect(problems.isEmpty, "use RegistrySwap.stub / restore in a .stubsRegistry test:\n\(problems.joined(separator: "\n"))")
+        #expect(problems.isEmpty, """
+            use RegistrySwap.stub(_:in:) on a view from RegistrySwap.ownFeatures(), or RegistrySwap.stub / restore in a \
+            .stubsRegistry test:
+            \(problems.joined(separator: "\n"))
+            """)
+    }
+
+    @Test("tests make SPIFeatures views only through RegistrySwap.ownFeatures(), so every stubbed view belongs to the case that made it")
+    func viewsComeFromOwnFeatures() async throws {
+        var problems: [String] = []
+        for file in try await Self.sources() where file.name != "RegistryIsolation.swift" {
+            for (index, line) in file.lines.enumerated() {
+                let code = line.components(separatedBy: "//")[0]
+                if code.contains("SPIFeatures(") || code.contains("SPIFeatures.init") {
+                    problems.append("\(file.name):\(index + 1): \(line.trimmingCharacters(in: .whitespaces))")
+                }
+            }
+        }
+        #expect(problems.isEmpty, "make a view with RegistrySwap.ownFeatures():\n\(problems.joined(separator: "\n"))")
+    }
+
+    @Test("a stub of a test's own view reaches that view alone; the registry, the process-wide view, a foreign view and a view kept from another case are refused")
+    func ownViewStubs() async throws {
+        let own = RegistrySwap.ownFeatures()
+        let other = RegistrySwap.ownFeatures()
+        RegistrySwap.stub(disabling: .cookieFlush, in: own)
+        #expect(!own.isUsable(.cookieFlush) && own.isStubbed)
+        #expect(SPIRegistry.isUsable(.cookieFlush) == SPIFeatures.processWide.isUsable(.cookieFlush))
+        #expect(other.isUsable(.cookieFlush) == SPIRegistry.isUsable(.cookieFlush) && !other.isStubbed)
+        RegistrySwap.expectUnstubbed()
+        RegistrySwap.restore(own)
+        #expect(!own.isStubbed && own.isUsable(.cookieFlush) == SPIRegistry.isUsable(.cookieFlush))
+
+        withKnownIssue("the process-wide view is the registry") {
+            RegistrySwap.stub(disabling: .cookieFlush, in: .processWide)
+        }
+        #expect(!SPIFeatures.processWide.isStubbed)
+        // A view made outside any test case (no run clock) belongs to none, so no test may stub it.
+        let unowned = RegistrySwap.$runClock.withValue(nil) { RegistrySwap.ownFeatures() }
+        withKnownIssue("a view no case made") {
+            RegistrySwap.stub(disabling: .cookieFlush, in: unowned)
+        }
+        #expect(!unowned.isStubbed)
+        // A view made in another case: here, a run clock of its own stands in for that case.
+        let otherCase = RunClock(mode: .shared, lockWait: .zero)
+        let foreign = RegistrySwap.$runClock.withValue(otherCase) { RegistrySwap.ownFeatures() }
+        withKnownIssue("a view of another case") {
+            RegistrySwap.stub(disabling: .cookieFlush, in: foreign)
+        }
+        #expect(!foreign.isStubbed)
     }
 
     @Test("Swift Testing's .timeLimit is only the hang backstop on each @Suite; a test's budget is .runLimit, counted inside the lock")
@@ -678,6 +845,49 @@ struct RegistryIsolationRuleTests {
         #expect(order.withLock { $0 } == ["writer", "reader", "late writer"])
         gate.leave(.exclusive)
         #expect(gate.waiting == (readers: 0, writers: 0))
+    }
+
+    @Test("unstubbed's turns: up to their width hold one at once, the rest wait and go in the order they asked, each when a holder leaves (ofs-6e7)")
+    func turnOrder() async throws {
+        #expect((1...4).contains(RegistrySwap.turnWidth), "\(RegistrySwap.turnWidth)")
+        let turns = RegistrySwap.Turns(width: 2)
+        let order = Mutex<[String]>([])
+        func settle(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        await turns.enter()
+        await turns.enter()
+        #expect(turns.counts == (holders: 2, waiting: 0), "two hold a turn at once: \(turns.counts)")
+        Task { await turns.enter(); order.withLock { $0.append("first") } }
+        try await settle { turns.counts.waiting == 1 }
+        Task { await turns.enter(); order.withLock { $0.append("second") } }
+        try await settle { turns.counts.waiting == 2 }
+        try #require(turns.counts == (holders: 2, waiting: 2) && order.withLock { $0 }.isEmpty, "\(turns.counts)")
+
+        turns.leave()
+        try await settle { !order.withLock { $0 }.isEmpty }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(order.withLock { $0 } == ["first"], "one leaving lets one in, the one that asked first: \(order.withLock { $0 })")
+        #expect(turns.counts == (holders: 2, waiting: 1), "\(turns.counts)")
+        turns.leave()
+        try await settle { order.withLock { $0 }.count == 2 }
+        #expect(order.withLock { $0 } == ["first", "second"])
+        turns.leave()
+        turns.leave()
+        #expect(turns.counts == (holders: 0, waiting: 0), "\(turns.counts)")
+
+        // Width 1 is one at a time.
+        let single = RegistrySwap.Turns(width: 1)
+        await single.enter()
+        Task { await single.enter(); order.withLock { $0.append("third") } }
+        try await settle { single.counts.waiting == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(order.withLock { $0 }.count == 2, "a second holder waits while one holds a turn of width 1")
+        single.leave()
+        try await settle { order.withLock { $0 }.count == 3 }
+        single.leave()
+        #expect(single.counts == (holders: 0, waiting: 0), "\(single.counts)")
     }
 
     @Test("a test marked .stubsRegistry runs alone, and stubs are checked", .stubsRegistry)

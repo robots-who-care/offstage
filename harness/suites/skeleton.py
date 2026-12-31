@@ -5,10 +5,12 @@ reattach-same-id, and read-snapshot-fixture and read-snapshot-corpus (ofs-vhe.6)
 """
 
 import atexit
+import fcntl
 import os
 import re
 import socket
 import subprocess
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,36 +21,85 @@ TARGET_TITLE = "Fixture nav target"
 STATES_TITLE = "Fixture control states"
 STAMP_TITLE = "Fixture reload stamp"
 
+SERVER_PID = ROOT / "build/harness/fixtures/server.pid"  # where serve.zsh keeps the fixture server's pid
+CORPUS_PID = ROOT / "build/harness/corpus/server.pid"
+START_LOCK = ROOT / "build/harness/fixtures/start.lock"
+
 _fixtures_started_here = False
 _corpus_started_here = False
+_fixtures_pid = None  # the server this process saw running after its last --start, so later cases skip the script
+_corpus_pid = None
+_corpus_pages = None
+_lock = threading.Lock()
+
+
+def running(pid_file, known):
+    """True when `known` is the pid in `pid_file` and that process is alive: the server a --start in this process saw
+    is still the one serving."""
+    try:
+        pid = int(pid_file.read_text().strip())
+        os.kill(pid, 0)
+    except (OSError, ValueError):
+        return False
+    return pid == known
+
+
+def pid_in(pid_file):
+    try:
+        return int(pid_file.read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def start(script, timeout):
+    """`<script> --start`, one at a time: within this process (the cases of a parallel group start together, and this
+    module may be loaded twice, as a suite and as the module other suites import) and across processes, by a file lock."""
+    START_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with open(START_LOCK, "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            return subprocess.run(["/bin/zsh", str(script), "--start"], capture_output=True, text=True, timeout=timeout)
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def ensure_fixture_server():
-    """Starts the fixture server once, and stops it at exit only when this run started it."""
-    global _fixtures_started_here
-    result = subprocess.run(["/bin/zsh", str(SERVE), "--start"], capture_output=True, text=True, timeout=30)
-    if result.returncode != 0:
-        raise RuntimeError(f"fixture server did not start: {result.stderr.strip()}")
-    if "already running" not in result.stdout and not _fixtures_started_here:
-        _fixtures_started_here = True
-        atexit.register(lambda: subprocess.run(["/bin/zsh", str(SERVE), "--stop"], capture_output=True, timeout=30))
+    """Starts the fixture server once, and stops it at exit only when this run started it. Once a start in this run has
+    seen it serving, later calls only check that the same process still runs (serve.zsh's own check, which also restarts
+    a server older than its pages, takes a tenth of a second per case)."""
+    global _fixtures_started_here, _fixtures_pid
+    with _lock:
+        if _fixtures_pid is not None and running(SERVER_PID, _fixtures_pid):
+            return
+        result = start(SERVE, 30)
+        if result.returncode != 0:
+            raise RuntimeError(f"fixture server did not start: {result.stderr.strip()}")
+        if "already running" not in result.stdout and not _fixtures_started_here:
+            _fixtures_started_here = True
+            atexit.register(lambda: subprocess.run(["/bin/zsh", str(SERVE), "--stop"], capture_output=True, timeout=30))
+        _fixtures_pid = pid_in(SERVER_PID)
 
 
 def ensure_corpus_server():
     """Starts the corpus replay server once, and stops it at exit only when this run started it.
     Returns the (id, url) of each of the five pages, as the app reaches them (<host>.localhost)."""
-    global _corpus_started_here
-    result = subprocess.run(["/bin/zsh", str(CORPUS_SERVE), "--start"], capture_output=True, text=True, timeout=60)
-    if result.returncode != 0:
-        raise RuntimeError(f"corpus server did not start: {result.stderr.strip()}")
-    if "already running" not in result.stdout and not _corpus_started_here:
-        _corpus_started_here = True
-        atexit.register(lambda: subprocess.run(["/bin/zsh", str(CORPUS_SERVE), "--stop"], capture_output=True, timeout=30))
-    listing = subprocess.run(["/bin/zsh", str(CORPUS_SERVE), "--urls"], capture_output=True, text=True, timeout=30)
-    pages = [line.split(" ", 1) for line in listing.stdout.splitlines() if line.strip()]
-    if len(pages) != 5:
-        raise RuntimeError(f"expected 5 corpus pages, got {pages}")
-    return [(page_id, url) for page_id, url in pages]
+    global _corpus_started_here, _corpus_pid, _corpus_pages
+    with _lock:
+        if _corpus_pages is not None and _corpus_pid is not None and running(CORPUS_PID, _corpus_pid):
+            return list(_corpus_pages)
+        result = start(CORPUS_SERVE, 60)
+        if result.returncode != 0:
+            raise RuntimeError(f"corpus server did not start: {result.stderr.strip()}")
+        if "already running" not in result.stdout and not _corpus_started_here:
+            _corpus_started_here = True
+            atexit.register(lambda: subprocess.run(["/bin/zsh", str(CORPUS_SERVE), "--stop"], capture_output=True, timeout=30))
+        listing = subprocess.run(["/bin/zsh", str(CORPUS_SERVE), "--urls"], capture_output=True, text=True, timeout=30)
+        pages = [line.split(" ", 1) for line in listing.stdout.splitlines() if line.strip()]
+        if len(pages) != 5:
+            raise RuntimeError(f"expected 5 corpus pages, got {pages}")
+        _corpus_pages = [(page_id, url) for page_id, url in pages]
+        _corpus_pid = pid_in(CORPUS_PID)
+        return list(_corpus_pages)
 
 
 class Reply:
@@ -503,4 +554,21 @@ CASES = {
     "status-icon-states": status_icon_states,
     "menu-session-badges": menu_session_badges,
     "sessions-command": sessions_command,
+}
+
+# How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
+# the pages of the sessions it starts, "app-global: <why>" when it must run alone.
+SCOPES = {
+    "nav-url": "session-local",
+    "nav-back": "session-local",
+    "nav-forward": "session-local",
+    "nav-reload": "session-local",
+    "read-text-corpus": "session-local",
+    "read-snapshot-fixture": "session-local",
+    "read-snapshot-corpus": "session-local",
+    "reattach-same-id": "session-local",
+    "status-icon-states": "app-global: forces the app's menu bar icon through every state",
+    "menu-session-badges": ("app-global: compares the app's activation and frontmost counters before and after, and holds "
+                            "each menu row change to 1 s"),
+    "sessions-command": "app-global: compares the listing of every session of the app across two calls",
 }

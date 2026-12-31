@@ -14,8 +14,9 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// WebKit quotes back is replaced.
     let redactor: @Sendable (String) -> String
 
-    /// Whether the guarded cookie flush may be called. Tests turn it off for one engine, to run
-    /// the public fallback without changing the process-wide SPI snapshot under other suites.
+    /// Whether the guarded cookie flush may be called: `persistence.cookie-flush` in the engine's SPI view (`spiFeatures`).
+    /// Tests turn it off for one engine, to run the public fallback without changing the process-wide SPI snapshot under
+    /// other suites.
     var isCookieFlushUsable: @MainActor () -> Bool = { SPIRegistry.isUsable(.cookieFlush) }
 
     /// The pids of the network processes WebKit runs for this app, or nil when they cannot be listed (`process.info`
@@ -78,8 +79,16 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// test process runs many.
     private static let liveEngines = NSHashTable<WebKitEngine>.weakObjects()
 
-    public init(redactingWith redactor: @escaping @Sendable (String) -> String = { $0 }) {
+    /// The SPI availability the engine's sessions read (`SPIFeatures`): the guards on each web view it makes, its sessions'
+    /// configurations and stores, and its own checks. The product keeps the process-wide registry; a test gives an engine
+    /// a view of its own (`SPIFeatures()`, which reads the registry until stubbed) and stubs that, so nothing else in the
+    /// process sees the stub. The input router's capability record is set apart (`inputRouter`).
+    let spiFeatures: SPIFeatures
+
+    public init(redactingWith redactor: @escaping @Sendable (String) -> String = { $0 }, spiFeatures: SPIFeatures = .processWide) {
         self.redactor = redactor
+        self.spiFeatures = spiFeatures
+        isCookieFlushUsable = { spiFeatures.isUsable(.cookieFlush) }
         Self.liveEngines.add(self)
     }
 
@@ -112,7 +121,8 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
 
     public func createSession(_ options: SessionOptions) async throws(EngineError) -> SessionID {
         let id = SessionID(UUID().uuidString.lowercased())
-        sessions[id] = WebKitSession(id: id, dataStore: dataStore(for: options.storage), dialogHoldLimit: dialogHoldLimit, inputRouter: inputRouter,
+        sessions[id] = WebKitSession(id: id, dataStore: dataStore(for: options.storage), spiFeatures: spiFeatures,
+                                     dialogHoldLimit: dialogHoldLimit, inputRouter: inputRouter,
                                      actionabilityCap: actionabilityCap, clipboardGate: clipboardGate, domPasteGate: domPasteGate,
                                      abandonedCallGrace: abandonedCallGrace, cookieChangeFlush: cookieChangeFlush,
                                      isCookieFlushUsable: { [weak self] in self?.isCookieFlushUsable() ?? false }, redactor: redactor,
@@ -764,7 +774,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         guard isHard else { return nil }
         let keep = Self.anyEngineHasLoadedPages
         lastHardUnloadKeptNetworkProcess = keep
-        if !keep { try? SPIConfiguration.terminateNetworkProcess(of: target.dataStore) }
+        if !keep { try? SPIConfiguration.terminateNetworkProcess(of: target.dataStore, features: spiFeatures) }
         return keep
     }
 

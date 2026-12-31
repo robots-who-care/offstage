@@ -74,7 +74,7 @@ extension WebKitEngine {
     /// last page is.
     func endWebContentProcesses(of views: [WKWebView]) -> WebContentEndingReport {
         guard !views.isEmpty else { return WebContentEndingReport() }
-        guard SPIRegistry.isUsable(.hardUnload) else { return WebContentEndingReport(fallback: "process termination unavailable") }
+        guard spiFeatures.isUsable(.hardUnload) else { return WebContentEndingReport(fallback: "process termination unavailable") }
         guard let served = try? SPIProcesses.webViewsByWebContentProcess() else {
             return WebContentEndingReport(fallback: "WebKit's process list unavailable, so sharing cannot be ruled out")
         }

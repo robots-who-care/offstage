@@ -9,6 +9,9 @@ import WebKit
 final class WebKitSession: TabLifecycleHandling {
     let id: SessionID
     let dataStore: WKWebsiteDataStore
+    /// The SPI availability the session's web views, configurations and store calls read: the engine's
+    /// (`WebKitEngine.spiFeatures`).
+    let spiFeatures: SPIFeatures
     private(set) var tabs: [WebKitTab] = []
     /// Every session starts muted and stays muted until `setAudioMuted(false)`; tabs opened
     /// later take the current state, and revealing a session never changes it.
@@ -62,7 +65,8 @@ final class WebKitSession: TabLifecycleHandling {
     /// `dataStore` is the engine's (`WebKitEngine.dataStore(for:)`): a fresh non-persistent store, or the one object the
     /// engine keeps for a persistent identifier and shares with every session on it. `redactor` is the engine's: the
     /// clipboard capture runs it over a write's whole text before cutting it.
-    init(id: SessionID, dataStore: WKWebsiteDataStore, dialogHoldLimit: Duration = TabDialogs.defaultHoldLimit,
+    init(id: SessionID, dataStore: WKWebsiteDataStore, spiFeatures: SPIFeatures = .processWide,
+         dialogHoldLimit: Duration = TabDialogs.defaultHoldLimit,
          inputRouter: InputRouter = .standard, actionabilityCap: Duration = ActionabilityLoop.defaultCap,
          clipboardGate: @escaping @MainActor () -> PasteboardGate.Status = { ClipboardCapture.shared.ensureInstalled() },
          domPasteGate: @escaping WebViewFactory.DOMPasteGateStatus = { DOMPasteRefusal.ensureInstalled() },
@@ -72,6 +76,7 @@ final class WebKitSession: TabLifecycleHandling {
          redactor: @escaping @Sendable (String) -> String = { $0 },
          downloadsFolder: URL? = nil, downloadByteLimit: Int64 = DownloadPolicy.maximumBytes, passkeys: PasskeyAuthenticator? = nil) {
         self.id = id
+        self.spiFeatures = spiFeatures
         self.passkeys = passkeys
         self.downloadsFolder = downloadsFolder
         self.downloadByteLimit = downloadByteLimit
@@ -85,7 +90,8 @@ final class WebKitSession: TabLifecycleHandling {
         self.dataStore = dataStore
         readOnly.session = self
         if let schedule = cookieChangeFlush, dataStore.isPersistent {
-            cookieChanges = CookieChangeFlush(dataStore: dataStore, schedule: schedule, isUsable: isCookieFlushUsable) { [weak self] askedAt in
+            cookieChanges = CookieChangeFlush(dataStore: dataStore, schedule: schedule, features: spiFeatures,
+                                              isUsable: isCookieFlushUsable) { [weak self] askedAt in
                 self?.noteCookieFlush(askedAt: askedAt)
             }
         }
@@ -148,7 +154,7 @@ final class WebKitSession: TabLifecycleHandling {
         try requireClipboardGate()
         let tab = try WebKitTab(id: Self.newTabID(), dataStore: dataStore, startsMuted: isAudioMuted,
                                 hosting: hosting, lifecycle: self, dialogHoldLimit: dialogHoldLimit, domPasteGate: domPasteGate,
-                                prepare: readOnly.prepare, sessionWindow: sessionWindow, emit: eventSink)
+                                features: spiFeatures, prepare: readOnly.prepare, sessionWindow: sessionWindow, emit: eventSink)
         tab.inputRouter = inputRouter
         tab.actionabilityCap = actionabilityCap
         if let passkeys { PasskeyShim.install(on: tab.webView, authenticator: passkeys) }
@@ -180,7 +186,8 @@ final class WebKitSession: TabLifecycleHandling {
     func tab(_ opener: TabID, wantsPopupWith configuration: WKWebViewConfiguration) -> WKWebView? {
         guard tabs.count < Self.maximumTabs, clipboardGate().isProtecting,
               let webView = try? WebViewFactory.makePopupWebView(configuration: configuration, startsMuted: isAudioMuted,
-                                                                 domPasteGate: domPasteGate, prepare: readOnly.prepare)
+                                                                 domPasteGate: domPasteGate, features: spiFeatures,
+                                                                 prepare: readOnly.prepare)
         else { return nil }
         // The factory gave the popup a fresh user content controller, so the shim goes on again before its first load.
         if let passkeys { PasskeyShim.install(on: webView, authenticator: passkeys) }
@@ -225,7 +232,7 @@ final class WebKitSession: TabLifecycleHandling {
 
     /// The session's silence state and the beeps its tabs swallowed.
     var silenceDiagnostics: SilenceDiagnostics {
-        SilenceDiagnostics(isAudioMuted: isAudioMuted, audioMuteMethod: PageAudioMuting.method,
+        SilenceDiagnostics(isAudioMuted: isAudioMuted, audioMuteMethod: PageAudioMuting.method(in: spiFeatures),
                            beepsSuppressed: tabs.reduce(0) { $0 + $1.suppressedBeepCount })
     }
 

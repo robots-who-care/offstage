@@ -154,7 +154,7 @@ final class ResourceLoadTracker {
     /// records why and counts nothing; the settle wait then skips the network signal with that reason.
     func attach(to webView: WKWebView) {
         sawFrameDocumentPost = false
-        let observer = ResourceLoadObserver { [weak self] event in self?.handle(event) }
+        let observer = ResourceLoadObserver(features: SPIFeatures.of(webView)) { [weak self] event in self?.handle(event) }
         do {
             try SPIWebView(webView).setResourceLoadObserver(observer)
             self.observer = observer

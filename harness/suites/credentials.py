@@ -983,3 +983,25 @@ CASES = {
     # Agent-owned passkeys with the person's approval (ofs-0y0.19).
     "passkey-register-sign-in": passkey_register_sign_in,
 }
+
+# How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
+# the pages of the sessions it starts, "app-global: <why>" when it must run alone.
+SCOPES = {
+    "tool-sign-in": "session-local",
+    "sign-in-match": "session-local",
+    "sign-in-candidates": "session-local",
+    "sign-in-origin-mismatch": "session-local",
+    "sign-in-http-refused": "session-local",
+    "sign-in-no-form-cleared": "session-local",
+    "tool-fill-totp": "session-local",
+    "totp-single": "session-local",
+    "totp-six-box": "session-local",
+    "sign-in-password-retry": "app-global: looks in the app's log for the dev fault's line, which names no session",
+    "totp-invalid-key-press": "app-global: looks in the app's log for the dev fault's line, which names no session",
+    "session-cookie-nowhere": "session-local",
+    "fetch-session-cookie-nowhere": "session-local",
+    "sign-in-first-fill-approval": ("app-global: reads the menu bar icon and compares the app's activation and frontmost "
+                                    "counters before and after"),
+    "first-fill-approval-ends": "app-global: pauses every session of the app and ends a session",
+    "passkey-register-sign-in": "app-global: compares the app's counters before and after and reads the app's passkey listing",
+}

@@ -272,6 +272,21 @@ class Judging(unittest.TestCase):
         self.assertEqual(self.hits(), [])
 
 
+class CaseAttribution(unittest.TestCase):
+    def test_a_moment_names_the_case_whose_window_holds_it(self):
+        run = {"cases": [{"suite": "credentials", "id": "a", "window": [100, 110]},
+                         {"suite": "credentials", "id": "b", "window": [111, 120]}]}
+        self.assertEqual(leaks.case_at(run, 105), "credentials/a")
+        self.assertEqual(leaks.case_at(run, 110.5), "")
+
+    def test_overlapping_windows_of_a_parallel_group_name_every_case(self):
+        run = {"cases": [{"suite": "credentials", "id": "a", "window": [100, 112]},
+                         {"suite": "credentials", "id": "b", "window": [101, 109]},
+                         {"suite": "credentials", "id": "a", "window": [130, 140]}]}
+        self.assertEqual(leaks.case_at(run, 105), "credentials/a, credentials/b")
+        self.assertEqual(leaks.case_at(run, 135), "credentials/a")
+
+
 class Unjudgeable(unittest.TestCase):
     def setUp(self):
         self.record = Record()

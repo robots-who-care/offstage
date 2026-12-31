@@ -40,7 +40,8 @@ final class TabHost {
             // Back to the hidden settings: occlusion detection on (WebKit's default) and the page's timers throttled
             // (applies at once on a loaded page, the idle-transition spike).
             try? SPIWebView(webView).setOcclusionDetectionEnabled(true)
-            try? SPIConfiguration.setHiddenPageTimerThrottling(true, in: webView.configuration.preferences)
+            try? SPIConfiguration.setHiddenPageTimerThrottling(true, in: webView.configuration.preferences,
+                                                               features: SPIFeatures.of(webView))
         }
         mode = newMode
     }
@@ -72,7 +73,8 @@ final class TabHost {
     /// timers run at full rate; it applies at once (the idle-transition spike).
     private func prepareForLive(_ webView: WKWebView) {
         try? SPIWebView(webView).setOcclusionDetectionEnabled(false)
-        try? SPIConfiguration.setHiddenPageTimerThrottling(false, in: webView.configuration.preferences)
+        try? SPIConfiguration.setHiddenPageTimerThrottling(false, in: webView.configuration.preferences,
+                                                           features: SPIFeatures.of(webView))
     }
 }
 

@@ -106,7 +106,7 @@ struct ResourceLoadTrackerTests {
         #expect(tracker.lastCommittedDocumentMethod == "POST", "a frame's load is not the main frame's")
     }
 
-    @Test("the redirect callback is offered to WebKit only with network.resource-load-redirects; without it the tracker keeps each load's original method", .stubsRegistry)
+    @Test("the redirect callback is offered to WebKit only with network.resource-load-redirects; without it the tracker keeps each load's original method")
     func redirectCallbackWithheld() throws {
         let redirectCallback = NSSelectorFromString(try #require(SPIFeature.resourceLoadRedirects.delegateCallbacks.first))
         let sendCallback = NSSelectorFromString(try #require(SPIFeature.resourceLoads.delegateCallbacks.first))
@@ -114,11 +114,12 @@ struct ResourceLoadTrackerTests {
         let observer = ResourceLoadObserver { _ in }
         #expect(observer.readsRedirects == usable && observer.responds(to: redirectCallback) == usable)
         print("RESOURCE-LOAD-RECORD network.resource-load-redirects usable=\(usable)")
-        RegistrySwap.stub(disabling: .resourceLoadRedirects)
-        defer { RegistrySwap.restore() }
-        let withheld = ResourceLoadObserver { _ in }
+        // Stubbed in a view of this test's own, which the observer reads as a tab's observer reads its web view's.
+        let features = RegistrySwap.ownFeatures()
+        RegistrySwap.stub(disabling: .resourceLoadRedirects, in: features)
+        let withheld = ResourceLoadObserver(features: features) { _ in }
         #expect(!withheld.readsRedirects && !withheld.responds(to: redirectCallback), "the redirect callback is withheld")
-        #expect(withheld.responds(to: sendCallback) && SPIRegistry.isUsable(.resourceLoads), "the other callbacks are still offered")
+        #expect(withheld.responds(to: sendCallback) && features.isUsable(.resourceLoads), "the other callbacks are still offered")
     }
 
     @Test("an event stream is kept but never counted")

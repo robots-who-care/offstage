@@ -105,9 +105,10 @@ fi
 hits=$(rg -n 'NSSelectorFromString|NSClassFromString|dlsym|class_addMethod|class_replaceMethod|method_setImplementation|objc_getProtocol|perform\(NSSelectorFromString' Sources Plugins "${outside_spi[@]}")
 [[ -n $hits ]] && report_violation "Objective-C runtime lookups outside SPIGuard" "$hits"
 
-# 3b. Process-wide SPI registry stubs live only in the shared test isolation file (ofs-faf.34).
+# 3b. SPI registry stubs, process-wide or of one engine's view (`SPIFeatures`, ofs-6e7), live only in the shared test
+#     isolation file (ofs-faf.34).
 hits=$(rg -n 'SPIRegistry\.reevaluate\(|\.reevaluate\((disableList|disabling)' Tests --glob '!Tests/Shared/**' --glob '!**/RegistryIsolation.swift')
-[[ -n $hits ]] && report_violation "registry stubs outside Tests/Shared/RegistryIsolation.swift (use RegistrySwap.stub)" "$hits"
+[[ -n $hits ]] && report_violation "registry stubs outside Tests/Shared/RegistryIsolation.swift (use RegistrySwap.stub(_:in:) or RegistrySwap.stub)" "$hits"
 
 # 4. The layers above the engine seam.
 hits=$(rg -n '^\s*import\s+(WebKit|OffstageSPI|SPIGuard|WebKitEngine|AppKit)\b' Sources/OffstageEngine Sources/MCPTools Sources/History)

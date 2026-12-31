@@ -112,7 +112,6 @@ class SilentSoundHookTests(unittest.TestCase):
             session = self.session(True)
             self.assertEqual(session.execute(None, lambda context: None), ("pass", ""))
             self.assertEqual(calls, [Path("/nonexistent/offstage-mcp")])
-            self.assertTrue(session.silent_sound_played)
         finally:
             runner.invariants.play_silent_sound = original
 
@@ -120,12 +119,10 @@ class SilentSoundHookTests(unittest.TestCase):
         original = runner.invariants.play_silent_sound
         runner.invariants.play_silent_sound = lambda helper: "dev hooks are disabled in this build"
         session = self.session(True)
-        session.silent_sound_played = False
         try:
             status, detail = session.execute(None, lambda context: None)
         finally:
             runner.invariants.play_silent_sound = original
-        self.assertFalse(session.silent_sound_played)
         self.assertEqual(status, "fail")
         self.assertIn("OFFSTAGE_TEST_SILENT_SOUND=1 but the silent sound hook refused", detail)
 

@@ -109,9 +109,9 @@ struct StableCheckTests {
         }
     }
 
-    private func rig(_ query: String = "", page: String = "stable.html") async throws -> Rig {
+    private func rig(_ query: String = "", page: String = "stable.html", features: SPIFeatures = .processWide) async throws -> Rig {
         let server = try await FixtureServer.start()
-        let engine = WebKitEngine()
+        let engine = WebKitEngine(spiFeatures: features)
         let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
         let tab = try await engine.openTab(in: session)
         let view = try engine.webView(of: tab)
@@ -350,45 +350,48 @@ struct StableCheckTests {
     }
 
     @Test("a line with no script ref (a subframe's uid line in a read without client attributes, which the join cannot reach) is refused unreachable, with no lease",
-          .runLimit(.minutes(1)), .stubsRegistry)
+          .runLimit(.minutes(1)))
     func unreachableLine() async throws {
         // A file input's own button was such a line until ofs-vhe.29 left it out of the read. Now the line comes from a read
-        // with client attributes stubbed out, as `ActionabilityFromReadTests` makes it: the selector path joins the main frame
-        // only, so a subframe's uid line has no script ref.
-        FixtureServer.inlinePages.withLock {
-            $0["sc-unjoined.html"] = """
-                <!doctype html><html><head><meta charset="utf-8"><title>Unjoined</title></head>
-                <body><p>Main</p><iframe src="sc-unjoined-child.html" width="400" height="200" title="Child"></iframe></body></html>
-                """
-            $0["sc-unjoined-child.html"] = """
-                <!doctype html><html><head><meta charset="utf-8"><title>Child</title></head>
-                <body><button id="go">Frame button</button></body></html>
-                """
+        // with client attributes stubbed out in this test's own engine, as `ActionabilityFromReadTests` makes it: the
+        // selector path joins the main frame only, so a subframe's uid line has no script ref.
+        try await unstubbed {
+            FixtureServer.inlinePages.withLock {
+                $0["sc-unjoined.html"] = """
+                    <!doctype html><html><head><meta charset="utf-8"><title>Unjoined</title></head>
+                    <body><p>Main</p><iframe src="sc-unjoined-child.html" width="400" height="200" title="Child"></iframe></body></html>
+                    """
+                $0["sc-unjoined-child.html"] = """
+                    <!doctype html><html><head><meta charset="utf-8"><title>Child</title></head>
+                    <body><button id="go">Frame button</button></body></html>
+                    """
+            }
+            let features = RegistrySwap.ownFeatures()
+            let rig = try await rig(page: "sc-unjoined.html", features: features)
+            let shared = Set(SPIFeature.textExtraction.requiredSymbols + SPIFeature.interactionClick.requiredSymbols)
+            let extras = SPIFeature.clientAttributes.requiredSymbols.filter { !shared.contains($0) }
+            try #require(!extras.isEmpty)
+            RegistrySwap.stub(entries: extras, in: features)
+            let held: ReaderRead
+            do {
+                defer { RegistrySwap.restore(features) }
+                #expect(!features.isUsable(.clientAttributes))
+                held = try await rig.read()
+            }
+            try #require(features.isUsable(.clientAttributes), "the engine's view reads the registry again")
+            let line = try #require(held.lines.first { $0.role == "button" && $0.name == "Frame button" },
+                                    "no frame button: \(held.lines.map { "\($0.role) \($0.name) \($0.ref ?? "-") \($0.scriptRef ?? "-")" })")
+            try #require(line.uid != nil && line.scriptRef == nil, "the frame button was joined, so this would not test an unreachable line")
+            let ref = try #require(line.ref)
+            do throws(EngineError) {
+                _ = try await rig.stability(ref)
+                Issue.record("a line with no script ref was checked")
+            } catch {
+                #expect(error == .targetRefused(ref, reason: .unreachable), "\(error)")
+            }
+            #expect(rig.leases == 0)
+            await rig.finish()
         }
-        let rig = try await rig(page: "sc-unjoined.html")
-        let shared = Set(SPIFeature.textExtraction.requiredSymbols + SPIFeature.interactionClick.requiredSymbols)
-        let extras = SPIFeature.clientAttributes.requiredSymbols.filter { !shared.contains($0) }
-        try #require(!extras.isEmpty)
-        RegistrySwap.stub(entries: extras)
-        let held: ReaderRead
-        do {
-            defer { RegistrySwap.restore() }
-            #expect(!SPIRegistry.isUsable(.clientAttributes))
-            held = try await rig.read()
-        }
-        try #require(SPIRegistry.isUsable(.clientAttributes), "the registry is the environment's again")
-        let line = try #require(held.lines.first { $0.role == "button" && $0.name == "Frame button" },
-                                "no frame button: \(held.lines.map { "\($0.role) \($0.name) \($0.ref ?? "-") \($0.scriptRef ?? "-")" })")
-        try #require(line.uid != nil && line.scriptRef == nil, "the frame button was joined, so this would not test an unreachable line")
-        let ref = try #require(line.ref)
-        do throws(EngineError) {
-            _ = try await rig.stability(ref)
-            Issue.record("a line with no script ref was checked")
-        } catch {
-            #expect(error == .targetRefused(ref, reason: .unreachable), "\(error)")
-        }
-        #expect(rig.leases == 0)
-        await rig.finish()
     }
 
     @Test("an element with no box is no-box at once, not stable", .runLimit(.minutes(1)))

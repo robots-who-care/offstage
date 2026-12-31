@@ -209,7 +209,7 @@ extension WebKitTab {
         } catch {
             throw EngineError(error)
         }
-        guard let text = try outcome.value() as? String else {
+        guard let text = try outcome.value(features: SPIFeatures.of(webView)) as? String else {
             throw .capabilityUnavailable("this page's console is not captured (its script is not installed in this document)")
         }
         guard let data = text.data(using: .utf8), let reply = try? JSONDecoder().decode(ConsoleCapture.Reply.self, from: data) else {
@@ -234,11 +234,11 @@ private struct ConsoleOutcome: @unchecked Sendable {
     init(_ result: Result<Any, any Error>) { self.result = result }
 
     @MainActor
-    func value() throws(EngineError) -> Any? {
+    func value(features: SPIFeatures) throws(EngineError) -> Any? {
         switch result {
         case .success(let value): return value is NSNull ? nil : value
         case .failure(let error):
-            throw .scriptFailed(SPIScriptErrors.exceptionMessage(of: error) ?? error.localizedDescription)
+            throw .scriptFailed(SPIScriptErrors.exceptionMessage(of: error, features: features) ?? error.localizedDescription)
         }
     }
 }

@@ -234,11 +234,15 @@ def local_time(epoch):
 
 
 def case_at(run, epoch):
+    """The case whose window holds `epoch`, or every such case, comma-separated, when windows overlap (cases that ran at the
+    same time in a parallel group, harness/e2e.zsh --parallel); "" when none does."""
+    names = []
     for case in run.get("cases") or []:
         window = case.get("window") or []
-        if len(window) == 2 and window[0] <= epoch <= window[1]:
-            return f"{case.get('suite')}/{case.get('id')}"
-    return ""
+        name = f"{case.get('suite')}/{case.get('id')}"
+        if len(window) == 2 and window[0] <= epoch <= window[1] and name not in names:
+            names.append(name)
+    return ", ".join(names)
 
 
 def source_of(relative):

@@ -23,6 +23,8 @@ struct ReaderBridgeTests {
         let view: WKWebView
         let bridge: ReaderBridge
         let servers: [FixtureServer]
+        /// The engine's own SPI view (`RegistrySwap.ownFeatures()`): it reads the registry until a test stubs it.
+        let features: SPIFeatures
 
         func navigate(_ target: NavigationTarget) async throws {
             _ = try await engine.navigate(tab, to: target, timeout: .seconds(30))
@@ -54,13 +56,14 @@ struct ReaderBridgeTests {
 
     private func rig(url: URL, servers: [FixtureServer]) async throws -> Rig {
         AppKitPatches.suppressAlertBeeps()
-        let engine = WebKitEngine()
+        let features = RegistrySwap.ownFeatures()
+        let engine = WebKitEngine(spiFeatures: features)
         let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
         let tab = try await engine.openTab(in: session)
         let view = try engine.webView(of: tab)
         view.configuration.userContentController.add(try await ReaderPage.fence())
         _ = try await engine.navigate(tab, to: .url(url), timeout: .seconds(60))
-        return Rig(engine: engine, tab: tab, view: view, bridge: try engine.readerBridge(for: tab), servers: servers)
+        return Rig(engine: engine, tab: tab, view: view, bridge: try engine.readerBridge(for: tab), servers: servers, features: features)
     }
 
     /// The first element line with this role and name.
@@ -108,14 +111,14 @@ struct ReaderBridgeTests {
     }
 
     /// Runs `body` with only the symbols `features` add stubbed, never the extraction or interaction core the read itself
-    /// needs, and restores the registry right after. The calling test is marked `.stubsRegistry`, so it runs alone.
-    private func disablingOnly<T>(_ features: [SPIFeature], _ body: () async throws -> T) async throws -> T {
+    /// needs, in the rig's engine alone, and puts its view back right after.
+    private func disablingOnly<T>(_ features: [SPIFeature], in rig: Rig, _ body: () async throws -> T) async throws -> T {
         let shared = Set(SPIFeature.textExtraction.requiredSymbols + SPIFeature.interactionClick.requiredSymbols)
         let extras = features.flatMap(\.requiredSymbols).filter { !shared.contains($0) }
         #expect(!extras.isEmpty)
-        RegistrySwap.stub(entries: extras)
-        defer { RegistrySwap.restore() }
-        #expect(SPIRegistry.isUsable(.textExtraction) && features.allSatisfy { !SPIRegistry.isUsable($0) })
+        RegistrySwap.stub(entries: extras, in: rig.features)
+        defer { RegistrySwap.restore(rig.features) }
+        #expect(rig.features.isUsable(.textExtraction) && features.allSatisfy { !rig.features.isUsable($0) })
         return try await body()
     }
 
@@ -208,7 +211,7 @@ struct ReaderBridgeTests {
     }
 
     @Test("without client attributes the read still renders, and the place matcher finds orphans, in a subframe too",
-          .runLimit(.minutes(1)), .stubsRegistry)
+          .runLimit(.minutes(1)))
     func orphansByPlace() async throws {
         FixtureServer.inlinePages.withLock {
             $0["bridge-orphans.html"] = """
@@ -227,7 +230,7 @@ struct ReaderBridgeTests {
         }
         let rig = try await rig("bridge-orphans.html")
         defer { rig.stop() }
-        let read = try await disablingOnly([.clientAttributes]) { try await rig.bridge.read() }
+        let read = try await disablingOnly([.clientAttributes], in: rig) { try await rig.bridge.read() }
         #expect(read.degraded.contains { $0.contains(SPIFeature.clientAttributes.rawValue) })
         #expect(read.stats.joinedByTag == 0)
         #expect(read.stats.orphans == 4 && read.stats.orphansPlaced == 4, "\(read.stats)")
@@ -608,7 +611,7 @@ struct ReaderBridgeTests {
         #expect(try await rig.pageScript("return document.getElementById('before').value") as? String == "typed")
     }
 
-    @Test("a missing feature is a capability error or a degraded read, never a fallback that opens native UI", .runLimit(.minutes(1)), .stubsRegistry)
+    @Test("a missing feature is a capability error or a degraded read, never a fallback that opens native UI", .runLimit(.minutes(1)))
     func capabilityErrors() async throws {
         let rig = try await rig("reader-canary.html")
         defer { rig.stop() }
@@ -617,7 +620,7 @@ struct ReaderBridgeTests {
         let city = try #require(try line(read, "textbox", "Your city").ref)
         let menus = NativePopupSuppression.suppressedMenuCount
 
-        let (selectError, fillError) = try await disablingOnly([.interactionByNode]) { () async -> (EngineError?, EngineError?) in
+        let (selectError, fillError) = try await disablingOnly([.interactionByNode], in: rig) { () async -> (EngineError?, EngineError?) in
             var errors: (EngineError?, EngineError?) = (nil, nil)
             do { _ = try await rig.bridge.select(pick, value: "One") } catch let error as EngineError { errors.0 = error } catch {}
             do { _ = try await rig.bridge.fill(city, text: "x") } catch let error as EngineError { errors.1 = error } catch {}
@@ -630,7 +633,7 @@ struct ReaderBridgeTests {
         #expect(try await rig.pageScript("return document.querySelector('input').value") as? String == "")
         #expect(NativePopupSuppression.suppressedMenuCount == menus)
 
-        let unclipped = try await disablingOnly([.extractionClippedContent]) { try await rig.bridge.read() }
+        let unclipped = try await disablingOnly([.extractionClippedContent], in: rig) { try await rig.bridge.read() }
         #expect(unclipped.skippedSwitches == [.clippedContent])
         #expect(unclipped.degraded.contains { $0.contains(SPIFeature.extractionClippedContent.rawValue) })
         // WebKit's default keeps clipped content with its full rect (27.3), so the empty-rect filter cannot drop it:
@@ -639,11 +642,11 @@ struct ReaderBridgeTests {
         #expect(unclipped.lines.count == read.lines.count + 1)
 
         // WebKit's default for a missing URL switch is on (27.3): the read is the same, and says what it skipped.
-        let urlless = try await disablingOnly([.extractionURLs]) { try await rig.bridge.read() }
+        let urlless = try await disablingOnly([.extractionURLs], in: rig) { try await rig.bridge.read() }
         #expect(urlless.skippedSwitches == [.urls])
         #expect(urlless.degraded.isEmpty)
 
-        let joinless = try await disablingOnly([.clientAttributes, .selectorPath]) { try await rig.bridge.read() }
+        let joinless = try await disablingOnly([.clientAttributes, .selectorPath], in: rig) { try await rig.bridge.read() }
         #expect(joinless.stats.joinedByTag == 0 && joinless.stats.joinedByPath == 0)
         #expect(joinless.stats.unjoined == joinless.stats.uidLines && joinless.stats.uidLines > 0)
         #expect(joinless.stats.orphansPlaced == 2, "the summary and the shadow tab, by place")
@@ -683,7 +686,7 @@ struct ReaderBridgeTests {
     }
 
     @Test("a read releases its token in every frame, cross-origin included, when it succeeds and when it fails at any step",
-          .runLimit(.minutes(1)), .stubsRegistry)
+          .runLimit(.minutes(1)))
     func tokenRelease() async throws {
         let rig = try await rig("aria.html", pair: true, directory: FixtureServer.readerFixtureDirectory)
         defer { rig.bridge.stepHook = nil; rig.stop() }
@@ -709,7 +712,7 @@ struct ReaderBridgeTests {
 
         // Without frames.additional-frames the cross-origin frame is tagged but not extracted: its token goes too.
         rig.bridge.stepHook = { _, token in if state.tokens.last != token { state.tokens.append(token) } }
-        let partial = try await disablingOnly([.frameExtraction]) { try await rig.bridge.read() }
+        let partial = try await disablingOnly([.frameExtraction], in: rig) { try await rig.bridge.read() }
         #expect(partial.degraded.contains { $0.contains(SPIFeature.frameExtraction.rawValue) })
         #expect(partial.omittedFrames == 1 && !partial.isComplete)
         let cross = try #require(partial.frames.first { $0.isCrossOrigin })

@@ -115,8 +115,8 @@ public enum PickerRequestGate {
 @MainActor
 public enum SPIOpenPanel {
     /// The MIME types, then the extensions; empty when the input names none or the SPI is unavailable.
-    public static func acceptedTypes(of parameters: WKOpenPanelParameters) -> [String] {
-        guard SPIRegistry.isUsable(.fileChooserTypes) else { return [] }
+    public static func acceptedTypes(of parameters: WKOpenPanelParameters, features: SPIFeatures = .processWide) -> [String] {
+        guard features.isUsable(.fileChooserTypes) else { return [] }
         return parameters._acceptedMIMETypes + parameters._acceptedFileExtensions
     }
 }

@@ -608,18 +608,21 @@ struct SettleTests {
 
     // MARK: Ends
 
-    @Test("with the resource-load observer stubbed, settle runs on navigation and DOM, and logs the skip once", .runLimit(.minutes(1)), .stubsRegistry)
+    @Test("with the resource-load observer stubbed, settle runs on navigation and DOM, and logs the skip once", .runLimit(.minutes(1)))
     func observerStubbed() async throws {
         let server = try await FixtureServer.start()
-        let engine = WebKitEngine()
+        // Stubbed in this test's own engine alone, while its tab is made.
+        let features = RegistrySwap.ownFeatures()
+        let engine = WebKitEngine(spiFeatures: features)
         let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
-        RegistrySwap.stub(disabling: .resourceLoads)
-        #expect(!SPIRegistry.isUsable(.resourceLoads))
+        RegistrySwap.stub(disabling: .resourceLoads, in: features)
+        #expect(!features.isUsable(.resourceLoads))
         let tab = try await engine.openTab(in: session)
-        RegistrySwap.restore()
+        RegistrySwap.restore(features)
         let rig = Rig(engine: engine, session: session, tab: tab, view: try engine.webView(of: tab), server: server)
         final class Lines { var all: [String] = [] }
         let logged = Lines()
+        // The settle log is process-wide, but no other test's tab runs without the observer, so its skip lines are this test's.
         let previousSink = SettleLog.sink
         SettleLog.reset()
         SettleLog.sink = { logged.all.append($0) }
@@ -638,15 +641,17 @@ struct SettleTests {
         await finish(rig)
     }
 
-    @Test("with the document information stubbed, loads carry none and a commit ends every open request, as before", .runLimit(.minutes(1)), .stubsRegistry)
+    @Test("with the document information stubbed, loads carry none and a commit ends every open request, as before", .runLimit(.minutes(1)))
     func documentsStubbed() async throws {
         let server = try await FixtureServer.start()
-        let engine = WebKitEngine()
+        // Stubbed in this test's own engine alone, while its tab is made.
+        let features = RegistrySwap.ownFeatures()
+        let engine = WebKitEngine(spiFeatures: features)
         let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
-        RegistrySwap.stub(disabling: .resourceLoadDocuments)
-        #expect(!SPIRegistry.isUsable(.resourceLoadDocuments) && SPIRegistry.isUsable(.resourceLoads))
+        RegistrySwap.stub(disabling: .resourceLoadDocuments, in: features)
+        #expect(!features.isUsable(.resourceLoadDocuments) && features.isUsable(.resourceLoads))
         let tab = try await engine.openTab(in: session)
-        RegistrySwap.restore()
+        RegistrySwap.restore(features)
         let rig = Rig(engine: engine, session: session, tab: tab, view: try engine.webView(of: tab), server: server)
         #expect(rig.signals.requests.isObserving && !rig.signals.requests.readsDocuments)
         inline("settle-held2.html", "<!doctype html><title>held</title><body><script>const x = new XMLHttpRequest(); x.open('GET', '/hold'); x.send();</script></body>")

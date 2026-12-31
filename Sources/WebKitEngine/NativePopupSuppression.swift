@@ -240,8 +240,16 @@ public enum NativePopupSuppression {
     /// It reads the live SPI registry, so a degraded run (a stubbed selector, a failed route)
     /// refuses even if the gate was installed before it degraded. `PickerRefusal` turns the
     /// text into the engine's capability error.
-    public static var menuRefusalDetail: String? {
-        guard menuRoute != .menuGate || !SPIRegistry.isUsable(.popupMenuGate) else { return nil }
+    public static var menuRefusalDetail: String? { menuRefusalDetail(in: .processWide) }
+
+    /// `menuRefusalDetail` for `webView`, judged in the SPI view it carries (`SPIFeatures.of`): an engine whose view lacks
+    /// the gate refuses, as a process without it does.
+    public static func menuRefusalDetail(for webView: WKWebView) -> String? {
+        menuRefusalDetail(in: SPIFeatures.of(webView))
+    }
+
+    private static func menuRefusalDetail(in features: SPIFeatures) -> String? {
+        guard menuRoute != .menuGate || !features.isUsable(.popupMenuGate) else { return nil }
         return "\(SPIFeature.popupMenuGate.rawValue) is unavailable, so a <select> menu in a hidden session would "
             + "open on your screen and Offstage refuses to click it. Set the value with a script and "
             + "dispatch input and change events instead"

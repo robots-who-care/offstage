@@ -375,3 +375,12 @@ CASES = {
     "live-windows-policy": live_windows_policy,
     "live-session-one-window": live_session_one_window,
 }
+
+# How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
+# the pages of the sessions it starts, "app-global: <why>" when it must run alone.
+SCOPES = {
+    "invisible-100-actions-3-sessions": "app-global: drives three sessions of its own and samples the app's Dock state",
+    "live-close-no-window-leak": "app-global: counts every window the app lists",
+    "live-windows-policy": "app-global: checks every window the app has",
+    "live-session-one-window": "app-global: counts the app's host windows",
+}

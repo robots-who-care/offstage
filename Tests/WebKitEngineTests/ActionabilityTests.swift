@@ -671,16 +671,16 @@ struct ActionabilityTests {
 /// attributes stubbed out for the read, a subframe's uid lines have no script ref (the selector path joins the main frame
 /// only), so no script can find their elements and the checks judge them from the read (`ReaderBridge.readFinding`). A fill
 /// on the SPI route, which addresses the element by its node id, must still refuse a read-only or disabled field and an
-/// element that takes no typing, at once (waiting cannot change the read), even with the real 5 s cap. The registry is
-/// stubbed only around the read, in a test marked `.stubsRegistry`, so it runs alone; its own suite keeps that wait away
-/// from `ActionabilityTests`.
+/// element that takes no typing, at once (waiting cannot change the read), even with the real 5 s cap. Client attributes are
+/// stubbed only around the read, and only in the test's own engine (`RegistrySwap.ownFeatures()`), so it runs beside the
+/// other suites.
 @MainActor
 @Suite("Actionability judged from the read", .serialized, .registryIsolated, .timeLimit(.hangBackstop))
 struct ActionabilityFromReadTests {
     init() { _ = NSApplication.shared }
 
     @Test("a fill at a uid line the join did not reach: read-only and disabled refused at once, a button invalid, a plain field filled",
-          .runLimit(.minutes(1)), .stubsRegistry)
+          .runLimit(.minutes(1)))
     func unjoinedLines() async throws {
         FixtureServer.inlinePages.withLock {
             $0["ac-unjoined.html"] = """
@@ -708,7 +708,8 @@ struct ActionabilityFromReadTests {
         }
         AppKitPatches.suppressAlertBeeps()
         let server = try await FixtureServer.start()
-        let engine = WebKitEngine()
+        let features = RegistrySwap.ownFeatures()
+        let engine = WebKitEngine(spiFeatures: features)
         engine.inputRouter = .spiOnly
         engine.actionabilityCap = ActionabilityLoop.defaultCap
         let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
@@ -723,15 +724,15 @@ struct ActionabilityFromReadTests {
         let shared = Set(SPIFeature.textExtraction.requiredSymbols + SPIFeature.interactionClick.requiredSymbols)
         let extras = SPIFeature.clientAttributes.requiredSymbols.filter { !shared.contains($0) }
         try #require(!extras.isEmpty)
-        RegistrySwap.stub(entries: extras)
+        RegistrySwap.stub(entries: extras, in: features)
         let read: ReaderRead
         do {
-            defer { RegistrySwap.restore() }
-            #expect(!SPIRegistry.isUsable(.clientAttributes))
+            defer { RegistrySwap.restore(features) }
+            #expect(!features.isUsable(.clientAttributes))
             _ = try await engine.read(tab, as: .snapshot, timeout: .seconds(20))
             read = try #require(bridge.held)
         }
-        try #require(SPIRegistry.isUsable(.interactionClick) && SPIRegistry.isUsable(.clientAttributes), "the registry is the environment's again")
+        try #require(features.isUsable(.interactionClick) && features.isUsable(.clientAttributes), "the engine's view reads the registry again")
         let child = try #require(read.frames.first { $0.info != nil }, "the child frame was read")
         func ref(_ name: String) throws -> String {
             let line = try #require(read.lines.first { $0.name == name && $0.ref != nil }, "no line \(name)")

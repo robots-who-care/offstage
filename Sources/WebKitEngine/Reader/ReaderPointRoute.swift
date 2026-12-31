@@ -153,7 +153,7 @@ extension ReaderBridge {
         if kind == .click, target.opensMenu, nsevents != nil {
             throw NSEventInput.gap(NSEventInput.menuReason, NSEventInput.menuDetail)
         }
-        if kind == .click, target.opensMenu, let detail = NativePopupSuppression.menuRefusalDetail {
+        if kind == .click, target.opensMenu, let detail = NativePopupSuppression.menuRefusalDetail(for: webView) {
             throw .capabilityUnavailable(detail, gap: .menuGate)
         }
         let guards = kind == .scroll ? [] : await armGuards(target.guardTargets, kind: kind, ref: ref)
@@ -304,7 +304,8 @@ extension ReaderBridge {
     /// another node, `staleRef` when the element is gone.
     func checkIdentity(of scriptRef: String, uid: String, in frame: ReaderReadFrame, ref: String,
                        timeout: Duration) async throws(EngineError) -> Bool {
-        guard SPIRegistry.isUsable(.targetNode) || SPIRegistry.isUsable(.clientAttributes) else { return false }
+        let features = SPIFeatures.of(webView)
+        guard features.isUsable(.targetNode) || features.isUsable(.clientAttributes) else { return false }
         let value = try await callInFrame("offstageReader.handle(ref)", ["ref": scriptRef], frame: frame, ref: ref, timeout: timeout)
         guard let handle = value as? WKJSHandle else { throw .staleRef(ref, reason: .elementGone) }
         switch try await NodeIdentity.check(handle, is: uid, crossOriginFrame: frame.isCrossOrigin ? frame.info : nil, in: webView,

@@ -2,23 +2,27 @@ import AppKit
 import OffstageSPI
 import WebKit
 
-/// Guarded private calls on one web view. Each method checks its feature in `SPIRegistry`
-/// first and throws `SPIError.unavailable` rather than touching a missing or disabled selector.
+/// Guarded private calls on one web view. Each method checks its feature first, in the view the web view carries
+/// (`SPIFeatures.of`, the process-wide `SPIRegistry` unless an engine attached its own), and throws `SPIError.unavailable`
+/// rather than touching a missing or disabled selector.
 @MainActor
 public struct SPIWebView {
     public let webView: WKWebView
+    /// The availability this web view's guards read, as it was attached when this value was made.
+    public let features: SPIFeatures
 
     public init(_ webView: WKWebView) {
         self.webView = webView
+        features = SPIFeatures.of(webView)
     }
 
     // MARK: Input
 
     /// Sends one interaction through `_performInteraction:completionHandler:`.
     public func perform(_ request: InteractionRequest, timeout: Duration = .seconds(5)) async throws(SPIError) -> InteractionOutcome {
-        try SPIRegistry.require(request.feature)
+        try features.require(request.feature)
         let interaction = makeInteraction(request)
-        let includesBounds = SPIRegistry.isUsable(.interactionByNode)
+        let includesBounds = features.isUsable(.interactionByNode)
         let result: Result<InteractionOutcome, SPIError> = try await awaitCallback("interaction", timeout: timeout) { done in
             webView.offstagePerformInteraction(interaction) { result in
                 if let error = result.error {
@@ -35,7 +39,7 @@ public struct SPIWebView {
     /// Hover for the NSEvent route: `_simulateMouseMove:` with a mouse-moved event in window
     /// coordinates.
     public func simulateMouseMove(_ event: NSEvent) throws(SPIError) {
-        try SPIRegistry.require(.simulatedMouseMove)
+        try features.require(.simulatedMouseMove)
         webView._simulateMouseMove(event)
     }
 
@@ -51,10 +55,10 @@ public struct SPIWebView {
     public func extractText(_ request: ExtractionRequest, additionalFrames: [WKFrameInfo] = [],
                             clientAttributes: [ExtractionClientAttribute] = [], targetNode: WKJSHandle? = nil,
                             timeout: Duration = .seconds(8)) async throws(SPIError) -> TextExtraction {
-        try SPIRegistry.require(.textExtraction)
-        if !additionalFrames.isEmpty { try SPIRegistry.require(.frameExtraction) }
-        if !clientAttributes.isEmpty { try SPIRegistry.require(.clientAttributes) }
-        if targetNode != nil { try SPIRegistry.require(.targetNode) }
+        try features.require(.textExtraction)
+        if !additionalFrames.isEmpty { try features.require(.frameExtraction) }
+        if !clientAttributes.isEmpty { try features.require(.clientAttributes) }
+        if targetNode != nil { try features.require(.targetNode) }
         let (configuration, applied) = makeExtractionConfiguration(request, additionalFrames: additionalFrames)
         for attribute in clientAttributes {
             configuration.offstageAddClientAttribute(attribute.name, value: attribute.value, forNode: attribute.node)
@@ -63,7 +67,7 @@ public struct SPIWebView {
         let skipped = Set(request.switches.keys).subtracting(applied.keys)
         return try await awaitCallback("text extraction", timeout: timeout) { done in
             webView.offstageExtractDebugText(configuration) { result in
-                MainActor.assumeIsolated { done(TextExtraction(result, appliedSwitches: applied, skippedSwitches: skipped)) }
+                MainActor.assumeIsolated { done(TextExtraction(result, features: features, appliedSwitches: applied, skippedSwitches: skipped)) }
             }
         }
     }
@@ -72,7 +76,7 @@ public struct SPIWebView {
     /// `{"version":1,"selectors":[[...]]}`, or nil when WebKit has none (a node in a subframe). The
     /// reader script resolves it in its private world: the uid join's fallback (`read.selector-path`).
     public func selectorPath(for node: WKJSHandle, timeout: Duration = .seconds(3)) async throws(SPIError) -> String? {
-        try SPIRegistry.require(.selectorPath)
+        try features.require(.selectorPath)
         let box: DataBox = try await awaitCallback("selector path", timeout: timeout) { done in
             webView.offstageSelectorPathData(node) { data in
                 MainActor.assumeIsolated { done(DataBox(data: data)) }
@@ -85,7 +89,7 @@ public struct SPIWebView {
 
     /// Maps `rect` in `frame`'s viewport to the main frame's viewport.
     public func convertRect(_ rect: CGRect, from frame: WKFrameInfo, timeout: Duration = .seconds(3)) async throws(SPIError) -> CGRect {
-        try SPIRegistry.require(.frameRectConversion)
+        try features.require(.frameRectConversion)
         let result: Result<CGRect, SPIError> = try await awaitCallback("rect conversion", timeout: timeout) { done in
             webView.offstageConvertRect(rect, from: frame) { converted, error in
                 done(error.map { .failure(.webKitFailure(operation: "rect conversion", message: $0.localizedDescription)) } ?? .success(converted))
@@ -98,13 +102,13 @@ public struct SPIWebView {
 
     /// Turns window occlusion detection on or off. Off makes an offscreen window's page render.
     public func setOcclusionDetectionEnabled(_ isEnabled: Bool) throws(SPIError) {
-        try SPIRegistry.require(.occlusionControl)
+        try features.require(.occlusionControl)
         webView._windowOcclusionDetectionEnabled = isEnabled
     }
 
     /// Whether window occlusion detection is on (WebKit's default), for the hosting switch's checks (ofs-3jg.3).
     public func isOcclusionDetectionEnabled() throws(SPIError) -> Bool {
-        try SPIRegistry.require(.occlusionControl)
+        try features.require(.occlusionControl)
         return webView._windowOcclusionDetectionEnabled
     }
 
@@ -113,7 +117,7 @@ public struct SPIWebView {
     /// Mutes or unmutes the page's audio. Only the audio bit changes; capture muting stays as
     /// WebKit has it. The state belongs to the page, so it survives navigations.
     public func setPageAudioMuted(_ isMuted: Bool) throws(SPIError) {
-        try SPIRegistry.require(.pageAudioMute)
+        try features.require(.pageAudioMute)
         var state = webView._mediaMutedState
         if isMuted { state.insert(.audioMuted) } else { state.remove(.audioMuted) }
         webView._setPageMuted(state)
@@ -121,7 +125,7 @@ public struct SPIWebView {
 
     /// Whether WebKit reports the page's audio as muted.
     public func isPageAudioMuted() throws(SPIError) -> Bool {
-        try SPIRegistry.require(.pageAudioMute)
+        try features.require(.pageAudioMute)
         return webView._mediaMutedState.contains(.audioMuted)
     }
 
@@ -129,13 +133,13 @@ public struct SPIWebView {
 
     /// The pid of the page's WebContent process (0 before the first load).
     public func webContentProcessIdentifier() throws(SPIError) -> pid_t {
-        try SPIRegistry.require(.processInfo)
+        try features.require(.processInfo)
         return webView._webProcessIdentifier
     }
 
     /// The pid of the process a provisional navigation is loading in; 0 when there is none.
     public func provisionalWebContentProcessIdentifier() throws(SPIError) -> pid_t {
-        try SPIRegistry.require(.hardUnload)
+        try features.require(.hardUnload)
         return webView._provisionalWebProcessIdentifier
     }
 
@@ -149,7 +153,7 @@ public struct SPIWebView {
     /// callback, in the test runner and in the app, and once the page closed WebKit reaped it about a
     /// second late in the app, and not within 8 s in the test runner (ofs-vhe.28).
     public func terminateWebContentProcess() throws(SPIError) {
-        try SPIRegistry.require(.hardUnload)
+        try features.require(.hardUnload)
         webView._killWebContentProcessAndResetState()
     }
 
@@ -158,13 +162,13 @@ public struct SPIWebView {
     /// Installs (or with nil, removes) a resource-load observer. WebKit holds it weakly, so the
     /// caller keeps it alive.
     public func setResourceLoadObserver(_ observer: ResourceLoadObserver?) throws(SPIError) {
-        try SPIRegistry.require(.resourceLoads)
+        try features.require(.resourceLoads)
         webView._resourceLoadDelegate = observer
     }
 
     /// Installs (or with nil, removes) a history observer. WebKit holds it weakly.
     public func setHistoryObserver(_ observer: HistoryObserver?) throws(SPIError) {
-        try SPIRegistry.require(.historyRedirects)
+        try features.require(.historyRedirects)
         webView._historyDelegate = observer
     }
 
@@ -190,7 +194,7 @@ public struct SPIWebView {
         configuration.includeRects = request.includesRects
         if !additionalFrames.isEmpty { configuration.additionalFrames = additionalFrames }
         var applied: [ExtractionSwitch: Bool] = [:]
-        for (option, isOn) in request.switches where SPIRegistry.isUsable(option.feature) {
+        for (option, isOn) in request.switches where features.isUsable(option.feature) {
             switch option {
             case .clippedContent: configuration.includeClippedContent = isOn
             case .skipsNearlyTransparentContent: configuration.skipNearlyTransparentContent = isOn
@@ -208,6 +212,8 @@ public struct SPIWebView {
 @MainActor
 public final class TextExtraction {
     private let result: _WKTextExtractionResult
+    /// The availability of the web view that made it, for the node-handle lookup.
+    private let features: SPIFeatures
 
     /// The request's switches this extraction set, with their values.
     public let appliedSwitches: [ExtractionSwitch: Bool]
@@ -215,8 +221,10 @@ public final class TextExtraction {
     /// WebKit's default for them.
     public let skippedSwitches: Set<ExtractionSwitch>
 
-    init(_ result: _WKTextExtractionResult, appliedSwitches: [ExtractionSwitch: Bool] = [:], skippedSwitches: Set<ExtractionSwitch> = []) {
+    init(_ result: _WKTextExtractionResult, features: SPIFeatures, appliedSwitches: [ExtractionSwitch: Bool] = [:],
+         skippedSwitches: Set<ExtractionSwitch> = []) {
         self.result = result
+        self.features = features
         self.appliedSwitches = appliedSwitches
         self.skippedSwitches = skippedSwitches
     }
@@ -231,7 +239,7 @@ public final class TextExtraction {
     /// nothing matches.
     public func handle(forNodeIdentifier nodeIdentifier: String?, searchText: String? = nil,
                        timeout: Duration = .seconds(3)) async throws(SPIError) -> WKJSHandle? {
-        try SPIRegistry.require(.nodeHandle)
+        try features.require(.nodeHandle)
         let box: HandleBox = try await awaitCallback("node handle lookup", timeout: timeout) { done in
             result.offstageRequestHandle(forNodeIdentifier: nodeIdentifier, searchText: searchText) { handle in
                 MainActor.assumeIsolated { done(HandleBox(handle: handle)) }

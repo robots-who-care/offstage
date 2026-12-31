@@ -34,6 +34,8 @@ final class ReadOnlyMode {
 
     /// The session whose notices the refusals go to.
     weak var session: WebKitSession?
+    /// The SPI view the layers are judged and set in: the session's (`WebKitSession.spiFeatures`).
+    private var features: SPIFeatures { session?.spiFeatures ?? .processWide }
     /// When it went on; nil while off.
     private(set) var since: Date?
     var isOn: Bool { since != nil }
@@ -55,24 +57,24 @@ final class ReadOnlyMode {
         case .success(let list):
             ruleList = list
             active.append(.ruleList)
-            if SPIRegistry.isUsable(.contentRuleListReports) {
+            if features.isUsable(.contentRuleListReports) {
                 active.append(.ruleListReports)
             } else {
-                missing.append(.init(layer: .ruleListReports, reason: Self.reason(for: .contentRuleListReports)))
+                missing.append(.init(layer: .ruleListReports, reason: reason(for: .contentRuleListReports)))
             }
         case .failure(let failure):
             missing.append(.init(layer: .ruleList, reason: "the rule list did not compile: \(failure.description)"))
             missing.append(.init(layer: .ruleListReports, reason: "there is no rule list to report on"))
         }
-        if let problem = WriteAPIFlags.problem {
+        if let problem = WriteAPIFlags.problem(in: features) {
             missing.append(.init(layer: .featureFlags, reason: problem))
         } else {
             active.append(.featureFlags)
         }
-        if SPIRegistry.isUsable(.resourceLoads) {
+        if features.isUsable(.resourceLoads) {
             active.append(.requestObserver)
         } else {
-            missing.append(.init(layer: .requestObserver, reason: Self.reason(for: .resourceLoads)))
+            missing.append(.init(layer: .requestObserver, reason: reason(for: .resourceLoads)))
         }
         layers = ReadOnlyLayers(active: active, missing: missing)
         since = now
@@ -83,9 +85,9 @@ final class ReadOnlyMode {
         layers = ReadOnlyLayers(active: [])
     }
 
-    private static func reason(for feature: SPIFeature) -> String {
+    private func reason(for feature: SPIFeature) -> String {
         do {
-            try SPIRegistry.require(feature)
+            try features.require(feature)
             return "\(feature.rawValue) is available"
         } catch {
             return error.description
@@ -97,7 +99,7 @@ final class ReadOnlyMode {
     /// Puts every layer on a configuration before its view exists: a new tab, a popup, a replacement view. Nothing while off.
     func prepare(_ configuration: WKWebViewConfiguration) {
         guard isOn else { return }
-        _ = try? WriteAPIFlags.turnOff(in: configuration.preferences)
+        _ = try? WriteAPIFlags.turnOff(in: configuration.preferences, features: features)
         install(on: configuration.userContentController)
     }
 
@@ -112,7 +114,7 @@ final class ReadOnlyMode {
         let configuration = webView.configuration
         if let ruleList { configuration.userContentController.remove(ruleList) }
         configuration.userContentController.removeScriptMessageHandler(forName: Self.handlerName, contentWorld: .page)
-        WriteAPIFlags.restoreDefaults(in: configuration.preferences)
+        WriteAPIFlags.restoreDefaults(in: configuration.preferences, features: SPIFeatures.of(webView))
     }
 
     private func install(on controller: WKUserContentController) {

@@ -185,12 +185,13 @@ struct HostingSwitchTests {
     /// A rig on `hosting-switch.html?<query>`, hidden. A test canceled before it starts makes nothing. `abandonedCallGrace`
     /// shortens the abandoned-call fallback's grace (ofs-zrb).
     private func rig(_ label: String, query: String = "step=1",
-                     abandonedCallGrace: Duration = WebKitSession.defaultAbandonedCallGrace) async throws -> Rig {
+                     abandonedCallGrace: Duration = WebKitSession.defaultAbandonedCallGrace,
+                     features: SPIFeatures = .processWide) async throws -> Rig {
         try Task.checkCancellation()
         let sentinel = NativeSurfaceTests.ScreenSentinel(label: label)
         let guardian = Guardian()
         let server = try await FixtureServer.start()
-        let engine = WebKitEngine()
+        let engine = WebKitEngine(spiFeatures: features)
         engine.actionabilityCap = .zero
         engine.abandonedCallGrace = abandonedCallGrace
         do {
@@ -695,11 +696,12 @@ struct HostingSwitchTests {
     }
 
     @Test("without network.resource-load-redirects (stubbed, as on a macOS without it) a page a form POST reached through a 303 counts as a POST, the stricter reading: it goes hidden in place, and nothing is sent again",
-          .runLimit(.minutes(1)), .runsAlone, .stubsRegistry)
+          .runLimit(.minutes(1)), .runsAlone)
     func postRedirectGetWithoutRedirects() async throws {
-        RegistrySwap.stub(disabling: .resourceLoadRedirects)
-        defer { RegistrySwap.restore() }
-        let rig = try await rig("post-redirect-unreported")
+        // Stubbed in this test's own engine alone; the test runs alone for its live host window.
+        let features = RegistrySwap.ownFeatures()
+        RegistrySwap.stub(disabling: .resourceLoadRedirects, in: features)
+        let rig = try await rig("post-redirect-unreported", features: features)
         #expect(rig.page.settle.requests.isObserving && !rig.page.settle.requests.readsRedirects)
         let target = "/hosting-switch.html?redirected=1"
         try await rig.submitForm(to: "/see-other?to=" + Self.encoded(target), landingOn: "redirected=1")

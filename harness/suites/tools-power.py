@@ -52,6 +52,9 @@ def listing(helper):
     return reply, entries
 
 
+TAB_POLL_SECONDS = 0.05  # between tab lists while a popup opens or closes; each list is one quick tools/call
+
+
 def wait_for_tabs(ctx, helper, condition, what, seconds=15):
     """Polls the tab list until `condition(entries)` holds; popups arrive after the page script runs."""
     deadline = time.monotonic() + seconds
@@ -60,7 +63,7 @@ def wait_for_tabs(ctx, helper, condition, what, seconds=15):
         _, entries = listing(helper)
         if condition(entries):
             return entries
-        time.sleep(0.25)
+        time.sleep(TAB_POLL_SECONDS)
     ctx.expect(False, f"timed out waiting for {what}; the tabs were {entries}")
 
 
@@ -632,3 +635,13 @@ def tool_fetch(ctx):
 
 CASES = {"tool-tabs": tool_tabs, "tool-evaluate": tool_evaluate, "tool-screenshot": tool_screenshot, "tool-steps": tool_steps,
          "tool-fetch": tool_fetch}
+
+# How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
+# the pages of the sessions it starts, "app-global: <why>" when it must run alone.
+SCOPES = {
+    "tool-tabs": "session-local",
+    "tool-evaluate": "session-local",
+    "tool-screenshot": "session-local",
+    "tool-steps": "session-local",
+    "tool-fetch": "session-local",
+}

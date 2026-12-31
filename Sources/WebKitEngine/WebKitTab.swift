@@ -76,7 +76,7 @@ final class WebKitTab {
         self.emit = emit
         input = InputActor(webView: webView)
         reader = ReaderBridge(webView: webView, input: input)
-        navigationTracker = NavigationTracker(tab: id, emit: emit)
+        navigationTracker = NavigationTracker(tab: id, features: SPIFeatures.of(webView), emit: emit)
         let settle = SettleSignals(webView: webView)
         self.settle = settle
         let dialogs = TabDialogs(tab: id, holdLimit: dialogHoldLimit, reporter: lifecycle, emit: emit)
@@ -96,7 +96,8 @@ final class WebKitTab {
         let surfaces = SurfaceReports.Reporter(tab: id, policies: lifecycle)
         self.surfaces = surfaces
         navigationTracker.surfaces = surfaces
-        uiDelegate = TabUIDelegate(tab: id, lifecycle: lifecycle, dialogs: dialogs, fileChoosers: fileChoosers, surfaces: surfaces, emit: emit)
+        uiDelegate = TabUIDelegate(tab: id, features: SPIFeatures.of(webView), lifecycle: lifecycle, dialogs: dialogs,
+                                   fileChoosers: fileChoosers, surfaces: surfaces, emit: emit)
         // A commit ends every request the old document had open: WebKit reports no end for loads a page drops.
         navigationTracker.onMainFrameCommit = { [weak self, weak reader, weak settle, weak fileChoosers] in
             // The input a held chooser belonged to is gone with the old document (ofs-xqd.6).
@@ -242,10 +243,10 @@ final class WebKitTab {
     convenience init(id: TabID, dataStore: WKWebsiteDataStore, startsMuted: Bool, hosting: HostingMode,
                      lifecycle: (any TabLifecycleHandling)?, dialogHoldLimit: Duration = TabDialogs.defaultHoldLimit,
                      domPasteGate: @escaping WebViewFactory.DOMPasteGateStatus = { DOMPasteRefusal.ensureInstalled() },
-                     prepare: WebViewFactory.Preparation = { _ in },
+                     features: SPIFeatures = .processWide, prepare: WebViewFactory.Preparation = { _ in },
                      sessionWindow: SessionWindow = SessionWindow(), emit: @escaping EventSink) throws(EngineError) {
         let webView = try WebViewFactory.makeWebView(dataStore: dataStore, startsMuted: startsMuted, domPasteGate: domPasteGate,
-                                                     prepare: prepare)
+                                                     features: features, prepare: prepare)
         self.init(id: id, webView: webView, hosting: hosting, lifecycle: lifecycle, dialogHoldLimit: dialogHoldLimit,
                   sessionWindow: sessionWindow, emit: emit)
     }
@@ -596,7 +597,9 @@ final class WebKitTab {
 
     /// The web view has WebKit's text extraction setting on, which the SPI route's input needs (whether or not the
     /// extraction call itself is usable, ofs-xqd.23).
-    var isTextExtractionEnabled: Bool { SPIConfiguration.isTextExtractionSettingOn(in: webView.configuration.preferences) }
+    var isTextExtractionEnabled: Bool {
+        SPIConfiguration.isTextExtractionSettingOn(in: webView.configuration.preferences, features: SPIFeatures.of(webView))
+    }
 
     /// The window the web view is in: the session's host window, or nil while the tab is hosted hidden. The NSEvent route
     /// needs it (ofs-5uz.3).
@@ -604,7 +607,8 @@ final class WebKitTab {
 
     /// The route the router would try first for `action` now; nil when no route can take it.
     func firstInputRoute(for action: PageAction) -> ActionRoute? {
-        inputRouter.plan(for: action, textExtractionEnabled: isTextExtractionEnabled, hostWindow: hostWindow).drivers.first?.route
+        inputRouter.plan(for: action, textExtractionEnabled: isTextExtractionEnabled, hostWindow: hostWindow,
+                         features: SPIFeatures.of(webView)).drivers.first?.route
     }
 
     /// The actionability cap (ofs-vhe.13, `ActionabilityLoop`); the session sets it from the engine's.
@@ -698,6 +702,7 @@ final class WebKitTab {
         javaScriptArguments[AgentScript.endKeyName] = call.key
         let source = AgentScript.wrapped(body)
         let commitsBefore = mainFrameCommits
+        let features = SPIFeatures.of(webView)
         webView.callAsyncJavaScript(ScriptSourceTap.sent(source), arguments: javaScriptArguments, in: nil, in: world.contentWorld) { [weak self] result in
             call.answered(result)
             self?.forgetAnswered(call)
@@ -709,7 +714,7 @@ final class WebKitTab {
                     $0.mainFrameCommits != commitsBefore || $0.navigationTracker.hasUncommittedLoad
                 } ?? false
                 let failure = AgentScript.failure(error, body: body, argumentNames: names, world: world, documentChanged: documentChanged,
-                                                  webKitMessage: SPIScriptErrors.exceptionMessage(of: error))
+                                                  webKitMessage: SPIScriptErrors.exceptionMessage(of: error, features: features))
                 run.answered(.failure(failure), lostDocument: AgentScript.lostItsDocument(failure, documentChanged: documentChanged))
             }
         }

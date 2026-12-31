@@ -60,9 +60,12 @@ final class NavigationTracker: ContentRuleListReportingDelegate {
     /// The navigation whose provisional load is current: response callbacks do not name one.
     private var provisional: Record?
 
-    init(tab: TabID, emit: @escaping EventSink) {
+    /// `features` is the SPI view of the tab's web view (`SPIFeatures.of`), which decides whether the rule list's reports
+    /// are heard.
+    init(tab: TabID, features: SPIFeatures = .processWide, emit: @escaping EventSink) {
         self.tab = tab
         self.emit = emit
+        super.init(features: features)
     }
 
     // MARK: Waiting

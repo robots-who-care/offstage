@@ -65,16 +65,18 @@ enum WebViewFactory {
 
     /// The configuration for one tab. Every tab gets its own, so no controller is shared.
     static func makeConfiguration(dataStore: WKWebsiteDataStore, startsMuted: Bool,
-                                  applicationName: String = SafariIdentity.applicationName) -> WKWebViewConfiguration {
+                                  applicationName: String = SafariIdentity.applicationName,
+                                  features: SPIFeatures = .processWide) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore
-        configure(configuration, startsMuted: startsMuted, applicationName: applicationName)
+        configure(configuration, startsMuted: startsMuted, applicationName: applicationName, features: features)
         return configuration
     }
 
     /// The per-tab settings, applied to a fresh configuration and to the copy WebKit hands over
     /// for a popup. Idempotent. The data store is left alone: a popup must keep its opener's.
-    private static func configure(_ configuration: WKWebViewConfiguration, startsMuted: Bool, applicationName: String) {
+    private static func configure(_ configuration: WKWebViewConfiguration, startsMuted: Bool, applicationName: String,
+                                  features: SPIFeatures) {
         configuration.userContentController = WKUserContentController()
         // The reader script in every frame from document start; frames it misses get it lazily
         // (`ReaderScript.call`). A popup's configuration comes through here too.
@@ -92,14 +94,14 @@ enum WebViewFactory {
         // outside Safari already; set here so it stays off whatever a later default is. requestFullscreen() then rejects.
         configuration.preferences.isElementFullscreenEnabled = false
         configuration.applicationNameForUserAgent = applicationName
-        PageAudioMuting.prepare(configuration, startsMuted: startsMuted)
+        PageAudioMuting.prepare(configuration, startsMuted: startsMuted, features: features)
         // No camera or microphone API at all, in tabs and popups alike: getUserMedia asks the system
         // (a TCC prompt) before the UI delegate can deny it (docs/architecture.md, "Page policies").
         // Without the SPI, WebKit's default (off outside Safari) stands, which
         // `PagePolicyTests.noCaptureAPI` checks.
-        try? SPIConfiguration.disableMediaDevices(in: configuration.preferences)
+        try? SPIConfiguration.disableMediaDevices(in: configuration.preferences, features: features)
         // Reading falls back to innerText when text extraction is unavailable.
-        try? SPIConfiguration.enableTextExtraction(in: configuration.preferences)
+        try? SPIConfiguration.enableTextExtraction(in: configuration.preferences, features: features)
     }
 
     /// The DOM paste gate's status as the factory reads it before each web view: the gate installed with the engine's
@@ -110,13 +112,14 @@ enum WebViewFactory {
     /// `ReadOnlyMode.prepare`), which must be in place before the first load.
     typealias Preparation = @MainActor (WKWebViewConfiguration) -> Void
 
-    /// A windowless web view with every per-view protection applied before its first load.
+    /// A windowless web view with every per-view protection applied before its first load. `features` is the SPI view its
+    /// guards read (the session's engine's, `SPIFeatures`), attached to the web view.
     static func makeWebView(dataStore: WKWebsiteDataStore, startsMuted: Bool,
                             domPasteGate: DOMPasteGateStatus = { DOMPasteRefusal.ensureInstalled() },
-                            prepare: Preparation = { _ in }) throws(EngineError) -> WKWebView {
-        let configuration = makeConfiguration(dataStore: dataStore, startsMuted: startsMuted)
+                            features: SPIFeatures = .processWide, prepare: Preparation = { _ in }) throws(EngineError) -> WKWebView {
+        let configuration = makeConfiguration(dataStore: dataStore, startsMuted: startsMuted, features: features)
         prepare(configuration)
-        return try makeWebView(configuration: configuration, startsMuted: startsMuted, domPasteGate: domPasteGate)
+        return try makeWebView(configuration: configuration, startsMuted: startsMuted, domPasteGate: domPasteGate, features: features)
     }
 
     /// The web view for a page-opened popup. `configuration` is the one WebKit passed to
@@ -125,11 +128,11 @@ enum WebViewFactory {
     /// tab apply before the popup's first load.
     static func makePopupWebView(configuration: WKWebViewConfiguration, startsMuted: Bool,
                                  domPasteGate: DOMPasteGateStatus = { DOMPasteRefusal.ensureInstalled() },
-                                 prepare: Preparation = { _ in }) throws(EngineError) -> WKWebView {
-        configure(configuration, startsMuted: startsMuted, applicationName: SafariIdentity.applicationName)
+                                 features: SPIFeatures = .processWide, prepare: Preparation = { _ in }) throws(EngineError) -> WKWebView {
+        configure(configuration, startsMuted: startsMuted, applicationName: SafariIdentity.applicationName, features: features)
         // After `configure`, which gave the popup a new user content controller.
         prepare(configuration)
-        return try makeWebView(configuration: configuration, startsMuted: startsMuted, domPasteGate: domPasteGate)
+        return try makeWebView(configuration: configuration, startsMuted: startsMuted, domPasteGate: domPasteGate, features: features)
     }
 
     /// A fresh web view to take over from `old` (the hosting switch, ofs-3jg.3). It is built from a copy of `old`'s
@@ -139,21 +142,22 @@ enum WebViewFactory {
     /// tab. The creation-time settings that decide whether a hidden page can be suspended are put back to WebKit's and the
     /// factory's before the view exists (`inactiveSchedulingPolicy` `.suspend`; hidden-page timer throttling and
     /// visibility-based process suppression on), since a flip on a loaded page does nothing to either
-    /// (the idle-transition spike). A view for live hosting gets timer throttling off instead.
+    /// (the idle-transition spike). A view for live hosting gets timer throttling off instead. It carries `old`'s SPI view.
     static func makeReplacementWebView(replacing old: WKWebView, startsMuted: Bool, hosting: HostingMode,
                                        domPasteGate: DOMPasteGateStatus, prepare: Preparation = { _ in }) throws(EngineError) -> WKWebView {
         let configuration = old.configuration
+        let features = SPIFeatures.of(old)
         configuration.preferences.inactiveSchedulingPolicy = .suspend
         switch hosting {
-        case .hidden: try? SPIConfiguration.setHiddenPageThrottling(true, in: configuration.preferences)
-        case .live: try? SPIConfiguration.setHiddenPageTimerThrottling(false, in: configuration.preferences)
+        case .hidden: try? SPIConfiguration.setHiddenPageThrottling(true, in: configuration.preferences, features: features)
+        case .live: try? SPIConfiguration.setHiddenPageTimerThrottling(false, in: configuration.preferences, features: features)
         }
         prepare(configuration)
-        return try makeWebView(configuration: configuration, startsMuted: startsMuted, domPasteGate: domPasteGate)
+        return try makeWebView(configuration: configuration, startsMuted: startsMuted, domPasteGate: domPasteGate, features: features)
     }
 
     private static func makeWebView(configuration: WKWebViewConfiguration, startsMuted: Bool,
-                                    domPasteGate: DOMPasteGateStatus) throws(EngineError) -> WKWebView {
+                                    domPasteGate: DOMPasteGateStatus, features: SPIFeatures) throws(EngineError) -> WKWebView {
         // No page may reach the system clipboard (ofs-vhe.32): the gate goes in before the first web view, process-wide,
         // and without it no web view is made.
         let clipboardGate = ClipboardCapture.shared.ensureInstalled()
@@ -171,6 +175,8 @@ enum WebViewFactory {
         // correction from the Mac's settings. Idempotent and process-wide.
         TextSubstitution.disableForProcess()
         let webView = WKWebView(frame: CGRect(origin: .zero, size: viewportSize), configuration: configuration)
+        // First, so every guard on the view reads the engine's SPI view from here on.
+        features.attach(to: webView)
         try PageAudioMuting.apply(startsMuted, to: webView)
         BeepAttribution.track(webView)
         NativePopupSuppression.install(on: webView)

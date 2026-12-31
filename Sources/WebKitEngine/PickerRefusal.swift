@@ -14,7 +14,7 @@ enum PickerRefusal {
     /// and the menu gate is unavailable. Hover, fill and keys with nothing focused on a select pass.
     /// The refusal is an answer: the input router never retries it on another route (ofs-vhe.10).
     static func check(_ action: PageAction, in webView: WKWebView) async throws(EngineError) {
-        guard let detail = NativePopupSuppression.menuRefusalDetail else { return }
+        guard let detail = NativePopupSuppression.menuRefusalDetail(for: webView) else { return }
         guard let probe = probe(for: action) else { return }
         guard await opensSelectMenu(probe, in: webView) else { return }
         throw .capabilityUnavailable(detail, gap: .menuGate)

@@ -115,7 +115,7 @@ enum ReaderScript {
         } catch {
             throw EngineError(error)
         }
-        return try outcome.value(pageHiddenToken: pageHiddenToken)
+        return try outcome.value(pageHiddenToken: pageHiddenToken, features: SPIFeatures.of(webView))
     }
 
     /// A fresh page-hidden token for one call: 128 random bits, as hex.
@@ -132,7 +132,7 @@ private struct ScriptOutcome: @unchecked Sendable {
     init(_ result: Result<Any, any Error>) { self.result = result }
 
     @MainActor
-    func value(pageHiddenToken: String) throws(EngineError) -> Any? {
+    func value(pageHiddenToken: String, features: SPIFeatures) throws(EngineError) -> Any? {
         switch result {
         case .success(let value):
             // The frame's document went away while a promise was pending (`ReaderScript.pageHideRace`): another document.
@@ -146,7 +146,7 @@ private struct ScriptOutcome: @unchecked Sendable {
             if nsError.domain == WKErrorDomain, nsError.code == WKError.Code.javaScriptInvalidFrameTarget.rawValue {
                 throw .scriptFailed(ReaderScript.frameGoneMessage)
             }
-            let message = SPIScriptErrors.exceptionMessage(of: error) ?? error.localizedDescription
+            let message = SPIScriptErrors.exceptionMessage(of: error, features: features) ?? error.localizedDescription
             throw .scriptFailed(message)
         }
     }

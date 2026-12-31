@@ -42,12 +42,13 @@ enum NodeIdentity {
     static func check(_ handle: WKJSHandle, is uid: String, crossOriginFrame: WKFrameInfo? = nil, in webView: WKWebView,
                       timeout: Duration = .seconds(3)) async throws(EngineError) -> Verdict {
         let frames = crossOriginFrame.map { [$0] } ?? []
-        if !frames.isEmpty, !SPIRegistry.isUsable(.frameExtraction) { return .unavailable }
-        let tags = SPIRegistry.isUsable(.clientAttributes)
+        let features = SPIFeatures.of(webView)
+        if !frames.isEmpty, !features.isUsable(.frameExtraction) { return .unavailable }
+        let tags = features.isUsable(.clientAttributes)
         let tag = UUID().uuidString
         let attributes = tags ? [ExtractionClientAttribute(name: attributeName, value: tag, node: handle)] : []
         let request = ReaderBridge.extractionRequest
-        if SPIRegistry.isUsable(.targetNode) {
+        if features.isUsable(.targetNode) {
             let targeted = try await extract(request, frames: frames, attributes: attributes, target: handle, in: webView, timeout: timeout)
             if tags {
                 if let own = node(taggedWith: tag, in: targeted)?.uid { return matches(own, uid) ? .same : .different(found: own) }

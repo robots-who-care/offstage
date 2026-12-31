@@ -36,7 +36,8 @@ struct InputRouteContext {
     /// the extraction call: with only the extraction's `WKWebView` selector missing the setting stays on and the SPI route
     /// stays open (ofs-xqd.23; `SPIConfiguration.isTextExtractionSettingOn`).
     var textExtractionEnabled: Bool
-    /// The capability record: `SPIRegistry` in the product, one engine's own in tests.
+    /// The capability record: `SPIRegistry` in the product, one engine's own in tests, each with the tab's web view's SPI
+    /// view (`SPIFeatures`).
     var isUsable: @MainActor (SPIFeature) -> Bool
     /// The window the tab's web view is in: the live host window, or nil for a tab hosted hidden (the NSEvent route needs
     /// the former, ofs-5uz.3).
@@ -159,8 +160,13 @@ struct InputRouter {
         var routes: [ActionRoute] { drivers.map { $0.route } }
     }
 
-    func plan(for action: PageAction, textExtractionEnabled: Bool, hostWindow: NSWindow? = nil) -> Plan {
-        let context = InputRouteContext(textExtractionEnabled: textExtractionEnabled, isUsable: isUsable, hostWindow: hostWindow)
+    /// `features` is the tab's web view's SPI view (`SPIFeatures.of`): a feature counts as usable when the router's record
+    /// and that view both say so, so an engine whose view lacks one rules its route out as a process without it would.
+    func plan(for action: PageAction, textExtractionEnabled: Bool, hostWindow: NSWindow? = nil,
+              features: SPIFeatures = .processWide) -> Plan {
+        let isUsable = isUsable
+        let context = InputRouteContext(textExtractionEnabled: textExtractionEnabled,
+                                        isUsable: { isUsable($0) && features.isUsable($0) }, hostWindow: hostWindow)
         let candidates: [ActionRoute] = switch mode {
         case .automatic: drivers.map { $0.route }
         case .only(let route): [route]
@@ -182,7 +188,8 @@ struct InputRouter {
     func perform(_ action: PageAction, in tab: WebKitTab, sensitivity: ActionSensitivity,
                  redact: @escaping @Sendable (String) -> String, timeout: Duration,
                  attempt: InputAttempt) async throws(EngineError) -> ActionOutcome {
-        let plan = plan(for: action, textExtractionEnabled: tab.isTextExtractionEnabled, hostWindow: tab.hostWindow)
+        let plan = plan(for: action, textExtractionEnabled: tab.isTextExtractionEnabled, hostWindow: tab.hostWindow,
+                        features: SPIFeatures.of(tab.webView))
         guard !plan.drivers.isEmpty else { throw Self.noRoute(for: action, ruledOut: plan.ruledOut) }
         attempt.faults = faults
         let deadline = ContinuousClock.now + timeout

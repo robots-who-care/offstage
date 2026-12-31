@@ -134,3 +134,10 @@ def idle_hosting_switch(ctx):
 
 # None: listed, not written yet (the runner reports it as unimplemented).
 CASES = {"idle-suspend": None, "idle-unload-restore": None, "idle-hosting-switch": idle_hosting_switch}
+
+# How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
+# the pages of the sessions it starts, "app-global: <why>" when it must run alone.
+SCOPES = {
+    "idle-hosting-switch": ("app-global: holds a live page to 55 frames a second and records the app's process footprints, "
+                            "which other sessions' load would change"),
+}

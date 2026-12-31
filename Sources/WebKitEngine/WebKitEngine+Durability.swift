@@ -96,7 +96,7 @@ extension WebKitEngine {
             let askedAt = clock.now
             pending.sessions.insert(id)
             do {
-                try SPIConfiguration.startCookieFlush(of: session.dataStore) { [weak session] in
+                try SPIConfiguration.startCookieFlush(of: session.dataStore, features: session.spiFeatures) { [weak session] in
                     let confirm: @MainActor @Sendable () -> Void = {
                         session?.noteCookieFlush(askedAt: askedAt)
                         pending.sessions.remove(id)
@@ -135,7 +135,7 @@ extension WebKitEngine {
         guard session.isPersistent, session.hasUnflushedCookieActivity, isCookieFlushUsable() else { return nil }
         let askedAt = ContinuousClock.now
         do {
-            try await SPIConfiguration.flushCookiesToDisk(of: session.dataStore, timeout: timeout)
+            try await SPIConfiguration.flushCookiesToDisk(of: session.dataStore, timeout: timeout, features: session.spiFeatures)
             session.noteCookieFlush(askedAt: askedAt)
             return nil
         } catch {
