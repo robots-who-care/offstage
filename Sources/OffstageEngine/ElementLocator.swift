@@ -252,11 +252,15 @@ public struct TargetNotFound: Sendable, Equatable {
     public let reason: Reason
     /// What the read left out (nothing there could match); nil when it was complete.
     public let incompleteRead: IncompleteRead?
+    /// The rendering a hidden page waits on, so the target may come once it renders, when the engine could not make the
+    /// tab live for it (`RenderingWait.stayedHiddenBecause`, ofs-57v.15); nil otherwise.
+    public var renderingWait: RenderingWait?
 
-    public init(locator: ElementLocator, reason: Reason, incompleteRead: IncompleteRead? = nil) {
+    public init(locator: ElementLocator, reason: Reason, incompleteRead: IncompleteRead? = nil, renderingWait: RenderingWait? = nil) {
         self.locator = locator
         self.reason = reason
         self.incompleteRead = incompleteRead
+        self.renderingWait = renderingWait
     }
 }
 

@@ -15,7 +15,9 @@
                  (the key reaches the target unless something cancels it)
     swap         the input handler replaces the field with a new one under another id and name, focused, with the value: a
                  different field, not a copy, so typing into it is no longer typing into the field the fill targeted
-  window.__th: { reset(), value(name), events(name), point(name) }; each field's input events are counted. Nothing is submitted.
+  window.__th: { reset(), value(name), events(name), point(name), blips() }; each field's input events are counted, and blips()
+  gives how long each focus-blip blur lasted, in ms, until the field took the focus back (one still going: until now).
+  Nothing is submitted.
 -->
 <form id="form" onsubmit="return false" autocomplete="off">
   <div id="slot-plain"><input id="plain" name="plain" aria-label="Plain field" autocomplete="off"></div>
@@ -33,6 +35,8 @@
 const counts = {};
 const field = name => (name === 'swap' ? document.querySelector('[data-field="swap"]') : document.getElementById(name));
 let swaps = 0;
+const blips = [];
+let blurredSince = null;
 const count = name => { counts[name] = (counts[name] || 0) + 1; };
 const setAgain = el => { const v = el.value; el.value = ''; el.value = v; };
 
@@ -76,7 +80,12 @@ const wiring = {
   }),
   'focus-blip': el => el.addEventListener('input', () => {
     count('focus-blip');
-    setTimeout(() => { el.blur(); setTimeout(() => el.focus(), 10); }, 0);
+    setTimeout(() => {
+      el.blur();
+      const blurred = performance.now();
+      blurredSince = blurred;
+      setTimeout(() => { el.focus(); blurredSince = null; blips.push(performance.now() - blurred); }, 10);
+    }, 0);
   }),
   stale: el => el.addEventListener('input', () => {
     count('stale');
@@ -116,11 +125,14 @@ window.__th = {
     for (const name of Object.keys(wiring)) { field(name).value = ''; counts[name] = 0; }
     field('bounce').resetKeys();
     document.getElementById('bounce-target').value = '';
+    blips.length = 0;
+    blurredSince = null;
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     return true;
   },
   value: name => field(name).value,
   events: name => counts[name] || 0,
+  blips: () => blurredSince === null ? blips.slice() : blips.concat([performance.now() - blurredSince]),
   /** The field's center in viewport CSS pixels. */
   point(name) { const r = field(name).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; },
 };

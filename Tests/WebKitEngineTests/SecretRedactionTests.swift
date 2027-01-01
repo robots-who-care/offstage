@@ -181,25 +181,31 @@ struct SecretRedactionTests {
 
         // This process's unified log since the test began: a line of our own is found (the store is readable), the value
         // in none of its spellings. Debug lines are not stored, so they are not read here; the e2e check reads the app's.
-        let messages = try await Self.logLines(since: started)
-        #expect(messages.contains { $0.contains(marker) }, "the log store did not give back this process's own line (\(messages.count) lines)")
-        let logged = messages.filter { message in ToolReply.spellings(of: value).contains { message.contains($0) } }.count
-        #expect(logged == 0, "\(logged) of \(messages.count) log lines hold a spelling of the value")
+        let log = try await Self.scanLog(since: started, marker: marker, spellings: ToolReply.spellings(of: value))
+        #expect(log.markerFound, "the log store did not give back this process's own line (\(log.lines) lines)")
+        #expect(log.holdingValue == 0, "\(log.holdingValue) of \(log.lines) log lines hold a spelling of the value")
     }
 
-    /// This process's unified log lines since `date`, read off the main actor: in a full run the store takes seconds to
-    /// read, and the page tests running alongside need the main thread for WebKit's callbacks and their timing.
-    nonisolated static func logLines(since date: Date) async throws -> [String] {
+    /// This process's unified log since `date`, read and searched off the main actor: how many lines, whether one holds
+    /// `marker`, and how many hold any of `spellings`. In a full run the store holds every test's lines: reading it takes
+    /// seconds, and so does searching it (8.85 s on the main actor in one run, which stalled every page test in the
+    /// process: the opt-in stall recorder's samples, `MainThreadStalls.swift`), and the page tests running alongside need
+    /// the main thread for WebKit's callbacks and their timing.
+    nonisolated static func scanLog(since date: Date, marker: String, spellings: [String]) async throws
+        -> (lines: Int, markerFound: Bool, holdingValue: Int) {
         try await Task.detached {
             let store = try OSLogStore(scope: .currentProcessIdentifier)
-            return try store.getEntries(at: store.position(date: date)).compactMap { ($0 as? OSLogEntryLog)?.composedMessage }
+            let messages = try store.getEntries(at: store.position(date: date)).compactMap { ($0 as? OSLogEntryLog)?.composedMessage }
+            let holding = messages.filter { message in spellings.contains { message.contains($0) } }.count
+            return (messages.count, messages.contains { $0.contains(marker) }, holding)
         }.value
     }
 
-    /// Off the main actor, like the other scans of the sources: the scan takes seconds, and the page tests that run
-    /// alongside it need the main thread for WebKit's callbacks and their timing.
+    /// Off the main actor (`@concurrent`), like the other scans of the sources: the scan takes seconds (3.4 s measured in a
+    /// full run), and the page tests that run alongside it need the main thread for WebKit's callbacks and their timing. A
+    /// synchronous `nonisolated` test in this `@MainActor` suite still runs on the main thread.
     @Test("no log call in the sources interpolates or passes a revealed secret, a SecretValue or a password")
-    nonisolated func noLogInterpolatesASecret() throws {
+    @concurrent nonisolated func noLogInterpolatesASecret() async throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "Sources")
         var offenders: [String] = []
@@ -224,8 +230,9 @@ struct SecretRedactionTests {
         #expect(offenders.isEmpty, "log calls interpolating or passing a secret-like name: \(offenders)")
     }
 
+    /// Off the main actor too: each case runs the scan's regular expressions.
     @Test("the log-call scan flags a secret in the app's log calls, across lines and nested interpolations, and not in comments or literal text")
-    nonisolated func logScanControls() {
+    @concurrent nonisolated func logScanControls() async {
         let flagged = [
             #"HostLog.credentials.info("\(password)")"#,
             #"HostLog.host.error("resolve failed for \(request.item): \(String(describing: value.revealedString()))")"#,

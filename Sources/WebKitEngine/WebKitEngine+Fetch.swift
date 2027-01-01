@@ -74,13 +74,15 @@ extension WebKitTab {
     /// The request as the page's own `fetch` would make it, from `WebViewFactory.agentWorld` (`PageFetch.source`): the
     /// page's cookies go with it (`credentials: 'same-origin'`, so none follow a redirect to another origin), redirects are
     /// followed as a browser follows them, and the body is read up to the request's limit. The page's script cannot see
-    /// the call or replace that world's `fetch`.
+    /// the call or replace that world's `fetch`. A replayed `Authorization` header goes with the other headers.
     func fetchFromPage(_ request: FetchRequest, timeout: Duration) async throws(EngineError) -> FetchResponse {
         let deadline = max(1_000, Int(timeout.components.seconds) * 1_000 - 1_000)
+        // A replayed Authorization header (the requests tool's re-fetch, ofs-5uz.35) goes as an argument, never in the source.
+        let authorization = request.replayedAuthorization.map { [["Authorization", $0]] } ?? []
         let arguments: [String: Any] = [
             "url": request.url.absoluteString,
             "method": request.method,
-            "headers": request.headers.map { [$0.name, $0.value] },
+            "headers": request.headers.map { [$0.name, $0.value] } + authorization,
             "body": request.body.map { $0.base64EncodedString() as Any } ?? NSNull(),
             "limit": request.maximumBodyBytes,
             "deadline": deadline,

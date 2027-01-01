@@ -45,6 +45,19 @@ struct TypingHandlerTests {
         return value
     }
 
+    /// For an entry that ended because the focus left the field: the longest the focus-blip field's page kept the focus
+    /// away (the fixture's own record, `__th.blips()`, in ms) when that was past the entry's `focusReturnWait`, else nil.
+    /// The page means to take the focus back 10 ms after each blur, but its timer is the web process's, and under load
+    /// it fired late enough that the entry, rightly, reported the focus as having left (ofs-w0s: 16 of 31 keys, in a full
+    /// run, passing alone). Such a run shows nothing about the value arriving whole, so the caller types it again; an
+    /// entry that gave up on a blur the page ended in time still fails.
+    private func focusAwayPastTheWait(_ rig: HostingModeRig, _ outcome: ActionOutcome) async throws -> Int? {
+        guard case .focusLeft? = outcome.textEntry?.mismatch?.cause else { return nil }
+        let blips = (try await rig.page("return window.__th.blips()") as? [NSNumber] ?? []).map(\.doubleValue)
+        guard let longest = blips.max(), longest >= Double(MainActorLag.milliseconds(ReaderBridge.focusReturnWait)) else { return nil }
+        return Int(longest.rounded())
+    }
+
     @Test("per key and automatic: the value arrives whole and verified into fields that reformat, debounce, move the caret, re-render (in the handler or on a timer) or lose the focus for a moment",
           .runLimit(.minutes(3)))
     func arrivesWhole() async throws {
@@ -54,11 +67,21 @@ struct TypingHandlerTests {
         for (id, label) in fields {
             for entry in [TextEntryMode.perKey, .automatic] {
                 for run in 1...2 {
-                    _ = try await rig.page("return window.__th.reset()")
-                    let outcome = try await fill(rig, label, Self.value, entry: entry)
-                    let shown = try await settled(rig, id, expected: Self.value)
-                    #expect(outcome.textEntry?.verified == true && shown == Self.value,
-                            "\(id) \(entry.rawValue) run \(run): shown \(shown.count) characters, \(String(describing: outcome.textEntry)), \(outcome.summary ?? "nil")")
+                    var attempt = 1
+                    while true {
+                        _ = try await rig.page("return window.__th.reset()")
+                        let outcome = try await fill(rig, label, Self.value, entry: entry)
+                        let shown = try await settled(rig, id, expected: Self.value)
+                        if id == "focus-blip", attempt < 3, let away = try await focusAwayPastTheWait(rig, outcome) {
+                            print("TYPING-RECORD focus-blip \(entry.rawValue) run \(run) attempt \(attempt): the page kept the focus away "
+                                + "\(away) ms, past the \(ReaderBridge.focusReturnWait) the entry waits; typed again")
+                            attempt += 1
+                            continue
+                        }
+                        #expect(outcome.textEntry?.verified == true && shown == Self.value,
+                                "\(id) \(entry.rawValue) run \(run): shown \(shown.count) characters, \(String(describing: outcome.textEntry)), \(outcome.summary ?? "nil")")
+                        break
+                    }
                 }
             }
         }

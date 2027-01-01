@@ -13,6 +13,8 @@
 #     before the run's start to one after its end, as whole numbers (not inside a longer number or a decimal). In a log
 #     line a code counts only from the period before its own to the one after it, by the line's own time;
 #   - the fixture server's session cookie value (harness/fixtures/server.py, SESSION);
+#   - the fixture server's bearer token (TOKEN), which pages send in an Authorization header that the requests tool sends
+#     again (ofs-5uz.35), in the record and in the app's and its WebKit processes' log lines;
 #   - the summaries WebKit's interaction SPI gives that quote what was typed: "is not a valid key", "fell back to typing
 #     each character" (a key press of a text that is no key name) and "Inserted text into" (text input).
 #

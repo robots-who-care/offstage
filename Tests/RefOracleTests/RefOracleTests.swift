@@ -99,6 +99,10 @@ struct RefOracleTests {
         let notLive = RefOracle.failure(of: .capabilityUnavailable("no input route can click here, so nothing was sent (nsevent: hidden)",
                                                                     gap: .noInputRoute))
         #expect(notLive.outcome == .unresolved && notLive.cause == "action: no input route" && notLive.note?.contains("nsevent: hidden") == true)
+        // The NSEvent route refused while a session window is shown to the person: nothing about the ref (ofs-i77).
+        let revealed = RefOracle.failure(of: .capabilityUnavailable("1 session window is revealed to the person, so no NSEvent is injected",
+                                                                    gap: .sessionRevealed))
+        #expect(revealed.outcome == .unresolved && revealed.cause == "action: session revealed" && revealed.note?.contains("revealed") == true)
         let clipped = RefOracle.failure(of: .targetRefused("e9", reason: .clipped(by: cover)))
         #expect(clipped.outcome == .unresolved && clipped.cause == "action: refused (clipped)" && clipped.refusal == nil)
         let menuGate = RefOracle.failure(of: .capabilityUnavailable("no menu gate", gap: .menuGate))

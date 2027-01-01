@@ -66,6 +66,16 @@ public enum ProfileIdentity: Codable, Hashable, Sendable {
         case .folder(let key): FolderProfileName.name(forKey: key)
         }
     }
+
+    /// The project folder a folder profile is named for, as `shownName` has it without the id suffix (`site` of
+    /// `site~3f9a2c1d5e6b`), which holds no path; nil for a profile a person named. What the menu's saved-logins item
+    /// names (ofs-1cv), never the id.
+    public var folderName: String? {
+        switch self {
+        case .named: nil
+        case .folder(let key): FolderProfileName.readable(key.split(separator: "/").last.map(String.init) ?? "")
+        }
+    }
 }
 
 /// The profile a session uses.

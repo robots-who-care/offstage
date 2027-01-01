@@ -48,9 +48,12 @@ enum CookieStoreFiles {
         "not on disk; looked for store \(profile.uuidString.lowercased()) under \(storeRoots.map(\.path))"
     }
 
-    /// Deletes the store through WebKit, then its folder if WebKit left it (it refuses a store a live web view uses).
+    /// Deletes the store through WebKit, then its folder if WebKit left it (it refuses a store a live web view uses). The
+    /// folder is deleted off the main actor: under other worktrees' load the deletion held it for 0.79 s (the opt-in stall
+    /// recorder, `MainThreadStalls.swift`), and the page tests running alongside need it.
     static func remove(_ profile: UUID) async {
         try? await PersistentStoreRemoval.remove(profile: profile)
-        if let folder = storeFolder(profile) { try? FileManager.default.removeItem(at: folder) }
+        guard let folder = storeFolder(profile) else { return }
+        await Task.detached { try? FileManager.default.removeItem(at: folder) }.value
     }
 }

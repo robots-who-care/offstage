@@ -25,6 +25,7 @@ public enum StatusRenderer {
         lines += app.iconReasons.map { "  icon reason: \($0)" }
         let active = app.counters.filter { $0.value != 0 }.sorted { $0.key < $1.key }
         lines.append("Invisibility counters: " + (active.isEmpty ? "all zero" : active.map { "\($0.key) \($0.value)" }.joined(separator: ", ")))
+        if let isActive = app.isActive { lines.append("App active: " + (isActive ? "yes" : "no")) }
         let suppressed = app.suppression.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
         lines.append("Suppressed: " + suppressed.joined(separator: ", "))
         if let credentials = app.credentials {
@@ -34,7 +35,20 @@ public enum StatusRenderer {
         if let reveal = app.reveal { lines.append(revealLine(reveal)) }
         if let statusItem = app.statusItem { lines.append(statusItemLine(statusItem)) }
         if let passkeys = app.passkeys { lines.append(passkeysLine(passkeys)) }
+        if let notifications = app.notifications { lines.append(notificationsLine(notifications)) }
         return lines
+    }
+
+    /// The notifications of the waits on the person (ofs-ml8.5): whether they post, the permission and the waits now.
+    static func notificationsLine(_ status: NotificationsStatus) -> String {
+        let posting = switch status.posting {
+        case "off_for_tests": "off for a test run"
+        case "unavailable": "unavailable"
+        default: "on"
+        }
+        let asked = status.authorizationRequested ? ", asked this run" : ""
+        return "Notifications: \(posting), permission \(status.authorization.replacingOccurrences(of: "_", with: " "))\(asked); "
+            + "\(status.waits.count) wait(s) on the person now, \(status.posted) posted since launch"
     }
 
     /// The agent's stored passkeys per site (ofs-0y0.19): counts only.
@@ -118,6 +132,10 @@ public enum StatusRenderer {
         }
         if let off = session.savedLoginsOff { lines.append("  saved logins: none (\(Self.savedLoginsOffWords(off)))") }
         if let peers = session.profilePeers { lines.append("  shares its profile with: \(peers.joined(separator: ", "))") }
+        if let offers = session.savedLoginsOffers, !offers.isEmpty {
+            let folders = offers.map { "\($0.folder) (\($0.profile))" }.joined(separator: ", ")
+            lines.append("  saved logins offer: from \(folders), waiting for the person in the status menu")
+        }
         let calls = session.toolCalls.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
         lines.append("  tool calls: \(session.toolCallsTotal)" + (calls.isEmpty ? "" : " (\(calls))"))
         let modes = Dictionary(session.toolCallsByMode.values.flatMap { $0 }, uniquingKeysWith: +)

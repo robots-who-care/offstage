@@ -180,6 +180,9 @@ struct ReadToolTests {
             "; the page has 1 animation waiting to end, so what it shows"))
         #expect(RenderingWaitReply.line(for: RenderingWait(framesAsked: 3, heldAnimations: 2)).contains(
             "; the page asked for 3 animation frames and has 2 animations waiting to end, so what it shows"))
+        // A tab the engine could not make live (ofs-57v.15): the line ends with why.
+        #expect(RenderingWaitReply.line(for: RenderingWait(framesAsked: 1, heldAnimations: 0, stayedHiddenBecause: "the tab closed"))
+            == line + "; Offstage could not make the tab live for it: the tab closed")
 
         await rig.engine.serve(PageEngine.Page(url: URL(string: "https://a.test/two")!, title: "Two", text: "plain"))
         try await rig.open("https://a.test/two")

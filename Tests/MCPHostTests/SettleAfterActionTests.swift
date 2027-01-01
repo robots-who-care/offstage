@@ -187,6 +187,19 @@ struct SettleAfterActionTests {
 
     // MARK: In the reply
 
+    @Test("a settle on a hidden page that waits on rendering, whose tab the engine could not make live (ofs-57v.15): the rendering line follows the settle line, with why")
+    func stayedHidden() {
+        var outcome = SettleOutcome(reason: nil, request: Self.request, met: Self.request.signals, elapsed: .milliseconds(700))
+        outcome.renderingWait = RenderingWait(framesAsked: 1, heldAnimations: 0, stayedHiddenBecause: "the tab closed")
+        let reply = ToolReply.action("Clicked.", url: "https://a.test/one", title: "One", pageChanged: true, input: .spi).withSettle(.success(outcome))
+        #expect(reply.details.suffix(2) == ["settled in 700 ms", RenderingWaitReply.line(for: outcome.renderingWait!)])
+        #expect(reply.details.last?.hasSuffix("; Offstage could not make the tab live for it: the tab closed") == true)
+        #expect(!reply.isError)
+        outcome.renderingWait = nil
+        #expect(ToolReply.action("Clicked.", url: nil, title: nil, pageChanged: false, input: .spi).withSettle(.success(outcome)).details
+            == ["settled in 700 ms"])
+    }
+
     @Test("the line goes last among the details, after pageChanged and the input line and before the notices, never in the untrusted block")
     func placement() {
         let outcome = SettleOutcome(reason: nil, request: Self.request, met: Self.request.signals, elapsed: .milliseconds(700))

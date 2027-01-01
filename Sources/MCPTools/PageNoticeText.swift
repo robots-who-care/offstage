@@ -139,6 +139,33 @@ public enum PageNoticeText {
             return ReplyNotice(line: "The page \(place) was loaded again: the page's navigation had cut off the first run of your "
                 + "repeatable script, and that run's call was still open in the old document \(seconds) s after the navigation "
                 + "and " + reloadedTail)
+        case .wentLive(let live):
+            return wentLive(live, actingOn: tab)
+        }
+    }
+
+    // MARK: Going live on demand (ofs-57v.15)
+
+    /// A hidden tab Offstage made live on its own, in place. Offstage's words only: the counts, and a listed host by its
+    /// entry in Offstage's own list, never page text.
+    static func wentLive(_ live: LiveOnDemand, actingOn tab: TabID?) -> ReplyNotice {
+        let subject = live.tab == tab ? "This tab" : "Tab \(live.tab)"
+        let inPlace = "in place (the same page, nothing loaded again; its window stays off every display and is never shown)"
+        switch live.cause {
+        case .renderingWait(let wait):
+            let then = switch live.trigger {
+            case .read: "read it again"
+            case .wait: "went on waiting"
+            case .action: "tried the action again"
+            case .settle, .load: "let it settle again"
+            }
+            return ReplyNotice(line: "\(subject) went live: it was hidden, and its page \(wait.waitedOn), which a hidden tab never "
+                + "runs, so Offstage made it live \(inPlace) and \(then). It stays live while its pages are on this host, and goes "
+                + "back to hidden when it loads a page on another.")
+        case .stallingHost(let host):
+            return ReplyNotice(line: "\(subject) went live as it loaded a page on \(host), which Offstage lists as a site whose "
+                + "pages stall in a hidden tab: \(inPlace). It stays live while its pages are on a listed host, and goes back "
+                + "to hidden when it loads a page on another.")
         }
     }
 

@@ -12,8 +12,11 @@ import Synchronization
 /// Routes: `/page` (a page); `/login?name=<n>` (a page that sets the HttpOnly cookie `<n>` to the server's secret for it);
 /// `/whoami` (JSON: the host, method, cookie names, the names whose value was the secret, the body's size and type, and
 /// the `X-Fx-Test` header); `/redirect?to=<address>[&status=<3xx>]`; `/big?bytes=<n>` (text); `/binary` (bytes with a NUL);
-/// `/token` (a JSON token field, an `X-Auth-Token` header and a `Set-Cookie`, all holding `tokenValue`); `/slow?ms=<n>`; and
-/// any page given to `start` by path (the requests tool's fixtures, ofs-xqd.3).
+/// `/token` (a JSON token field, an `X-Auth-Token` header and a `Set-Cookie`, all holding `tokenValue`); `/slow?ms=<n>`;
+/// `/held?gate=<name>` (answered once the test calls `open(gate:)`, or after 30 s); `/bearer` (an API that wants
+/// `Authorization: Bearer <bearerToken>`: 401 without it, and with it text that echoes the token and the `X-Fx-Client`
+/// header, for the requests tool's header replay, ofs-5uz.35); and any page given to `start` by path (the requests tool's
+/// fixtures, ofs-xqd.3).
 final class FetchServer: Sendable {
     /// One request as the server saw it. Never a cookie value.
     struct Seen: Sendable, Equatable {
@@ -28,10 +31,15 @@ final class FetchServer: Sendable {
         var bodyLength: Int
         /// The query, as sent.
         var query: String = ""
+        /// Every header, by lowercased name (repeated ones joined with "; "), cookies and credentials included: the tests
+        /// that send them compare them, and nothing here is printed but by a test that fails.
+        var headers: [String: String] = [:]
     }
 
     private let listener: NWListener
     private let log = Mutex<[Seen]>([])
+    /// `/held` answers waiting for their gate, by gate name; a gate opened before its request came answers it at once.
+    private let gates = Mutex<(waiting: [String: [@Sendable () -> Void]], open: Set<String>)>(([:], []))
     let port: UInt16
     /// The value each cookie name gets from `/login`, chosen at random per server.
     let secrets: [String: String]
@@ -39,17 +47,33 @@ final class FetchServer: Sendable {
     let tokenValue: String
     /// HTML pages by path, served with status 200.
     let pages: [String: String]
+    /// The bearer token `/bearer` wants.
+    let bearerToken: String
 
     var seen: [Seen] { log.withLock { $0 } }
 
-    static func start(cookieNames: [String], pages: [String: String] = [:]) async throws -> FetchServer {
+    /// Answers every `/held` request for `gate`, and any that comes later.
+    func open(gate: String) {
+        let answers = gates.withLock { state in
+            state.open.insert(gate)
+            return state.waiting.removeValue(forKey: gate) ?? []
+        }
+        answers.forEach { $0() }
+    }
+
+    static func start(cookieNames: [String], pages: [String: String] = [:],
+                      bearerToken: String = "fxbearer" + UUID().uuidString.replacingOccurrences(of: "-", with: "")) async throws -> FetchServer {
         var attempt = 0
         while true {
-            do { return try await open(cookieNames: cookieNames, pages: pages) } catch where attempt < 4 { attempt += 1 }
+            do {
+                return try await open(cookieNames: cookieNames, pages: pages, bearerToken: bearerToken)
+            } catch where attempt < 4 {
+                attempt += 1
+            }
         }
     }
 
-    private static func open(cookieNames: [String], pages: [String: String]) async throws -> FetchServer {
+    private static func open(cookieNames: [String], pages: [String: String], bearerToken: String) async throws -> FetchServer {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         let listener = try NWListener(using: parameters)
@@ -69,15 +93,18 @@ final class FetchServer: Sendable {
         }
         let secrets = Dictionary(uniqueKeysWithValues: cookieNames.map { ($0, "fxsecret" + UUID().uuidString.replacingOccurrences(of: "-", with: "")) })
         return FetchServer(listener: listener, port: port, secrets: secrets,
-                           tokenValue: "fxtoken" + UUID().uuidString.replacingOccurrences(of: "-", with: ""), pages: pages)
+                           tokenValue: "fxtoken" + UUID().uuidString.replacingOccurrences(of: "-", with: ""), pages: pages,
+                           bearerToken: bearerToken)
     }
 
-    private init(listener: NWListener, port: UInt16, secrets: [String: String], tokenValue: String, pages: [String: String]) {
+    private init(listener: NWListener, port: UInt16, secrets: [String: String], tokenValue: String, pages: [String: String],
+                 bearerToken: String) {
         self.listener = listener
         self.port = port
         self.secrets = secrets
         self.tokenValue = tokenValue
         self.pages = pages
+        self.bearerToken = bearerToken
         listener.newConnectionHandler = { [weak self] connection in self?.serve(connection) }
     }
 
@@ -138,9 +165,10 @@ final class FetchServer: Sendable {
         }
         let seen = Seen(host: fields["host"] ?? "", method: method, path: path, cookieNames: cookies.map(\.0).sorted(),
                         validNames: cookies.filter { secrets[$0.0] == $0.1 }.map(\.0).sorted(), contentType: fields["content-type"],
-                        testHeader: fields["x-fx-test"], bodyLength: body.count, query: components?.percentEncodedQuery ?? "")
+                        testHeader: fields["x-fx-test"], bodyLength: body.count, query: components?.percentEncodedQuery ?? "",
+                        headers: fields)
         log.withLock { $0.append(seen) }
-        let send = { (response: Data) in
+        let send: @Sendable (Data) -> Void = { (response: Data) in
             connection.send(content: response, contentContext: .finalMessage, isComplete: true,
                             completion: .contentProcessed { _ in connection.cancel() })
         }
@@ -149,6 +177,21 @@ final class FetchServer: Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(milliseconds)) {
                 send(Self.response(200, type: "text/plain", body: Data("slow".utf8)))
             }
+            return
+        }
+        if path == "/held" {
+            let gate = query["gate"] ?? ""
+            let answered = Mutex(false)
+            let answer: @Sendable () -> Void = {
+                guard answered.withLock({ done in defer { done = true }; return !done }) else { return }
+                send(Self.response(200, type: "text/plain", body: Data("held".utf8)))
+            }
+            let isOpen = gates.withLock { state in
+                if state.open.contains(gate) { return true }
+                state.waiting[gate, default: []].append(answer)
+                return false
+            }
+            if isOpen { answer() } else { DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(30), execute: answer) }
             return
         }
         send(response(path: path, query: query, seen: seen))
@@ -178,6 +221,14 @@ final class FetchServer: Sendable {
             var body = Data(capacity: count)
             while body.count < count { body.append(line.prefix(count - body.count)) }
             return Self.response(200, type: "text/plain; charset=utf-8", body: body)
+        case "/bearer":
+            guard seen.headers["authorization"] == "Bearer \(bearerToken)" else {
+                return Self.response(401, type: "text/plain", body: Data("fx-bearer: no token".utf8),
+                                     headers: [("WWW-Authenticate", "Bearer realm=\"fx\"")])
+            }
+            // The echo puts the token where only the reply's own redaction can find it: no token name, no scheme word.
+            let echo = "fx-bearer ok; seen credentials: \(bearerToken); client: \(seen.headers["x-fx-client"] ?? "none")"
+            return Self.response(200, type: "text/plain; charset=utf-8", body: Data(echo.utf8))
         case "/binary":
             return Self.response(200, type: "application/octet-stream", body: Data([0x00, 0xFF, 0x10, 0x80, 0x41, 0x00, 0x42]))
         case "/token":

@@ -597,11 +597,16 @@ struct SettleTests {
         #expect(inTime?.outcome.isSettled == true, "\(tries.map(\.outcome))")
         #expect(inTime?.latePresent == 0, "the content was already there")
 
+        // The 2 s window settles no sooner than 2 s after the content, which the page renders 1.5 s after its click
+        // handler ran: 3.5 s after the click was sent, at least. Counted from the wait's start, as it was, the bound is
+        // short by the click's return (3.498 s in a full run, ofs-w0s).
         _ = try await rig.engine.navigate(rig.tab, to: .reload, timeout: .seconds(10))
+        let clickSent = ContinuousClock.now
         try await click("reveal", in: rig)
         let long = try await rig.engine.waitForSettle(in: rig.tab, SettleRequest(quietWindow: .seconds(2), cap: .seconds(10)))
+        let sinceClick = ContinuousClock.now - clickSent
         let lateAfterLong = try await number("return document.getElementById('late') ? 1 : 0", in: rig)
-        #expect(long.isSettled && long.elapsed >= .milliseconds(3500), "\(long)")
+        #expect(long.isSettled && sinceClick >= .milliseconds(3500) && long.elapsed >= .seconds(2), "\(sinceClick) since the click, \(long)")
         #expect(lateAfterLong == 1, "the content was not there yet")
         await finish(rig)
     }
@@ -711,33 +716,52 @@ struct SettleTests {
         let rig = try await rig()
         inline("settle-busy.html", "<!doctype html><title>busy</title><body><div id='d'></div></body>")
         try await load("settle-busy.html", in: rig)
-        // The page's main thread busy for 8 s from its next turn (a hidden page's timer can take a second to fire):
-        // from then on a DOM read waits for its 2 s timeout.
-        _ = try await rig.engine.evaluate("setTimeout(() => { const t = performance.now(); while (performance.now() - t < 8000) {} }, 100); return true",
-                                          arguments: [:], in: rig.tab, timeout: .seconds(5))
-        var busy = false
-        for _ in 0..<20 where !busy {
-            do {
-                _ = try await rig.engine.evaluate("return 1", arguments: [:], in: rig.tab, timeout: .milliseconds(300))
-                try await Task.sleep(for: .milliseconds(100))
-            } catch {
-                busy = true
-            }
-        }
-        try #require(busy, "the page never went busy")
+        // The page's main thread busy from its next turn (a hidden page's timer can take a second to fire) for up to 30 s:
+        // from then on a DOM read waits for its 2 s timeout. The page tells the server just before its loop starts, so the
+        // test knows the page is busy, and when it began. It used to run 8 s and be found busy by a 300 ms evaluate timing
+        // out; in a full run other tests held the main actor for seconds, so that evaluate could time out before the loop
+        // began, or the loop could end during the wait, which then met DOM quiet (ofs-w0s: SettleTests.swift:729-730, a
+        // 12 s wait for a 3 s cap with one read and no failure, passing alone). Every 250 ms the loop asks the server again,
+        // synchronously (the page stays busy: a synchronous request runs no other task), and ends once the server is gone
+        // (`finish` stops it), so a page left busy does not spin its process on after the test.
+        let busyScript = """
+            setTimeout(() => {
+              const ask = (what) => { const x = new XMLHttpRequest(); x.open('GET', '/delay/0?busy=' + what, false); x.send(); };
+              ask('start');
+              const t = performance.now();
+              let last = t;
+              while (performance.now() - t < 30000) {
+                if (performance.now() - last < 250) continue;
+                last = performance.now();
+                try { ask('tick'); } catch (error) { break; }
+              }
+            }, 100);
+            return true
+            """
+        _ = try await rig.engine.evaluate(busyScript, arguments: [:], in: rig.tab, timeout: .seconds(5))
+        let busySince = { rig.server.served.first { $0.target.contains("busy=start") }?.arrived }
+        let deadline = ContinuousClock.now + .seconds(20)
+        while busySince() == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let busyStart = try #require(busySince(), "the page's busy loop never began")
         let capped = try await rig.engine.waitForSettle(in: rig.tab, SettleRequest(signals: [.dom], quietWindow: Self.window, cap: .seconds(3)))
+        // The loop runs 30 s; a wait that ended past that could have read a free page, which is not this test's case.
+        try #require(ContinuousClock.now - busyStart < .seconds(29), "the wait ended \(ContinuousClock.now - busyStart) after the page went busy")
         #expect(capped.reason == .cap && capped.unmet == [.dom], "\(capped)")
         #expect(capped.domReadFailures >= 1 && capped.lastDOMReadFailure == .timedOut && capped.sinceLastMutation == nil, "\(capped)")
 
-        // Still busy: the next wait's first read hangs, and the close ends the wait without waiting it out.
+        // Still busy: the next wait's first read hangs, and the close ends the wait without waiting it out. The time to
+        // return is counted less the main actor's lag over it (`MainActorLag`): the return is a main-actor job.
         let running = Task { @MainActor in try await rig.engine.waitForSettle(in: rig.tab, SettleRequest(signals: [.dom], cap: .seconds(20))) }
         try await Task.sleep(for: .milliseconds(500))
         let closed = ContinuousClock.now
+        let lag = MainActorLag()
         try await rig.engine.closeTab(rig.tab)
         let outcome = try await running.value
         let delay = ContinuousClock.now - closed
+        let held = lag.stop().total
         #expect(outcome.reason == .tabClosed, "\(outcome)")
-        #expect(delay < .seconds(1), "returned \(delay) after the close")
+        #expect(delay - held < .seconds(1), "returned \(delay) after the close, \(held) of it the main actor's lag")
+        #expect(ContinuousClock.now - busyStart < .seconds(29), "the page was still busy at the close")
         await finish(rig, closing: false)
     }
 

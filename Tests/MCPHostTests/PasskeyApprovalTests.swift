@@ -50,6 +50,7 @@ struct PasskeyApprovalTests {
         #expect(question.request.prompt == "Create a passkey for example.com?")
         #expect(question.request.detail == "A page asks Offstage to make the agent a passkey for this site. It stays on this Mac; the agent never sees its key.")
         #expect(question.request.choices == [.allowOnce, .deny])
+        #expect(question.request.site == "example.com" && question.request.itemTitle == nil, "its notification names the site alone (ofs-ab4)")
         #expect(!approvals.answer(question.id, with: .allowForSession), "not offered")
         #expect(approvals.answer(question.id, with: .allowOnce))
         #expect(await first)
@@ -72,6 +73,7 @@ struct PasskeyApprovalTests {
         #expect(question.request.prompt == "Sign in to example.com with the agent's passkey?")
         #expect(question.request.detail == "A page asks to use the agent's passkey for this site. The agent never sees its key.")
         #expect(question.request.choices == [.allowOnce, .allowForSession, .deny])
+        #expect(question.request.site == "example.com" && question.request.itemTitle == nil)
         approvals.answer(question.id, with: .allowOnce)
         #expect(await first)
         async let second = approval.approve(Self.signIn())
@@ -199,6 +201,9 @@ struct PasskeyApprovalTests {
         let question = PasskeyPersonApproval.question(for: Self.signIn(caller: caller), session: "claude-a")
         #expect(question.detail?.hasSuffix(" It comes from a frame of https://login.example.com inside https://news.test.") == true, "\(question.detail ?? "")")
         let created = PasskeyPersonApproval.question(for: Self.create(caller: caller), session: "claude-a")
+        // Its notification names the top-level host and offers no answer (ofs-ab4); a same-origin question carries none.
+        #expect(question.topSite == "news.test" && created.topSite == "news.test")
+        #expect(PasskeyPersonApproval.question(for: Self.signIn(), session: "s").topSite == nil)
         let forbidden = ["agent@example.com", "Agent Smith", WebAuthnEncoding.base64URL(Self.record.credentialID),
                          WebAuthnEncoding.base64URL(Self.record.publicKey), WebAuthnEncoding.base64URL(Self.account.userHandle)]
         for asked in [question, created, PasskeyPersonApproval.question(for: Self.signIn(), session: "s")] {

@@ -21,6 +21,7 @@ readonly bundle_dylib=$root/build/harness/gate/offstage-gate.dylib
 bundle_label=""
 bundle_pid=""
 bundle_meta_file=""
+bundle_notifications_pid=""
 
 bundle_fail() { print -u2 "gate.zsh --bundle: $1"; exit 2 }
 
@@ -39,6 +40,32 @@ bundle_stop_app() {
   launchctl kill SIGTERM gui/$(id -u)/$bundle_label 2>/dev/null
   local waited=0
   while [[ -n $(bundle_job_pid) ]] && (( waited < 40 )); do sleep 0.25; (( waited++ )); done
+}
+
+# bundle_notifications_off <why>: turns the app's system notifications off for the run (ofs-ml8.5) through the dev hook
+# `offstage-mcp --dev-notifications off`, so no wait on the person posts a notification and the permission is never asked.
+# The opt-out lives in the app's memory: a new app process posts again, so every pass checks the pid first. It fails safe:
+# unless the app answers "posting":"off_for_tests" from the same process before and after, the run stops (exit 2) before
+# another pass. At the end the trap stops the app, and the next process posts again. A failure stops the app too (the
+# first check runs before gate.zsh sets that trap): an `off` that took without a confirmation, or in a process that took
+# launchd's place meanwhile, would otherwise leave the person's app silent until it quits.
+bundle_notifications_off() {
+  local attempt before after reply
+  for attempt in 1 2; do
+    before=$(bundle_job_pid)
+    reply=$($bundle_helper --dev-notifications off 2>>$raw_dir/stderr.log)
+    after=$(bundle_job_pid)
+    if [[ $reply != *'"posting":"off_for_tests"'* ]]; then
+      bundle_stop_app
+      bundle_fail "the app did not confirm that its notifications are off for the run ($1): ${reply:-no answer} (see $raw_dir/stderr.log); no pass runs without it, and the app was stopped"
+    fi
+    if [[ -n $after && $before == $after ]]; then
+      bundle_notifications_pid=$after
+      return 0
+    fi
+  done
+  bundle_stop_app
+  bundle_fail "the app restarted while its notifications were turned off ($1); no pass runs without the opt-out, and the app was stopped"
 }
 
 # Builds and signs the dylib, restarts the app from the bundle on disk and proves it is the
@@ -65,6 +92,7 @@ bundle_prepare() {
   $bundle_helper --dev-gate dev-gate-status >$raw_dir/first-status.json 2>>$raw_dir/stderr.log \
     || bundle_fail "the app did not answer (see $raw_dir/stderr.log)"
   bundle_check_launchd_started
+  bundle_notifications_off "start of the run"
   bundle_record_meta "$app_facts" "$dylib_facts"
   bundle_read_status $raw_dir/status-before.json
 }
@@ -115,6 +143,9 @@ PY
 # timeout the app is killed (the only way to end a run in progress); the next pass restarts it.
 bundle_run_pass() {
   local out=$1 limit=$2; shift 2
+  # A new app process (a crash, or launchd's restart) posts again: the opt-out is sent again before the pass.
+  [[ -n $bundle_notifications_pid && $(bundle_job_pid) == $bundle_notifications_pid ]] \
+    || bundle_notifications_off "the app restarted before a pass"
   # OFFSTAGE_SPI_DISABLE reaches the product as the request's spiDisable: the run's own engine treats those symbols as
   # missing (DevGateProduct); the app's environment and the process-wide registry are never changed.
   local request; request=$(python3 -I -c 'import json,os,sys
@@ -142,6 +173,7 @@ print(json.dumps({"dylib": sys.argv[1], "arguments": ["--fixture", sys.argv[2], 
   bundle_stop_app
   $bundle_helper --dev-gate dev-gate-status >/dev/null 2>&1   # starts the app again for the next pass
   bundle_check_launchd_started
+  bundle_notifications_off "the app restarted after a timed-out pass"
 }
 
 # True when the app is still the process the run began with (it did not crash or restart).

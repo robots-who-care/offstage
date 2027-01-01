@@ -360,6 +360,8 @@ struct FirstFillApprovalTests {
         async let first = rig.call(.signIn, noSubmit)
         let asked = try await Self.answerNext(approvals, with: .allowForSession)
         #expect(asked.request.prompt == "Use the login \u{201C}Login A\u{201D} on \(Self.origin)?")
+        // What its notification names (ofs-ab4): the login's title and the host alone, no scheme or port.
+        #expect(asked.request.itemTitle == "Login A" && asked.request.site == "127.0.0.1")
         let firstReply = try await first
         #expect(!firstReply.isError, "\(firstReply)")
         #expect(rig.provider.secretReads == 2)

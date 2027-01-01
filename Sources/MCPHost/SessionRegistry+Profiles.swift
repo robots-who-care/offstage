@@ -20,8 +20,10 @@ extension SessionRegistry: SessionCallGate {
         gone. Reconnect Offstage with /mcp, or start a new Claude Code session, to browse again.
         """
 
+    /// The session's pending lines, the sharing notice, and once the line that an offer of a moved folder's saved logins
+    /// waits in the menu (ofs-bkw).
     public nonisolated func takeNotices(for caller: CallerIdentity) async -> [String] {
         guard let claudeSessionID = caller.claudeSessionID else { return [] }
-        return ledger.takeNotices(for: claudeSessionID)
+        return ledger.takeNotices(for: claudeSessionID) + savedLoginsOfferNotices(for: claudeSessionID)
     }
 }

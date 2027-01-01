@@ -1,4 +1,5 @@
 import AppKit
+import SPIGuard
 
 /// The menubar status item: the spotlight glyph, and a menu of the session list, Pause Agents and the Settings…
 /// and Quit buttons.
@@ -20,8 +21,12 @@ public final class StatusItemController {
         public let menuTitles: [String]
         /// Titles of the session rows, in order; "No sessions" when the list is empty.
         public let sessionTitles: [String]
-        /// The icon state now showing, as `StatusIconState.rawValue`.
+        /// The icon state now showing, as `StatusIconState.rawValue`: acting during the acting hold (ofs-ml8.23).
         public let iconState: String
+        /// Whether the acting hold keeps acting on the button after the last call ended.
+        public let iconHeld: Bool
+        /// What the beam shows now, as `StatusBeamAnimator.Style.rawValue`: none, layers, frames or still.
+        public let beam: String
         /// Whether the button dims the icon.
         public let iconAppearsDisabled: Bool
         /// The accessibility description the button carries now (what VoiceOver reads).
@@ -38,19 +43,16 @@ public final class StatusItemController {
     private let glyph: NSImage?
     private let renderer: StatusIconRenderer?
     private let defaultsLookup: (String) -> Any?
-    private var iconState = StatusIconState.noSessions
-    /// The state whose image the button carries, nil before the first `show`. The shell refreshes once a second, and
-    /// setting the button's image and label each time cost about 2% of a core at idle on macOS 27.3.1 (the status item
-    /// is drawn out of process), so an unchanged state leaves the button alone.
-    private var shownState: StatusIconState?
     private let menuTracker = MenuOpenTracker()
-    /// The acting state's beam sweep (ofs-ml8.23); nil without the bundled glyphs.
-    private var beam: StatusBeamAnimator?
+    /// Puts each state on the button, with the acting hold and the beam's wave (ofs-ml8.23). The shell refreshes once a
+    /// second, and setting the button's image and label each time cost about 2% of a core at idle on macOS 27.3.1 (the
+    /// status item is drawn out of process), so an unchanged state leaves the button alone.
+    private var presenter: StatusIconPresenter?
     private var motionObserver: NSObjectProtocol?
 
     /// Puts the item in the menubar. `glyph` nil falls back to the app's name as text, so the item
     /// is never invisible. `renderer` nil leaves the plain glyph for every state. `defaultsLookup` reads the app's own
-    /// defaults, for `presence()`.
+    /// defaults, for `presence()` and the beam's drawing (`BeamDrawing.defaultsKey`).
     public init(
         glyph: NSImage? = StatusGlyph.load(), renderer: StatusIconRenderer? = StatusIconRenderer.bundled(),
         defaultsLookup: @escaping (String) -> Any? = { UserDefaults.standard.object(forKey: $0) },
@@ -65,62 +67,49 @@ public final class StatusItemController {
         statusItem = NSStatusBar.system.statusItem(withLength: glyph == nil ? NSStatusItem.variableLength : NSStatusItem.squareLength)
         statusItem.autosaveName = Self.autosaveName
         configureButton()
-        configureBeam(reducesMotion: reducesMotion, scheduler: beamScheduler)
+        configurePresenter(reducesMotion: reducesMotion, scheduler: beamScheduler)
         menuTracker.follow(statusMenu.menu)
         statusItem.menu = statusMenu.menu
         show(.noSessions)
     }
 
-    /// Switches the button's icon to `state`. Without the bundled glyphs the plain glyph stays.
-    public func show(_ state: StatusIconState) {
-        guard state != shownState else { return }
-        shownState = state
-        iconState = state
-        describe(state)
-        // A sweep ends before the new image is set, so no tick can set a frame after the state changed.
-        if state != .acting { beam?.setActing(false) }
-        guard let renderer, let button = statusItem.button else { return }
-        let icon = renderer.icon(for: state)
-        icon.image.accessibilityDescription = state.accessibilityDescription
-        button.image = icon.image
-        button.appearsDisabled = icon.appearsDisabled
-        if state == .acting { beam?.setActing(true) }
+    /// Switches the button's icon to `state`, after the acting hold when it follows acting. Without the bundled glyphs
+    /// the plain glyph stays and only the accessibility label changes.
+    ///
+    /// - Parameter immediately: Skip the acting hold (a state the dev hook forces).
+    public func show(_ state: StatusIconState, immediately: Bool = false) {
+        presenter?.show(state, immediately: immediately)
     }
 
-    /// Makes the beam animator and follows Reduce Motion. The sweep needs the bundled glyphs; without them the item
-    /// has no animator, no observer and no timer.
-    private func configureBeam(reducesMotion: @escaping () -> Bool, scheduler: any BeamScheduling) {
-        guard let renderer else { return }
-        let description = StatusIconState.acting.accessibilityDescription
-        let animator = StatusBeamAnimator(
-            makeFrames: { renderer.actingFrames().map(\.image) },
-            apply: { [weak self] image in
-                image.accessibilityDescription = description
-                self?.statusItem.button?.image = image
-            },
-            restoreStatic: { [weak self] in
-                guard let self, let button = statusItem.button else { return }
-                let icon = renderer.icon(for: .acting)
-                icon.image.accessibilityDescription = description
-                button.image = icon.image
-            },
+    /// Makes the presenter and follows Reduce Motion and the menu's opening and closing (which highlight the button).
+    private func configurePresenter(reducesMotion: @escaping () -> Bool, scheduler: any BeamScheduling) {
+        guard let button = statusItem.button else { return }
+        let presenter = StatusIconPresenter(
+            button: button, renderer: renderer, drawing: BeamDrawing.chosen(by: defaultsLookup),
+            setAppearsDisabled: { [weak button] in button?.appearsDisabled = $0 },
             reducesMotion: reducesMotion, scheduler: scheduler)
-        beam = animator
+        self.presenter = presenter
+        menuTracker.onOpenChanged = { [weak presenter] in
+            presenter?.highlightMayHaveChanged()
+            // The button's highlight may change just after the menu's notification; look again on the next turn.
+            DispatchQueue.main.async { [weak presenter] in MainActor.assumeIsolated { presenter?.highlightMayHaveChanged() } }
+        }
+        guard renderer != nil else { return }
         motionObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-        ) { [weak animator] _ in
-            MainActor.assumeIsolated { animator?.motionSettingChanged() }
+        ) { [weak presenter] _ in
+            MainActor.assumeIsolated { presenter?.motionSettingChanged() }
         }
     }
 
-    /// Whether the beam's timer exists now, for the shell report and the tests.
-    public var beamIsSweeping: Bool { beam?.isRunning ?? false }
+    /// What the beam shows now (`StatusBeamAnimator.Style`), for the shell report, `status` and the tests.
+    public var beamStyle: StatusBeamAnimator.Style { presenter?.beam?.style ?? .none }
 
-    private func describe(_ state: StatusIconState) {
-        guard let button = statusItem.button else { return }
-        let description = state.accessibilityDescription
-        button.setAccessibilityLabel(description)
-    }
+    /// The state the button shows now, acting during the acting hold; nil before the first `show`.
+    public var shownIconState: StatusIconState? { presenter?.shownState }
+
+    /// Whether the acting hold is running.
+    public var isIconHeld: Bool { presenter?.isHolding ?? false }
 
     /// The session rows the menu holds now, in order; empty before the first `showSessions`.
     public var shownSessionRows: [SessionMenuRow] { statusMenu.shownSessionRows }
@@ -189,6 +178,12 @@ public final class StatusItemController {
         set { statusMenu.onAnswerApproval = newValue }
     }
 
+    /// What choosing Carry Over or Not Now under an offer of a moved folder's saved logins does (ofs-bkw).
+    public var onAnswerLoginOffer: (@MainActor (SessionLoginOfferRow, SessionLoginOfferRow.Choice) -> Void)? {
+        get { statusMenu.onAnswerLoginOffer }
+        set { statusMenu.onAnswerLoginOffer = newValue }
+    }
+
     /// Whether the status menu is open now, however it was opened: a person's click on the icon or a reopen.
     public var isMenuOpen: Bool { menuTracker.isOpen }
 
@@ -211,17 +206,39 @@ public final class StatusItemController {
             systemVisibility: StatusItemPresence.systemVisibility(autosaveName: Self.autosaveName, lookup: defaultsLookup))
     }
 
-    /// Opens the menu from code, as a click on the icon does (a reopen, ofs-ml8.18). Calls `opened(true)` when the menu
-    /// begins tracking and `closed()` when it ends; or `opened(false)`, and nothing after, when it has not begun by
-    /// `deadline`: the icon is most likely not in the menu bar, so there is nothing to open the menu from.
+    /// Highlights an item of the open menu (ofs-4hx): the private NSMenu highlighting behind its guard
+    /// (`MenuHighlight`). False when it could not.
+    var highlighter: @MainActor (NSMenuItem, NSMenu) -> Bool = { MenuHighlight.highlight($0, in: $1) }
+
+    /// Told, once for each `openMenu` that asked for a highlight (ofs-4hx), whether it took: true when the item was the open
+    /// menu's highlighted item after the call; false when the menu did not open, closed first or no longer had the item,
+    /// or the highlight did not take after one more try.
+    var onHighlightResult: (@MainActor (NSUserInterfaceItemIdentifier, Bool) -> Void)?
+
+    /// How long after a highlight that did not take it is tried once more: AppKit can reset a menu's highlight as it
+    /// begins following the pointer.
+    static let highlightRetryDelay: TimeInterval = 0.1
+
+    /// Opens the menu from code, as a click on the icon does (a reopen, ofs-ml8.18; a click on a notification, ofs-ml8.5).
+    /// Calls `opened(true)` when the menu begins tracking and `closed()` when it ends; or `opened(false)`, and nothing
+    /// after, when it has not begun by `deadline`: the icon is most likely not in the menu bar, so there is nothing to open
+    /// the menu from. With `highlighting`, the item with that identifier is highlighted once the menu tracks (ofs-4hx), as
+    /// the arrow keys would, so Return chooses it; without the private highlighting nothing is highlighted.
     public func openMenu(
-        deadline: Duration, opened: @escaping @MainActor (Bool) -> Void, closed: @escaping @MainActor () -> Void
+        deadline: Duration, highlighting: NSUserInterfaceItemIdentifier? = nil, opened: @escaping @MainActor (Bool) -> Void,
+        closed: @escaping @MainActor () -> Void
     ) {
         guard let button = statusItem.button else {
+            if let highlighting { onHighlightResult?(highlighting, false) }
             opened(false)
             return
         }
-        let attempt = MenuOpenAttempt(opened: opened, closed: closed)
+        let attempt = MenuOpenAttempt(opened: { [weak self] didOpen in
+            if let highlighting {
+                if didOpen { self?.highlightWhileTracking(highlighting) } else { self?.onHighlightResult?(highlighting, false) }
+            }
+            opened(didOpen)
+        }, closed: closed)
         menuTracker.attempt = attempt
         DispatchQueue.main.asyncAfter(deadline: .now() + deadline.timeInterval) {
             MainActor.assumeIsolated { attempt.expire() }
@@ -229,10 +246,43 @@ public final class StatusItemController {
         button.performClick(nil)
     }
 
+    /// Highlights the item on the menu's next turn of the run loop in its tracking mode (a common mode), once AppKit has
+    /// begun tracking: a highlight made as the menu is about to open would be reset when tracking starts. Nothing is
+    /// highlighted when the menu has closed meanwhile. Whether it took is checked on the menu's highlighted item; one that
+    /// did not is tried once more `highlightRetryDelay` later (a timer in the common modes, which run while the menu
+    /// tracks). `onHighlightResult` hears the outcome once.
+    private func highlightWhileTracking(_ identifier: NSUserInterfaceItemIdentifier) {
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated { self?.highlight(identifier, mayRetry: true) }
+        }
+    }
+
+    private func highlight(_ identifier: NSUserInterfaceItemIdentifier, mayRetry: Bool) {
+        guard menuTracker.isOpen else {
+            HostLog.host.notice("status menu: closed before the question's allow item was highlighted")
+            onHighlightResult?(identifier, false)
+            return
+        }
+        let called = statusMenu.highlightItem(identifier, using: highlighter)
+        if called, statusMenu.highlightedIdentifier == identifier {
+            HostLog.host.notice("status menu: highlighted the question's allow item for the notification's click")
+            onHighlightResult?(identifier, true)
+        } else if called, mayRetry {
+            HostLog.host.notice("status menu: the question's allow item is not highlighted after the call; trying once more")
+            let timer = Timer(timeInterval: Self.highlightRetryDelay, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.highlight(identifier, mayRetry: false) }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+        } else {
+            HostLog.host.notice("status menu: could not highlight the question's allow item; the session's rows come first")
+            onHighlightResult?(identifier, false)
+        }
+    }
+
     /// Removes the item from the menubar.
     public func remove() {
         menuTracker.stopFollowing()
-        beam?.setActing(false)
+        presenter?.stop()
         if let motionObserver { NSWorkspace.shared.notificationCenter.removeObserver(motionObserver) }
         motionObserver = nil
         NSStatusBar.system.removeStatusItem(statusItem)
@@ -247,7 +297,9 @@ public final class StatusItemController {
             isInMenubar: isInMenubar,
             menuTitles: statusMenu.titles,
             sessionTitles: statusMenu.sessionTitles,
-            iconState: iconState.rawValue,
+            iconState: (presenter?.shownState ?? .noSessions).rawValue,
+            iconHeld: isIconHeld,
+            beam: beamStyle.rawValue,
             iconAppearsDisabled: statusItem.button?.appearsDisabled ?? false,
             iconDescription: statusItem.button?.accessibilityLabel() ?? "",
             presence: presence())
@@ -321,6 +373,8 @@ final class MenuOpenTracker: NSObject, NSMenuDelegate {
     private(set) var isOpen = false
     /// Called once each time an open menu closes.
     var onClosed: (@MainActor () -> Void)?
+    /// Called when the menu opens and again when it closes (the status button's highlight follows).
+    var onOpenChanged: (@MainActor () -> Void)?
     private var observers: [NSObjectProtocol] = []
 
     /// Follows `menu`'s tracking notifications as well as its delegate calls.
@@ -351,8 +405,10 @@ final class MenuOpenTracker: NSObject, NSMenuDelegate {
     }
 
     private func menuDidOpen() {
+        let changed = !isOpen
         isOpen = true
         attempt?.menuDidOpen()
+        if changed { onOpenChanged?() }
     }
 
     private func menuDidEnd() {
@@ -360,6 +416,7 @@ final class MenuOpenTracker: NSObject, NSMenuDelegate {
         attempt = nil
         guard isOpen else { return }
         isOpen = false
+        onOpenChanged?()
         onClosed?()
     }
 }

@@ -30,6 +30,7 @@ public enum EngineToolCall {
         switch error {
         case .unknownSession, .unknownTab: "List the tabs to see which ones exist."
         case .timedOut: "The page may still be loading; read it to see where it got to."
+        case .capabilityUnavailable(_, gap: .sessionRevealed): revealedHint
         case .capabilityUnavailable: "This macOS lacks it; try another way to reach the same goal."
         case .navigationFailed: "Check the URL, or read the page to see what loaded."
         case .httpStatus(let status, _, _): hint(forHTTPStatus: status)
@@ -44,6 +45,9 @@ public enum EngineToolCall {
         case .notActionable(let failure): ActionabilityReply.hint(for: failure.check)
         case .fillLocked(let lock) where lock.reason == .filledField:
             "Clear the filled field first (fill it with an empty value), or move on to another page, then try again."
+        case .fillLocked(let lock) where lock.reason == .rejectedCode:
+            "Read the page (snapshot, text or markdown) to see what it says; clear the field (fill it with an empty value) or load "
+                + "another page before trying this again."
         case .fillLocked: "Finish the sign-in first: submit the form and wait for the next page (or clear the filled field), then try again."
         case .scriptException: "Fix the script and run it again."
         case .ambiguousTarget: TargetArgument.ambiguityHint
@@ -56,6 +60,12 @@ public enum EngineToolCall {
         case .requestFailed: "Check the address and try again; reading the tab's page may show whether the site is reachable."
         }
     }
+
+    /// What the agent can do when input was refused because a session window is revealed to the person (ofs-i77): the
+    /// refusal lasts only while the window is open.
+    static let revealedHint = "This lasts only while the person has a session window open: input by NSEvent works again once they "
+        + "close it, so try again then. Meanwhile, automatic input routing sends input by the SPI route wherever that route can do "
+        + "the action."
 
     /// What the agent can do when input at a ref was refused (ofs-vhe.8).
     static func hint(forRefusal reason: TargetRefusal) -> String {

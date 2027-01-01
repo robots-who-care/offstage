@@ -198,6 +198,44 @@ struct PageNoticeTests {
         #expect(lines.allSatisfy { $0.pageText == nil })
     }
 
+    @Test("a tab that went live on demand (ofs-57v.15): the notice says why, what Offstage did next and when it goes back; counts and a listed host only, no page text")
+    func wentLiveWording() async throws {
+        let notices = PageNotices(events: [
+            .wentLive(LiveOnDemand(tab: here, cause: .renderingWait(RenderingWait(framesAsked: 1, heldAnimations: 0)), trigger: .read,
+                                   elapsedMilliseconds: 612)),
+            .wentLive(LiveOnDemand(tab: there, cause: .renderingWait(RenderingWait(framesAsked: 2, heldAnimations: 1)), trigger: .action,
+                                   elapsedMilliseconds: 640)),
+            .wentLive(LiveOnDemand(tab: here, cause: .renderingWait(RenderingWait(framesAsked: 0, heldAnimations: 1)), trigger: .settle,
+                                   elapsedMilliseconds: 600)),
+            .wentLive(LiveOnDemand(tab: here, cause: .renderingWait(RenderingWait(framesAsked: 1, heldAnimations: 0)), trigger: .wait,
+                                   elapsedMilliseconds: 600)),
+            .wentLive(LiveOnDemand(tab: there, cause: .stallingHost("login.microsoftonline.com"), trigger: .load, elapsedMilliseconds: 620)),
+        ])
+        let lines = PageNoticeText.notices(for: notices, actingOn: here)
+        let inPlace = "in place (the same page, nothing loaded again; its window stays off every display and is never shown)"
+        let back = "It stays live while its pages are on this host, and goes back to hidden when it loads a page on another."
+        #expect(lines.map(\.line) == [
+            "This tab went live: it was hidden, and its page asked for 1 animation frame, which a hidden tab never runs, so Offstage "
+                + "made it live \(inPlace) and read it again. " + back,
+            "Tab tab-b went live: it was hidden, and its page asked for 2 animation frames and has 1 animation waiting to end, which a "
+                + "hidden tab never runs, so Offstage made it live \(inPlace) and tried the action again. " + back,
+            "This tab went live: it was hidden, and its page has 1 animation waiting to end, which a hidden tab never runs, so Offstage "
+                + "made it live \(inPlace) and let it settle again. " + back,
+            "This tab went live: it was hidden, and its page asked for 1 animation frame, which a hidden tab never runs, so Offstage "
+                + "made it live \(inPlace) and went on waiting. " + back,
+            "Tab tab-b went live as it loaded a page on login.microsoftonline.com, which Offstage lists as a site whose pages stall in "
+                + "a hidden tab: \(inPlace). It stays live while its pages are on a listed host, and goes back to hidden when it loads a "
+                + "page on another.",
+        ])
+        #expect(lines.allSatisfy { $0.pageText == nil })
+        // Through the response contract: the notice is outside the untrusted block.
+        var reply = ToolReply.content("Read the page as text.", url: "https://a.test/one", title: "One", body: "Enter code")
+        reply.notices = [lines[0]]
+        let text = try await render(reply)
+        let outside = text.components(separatedBy: "\n").prefix { $0 != "<untrusted-page-content>" }
+        #expect(outside.contains(lines[0].line), "\(text)")
+    }
+
     @Test("a page reloaded after a call a navigation left open (ofs-fm3): the notice names the navigation, not a timeout")
     func pageReloadedAfterNavigationWording() {
         let notices = PageNotices(events: [

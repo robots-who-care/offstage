@@ -492,6 +492,80 @@ def menu_session_badges(ctx):
         ctx.expect(after.get(key) == before.get(key), f"{key} changed during the case: {before.get(key)} -> {after.get(key)}")
 
 
+def status_icon_acting_hold(ctx):
+    """ofs-ml8.23: the menu bar icon keeps showing acting for about 1 s after the last call ends, so back-to-back calls
+    read as one wave, while `icon_state` follows the calls at once. Read through `status --json` (`app.icon_state` and
+    `app.status_item.icon_shown` and `.beam`), so nothing is shown or opened. Steps: a 1.5 s navigate (acting and the
+    wave's drawing), its return (assessed waiting, shown acting), a second navigate 0.3 s later (no drop between the two),
+    then quiet until the icon shows waiting with no beam. Records the beam's drawing and when the hold ended."""
+    import json
+    import subprocess
+    import threading
+    import time
+
+    ensure_fixture_server()
+    helper_path = str(ctx.scenarios.HELPER)
+
+    def status():
+        result = subprocess.run([helper_path, "status", "--json"], capture_output=True, text=True, timeout=30)
+        ctx.expect(result.returncode == 0, f"status --json exited {result.returncode}: {result.stderr.strip()}")
+        app = json.loads(result.stdout)["app"]
+        item = app.get("status_item") or {}
+        return app.get("icon_state"), item.get("icon_shown"), item.get("beam")
+
+    helper = ctx.helper()
+    target = f"{ORIGIN}/nav-target.html"
+    expect_page(ctx, navigate(ctx, helper, url=target), target, TARGET_TITLE, True)
+    time.sleep(1.5)  # past any hold the first navigate left
+
+    def slow_call(replies, ms):
+        worker = threading.Thread(
+            target=lambda: replies.append(navigate(ctx, helper, url=f"{ORIGIN}/api/delay?ms={ms}")), daemon=True)
+        worker.start()
+        return worker
+
+    first = []
+    worker = slow_call(first, 1500)
+    seen = None
+    deadline = time.monotonic() + 1.2
+    while time.monotonic() < deadline:
+        seen = status()
+        if seen[0] == "acting":
+            break
+        time.sleep(0.05)
+    ctx.record(while_acting=list(seen or ()))
+    ctx.expect(seen is not None and seen[0] == "acting" and seen[1] == "acting", f"while the call ran: {seen}")
+    ctx.expect(seen is not None and seen[2] in ("layers", "frames", "still"), f"the beam while acting: {seen}")
+    worker.join(timeout=30)
+    ctx.expect(not worker.is_alive() and first and not first[0].is_error, "the first slow navigate did not return")
+    returned_at = time.monotonic()
+
+    after = status()
+    ctx.record(just_after_return=list(after), just_after_return_s=round(time.monotonic() - returned_at, 3))
+    ctx.expect(after[1] == "acting", f"the icon dropped out of acting right after the call: {after}")
+    ctx.expect(after[0] in ("waiting", "acting"), f"icon_state right after the call: {after}")
+
+    second = []
+    time.sleep(max(0.0, 0.3 - (time.monotonic() - returned_at)))
+    worker = slow_call(second, 500)
+    worker.join(timeout=30)
+    ctx.expect(not worker.is_alive() and second and not second[0].is_error, "the second slow navigate did not return")
+    ended_at = time.monotonic()
+
+    shown_waiting_after = None
+    while time.monotonic() < ended_at + 3:
+        state = status()
+        if state[1] != "acting":
+            shown_waiting_after = time.monotonic() - ended_at
+            ctx.expect(state[1] == "waiting" and state[2] == "none", f"after the hold: {state}")
+            break
+        time.sleep(0.05)
+    ctx.record(hold_ended_after_s=None if shown_waiting_after is None else round(shown_waiting_after, 3))
+    ctx.expect(shown_waiting_after is not None, "the icon still showed acting 3 s after the last call")
+    ctx.expect(shown_waiting_after is None or 0.7 <= shown_waiting_after <= 1.6,
+               f"the hold ended {shown_waiting_after} s after the last call (about 1 s wanted)")
+
+
 def sessions_command(ctx):
     """ofs-ml8.28: `offstage-mcp sessions` and `sessions --json` list the session a helper attached with the id, name,
     profile and state `status --json` gives it, and nothing else; the bundle's Info.plist registers the offstage link
@@ -553,6 +627,7 @@ CASES = {
     "reattach-same-id": reattach_same_id,
     "status-icon-states": status_icon_states,
     "menu-session-badges": menu_session_badges,
+    "status-icon-acting-hold": status_icon_acting_hold,
     "sessions-command": sessions_command,
 }
 
@@ -570,5 +645,6 @@ SCOPES = {
     "status-icon-states": "app-global: forces the app's menu bar icon through every state",
     "menu-session-badges": ("app-global: compares the app's activation and frontmost counters before and after, and holds "
                             "each menu row change to 1 s"),
+    "status-icon-acting-hold": "app-global: reads the app's menu bar icon, which any session's calls change",
     "sessions-command": "app-global: compares the listing of every session of the app across two calls",
 }

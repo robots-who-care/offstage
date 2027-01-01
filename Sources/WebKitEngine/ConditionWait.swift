@@ -47,6 +47,10 @@ final class ConditionWait {
     static let retryDelay: Duration = .milliseconds(200)
     /// The registry of armed slices in the agent world's global object of each document.
     static let registryName = "offstageConditionWaits"
+    /// Going live on demand (ofs-57v.15): how long an unmet condition waits before the first rendering check, so a page that
+    /// meets it by a timer is not taken live; then how often it checks again. One more check runs at the timeout.
+    static let renderingCheckDelay: Duration = .milliseconds(300)
+    static let renderingCheckInterval: Duration = .seconds(1)
 
     /// The main frame's text state for the text parts: whether `text` is there (nil when not asked) and whether
     /// `textGone`'s text is still there (nil when not asked).
@@ -96,6 +100,12 @@ final class ConditionWait {
     private var closeWatch: Task<Void, Never>?
     private var holdsLease = false
     private(set) var hasEnded = false
+    /// Reads what the hidden page waits on that a hidden tab never does (going live on demand, ofs-57v.15); nil checks
+    /// nothing. Set before `run`.
+    var renderingCheck: (@MainActor () async -> RenderingWait?)?
+    /// What the page waited on when the wait stopped early for it (`renderingCheck`); nil otherwise.
+    private(set) var stoppedForRendering: RenderingWait?
+    private var lastRenderingCheck: ContinuousClock.Instant?
 
     init(tab: WebKitTab, condition: PageCondition, timeout: Duration) {
         self.tab = tab
@@ -125,15 +135,42 @@ final class ConditionWait {
             // A zero timeout still gets one read of the page before it ends.
             let firstRead = condition.readsText && reading == nil && readFailure == nil && slices <= 1
             let limit = firstRead ? max(deadline, began + Self.sliceLength) : deadline
+            if let check = renderingCheck, renderingCheckDue(at: now, limit: limit) {
+                lastRenderingCheck = now
+                if let waiting = await check() {
+                    stoppedForRendering = waiting
+                    return outcome(endingWith: .timedOut)
+                }
+                continue
+            }
             if now >= limit { return outcome(endingWith: .timedOut) }
             if slice == nil, retryAt.map({ now >= $0 }) ?? true { startSlice() }
             var wakeAt = min(limit, now + (tab.hasUncommittedLoad ? Self.uncommittedCheck : Self.idleCheck))
             if slice == nil, let retryAt { wakeAt = min(wakeAt, retryAt) }
+            if renderingCheck != nil { wakeAt = min(wakeAt, nextRenderingCheck) }
             await wake.wait(until: wakeAt)
         }
     }
 
+    /// When the next rendering check is due: `renderingCheckDelay` after the start, then `renderingCheckInterval` after the
+    /// last.
+    private var nextRenderingCheck: ContinuousClock.Instant {
+        lastRenderingCheck.map { $0 + Self.renderingCheckInterval } ?? began + Self.renderingCheckDelay
+    }
+
+    /// Whether a rendering check is due: its time has come, or the wait is at its end and the last check is not a moment old.
+    private func renderingCheckDue(at now: ContinuousClock.Instant, limit: ContinuousClock.Instant) -> Bool {
+        if now >= nextRenderingCheck { return true }
+        guard now >= limit else { return false }
+        return lastRenderingCheck.map { now - $0 >= .milliseconds(100) } ?? true
+    }
+
+    /// Takes the lease and the observations, unless the wait has already ended: a dialog can end the call (`end()`, from
+    /// `WebKitSession.whileUnblocked`'s watcher) before the task running the wait has begun, and a lease taken after that
+    /// was never given back (`end()` runs once), leaving the page's timers unthrottled from then on. Seen under load
+    /// (ofs-w0s): `PressWaitPageTests.dialogEndsTheWait` found the lease still held after the wait and at the test's end.
     private func start() {
+        guard !hasEnded else { return }
         holdsLease = TimerThrottlingLeases.acquire(preferences)
         // WebKit posts these on the main thread.
         observations = [

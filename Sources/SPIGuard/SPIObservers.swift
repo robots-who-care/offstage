@@ -42,14 +42,21 @@ public struct ResourceLoadEvent: Sendable, Equatable {
     public let isMainFrame: Bool?
     public let phase: Phase
     /// The request's `Accept` header, on `.sent` (the requests tool sends it again with a GET re-fetch, ofs-xqd.3); nil
-    /// otherwise. No other header is kept.
+    /// otherwise.
     public let accept: String?
+    /// The request's headers as WebKit reports them sent, on `.sent` (the requests tool's GET re-fetch sends them again,
+    /// ofs-5uz.35); empty otherwise. `Cookie` and `Cookie2` are left out here, so no cookie value is ever held: the
+    /// session's store supplies cookies. The values can be credentials (`Authorization`): memory only, never logged.
+    public let requestHeaders: [ResourceLoadHeader]
     /// Where a server redirect leads, on `.redirected`; nil otherwise. Chosen by the server: untrusted.
     public let redirectedTo: URL?
 
+    /// Request headers never kept, whatever asks: the cookie store supplies cookies, so a copy of its values is never held.
+    public static let unkeptRequestHeaders: Set<String> = ["cookie", "cookie2"]
+
     public init(loadIdentifier: UInt64, url: URL, method: String, isFromCache: Bool, kind: ResourceLoadKind = .other,
                 isEventStream: Bool = false, documentID: UUID? = nil, isMainFrame: Bool? = nil, phase: Phase, accept: String? = nil,
-                redirectedTo: URL? = nil) {
+                requestHeaders: [ResourceLoadHeader] = [], redirectedTo: URL? = nil) {
         self.loadIdentifier = loadIdentifier
         self.url = url
         self.method = method
@@ -60,8 +67,26 @@ public struct ResourceLoadEvent: Sendable, Equatable {
         self.isMainFrame = isMainFrame
         self.phase = phase
         self.accept = accept
+        self.requestHeaders = requestHeaders.filter { !Self.unkeptRequestHeaders.contains($0.name.lowercased()) }
         self.redirectedTo = redirectedTo
     }
+}
+
+/// One header of a request WebKit reported sent (`ResourceLoadEvent.requestHeaders`). Its value may be a credential, so
+/// every description prints the name only.
+public struct ResourceLoadHeader: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public let name: String
+    /// As sent. Never logged.
+    public let value: String
+
+    public init(name: String, value: String) {
+        self.name = name
+        self.value = value
+    }
+
+    public var description: String { "\(name): (value not shown)" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: ["name": name], displayStyle: .struct) }
 }
 
 /// Receives resource loads from one web view and forwards them as `ResourceLoadEvent`s.
@@ -88,8 +113,13 @@ public final class ResourceLoadObserver: NSObject, @MainActor OffstageResourceLo
 
     public func webView(_ webView: WKWebView, resourceLoad: _WKResourceLoadInfo, didSend request: URLRequest) {
         let accept = request.value(forHTTPHeaderField: "Accept")
+        // Cookie headers are dropped before the event is made (`ResourceLoadEvent.unkeptRequestHeaders`).
+        let headers = (request.allHTTPHeaderFields ?? [:])
+            .filter { !ResourceLoadEvent.unkeptRequestHeaders.contains($0.key.lowercased()) }
+            .map { ResourceLoadHeader(name: $0.key, value: $0.value) }
+            .sorted { $0.name.lowercased() < $1.name.lowercased() }
         onEvent(event(for: resourceLoad, isEventStream: accept?.localizedCaseInsensitiveContains("text/event-stream") ?? false,
-                      phase: .sent, accept: accept))
+                      phase: .sent, accept: accept, requestHeaders: headers))
     }
 
     public func webView(_ webView: WKWebView, resourceLoad: _WKResourceLoadInfo, didPerformHTTPRedirection response: URLResponse,
@@ -118,7 +148,7 @@ public final class ResourceLoadObserver: NSObject, @MainActor OffstageResourceLo
     }
 
     private func event(for load: _WKResourceLoadInfo, isEventStream: Bool, phase: ResourceLoadEvent.Phase, accept: String? = nil,
-                       redirectedTo: URL? = nil) -> ResourceLoadEvent {
+                       requestHeaders: [ResourceLoadHeader] = [], redirectedTo: URL? = nil) -> ResourceLoadEvent {
         var documentID: UUID?
         var isMainFrame: Bool?
         if readsDocuments {
@@ -130,7 +160,7 @@ public final class ResourceLoadObserver: NSObject, @MainActor OffstageResourceLo
         return ResourceLoadEvent(loadIdentifier: load.resourceLoadID, url: load.originalURL, method: load.originalHTTPMethod,
                                  isFromCache: load.loadedFromCache, kind: ResourceLoadKind(load.resourceType),
                                  isEventStream: isEventStream, documentID: documentID, isMainFrame: isMainFrame, phase: phase,
-                                 accept: accept, redirectedTo: redirectedTo)
+                                 accept: accept, requestHeaders: requestHeaders, redirectedTo: redirectedTo)
     }
 }
 

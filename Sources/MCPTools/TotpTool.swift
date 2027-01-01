@@ -26,11 +26,20 @@ import Synchronization
 /// - **The rollover.** A code with less than `rolloverThreshold` left (at most half its period) is not typed: the call waits
 ///   for the next one, under 5 s, and asks again. The wait is in the provider the engine calls (`CodeProvider`), so it happens
 ///   after the frame's origin is known and before anything is typed, inside the fill's time limit.
-/// - **Submit** (`submit`, on by default): Enter in the field (any box of a split code), or a click at `submitRef`; only when
-///   the page still holds the filled field afterward (a page that moved on by itself has been left alone).
+/// - **Submit** (`submit`, on by default): first the page's own answer to the last digit is waited for (the settle), since
+///   many code entries submit themselves (ofs-m0j); only when the page still holds the filled field after it, Enter in the
+///   field (any box of a split code) or a click at `submitRef`, then the settle again. A page that acted by itself (it loaded
+///   another page, or emptied or took away the code field) gets no Enter, so the code is never sent twice.
+/// - **Judging the end** (ofs-m0j). A new page means the code took. With none, the fields tell (`filledFieldsState`): taken
+///   away, the page moved on in place (counted as taken); emptied by the page, it rejected the code, which the reply says
+///   as an error while the page stays as it is, so the agent can read its message; still holding the code, it did not take
+///   within the settle time.
 /// - **The lock.** As sign_in's: a submit whose page loads another document releases it; still held after the submit means the
-///   code did not take (a wrong code, a step on the same page), so the call clears the field and lets the agent read why. A
-///   fill that failed after typing, and a submit that could not be sent, clear it too.
+///   code did not take (a wrong code, a step on the same page), so the call clears the field (every box of a split code)
+///   and lets the agent read why. A fill that failed after typing, and a submit that could not be sent, clear it too. A
+///   field that keeps part of the code and resists clearing leaves the lock held; the call then asks the engine to let reads
+///   through it (`BrowserEngine.allowReadsAfterRejectedCode`, ofs-fwl), scrubbed of the code, so the agent can still read the
+///   page's error, while scripts, screenshots, PDFs, the console, fetch and requests stay refused.
 /// - **One secret fill at a time** per browser session (`SecretFillGate`, ofs-5uz.12): a call made while another fill_totp,
 ///   sign_in or secret fill runs in the session is refused (`fill_busy`) before anything is read or typed.
 /// - **Reply.** Never the code: the process-wide redaction set holds every code the app's provider resolves for its retention
@@ -137,7 +146,10 @@ public struct TotpTool: ToolRunning {
             case pressed(ActionOutcome)
             case clicked(ActionOutcome, ref: String)
             case failed(EngineError, clicking: String?)
-            /// Not sent: the page moved on by itself (the field is no longer held) or a dialog paused it.
+            /// Not sent: the page acted on the code by itself after its last digit (it no longer holds the filled field: it
+            /// loaded another page, or emptied or took away the field), so nothing was submitted a second time.
+            case byPage
+            /// Not sent: a dialog paused the page first.
             case skipped
         }
 
@@ -255,11 +267,16 @@ public struct TotpTool: ToolRunning {
         if run.dialog != nil {
             run.submit = request.submit ? .skipped : nil
         } else if request.submit {
-            // A page that took the last digit and moved on by itself (it loaded another document, or removed the field) has
-            // nothing left to submit, and an Enter there would go to whatever the page shows now.
+            // The page's own answer to the last digit first (ofs-m0j): many code entries submit themselves, and an Enter sent
+            // while the page's check is on its way would send the code a second time, which a site may count as a failed try.
+            run.settle = await SettleAfterAction.wait(in: tab, using: engine)
+            // A page that took the last digit and acted by itself (it loaded another document, or emptied or removed the
+            // field) has nothing left to submit, and an Enter there would go to whatever the page shows now.
             let held = (try? await engine.fillLock(blocking: tab))?.tab == tab
-            if !held {
+            if run.dialog != nil {
                 run.submit = .skipped
+            } else if !held {
+                run.submit = .byPage
             } else if let ref = request.submitRef {
                 do {
                     run.submit = .clicked(try await engine.perform(.click(.ref(ref)), in: tab, timeout: submitTimeout), ref: ref)
@@ -274,8 +291,13 @@ public struct TotpTool: ToolRunning {
                     run.submit = .failed(error, clicking: nil)
                 }
             }
+            // The settle above was the page's own answer; a submit sent since gets one of its own.
+            switch run.submit {
+            case .pressed?, .clicked?, .failed?: run.settle = nil
+            default: break
+            }
         }
-        if run.dialog == nil { run.settle = await SettleAfterAction.wait(in: tab, using: engine) }
+        if run.dialog == nil, run.settle == nil { run.settle = await SettleAfterAction.wait(in: tab, using: engine) }
         return run
     }
 
@@ -291,16 +313,28 @@ public struct TotpTool: ToolRunning {
         }
 
         // The lock: still held with no new page means the code did not take (or the call failed after typing): clear the field.
+        // Lifted with no new page, the fields say what the page did (ofs-m0j): emptied them (it rejected the code) or took them
+        // away (it moved on in place).
         var cleared: ClearEnd?
+        var fields: FilledFieldsState?
         if !loaded, run.dialog == nil, run.filled != nil || run.failed != nil {
             let held = (try? await engine.fillLock(blocking: tab.tab))?.tab == tab.tab
-            if held, run.failed != nil || run.submit.map({ if case .skipped = $0 { return false } else { return true } }) == true {
+            let submitted: Bool = switch run.submit {
+            case .pressed?, .clicked?, .failed?: true
+            case .byPage?, .skipped?, nil: false
+            }
+            if held, run.failed != nil || submitted {
                 cleared = await clear(request.ref, on: tab.tab)
+            } else if !held {
+                fields = try? await engine.filledFieldsState(in: tab.tab)
             }
         }
 
         if let error = run.failed {
             var reply = failure(error, item: item, recorder: recorder, details: details)
+            if fields == .emptied, error == .actionFailed(SecretActionFailure.notAccepted.message) {
+                reply.outcome += " " + Self.rejectedSentence
+            }
             if let cleared { reply.details += cleared.lines }
             return reply
         }
@@ -326,12 +360,19 @@ public struct TotpTool: ToolRunning {
             let again = "call fill_totp again with submitRef set to the form's submit button (from a snapshot read)"
             switch cleared?.lifted {
             case true?: sentences.append("Did not submit: \(how) failed (see the submit line), so Offstage cleared the code field; \(again).")
+            case false? where cleared?.readsThrough == true:
+                sentences.append("Did not submit: \(how) failed (see the submit line), and Offstage could not clear the code field, so the "
+                    + "page is still fill-locked for everything but reads (see the cleared line); read it, then \(again).")
             case false?: sentences.append("Did not submit: \(how) failed (see the submit line), and Offstage could not clear the code field, "
                 + "so the page is still fill-locked (see the cleared line).")
             case nil: sentences.append("Did not submit: \(how) failed (see the submit line); \(again).")
             }
             details.append("submit: failed: " + EngineToolCall.message(for: error))
             isError = true
+        case .byPage?:
+            sentences[0] += "."
+            sentences.append("The page acted on the code by itself after its last digit, so Offstage sent no submit of its own.")
+            details.append("submit: none needed: the page acted on the code by itself after its last digit")
         case .skipped?:
             sentences[0] += "."
             if run.dialog != nil { sentences.append("Did not submit: a dialog paused the page first.") }
@@ -346,15 +387,28 @@ public struct TotpTool: ToolRunning {
             sentences.append("The tab then closed.")
         } else {
             sentences += FillTool.nextPage(run.load, body: &body)
+            switch fields {
+            case .emptied?:
+                sentences.insert(Self.rejectedCategory, at: 0)
+                sentences.append(Self.rejectedSentence)
+                isError = true
+            case .gone?:
+                sentences.append("The code field then left the page with no new page loaded: the page took the code and moved on in "
+                    + "place; read it to see where it is.")
+            default: break
+            }
             if let dialog = run.dialog {
                 let place = dialog.tab == tab.tab ? "" : " on tab \(dialog.tab)"
                 sentences.append("The page then opened a \(dialog.kind.rawValue) (dialog \(dialog.id)\(place)), which pauses it until it is answered.")
             }
         }
         if let cleared, !submitFailed {
+            let end = if cleared.lifted { "cleared it; read the page to see what it says." }
+                else if cleared.readsThrough { "tried to clear it, but the field kept part of the code, so the page is still fill-locked for "
+                    + "everything but reads (see the cleared line); read the page to see what it says." }
+                else { "cleared it, but the page is still fill-locked (see the cleared line)." }
             sentences.append("The code did not take within the settle time: the page still held the field and loaded no new page (a wrong or "
-                + "expired code, or a step on the same page), so Offstage cleared it"
-                + (cleared.lifted ? "; read the page to see what it says." : ", but the page is still fill-locked (see the cleared line)."))
+                + "expired code, or a step on the same page), so Offstage " + end)
         }
         if let cleared { details += cleared.lines }
         var page: PageContent?
@@ -371,19 +425,42 @@ public struct TotpTool: ToolRunning {
         return reply
     }
 
+    /// What the reply says when the page emptied the code field by itself with no new page (ofs-m0j).
+    static let rejectedSentence = "The page then emptied the code field by itself and loaded no new page, so it rejected the code "
+        + "(a wrong or expired code, or one already used); the page is left as it is: read it to see what it says, and call "
+        + "fill_totp again for a new code if the page asks for one."
+
+    /// The category an outcome starts with when the page rejected the code (ofs-m0j).
+    static let rejectedCategory = "code_rejected: the page did not take the code."
+
     struct ClearEnd: Sendable {
         var lifted: Bool
         var failure: String?
+        /// Not lifted, but reads of the page go through it (ofs-fwl, `BrowserEngine.allowReadsAfterRejectedCode`): the field
+        /// kept part of a code that did not take, so the agent can read what the page says while the rest stays refused.
+        var readsThrough = false
 
         var lines: [String] {
             if lifted { return ["cleared: the code field (ref \(refText)), so the fill lock lifted"] }
+            if readsThrough {
+                return ["cleared: the code field could not be cleared, so the fill lock holds for \(Self.refusedWhileReadable) until it "
+                    + "loads another page or the field is cleared; read goes through, with the field and the code left out"
+                    + (failure.map { "; \($0)" } ?? "")]
+            }
             return ["cleared: the code field could not be cleared, so the fill lock holds: \(SignInTool.refusedWhileLocked) are "
                 + "refused until it loads another page or the field is cleared" + (failure.map { "; \($0)" } ?? "")]
         }
 
+        /// What the lock still refuses once it lets reads through.
+        static let refusedWhileReadable = "evaluate, screenshot, pdf, console, fetch and requests on this page"
+
         var refText = ""
     }
 
+    /// Clears the code field with an empty ordinary fill. When the lock still holds afterward (the field kept part of the
+    /// code and resisted clearing), the engine is asked to let reads through it, so the agent can read the page's error
+    /// without reloading and losing the step (ofs-fwl); the engine does so only for a page that holds nothing but one-time
+    /// codes.
     private func clear(_ ref: String, on tab: TabID) async -> ClearEnd {
         var end = ClearEnd(lifted: false)
         end.refText = ref
@@ -393,6 +470,7 @@ public struct TotpTool: ToolRunning {
             end.failure = SecretActionFailure.message(for: error)
         }
         end.lifted = (try? await engine.fillLock(blocking: tab))?.tab != tab
+        if !end.lifted { end.readsThrough = (try? await engine.allowReadsAfterRejectedCode(in: tab)) ?? false }
         return end
     }
 

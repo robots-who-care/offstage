@@ -19,7 +19,8 @@ import OffstageEngine
 /// - **Replies.** Met: `condition met after N s: <what held>`. Not met: an error whose first line is
 ///   `condition not met after N s: <what stayed unmet>`, then what did hold, and on a hidden tab whose page waits on
 ///   rendering a hidden tab never does, the rendering line (`RenderingWaitReply`, ofs-od0) in place of the advice to wait
-///   longer. A fixed time: `waited N s`. The address and title go in the untrusted block; the text and pattern the agent
+///   longer. With going live on demand (ofs-57v.15) such a wait takes the tab live in place and goes on waiting, so the
+///   line comes only when the switch could not be made, with why. A fixed time: `waited N s`. The address and title go in the untrusted block; the text and pattern the agent
 ///   gave are never repeated (the agent has them).
 /// - **Status.** A fixed-time wait is counted under `wait_fixed` instead of `wait` (`ToolCallCount`), so the session's
 ///   `tool_calls_total` still counts each call once and the dogfood harness can read fixed waits apart.

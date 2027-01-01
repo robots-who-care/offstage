@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MCPTools
 import OffstageEngine
 import SPIGuard
 import Testing
@@ -166,6 +167,49 @@ struct InputRouterTests {
         #expect(detail == "no input route can press keys here, so nothing was sent (spi: input.interaction.key-press is unavailable; "
             + "script: press is not available on the script route)")
         #expect(spi.calls.value == 0 && script.calls.value == 0)
+    }
+
+    @Test("no route while a session window is revealed: the gap says so, and the reply says when it ends, never that this macOS lacks it (ofs-i77)",
+          .runLimit(.minutes(1)))
+    func noRouteWhileRevealed() async throws {
+        let (_, tab) = try await blankTab()
+        defer { tab.close() }
+        let reveal = InjectionScope.Refusal.sessionRevealed(count: 1).description
+        let nsevent = ScriptedDriver(.nsevent, unavailable: reveal) { Self.succeeded }
+        let pinned = await run(InputRouter(mode: .only(.nsevent), drivers: [nsevent]), on: tab, .click(.ref("5")))
+        guard case .failure(let error) = pinned, case .capabilityUnavailable(let detail, .sessionRevealed) = error else {
+            Issue.record("\(pinned)")
+            return
+        }
+        #expect(detail == "no input route can click here, so nothing was sent (nsevent: 1 session window is revealed to the person, so no "
+            + "NSEvent is injected: making a hidden window key would take the person's key window)")
+        let message = EngineToolCall.message(for: error)
+        #expect(message == "capability unavailable: \(detail). This lasts only while the person has a session window open: input by NSEvent "
+            + "works again once they close it, so try again then. Meanwhile, automatic input routing sends input by the SPI route wherever "
+            + "that route can do the action.")
+        #expect(!message.contains("This macOS lacks it"))
+        #expect(nsevent.calls.value == 0)
+
+        // Automatic routing with no route left, the NSEvent route out for the reveal among the others: the same gap.
+        let spi = ScriptedDriver(.spi, unavailable: "input.interaction.key-press is unavailable") { Self.succeeded }
+        let script = ScriptedDriver(.script, unavailable: "press is not available on the script route") { Self.succeeded }
+        let automatic = await run(InputRouter(drivers: [spi, nsevent, script]), on: tab, .press(keys: "a", target: nil))
+        guard case .failure(.capabilityUnavailable(_, .sessionRevealed)) = automatic else { Issue.record("\(automatic)"); return }
+        // With the NSEvent route out for another reason, no route is what this Mac lacks, as before.
+        let windowless = ScriptedDriver(.nsevent, unavailable: NSEventInput.windowlessDetail) { Self.succeeded }
+        let lacking = await run(InputRouter(drivers: [spi, windowless, script]), on: tab, .press(keys: "a", target: nil))
+        guard case .failure(.capabilityUnavailable(_, .noInputRoute)) = lacking else { Issue.record("\(lacking)"); return }
+
+        // The route's own refusal when the window is revealed after the plan chose it: the same gap; off the main thread, a
+        // route gap as before.
+        guard case .capabilityUnavailable(let own, .sessionRevealed) = NSEventInput.refused(.sessionRevealed(count: 2)) else {
+            Issue.record("the route's own refusal lost its gap")
+            return
+        }
+        #expect(own == "2 session windows are revealed to the person, so no NSEvent is injected: making a hidden window key would take "
+            + "the person's key window")
+        #expect(NSEventInput.refused(.offMainThread) == .capabilityUnavailable(InjectionScope.Refusal.offMainThread.description,
+                                                                                 gap: .notOnRoute(.nsevent)))
     }
 
     // MARK: The fallthrough table

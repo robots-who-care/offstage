@@ -13,15 +13,20 @@ import OffstageEngine
 ///   time). A read: it runs while sessions are paused; the engine refuses it while a fill lock is held.
 /// - **Mark** (`mark: true`): sets the tab's mark after its newest request, so the next list shows only later ones. It
 ///   reads nothing of the page, so a fill lock does not refuse it.
-/// - **Detail** (`detail: <number>`): a GET is sent again through the fetch tool's routes (from the page for the page's
-///   own origin, otherwise on Offstage's own connection with the session's cookies for the target) and answered as fetch
-///   answers: status and headers inline, the body in a 0600 file with a redacted preview. Any other method is never sent
-///   again, since that could repeat an action: the reply gives the request's line and says the bodies are not available.
-///   Refused while paused (it can send a request) and under a fill lock; read-only allows it, since only a GET is sent.
-/// - **Contract.** Addresses sit in the untrusted block, where the response contract redacts registered secrets and token
-///   parameters, and saves a long list to a file with as many whole lines inline as fit. A request sent while a fill
-///   lock held is listed without its query, fragment or credentials, and so is its redirect's target, and it is never
-///   sent again: its address may carry what was filled.
+/// - **Detail** (`detail: <number>`): the request's line and the headers it was sent with (a secret one's value shown as
+///   redacted, `RequestHeaders`). A GET is sent again through the fetch tool's routes (from the page for the page's own
+///   origin, otherwise on Offstage's own connection with the session's cookies for the target), with the request's own
+///   headers as `RequestHeaders.replay` picks them (its Authorization header included; never Cookie, which the session's
+///   store supplies, nor a header the browser sets), and answered as fetch answers: status and headers inline, the body in
+///   a 0600 file with a redacted preview. Any other method is never sent again, since that could repeat an action: the
+///   reply says the bodies are not available. Refused while paused (it can send a request) and under a fill lock;
+///   read-only allows it, since only a GET is sent.
+/// - **Contract.** Addresses and headers sit in the untrusted block, where the response contract redacts registered
+///   secrets and token parameters, and saves a long list to a file with as many whole lines inline as fit. Every reply
+///   also redacts the values of the secret headers the tab's requests carried, wherever they appear (an address, an echo
+///   in a fetched body), as a fill redacts its own secret (`ToolReply.redacting`). A request sent while a fill lock held
+///   is listed without its query, fragment or credentials, and so is its redirect's target, its headers are shown by name
+///   only, and it is never sent again: its address or headers may carry what was filled.
 public struct RequestsTool: ToolRunning {
     /// How long the request log may take: the fill lock's check of a page is the only wait.
     public static let timeout: Duration = .seconds(10)
@@ -52,20 +57,50 @@ public struct RequestsTool: ToolRunning {
         let arguments = try Self.parse(call.arguments)
         let tab = try await tabs.resolveTab(for: call.caller, requested: arguments.tab)
         let reply: ToolReply
+        var secrets: [String] = []
         do throws(EngineError) {
             switch arguments.action {
             case .mark:
                 reply = Self.markReply(latest: try await engine.markRequests(in: tab.tab))
             case .list(let since, let filter):
-                reply = Self.listReply(for: try await engine.requestLog(in: tab.tab, timeout: timeout), since: since, filter: filter,
-                                       redaction: redaction)
+                let log = try await engine.requestLog(in: tab.tab, timeout: timeout)
+                secrets = Self.headerSecrets(in: log)
+                // The url filter matches the address as the reply shows it, with those values hidden too.
+                let shown = secrets.isEmpty ? redaction : RedactionSet(adding: secrets.flatMap(ToolReply.spellings(of:)), to: redaction)
+                reply = Self.listReply(for: log, since: since, filter: filter, redaction: shown)
             case .detail(let id):
-                reply = try await detail(id, in: tab.tab)
+                let log = try await engine.requestLog(in: tab.tab, timeout: timeout)
+                secrets = Self.headerSecrets(in: log)
+                reply = try await detail(id, in: tab.tab, log: log)
             }
         } catch {
             reply = .failure(EngineToolCall.message(for: error))
         }
-        return await reply.withPageNotices(from: engine, for: tab)
+        // The secret header values the tab's requests carried are redacted wherever they show: an address, a fetched body
+        // that echoes one, a page notice.
+        return await reply.withPageNotices(from: engine, for: tab).redacting(secrets)
+    }
+
+    /// The shortest secret header value (or credential after its scheme) a reply redacts wherever it appears, whatever the
+    /// header's name. A real key or token is longer; a shorter value in a secret-named header is mostly a flag, a version or
+    /// a number, and replacing it everywhere would turn ordinary text into the placeholder and show the value by where the
+    /// placeholder lands. A shorter value is still never shown as the header's value; an echo of it elsewhere stays.
+    static let minimumRedactedLength = 8
+
+    /// The values of the secret headers `log`'s requests carried, for the reply's redaction: each whole value and, after an
+    /// authorization scheme (`Bearer abc...`), the credential alone, when at least `minimumRedactedLength` characters.
+    static func headerSecrets(in log: RequestLog) -> [String] {
+        var seen: Set<String> = []
+        var secrets: [String] = []
+        for header in log.requests.flatMap({ $0.headers ?? [] }) where header.isSecret {
+            let value = header.value.trimmingCharacters(in: .whitespaces)
+            var parts = [value]
+            if let space = value.firstIndex(of: " ") {
+                parts.append(value[space...].trimmingCharacters(in: .whitespaces))
+            }
+            for part in parts where part.count >= minimumRedactedLength && seen.insert(part).inserted { secrets.append(part) }
+        }
+        return secrets
     }
 
     // MARK: Arguments
@@ -316,17 +351,13 @@ public struct RequestsTool: ToolRunning {
 
     // MARK: Detail
 
-    private func detail(_ id: Int, in tab: TabID) async throws(EngineError) -> ToolReply {
-        let log = try await engine.requestLog(in: tab, timeout: timeout)
+    private func detail(_ id: Int, in tab: TabID, log: RequestLog) async throws(EngineError) -> ToolReply {
         guard let request = log.requests.first(where: { $0.id == id }) else { return Self.missing(id, in: log) }
         let started = "started " + Self.seconds(request.startedAgo) + " ago"
         guard request.method.uppercased() == "GET" else { return Self.notSent(request, started: started) }
         if let reason = Self.refetchRefusal(for: request) { return Self.notFetched(request, started: started, reason: reason) }
-        var headers: [FetchHeader] = []
-        if let accept = request.accept, !accept.isEmpty, (try? FetchRules.checkHeaders([FetchHeader(name: "Accept", value: accept)])) != nil {
-            headers.append(FetchHeader(name: "Accept", value: accept))
-        }
-        let fetch = FetchRequest(method: "GET", url: request.url, headers: headers)
+        let replay = Self.replay(of: request)
+        let fetch = FetchRequest(method: "GET", url: request.url, headers: replay.headers, replayedAuthorization: replay.authorization)
         do throws(EngineError) {
             try FetchRules.check(fetch)
         } catch {
@@ -334,10 +365,64 @@ public struct RequestsTool: ToolRunning {
         }
         do throws(EngineError) {
             return Self.refetchReply(try await engine.fetch(fetch, in: tab, timeout: fetchTimeout), request: fetch, logged: request,
-                                     started: started)
+                                     replay: replay, started: started)
         } catch {
             return FetchTool.reply(for: error, request: fetch, timeout: fetchTimeout)
         }
+    }
+
+    /// What a GET re-fetch of `request` sends of its headers: `RequestHeaders.replay` of the captured ones, or its Accept
+    /// header alone when none are held.
+    static func replay(of request: LoggedRequest) -> RequestHeaders.Replay {
+        if let headers = request.headers { return RequestHeaders.replay(headers) }
+        var replay = RequestHeaders.Replay()
+        if let accept = request.accept, !accept.isEmpty, (try? FetchRules.checkHeaders([FetchHeader(name: "Accept", value: accept)])) != nil {
+            replay.headers = [FetchHeader(name: "Accept", value: accept)]
+            replay.sent = ["Accept"]
+        }
+        return replay
+    }
+
+    // MARK: Request headers
+
+    /// The block's lines for the headers `request` was sent with: each as `name: value`, a secret one's value redacted, a
+    /// long value cut; names only for a request sent under a fill lock; a line saying why when none are held.
+    static func headerLines(for request: LoggedRequest) -> [String] {
+        guard let headers = request.headers else {
+            if request.headersDropped {
+                return ["request headers: no longer held: a tab drops them when its page goes to another site."]
+            }
+            return ["request headers: none captured: WebKit reported no request for it (a disk-cache hit)."
+                + (request.accept.map { " Its Accept header: " + oneLine(clippedValue($0)) + "." } ?? "")]
+        }
+        guard !headers.isEmpty else { return ["request headers: none."] }
+        var lines: [String]
+        if request.sentWhileFillLocked {
+            lines = ["request headers (names only: it was sent while a secret was filled):"]
+            lines += headers.map { "  " + oneLine($0.name) }
+        } else {
+            lines = ["request headers (as the page sent them; a secret one's value is never shown):"]
+            lines += headers.map { "  \(oneLine($0.name)): " + ($0.isSecret ? RequestHeaders.hiddenValue : oneLine(clippedValue($0.value))) }
+        }
+        if request.headersCut {
+            lines.append("  (more headers not held: a request keeps at most \(RequestHeaders.maximumCount) headers and "
+                + "\(RequestHeaders.maximumBytes) bytes of them)")
+        }
+        return lines
+    }
+
+    /// The block's line naming what a re-fetch sent: `replayed: Accept, Authorization (redacted), X-Client-Version`.
+    static func replayedLine(_ replay: RequestHeaders.Replay, of request: LoggedRequest) -> String {
+        guard !replay.sent.isEmpty else { return "replayed: none" }
+        let secret = Set((request.headers ?? []).filter(\.isSecret).map { $0.name.lowercased() })
+        return "replayed: " + replay.sent.map { name in
+            oneLine(name) + (secret.contains(name.lowercased()) ? " (redacted)" : "")
+        }.joined(separator: ", ")
+    }
+
+    /// A header value as the block shows it: at most `FetchTool.headerValueLimit` characters.
+    private static func clippedValue(_ value: String) -> String {
+        value.count > FetchTool.headerValueLimit ? String(value.prefix(FetchTool.headerValueLimit)) + "…" : value
     }
 
     static func missing(_ id: Int, in log: RequestLog) -> ToolReply {
@@ -380,31 +465,49 @@ public struct RequestsTool: ToolRunning {
             : "sends only a GET again"
         let outcome = heading(request, started: started) + ": its request and response bodies are not available: Offstage records no "
             + "bodies, and \(why)."
-        return ToolReply(outcome: outcome, page: PageContent(url: shownAddress(of: request),
-                                                             body: "request: " + line(for: request, start: started)))
+        return ToolReply(outcome: outcome, page: PageContent(url: shownAddress(of: request), body: ownBlock(for: request, started: started)))
     }
 
     /// A GET that is not fetched again, and why.
     static func notFetched(_ request: LoggedRequest, started: String, reason: String) -> ToolReply {
         ToolReply(outcome: heading(request, started: started) + ": not fetched again: \(reason).",
-                  page: PageContent(url: shownAddress(of: request), body: "request: " + line(for: request, start: started)))
+                  page: PageContent(url: shownAddress(of: request), body: ownBlock(for: request, started: started)))
     }
 
-    /// The re-fetch's answer, as fetch gives it, after the request's own line.
-    static func refetchReply(_ response: FetchResponse, request: FetchRequest, logged: LoggedRequest, started: String) -> ToolReply {
+    /// The block's start for a request: its line, then its headers.
+    static func ownBlock(for request: LoggedRequest, started: String) -> String {
+        (["request: " + line(for: request, start: started)] + headerLines(for: request)).joined(separator: "\n")
+    }
+
+    /// The re-fetch's answer, as fetch gives it, after the request's own line, its headers and what was sent again.
+    static func refetchReply(_ response: FetchResponse, request: FetchRequest, logged: LoggedRequest, replay: RequestHeaders.Replay,
+                             started: String) -> ToolReply {
         var reply = FetchTool.reply(for: response, request: request)
         let prefix = "Fetched with GET: "
         let rest = reply.outcome.hasPrefix(prefix) ? String(reply.outcome.dropFirst(prefix.count)) : reply.outcome
         reply.outcome = heading(logged, started: started) + " fetched again with GET: " + rest
-        var notes = ["again: a new request, sent now with the session's login. The page's own may have carried headers (Offstage keeps "
-            + "only Accept) or a token, so the answer can differ from what the page got."]
+        var notes: [String]
+        if logged.headers != nil {
+            notes = ["again: a new request, sent now with the session's login and the request's own headers that the block's replayed "
+                + "line names (never Cookie: the session's store sends cookies). The answer can still differ from what the page got."]
+        } else {
+            notes = ["again: a new request, sent now with the session's login and no header of the request's but its Accept header, "
+                + "since its headers are not held (the block says why). The answer can differ from what the page got."]
+        }
         if response.status == 401 || response.status == 403 {
-            notes.append("The page may have sent a token in a header, such as Authorization, which Offstage neither keeps nor sends.")
+            if request.replayedAuthorization != nil {
+                notes.append("The server answered \(response.status) to the request's own Authorization header, sent again: its token may "
+                    + "have expired. Let the page send the request again (reload, or repeat the action), then give detail with the new "
+                    + "request's number.")
+            } else if logged.headers == nil {
+                notes.append("The page may have sent a token in a header, such as Authorization, which was not held for this request, "
+                    + "so it was not sent again.")
+            }
         }
         reply.details = notes + reply.details
-        let ownLine = "request: " + line(for: logged, start: started)
+        let ownLines = ["request: " + line(for: logged, start: started)] + headerLines(for: logged) + [replayedLine(replay, of: logged)]
         let fetched = reply.page?.body
-        reply.page?.body = [ownLine, fetched].compactMap { $0 }.joined(separator: "\n")
+        reply.page?.body = (ownLines + [fetched].compactMap { $0 }).joined(separator: "\n")
         reply.attachment?.label = "requests"
         reply.image?.label = "requests"
         return reply

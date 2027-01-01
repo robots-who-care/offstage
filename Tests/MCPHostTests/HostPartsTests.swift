@@ -456,6 +456,22 @@ struct ToolCallActivityKindTests {
             #expect(activity.callsBySession() == ["s2": .init(working: 1, waitingForHuman: 0)])
         }
     }
+
+    @Test("a handoff's wait for the human counts as a handoff (ofs-ml8.5); a call waiting on a question does not")
+    func handoffCounted() async {
+        let activity = activity(KindRecorder())
+        await activity.hold(for: "request_human call", session: "s1", handoff: true) { call in
+            #expect(activity.callsBySession() == ["s1": .init(working: 1, waitingForHuman: 0, waitingForHandoff: 0)], "working, not waiting")
+            await call.waitingForHuman {
+                await activity.hold(for: "sign_in call", session: "s1") { question in
+                    question.setWaitingForHuman(true)
+                    #expect(activity.callsBySession() == ["s1": .init(working: 0, waitingForHuman: 2, waitingForHandoff: 1)])
+                    question.setWaitingForHuman(false)
+                }
+            }
+        }
+        #expect(activity.callsBySession().isEmpty)
+    }
 }
 
 @Suite("Host session summaries")
@@ -481,12 +497,14 @@ struct HostSessionSummaryTests {
             ]),
         ]
         let summaries = MCPHostService.summaries(
-            of: records, calls: ["bbbbbb-2": .init(working: 1, waitingForHuman: 0)])
+            of: records, calls: ["bbbbbb-2": .init(working: 1, waitingForHuman: 1, waitingForHandoff: 1)])
         #expect(summaries.map(\.claudeSessionID) == ["bbbbbb-2", "aaaaaa-1"])
         #expect(summaries[0].projectFolder == "notes")
         #expect(summaries[0].profile == HostSessionSummary.noProfile, "a record with no profile chosen says so")
         #expect(summaries[0].tabTitle == "news.example.org")
         #expect(summaries[0].callsWorking == 1)
+        #expect(summaries[0].callsWaitingForHuman == 1 && summaries[0].callsWaitingForHandoff == 1, "a handoff waits (ofs-ml8.5)")
+        #expect(summaries[1].callsWaitingForHandoff == 0)
         #expect(summaries[1].isDetached && summaries[1].keepUntil == kept && summaries[1].profile == "work")
         #expect(summaries[1].projectFolder == "shop")
     }

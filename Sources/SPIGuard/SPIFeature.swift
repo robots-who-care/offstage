@@ -45,6 +45,7 @@ public enum SPIFeature: String, CaseIterable, Sendable, Codable {
     case scriptExceptionMessage = "script.exception-message"
     case writeAPIsOff = "network.write-apis-off"
     case contentRuleListReports = "network.content-rule-list-reports"
+    case menuHighlight = "menus.highlight-item"
 
     /// One line on what the feature gives Offstage.
     public var summary: String {
@@ -89,6 +90,7 @@ public enum SPIFeature: String, CaseIterable, Sendable, Codable {
         case .scriptExceptionMessage: "WebKit's message for the JavaScript exception that ended a script call, so evaluate tells WebKit ending a call whose awaited promise was collected from any other exception, and the reader reports its own script's exceptions (ofs-5uz.23); without it the public error says only \"A JavaScript exception occurred\": evaluate gives every such end of a body that parses the collected-promise answer, and the reader reports that sentence"
         case .writeAPIsOff: "Turns off service workers, sendBeacon, WebSocket, WebTransport, RTCPeerConnection and SharedWorker before a read-only session's view loads its first page (ofs-5uz.32); without it read-only refuses those writes with its rule list and page wrapper only, and a page can still open them"
         case .contentRuleListReports: "Hears of each load the read-only rule list blocked, so the agent is told about a write refused in a worker, a ping or a beacon (ofs-5uz.32); without it those loads are still blocked, and only the page wrapper and navigation refusals are reported"
+        case .menuHighlight: "Highlights the question's Allow for This Session item when a click on its notification opens the status menu, so Return answers it (ofs-4hx); without it the menu opens with the session's rows first and nothing highlighted"
         case .pickerRequests: "Sees a page's color, date and time, and datalist picker requests in WebKit's app process, so each is told to its tab, windowless views included, and refuses a hidden session's color picker before WebKit makes the shared color panel (ofs-5uz.15); without it only the gates that refuse a picker can tell, and the color panel is made but never shown"
         }
     }
@@ -205,6 +207,7 @@ public enum SPIFeature: String, CaseIterable, Sendable, Codable {
             "-[WKPreferences _isEnabledForFeature:]",
             "-[WKPreferences _setEnabled:forFeature:]",
         ]
+        case .menuHighlight: ["-[NSMenu highlightItem:]"]
         case .contentRuleListReports: [
             "@class _WKContentRuleListAction",
             "-[_WKContentRuleListAction blockedLoad]",

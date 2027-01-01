@@ -6,6 +6,8 @@
 // `querySelectorAll` in its own world changes nothing here. Both input routes call it:
 //   - judge: what the target is (a field that takes text, a one-time-code field, one box of a one-time-code group), its
 //     maxlength and its value now;
+//   - eraseStep: one step of emptying fields by key, for a page that undoes the editing command's deletion (the caller
+//     presses Backspace after each step);
 //   - begin, focusState, end: the focus and caret for typing per key, where the focus is before each key (no key is sent
 //     once it has left the target field or its group), and the key guard, which cancels any of Offstage's keys that reaches
 //     another element anyway (the page moved the focus between the check and the key, or in its keydown handler);
@@ -35,9 +37,14 @@
 // the value matches; when such a fill replaces the value and matches, the field leaves the registry and loses the mark.
 // An empty fill into one box of a one-time-code group whose boxes hold a filled secret clears the whole group (ofs-5uz.12):
 // clearing one box alone would leave the rest of the code in the others, and the page fill-locked.
+//
+// A one-time code's fill (ofs-m0j) also finds a group whose boxes carry no maxlength, because the page's own script keeps one
+// character per box (`codeGroupOf`): the same adjacency, boxes that are narrow for their font, and exactly as many of them
+// as the code has characters. Such a group is remembered for the document, so an empty fill into any of its boxes clears
+// all of them afterward.
 (() => {
   'use strict';
-  const VERSION = 4;
+  const VERSION = 5;
   const installed = globalThis.offstageTextEntry;
   if (installed && installed.version === VERSION) return VERSION;
   const reader = globalThis.offstageReader;
@@ -54,6 +61,12 @@
   /** The fewest adjacent boxes that make a group, and how far up the tree to look for them. */
   const GROUP_MINIMUM = 4;
   const GROUP_LEVELS = 4;
+  /** A box of a code whose page keeps one character per box by script, with no maxlength (ofs-m0j): at most this many times
+   *  its font size wide, and at most CODE_BOX_WIDTH CSS pixels; the boxes of one code differ in width by at most
+   *  CODE_BOX_SPREAD pixels. */
+  const CODE_BOX_EMS = 4;
+  const CODE_BOX_WIDTH = 96;
+  const CODE_BOX_SPREAD = 4;
   /** Inputs that take a value in a fixed form: never typed as keys, never a box. */
   const FIXED_TYPES = new Set(['date', 'datetime-local', 'month', 'week', 'time', 'color', 'range']);
   /** Inputs whose maxlength the browser applies to typing (and a text area). */
@@ -167,18 +180,28 @@
     return (kind === 'value' || kind === 'fixed' || kind === 'editable') && (kind !== 'editable' || reader.editingHostOf(el) === el);
   };
 
+  /** A box of a code whose page keeps one character per box by script (ofs-m0j): a rendered input of a box type with no
+   *  maxlength, or one of 1 or 2, narrow for its font (CODE_BOX_EMS) and at most CODE_BOX_WIDTH pixels wide. */
+  const isCodeBox = el => {
+    if (!el || el.localName !== 'input' || !BOX_TYPES.has(el.type) || !rendered(el)) return false;
+    if (el.maxLength === 0 || el.maxLength > 2) return false;
+    const width = el.getBoundingClientRect().width;
+    const font = parseFloat(viewOf(el).getComputedStyle(el).fontSize) || 16;
+    return width > 0 && width <= Math.min(CODE_BOX_WIDTH, CODE_BOX_EMS * font);
+  };
+
   /**
-   * The one-time-code group `target` is a box of, in document order, or null. Adjacency: the fields that take text inside a
-   * container (an input, a text area, a fixed-form input or an editing host, rendered), in document order, and the run of
-   * consecutive boxes around the target among them, all owned by the target's form (or none). Other elements between boxes
-   * (a dash, a wrapper) do not break a run; another field does. The container starts at the target's parent and climbs at
-   * most GROUP_LEVELS levels, stopping at a form or the body, until the run has GROUP_MINIMUM boxes: so boxes each wrapped
+   * The run of adjacent boxes (`boxTest`) around `target`, in document order, or null. Adjacency: the fields that take text
+   * inside a container (an input, a text area, a fixed-form input or an editing host, rendered), in document order, and the
+   * run of consecutive boxes around the target among them, all owned by the target's form (or none). Other elements between
+   * boxes (a dash, a wrapper) do not break a run; another field does. The container starts at the target's parent and climbs
+   * at most GROUP_LEVELS levels, stopping at a form or the body, until the run has GROUP_MINIMUM boxes: so boxes each wrapped
    * in their own element are found together, and a lone box, or three, is no group.
    */
-  const groupOf = target => {
-    if (!isBox(target)) return null;
+  const runOf = (target, boxTest) => {
+    if (!boxTest(target)) return null;
     const form = target.form;
-    const sameGroup = el => isBox(el) && el.form === form;
+    const sameGroup = el => boxTest(el) && el.form === form;
     let container = target.parentElement;
     for (let level = 0; container && level < GROUP_LEVELS; level++, container = container.parentElement) {
       const fields = Array.from(container.querySelectorAll('input, textarea, [contenteditable]')).filter(el => takesText(el) && rendered(el));
@@ -195,6 +218,31 @@
     return null;
   };
 
+  /** The one-time-code group `target` is a box of (single-character boxes, `isBox`), in document order, or null. */
+  const groupOf = target => runOf(target, isBox);
+
+  /**
+   * For a one-time code of `length` characters (ofs-m0j): the group of boxes with no maxlength `target` is one of, or null.
+   * The run of adjacent code boxes (`isCodeBox`) around it must have exactly `length` boxes of about one width
+   * (CODE_BOX_SPREAD), so a row of ordinary short fields, or a code split in fewer or more parts than it has characters, is no
+   * group.
+   */
+  const codeGroupOf = (target, length) => {
+    const run = runOf(target, isCodeBox);
+    if (!run || run.length !== length) return null;
+    const widths = run.map(el => el.getBoundingClientRect().width);
+    return Math.max(...widths) - Math.min(...widths) <= CODE_BOX_SPREAD ? run : null;
+  };
+
+  /** The code groups found by `codeGroupOf` in this document, by each of their boxes, for clearing them afterward. */
+  const codeGroups = new WeakMap();
+  const rememberCodeGroup = group => { for (const box of group) codeGroups.set(box, group); };
+  /** The remembered code group `target` is a box of, when all of its boxes are still in the document; else null. */
+  const rememberedCodeGroup = target => {
+    const group = codeGroups.get(target);
+    return group && group.every(box => box.isConnected) ? group : null;
+  };
+
   const tokens = value => String(value || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
 
   /**
@@ -202,18 +250,23 @@
    * group?}` or its stale state. `old` is the value now (page text), empty when the field (or a box of its group) still
    * holds a filled secret (`held`); `group` (`{refs, index, count}`, the boxes' script refs in order) only when replacing
    * with a text of at least two characters, or when an ordinary fill empties a box of a group that holds a filled secret
-   * (the whole group is cleared). With `secret`, the field and its group's boxes join the secret field registry here,
-   * before anything is sent.
+   * (the whole group is cleared). With `code` (a one-time code's fill, ofs-m0j), a group of boxes with no maxlength counts
+   * too when it has as many boxes as the code has characters (`codeGroupOf`), and is remembered for clearing. With
+   * `secret`, the field and its group's boxes join the secret field registry here, before anything is sent.
    */
-  const judge = (ref, length, replacing, secret) => {
+  const judge = (ref, length, replacing, secret, code) => {
     const target = lookup(ref);
     if (!target.element) return target.found;
     const el = target.element;
     remember(ref, el);
     const kind = kindOf(el);
     let group = replacing && length >= 2 ? groupOf(el) : null;
+    if (!group && replacing && code && length >= GROUP_MINIMUM) {
+      group = codeGroupOf(el, length);
+      if (group) rememberCodeGroup(group);
+    }
     if (!group && replacing && length === 0 && !secret) {
-      const boxes = groupOf(el);
+      const boxes = groupOf(el) || rememberedCodeGroup(el);
       if (boxes && boxes.some(box => secretFields.holds(box))) group = boxes;
     }
     const held = secretFields.holds(el) || (group ? group.some(box => secretFields.holds(box)) : false);
@@ -365,8 +418,8 @@
 
   /** Where the focus is among `refs` (a field, or a group's boxes in order, each followed to the page's copy when the page
    *  replaced it): `{status: 'ok', index, full, canceled}`, index -1 when it is on none of them (or in another frame), `full`
-   *  when that element holds as many characters as its maxlength allows (for a group's box, one character when it has no
-   *  maxlength), `canceled` the keys the key guard has canceled so far. */
+   *  when that element holds as many characters as its maxlength allows (for a group's box, one character), `canceled` the
+   *  keys the key guard has canceled so far. */
   const focusState = (refs, group) => {
     if (keyGuard) keyGuard.until = performance.now() + GUARD_TTL;
     const canceled = keyGuard ? keyGuard.stopped : 0;
@@ -376,8 +429,7 @@
       if (!target.element) continue;
       const host = reader.editingHostOf(target.element) || target.element;
       if (active === host) {
-        const max = maxLengthOf(target.element);
-        const limit = group ? Math.max(1, max) : max;
+        const limit = group ? 1 : maxLengthOf(target.element);
         return { status: 'ok', index, full: limit >= 0 && graphemes(valueOf(target.element)).length >= limit, canceled };
       }
     }
@@ -402,6 +454,28 @@
       deleted += 1;
     }
     return { status: 'ok', empty: elements.every(el => valueOf(el) === ''), deleted };
+  };
+
+  /**
+   * One step of emptying `refs` by key (ofs-m0j), for fields whose page undoes WebKit's editing command `delete` (a
+   * controlled component that takes a digit's removal only from a Backspace key): the last of them that holds anything is
+   * focused from this world with the caret after its contents, and the key guard is on for all of them (`first` starts
+   * it), so the Backspace the caller presses next reaches only these fields. `{status: 'ok', index, focused}`, index -1
+   * when every one is empty (the guard is then left to the caller's `end`), or a stale state.
+   */
+  const eraseStep = (refs, first) => {
+    const elements = [];
+    for (const ref of refs) {
+      const target = lookupFollowing(ref);
+      if (!target.element) return target.found;
+      elements.push(target.element);
+    }
+    let index = elements.length - 1;
+    while (index >= 0 && valueOf(elements[index]) === '') index -= 1;
+    if (index < 0) return { status: 'ok', index: -1, focused: false };
+    if (first || !keyGuard) startGuard(elements, refs);
+    else keyGuard.until = performance.now() + GUARD_TTL;
+    return { status: 'ok', index, focused: focusField(elements[index], 'end') };
   };
 
   /**
@@ -487,7 +561,7 @@
   /** Focuses the ref's element from this world, for a group whose page did not move the focus on: `{status: 'ok', focused}`. */
   const moveTo = ref => focus(ref, 'end');
 
-  const api = { version: VERSION, judge, focus, begin, focusState, end, clear, paste, verify, moveTo };
+  const api = { version: VERSION, judge, focus, begin, focusState, end, clear, eraseStep, paste, verify, moveTo };
   Object.defineProperty(globalThis, 'offstageTextEntry', { value: Object.freeze(api), configurable: true, enumerable: false, writable: false });
   return VERSION;
 })();

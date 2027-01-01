@@ -6,6 +6,9 @@
      code does.
        ?auto    submits itself at the sixth digit, as many code widgets do (the page then leaves the document)
        ?reject  rejects at the sixth digit by clearing the field, before any submit
+       ?stuck   rejects at the sixth digit but keeps its first three digits, shows fx-code-stuck with those digits echoed,
+                and puts them back whenever anything changes the field, so the field cannot be cleared (a page that
+                resists clearing, ofs-fwl); window.__totpStuck (outside the stored record) holds what it kept and the code it saw, for a test
      The page records every keydown and keyup on the field (window.__totp.keys: type, key, isTrusted), every paste, and every
      submit, so a test can count one trusted key press per digit and no paste. -->
 <form id="verify-form" action="#" onsubmit="return false">
@@ -39,9 +42,23 @@ async function verify() {
   }
 }
 field.addEventListener('input', () => {
+  if (params.has('stuck') && window.__totpStuck) {
+    if (field.value !== window.__totpStuck.kept) field.value = window.__totpStuck.kept;
+    return;
+  }
   if (field.value.length < 6) return;
   if (params.has('reject')) { field.value = ''; message.textContent = 'fx-rejected'; return; }
+  if (params.has('stuck')) {
+    window.__totpStuck = { kept: field.value.slice(0, 3), seen: field.value };
+    field.value = window.__totpStuck.kept;
+    message.textContent = 'fx-code-stuck: ' + window.__totpStuck.kept + ' is not a whole code';
+    return;
+  }
   if (params.has('auto')) verify();
+});
+// ?stuck: a deletion the page cancels once it has kept its digits, and a change it undoes (the input listener above).
+field.addEventListener('beforeinput', event => {
+  if (params.has('stuck') && window.__totpStuck && event.inputType.startsWith('delete')) event.preventDefault();
 });
 document.getElementById('verify-form').addEventListener('submit', event => { event.preventDefault(); verify(); });
 if (params.has('verified')) {

@@ -510,8 +510,15 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
     /// What the next `fillLock` calls answer, in order; with none queued, no lock.
     private var queuedFillLocks: [FillLock?] = []
     private(set) var fillLockQueries = 0
+    /// What `allowReadsAfterRejectedCode` answers (ofs-fwl), and the tabs it was asked for, in order.
+    private(set) var letsReadsAfterRejectedCode = false
+    private(set) var readsAfterRejectedCodeAsks: [TabID] = []
+
+    /// A page the next secret fill that goes in loads, as a code entry that submits itself at its last digit does (ofs-m0j).
+    private var loadDuringSecretFill: URL?
 
     func answerSignInForm(_ answer: Result<SignInFormSearch, EngineError>) { signInFormAnswer = answer }
+    func loadDuringNextSecretFill(_ address: URL) { loadDuringSecretFill = address }
     func failSecretFills(_ failures: [EngineError?]) { secretFillFailures += failures }
     func queueFillLocks(_ locks: [FillLock?]) { queuedFillLocks += locks }
 
@@ -547,6 +554,12 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         secretFills.append(call)
         guard call.resolvedLength > 0 else { throw .actionFailed(SecretActionFailure.itemNotFound.message) }
         if !secretFillFailures.isEmpty, let failure = secretFillFailures.removeFirst() { throw SecretActionFailure.reduced(failure) }
+        if let address = loadDuringSecretFill, let page = pages[address] {
+            loadDuringSecretFill = nil
+            history[tab] = Array((history[tab] ?? []).prefix(position[tab, default: -1] + 1)) + [page]
+            position[tab] = history[tab, default: []].count - 1
+            watchedLoad = .loaded(NavigationOutcome(url: page.url, title: page.title, statusCode: 200, redirectedFrom: page.redirectedFrom))
+        }
         if request.oneTimeCode {
             return ActionOutcome(summary: ActionOutcome.filledSummary, route: .spi,
                                  textEntry: TextEntryReport(entry: .perKey, target: .oneTimeCodeField, verified: true, fieldKind: .input))
@@ -558,6 +571,24 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
     func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock? {
         fillLockQueries += 1
         return queuedFillLocks.isEmpty ? nil : queuedFillLocks.removeFirst()
+    }
+
+    func allowReadsAfterRejectedCode(in tab: TabID) async throws(EngineError) -> Bool {
+        readsAfterRejectedCodeAsks.append(tab)
+        return letsReadsAfterRejectedCode
+    }
+
+    func setLetsReadsAfterRejectedCode(_ lets: Bool) { letsReadsAfterRejectedCode = lets }
+
+    /// What `filledFieldsState` answers (ofs-m0j), `unknown` unless set, and how many times it was asked.
+    private var filledFields: FilledFieldsState = .unknown
+    private(set) var filledFieldsAsks = 0
+
+    func setFilledFieldsState(_ state: FilledFieldsState) { filledFields = state }
+
+    func filledFieldsState(in tab: TabID) async throws(EngineError) -> FilledFieldsState {
+        filledFieldsAsks += 1
+        return filledFields
     }
 
     /// The engine's categories of a provider's refusal (`SecretActionFailure.category(of:)` in WebKitEngine).

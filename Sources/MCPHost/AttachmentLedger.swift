@@ -59,6 +59,8 @@ final class AttachmentLedger: Sendable {
     let detachedRetention: @Sendable () -> TimeInterval
     /// Chooses each hello's profile (ofs-5mq.1). The product's reads the profile map in the state folder.
     let profiles: any SessionProfileResolving
+    /// Finds the offers to carry a moved folder's saved logins over (ofs-bkw), asked at every attach; nil makes none.
+    let carryOver: SavedLoginsCarryOver?
 
     static let defaultDetachedRetention: TimeInterval = 24 * 60 * 60
 
@@ -66,20 +68,24 @@ final class AttachmentLedger: Sendable {
     init(
         profiles: any SessionProfileResolving = ProfileSelector(),
         detachedRetention: @escaping @Sendable () -> TimeInterval = { AttachmentLedger.defaultDetachedRetention },
+        carryOver: SavedLoginsCarryOver? = nil,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.profiles = profiles
+        self.carryOver = carryOver
         self.detachedRetention = detachedRetention
         self.now = now
     }
 
     /// Records a hello and returns how to describe it. The profile is chosen here, before the
     /// first call, so the menu and `status --json` show it at once (the file system is read
-    /// outside the lock).
+    /// outside the lock). A folder profile that looks like a moved folder's gets its offer here too (ofs-bkw), so the
+    /// menu shows it with the session.
     func attach(_ received: HelperHello) -> Attachment {
         let hello = received.checkingSessionID().hello  // the connection checks and logs; this keeps every caller safe
         let request = ProfileRequest(hello)
         let choice = ProfileChoice(request: request, resolution: profiles.resolve(request))
+        if let profile = choice.resolution.profile { carryOver?.detect(for: profile, request: request) }
         let attachment = state.withLock { state in
             let connectionID = state.nextConnectionID
             state.nextConnectionID += 1

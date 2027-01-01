@@ -423,8 +423,15 @@ OFFSTAGE_SPI_PRESENCE_ONLY(WKWebView, _activePopupButtonCell)
 // [menu _menuImpl] (an NSContextMenuImpl, which inherits it from NSCocoaMenuImpl; macOS 27.0.1).
 // SPIGuard replaces it so a hidden session's menu never reaches the screen
 // (harness/fixtures/notes/native-popups.md, bug ofs-vhe.24).
+//
+// highlightItem: highlights an item of a menu that is open and tracking, as the arrow keys would,
+// so Return then chooses it; on a menu that is not open it changes nothing and shows nothing
+// (measured on macOS 27.3). AppKit has no public way to highlight an item. The status menu uses
+// it when a click on a notification opens the menu at a session: the question's Allow item is
+// highlighted (ofs-4hx). Without it the session's rows still come first.
 @interface NSMenu (OffstageSPI)
 - (id)_menuImpl;
+- (void)highlightItem:(nullable NSMenuItem *)item NS_SWIFT_NAME(offstageHighlightItem(_:));
 @end
 
 @interface NSCocoaMenuImpl : NSObject

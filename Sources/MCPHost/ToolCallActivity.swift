@@ -46,6 +46,9 @@ final class ToolCallActivity: Sendable {
     struct SessionCalls: Sendable, Equatable {
         var working = 0
         var waitingForHuman = 0
+        /// The calls among `waitingForHuman` that are handoffs (`request_human`): the person takes the page over, which is
+        /// a wait of its own, not a question under the row (ofs-ml8.5).
+        var waitingForHandoff = 0
     }
 
     /// A call's handle, passed to the body of `hold` so the call can say it is waiting for the human.
@@ -71,6 +74,7 @@ final class ToolCallActivity: Sendable {
     private struct Entry {
         var session: String?
         var phase: Phase
+        var isHandoff = false
     }
 
     private struct State {
@@ -112,7 +116,9 @@ final class ToolCallActivity: Sendable {
                 guard let session = entry.session else { continue }
                 switch entry.phase {
                 case .working: result[session, default: SessionCalls()].working += 1
-                case .waitingForHuman: result[session, default: SessionCalls()].waitingForHuman += 1
+                case .waitingForHuman:
+                    result[session, default: SessionCalls()].waitingForHuman += 1
+                    if entry.isHandoff { result[session, default: SessionCalls()].waitingForHandoff += 1 }
                 }
             }
             return result
@@ -124,21 +130,22 @@ final class ToolCallActivity: Sendable {
         try await hold(for: reason, session: nil) { _ in try await body() }
     }
 
-    /// Like `hold(for:_:)`, for a call of `session`; `body` gets the call's handle.
+    /// Like `hold(for:_:)`, for a call of `session`; `body` gets the call's handle. `handoff`: the call is a handoff
+    /// (`request_human`), so its wait for the human is counted as one (`SessionCalls.waitingForHandoff`).
     func hold<Result>(
-        for reason: String, session: String?, _ body: (Call) async throws -> Result
+        for reason: String, session: String?, handoff: Bool = false, _ body: (Call) async throws -> Result
     ) async rethrows -> Result {
-        let call = enter(reason: reason, session: session)
+        let call = enter(reason: reason, session: session, handoff: handoff)
         changes.fire()
         defer { leave(call); changes.fire() }
         return try await body(call)
     }
 
-    private func enter(reason: String, session: String?) -> Call {
+    private func enter(reason: String, session: String?, handoff: Bool) -> Call {
         state.withLock { state in
             let id = state.nextID
             state.nextID += 1
-            state.calls[id] = Entry(session: session, phase: .working)
+            state.calls[id] = Entry(session: session, phase: .working, isHandoff: handoff)
             reconcileToken(in: &state, reason: reason)
             return Call(activity: self, id: id)
         }

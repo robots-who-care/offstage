@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import HostShell
 import RelayWire
@@ -34,24 +35,28 @@ struct AppStatusBuilder {
             menuSessions: shell.shownSessionRows()?.map(Self.menuSessionStatus(from:)),
             credentials: credentials, iconDescription: shell.iconDescription(),
             iconDescriptions: Dictionary(uniqueKeysWithValues: StatusIconState.allCases.map { ($0.rawValue, $0.accessibilityDescription) }),
-            pause: pause, reveal: reveal, statusItem: Self.statusItemStatus(of: shell), passkeys: passkeys)
+            pause: pause, reveal: reveal, statusItem: Self.statusItemStatus(of: shell), passkeys: passkeys,
+            notifications: NotificationWiring.status(of: shell.notifications.snapshot()),
+            isActive: NSApp?.isActive)
     }
 
     /// The icon's presence and the dev switch (ofs-wfs), as `status` and `--dev-status-item` report them. Without a status
     /// item both readings say hidden, as a reopen does.
     static func statusItemStatus(of shell: HostShell, changed: Bool? = nil) -> StatusItemStatus {
         let presences = shell.statusItemPresences()
+        let icon = shell.statusIconShown()
         return StatusItemStatus(
             mode: shell.statusItemDevSwitchMode.rawValue, shown: presences.effective?.isShown ?? false,
             realShown: presences.real?.isShown ?? false, realReasons: presences.real?.reasons ?? ["there is no status item"],
-            changed: changed)
+            changed: changed, iconShown: icon?.state?.rawValue, beam: icon?.beam.rawValue)
     }
 
     // MARK: Pieces
 
     private static func menuSessionStatus(from row: SessionMenuRow) -> MenuSessionStatus {
         MenuSessionStatus(title: row.title, subtitle: row.subtitle, badge: row.badge.rawValue, toolTip: row.toolTip,
-                          shown: row.isRevealed ? true : nil, approvals: ApprovalWiring.status(of: row.approvals))
+                          shown: row.isRevealed ? true : nil, approvals: ApprovalWiring.status(of: row.approvals),
+                          loginOffers: CarryOverWiring.status(of: row.loginOffers))
     }
 
     /// The counters by their snake_case keys, so the report and `--counters` agree.

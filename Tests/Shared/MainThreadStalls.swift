@@ -21,8 +21,9 @@ import Synchronization
 ///   call or symbolizes (the main thread may hold the malloc or dyld lock), and every frame record is checked against the
 ///   main thread's stack bounds before it is read. Symbols come afterward, through `dladdr`, with Swift and C++ names
 ///   demangled.
-/// - A stall is printed as one `main-stall:` line when it ends, and at exit every stall is printed again with the test
-///   cases that overlapped it and its most frequent frames (`main-stall report` lines).
+/// - A stall is printed as one `main-stall:` line when it ends, naming the innermost of our own frames in its most common
+///   stack (`heldIn`), and at exit every stall is printed again with the test cases that overlapped it and its most
+///   frequent frames (`main-stall report` lines).
 ///
 /// Without the variable nothing starts: no thread, no heartbeat, no exit handler; `caseBegan` returns nil at once.
 enum MainStalls {
@@ -214,9 +215,21 @@ final class StallRecorder: @unchecked Sendable {
         record.withLock { $0.stalls.append(stall) }
         guard !stall.stillGoing else { return }
         let names = cases(overlapping: stall.start, stall.end).map(\.name)
-        print("main-stall: \(seconds(stall.length)) at \(offset(stall.start)), \(stall.samples.count) samples; tests: "
+        let held = Self.heldIn(stall).map { "; held in \($0.symbol) (\($0.count) of \(stall.samples.count) samples)" } ?? ""
+        print("main-stall: \(seconds(stall.length)) at \(offset(stall.start)), \(stall.samples.count) samples\(held); tests: "
             + (names.isEmpty ? "none" : names.joined(separator: ", ")))
         fflush(stdout)
+    }
+
+    /// What held the main thread, for the line printed as a stall ends: the innermost of this package's own frames (a test's
+    /// or the product's code) in the stall's most common stack, the process's `main` aside, and how many samples had that
+    /// stack. Nil with no samples, or when the most common stack has none of our frames (the main queue draining system
+    /// work). Runs on the recorder's thread, after the samples were taken, so symbolizing is safe.
+    static func heldIn(_ stall: Stall) -> (symbol: String, count: Int)? {
+        guard !stall.samples.isEmpty, let stack = summarize(stall).stacks.first,
+              let frame = stack.frames.first(where: { $0.isOurs && $0.symbol != "main" }) else { return nil }
+        let symbol = frame.symbol.count > 160 ? String(frame.symbol.prefix(157)) + "..." : frame.symbol
+        return (symbol, stack.count)
     }
 
     /// One sample of the main thread's stack: suspends it, copies its registers, walks its frame chain into

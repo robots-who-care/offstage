@@ -57,6 +57,8 @@ struct LoginApproval: Sendable {
     /// The longest title and origin the question shows, in characters.
     static let titleLimit = 60
     static let originLimit = 80
+    /// The answers a login's first fill offers, in the menu's order; its notification offers the same (ofs-ab4).
+    static let choices: [ApprovalChoice] = [.allowForSession, .deny]
 
     let approver: any PersonApproving
 
@@ -102,7 +104,7 @@ struct LoginApproval: Sendable {
         }
 
         let request = ApprovalRequest(session: session, subject: subject, prompt: Self.prompt(title: title, origin: origin),
-                                      detail: purpose.detail, choices: [.allowForSession, .deny])
+                                      detail: purpose.detail, choices: Self.choices, itemTitle: title, site: origin.host)
         let outcome = await approver.ask(request)
         let login = "the saved login \"\(SignInTool.quoted(title))\" on \(origin)"
         switch outcome {

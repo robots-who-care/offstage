@@ -54,7 +54,8 @@ struct ConnectionServerFactory: Sendable {
         let mode = await hostingMode?(call.caller.claudeSessionID) ?? SessionRegistry.noBrowserMode
         // A fixed-time wait is counted as `wait_fixed` instead of `wait` (ofs-vhe.20), so the total stays one per call.
         ledger.recordCall(tool: ToolCallCount.key(for: call), mode: mode, connectionID: call.caller.connectionID)
-        return try await activity.hold(for: "\(call.tool.rawValue) call", session: call.caller.claudeSessionID) { held in
+        return try await activity.hold(for: "\(call.tool.rawValue) call", session: call.caller.claudeSessionID,
+                                       handoff: call.tool == .requestHuman) { held in
             try await HumanWait.$mark.withValue({ waiting in held.setWaitingForHuman(waiting) }) {
                 try await StepCallObserver.$current.withValue({ step in await recordStep(step) }) {
                     try await handler.handle(call)

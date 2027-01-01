@@ -23,6 +23,7 @@ import invariants  # noqa: E402
 import scopes  # noqa: E402
 import sound_requests  # noqa: E402
 from context import CaseFailure, CaseSkipped, Context  # noqa: E402
+from notifications import NotificationOptOut  # noqa: E402
 from provider import ProviderSwitch  # noqa: E402
 from record import RunRecorder, folder_problem  # noqa: E402
 
@@ -171,6 +172,10 @@ class Session:
         self.provider = ProviderSwitch(arguments.provider, select=lambda name: scenarios.dev_credential_provider(name),
                                        status=lambda: scenarios.status_report(windows=False),
                                        pid=lambda: invariants.app_pid(self.agent_label))
+        # The notification opt-out (ofs-ml8.5): turned off at the start, again after the app restarts, back on at the end. A run
+        # that cannot confirm it stops before its first case, and a case that cannot does not run (harness/e2e/notifications.py).
+        self.notifications = NotificationOptOut(send=lambda state: scenarios.dev_notifications(state),
+                                                pid=lambda: invariants.app_pid(self.agent_label))
         self.setup_groups(getattr(arguments, "parallel", 1))
 
     def setup_groups(self, parallel):
@@ -266,12 +271,21 @@ class Session:
         return Outcome(status, detail, seconds, [started_at, time.time()], context, notes)
 
     def ensure_provider(self):
+        """After a case restarted the app: the provider and the notification opt-out, which the app keeps in memory."""
         with PROVIDER_LOCK:
-            return self.provider.before_case()
+            problem = self.provider.before_case()
+            notifications = self.notifications.before_case()
+        if notifications:
+            problem = "; ".join(filter(None, [problem, f"notifications: {notifications}"]))
+        return problem
 
     def execute(self, context, function, notes=None):
         with PROVIDER_LOCK:
             problem = self.provider.before_case()
+            notifications = self.notifications.before_case()
+        if notifications:
+            # Checked first: without the opt-out a wait on the person would post a real notification.
+            return "fail", f"notifications: {notifications}"
         if problem:
             return "fail", f"--provider {self.arguments.provider}: {problem}"
         if self.activates_for_test:
@@ -319,9 +333,11 @@ class Session:
         group = {"id": len(self.groups) + 1, "suite": suite, "cases": [case_id for case_id, _ in members]}
         self.groups.append(group)
         self.group_members[group["id"]] = list(members)
-        # Once for the group, so that its threads find the provider in place (a restarted app is switched here).
+        # Once for the group, so that its threads find the provider and the notification opt-out in place (a restarted app is
+        # switched here). Each member checks both again in `execute` and does not run when either fails.
         with PROVIDER_LOCK:
             self.provider.before_case()
+            self.notifications.before_case()
         window = self.open_window()
         outcomes, quits = [None] * len(members), set()
 
@@ -579,7 +595,8 @@ def timing(results, suite_seconds=None, groups=(), run_seconds=None, slowest=SLO
 
 
 def summarize(results, requested_suite, arguments, sound_reading=None, sound_failures=(), provider_switches=(),
-              provider_problem="", pause_reset=None, groups=(), suite_seconds=None, run_seconds=None):
+              provider_problem="", pause_reset=None, groups=(), suite_seconds=None, run_seconds=None, notification_opt_out=(),
+              notifications_problem=""):
     ran = [r for r in results if r["status"] not in STATUSES_NOT_RUN]
     findings = unique_findings(results)
     required_total = sum(1 for r in results if r["required"])
@@ -588,7 +605,8 @@ def summarize(results, requested_suite, arguments, sound_reading=None, sound_fai
     unattributed = sum(1 for f in findings if f["status"] == "violated")
     attributed = sum(1 for f in findings if f["status"] == "attributed")
     logged = sum(1 for f in findings if f["status"] == "logged")
-    ok = all(r["status"] == PASSING for r in results) and unattributed == 0 and not sound_failures and not provider_problem
+    ok = (all(r["status"] == PASSING for r in results) and unattributed == 0 and not sound_failures and not provider_problem
+          and not notifications_problem)
     line = (f"cases={len(ran)} required={required_total} skipped={counts['skipped']} passed={counts[PASSING]} "
             f"failed={counts['fail']} unimplemented={counts['unimplemented']} missing={counts['missing']} "
             f"invariants_unattributed={unattributed} invariants_attributed={attributed} invariants_logged={logged}")
@@ -598,6 +616,9 @@ def summarize(results, requested_suite, arguments, sound_reading=None, sound_fai
             "provider_switches": list(provider_switches), "provider_problem": provider_problem,
             # The app's answer to the pause reset at the start of the run (ofs-ml8.13; `reset_pause`).
             "pause_reset": pause_reset,
+            # Every send of the notification opt-out and the app's answer (ofs-ml8.5), and a failure to turn notifications
+            # back on at the end, which fails the run: the app would otherwise stay silent until it quits.
+            "notification_opt_out": list(notification_opt_out), "notifications_problem": notifications_problem,
             # Read by the persistence suite's cookie-quit alone, which stubs those symbols in the app that writes the
             # cookie (harness/suites/persistence.py); named here so a red demonstration run is labeled.
             "spi_disable": os.environ.get("OFFSTAGE_SPI_DISABLE", ""),
@@ -640,11 +661,13 @@ def print_timing(report):
         print(f"timing: the cases took {run_seconds:.1f} s from the first to the last, {mode}")
 
 
-def print_text(report, provider_line=""):
+def print_text(report, provider_line="", notifications_line=""):
     if report["route"]:
         print(f"route: {report['route']} (each case's sessions pinned through the app's dev-input-route hook)")
     if provider_line:
         print(provider_line)
+    if notifications_line:
+        print(notifications_line)
     for result in report["results"]:
         mark = {PASSING: "PASS"}.get(result["status"], result["status"].upper())
         pins = result.get("route_pins")
@@ -673,6 +696,8 @@ def print_text(report, provider_line=""):
         print(f"cookie_quit_variants={report['cookie_quit_variants']}")
     if report.get("provider_problem"):
         print(f"provider: {report['provider_problem']}")
+    if report.get("notifications_problem"):
+        print(f"notifications: {report['notifications_problem']}")
     if (report.get("pause_reset") or {}).get("changed"):
         print("pause: every session was paused at the start of the run; the runner resumed them (--dev-pause off)")
     print_timing(report)
@@ -728,6 +753,7 @@ def main(argv):
     session = Session(scenarios, arguments, activates, plays_silent_sound, recorder)
     results = []
     provider_problem = ""
+    notifications_problem = ""
     pause_reset = None
     suite_seconds, cases_started, cases_ended = {}, None, None
     try:
@@ -737,6 +763,12 @@ def main(argv):
             if arguments.provider == "fixture":
                 print("e2e.zsh: the fixture provider needs a dev-signed build of scripts/swiftpm.zsh build and scripts/bundle.zsh dev; "
                       "run a build without it with --provider 1password", file=sys.stderr)
+            return 2
+        problem = session.notifications.start()
+        if problem:
+            print(f"e2e.zsh: notifications: {problem}", file=sys.stderr)
+            print("e2e.zsh: the runner turns the app's notifications off for every run through its dev-notifications hook, which "
+                  "needs a dev-signed build of scripts/swiftpm.zsh build and scripts/bundle.zsh dev", file=sys.stderr)
             return 2
         pause_reset, problem = reset_pause(scenarios)
         if problem:
@@ -757,9 +789,19 @@ def main(argv):
             session.rerun_groups_for_sound(results, sound_requests.collect(first_group, pids=session.app_pids))
         cases_ended = time.monotonic()
     finally:
-        provider_problem = session.provider.finish()
+        # Each is put back on its own: a provider switch that raises must not leave the app's notifications off.
+        try:
+            provider_problem = session.provider.finish()
+        except Exception as error:  # noqa: BLE001 - reported, and the run fails
+            provider_problem = f"{type(error).__name__}: {error}"
         if provider_problem:
             print(f"e2e.zsh: could not put 1password back: {provider_problem}", file=sys.stderr)
+        try:
+            notifications_problem = session.notifications.finish()
+        except Exception as error:  # noqa: BLE001 - reported, and the run fails
+            notifications_problem = f"turning them back on raised {type(error).__name__}: {error}"
+        if notifications_problem:
+            print(f"e2e.zsh: notifications: {notifications_problem}", file=sys.stderr)
         session.close()
         if recorder:
             # The helpers' folders are copied before the scratch folder goes; run.json and report.json follow below.
@@ -769,13 +811,14 @@ def main(argv):
     sound_failures = apply_sound_requests(results, sound_reading, session.groups)
     run_seconds = round(cases_ended - cases_started, 2) if cases_started is not None and cases_ended is not None else None
     report = summarize(results, arguments.suite, arguments, sound_reading, sound_failures, session.provider.events, provider_problem,
-                       pause_reset, groups=session.groups, suite_seconds=suite_seconds, run_seconds=run_seconds)
+                       pause_reset, groups=session.groups, suite_seconds=suite_seconds, run_seconds=run_seconds,
+                       notification_opt_out=session.notifications.events, notifications_problem=notifications_problem)
     if recorder:
         recorder.finish(report, session.app_pids)
     if arguments.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
-        print_text(report, session.provider.summary())
+        print_text(report, session.provider.summary(), session.notifications.summary())
     if recorder:
         print(f"recorded the run in {arguments.record}; check it with harness/leaks.zsh {arguments.record}",
               file=sys.stderr if arguments.json else sys.stdout)

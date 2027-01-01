@@ -82,6 +82,24 @@ public protocol BrowserEngine: AnyObject, Sendable {
     /// before each read, script and screenshot.
     func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock?
 
+    /// After a one-time code that did not take, when a field kept part of it and Offstage could not clear it (ofs-fwl):
+    /// lets reads of the page, in every mode, through the tab's fill lock, with every filled field's value left out and every
+    /// run of the code's characters scrubbed (`OneTimeCodeScrub`), so the agent can see what the page says about the code.
+    /// Everything else the lock refuses stays refused (`FillLock.Reason.rejectedCode`) until the field is cleared or the page
+    /// loads another document. Only a lock whose document had nothing but one-time codes typed into it, with no action
+    /// carrying a secret running, is eased: a password or any other secret keeps the whole lock. The next action carrying a
+    /// secret on the tab takes it back. Returns whether reads now go through. Throws `unknownTab` for a tab that does not
+    /// exist.
+    func allowReadsAfterRejectedCode(in tab: TabID) async throws(EngineError) -> Bool
+
+    /// What became of the fields secret fills went into in the main frame's current document (ofs-m0j): whether any still
+    /// holds a value, or the page emptied them (all still in the page), or took them away (none left in it). For a tool
+    /// that must tell a one-time code the page took (it moved on in place) from one it rejected (it emptied the boxes and
+    /// stayed) once the fill lock lifted with no new page. It reads no value: the private world answers only whether
+    /// each field is in the page and empty. `unknown` when no secret went into this document, the fields are in a frame,
+    /// or the page did not answer. Throws `unknownTab` for a tab that does not exist.
+    func filledFieldsState(in tab: TabID) async throws(EngineError) -> FilledFieldsState
+
     /// Captures the tab's viewport, or one element's box cut to the viewport, as a PNG of the page's own pixels
     /// (`ScreenshotTarget`; docs/architecture.md, "The screenshot tool"). No window is shown for it.
     ///
@@ -132,7 +150,8 @@ public protocol BrowserEngine: AnyObject, Sendable {
     /// the tab's page's origin is fetched from that page, in a script world of the engine's own, so the browser attaches the
     /// page's cookies and no value passes through Offstage (`FetchRoute.page`); any other target (or a tab with no page) on a
     /// connection of the engine's own with copies of the session's cookies for the target's address, following redirects on
-    /// that host only (`FetchRoute.copiedCookies`). Cookie values and credential header values never leave the engine.
+    /// that host only (`FetchRoute.copiedCookies`). Cookie values and credential header values never leave the engine. A
+    /// `replayedAuthorization` (the requests tool's GET re-fetch) goes with the request as its `Authorization` header.
     ///
     /// - The request is checked by `FetchRules.check` first (`invalidRequest`).
     /// - A read-only session refuses a method that writes with `readOnly(.writeFetch)`, before anything is sent.
@@ -144,7 +163,8 @@ public protocol BrowserEngine: AnyObject, Sendable {
 
     /// Every request the tab's pages made that the engine still holds (`RequestLog`; docs/architecture.md, "The requests
     /// tool"), from the guarded resource-load observer: address, method, status, type, timing, and the document and frame
-    /// that sent each. No header but `Accept`, no body. Nothing is added to the page, so it sees no wrapped `fetch`.
+    /// that sent each, and the headers it was sent with (no cookie; held in memory until the tab closes or its main frame
+    /// goes to another site, `LoggedRequest.headers`). No body. Nothing is added to the page, so it sees no wrapped `fetch`.
     ///
     /// - A fill lock on the tab, or on a tab its page can reach, refuses the call with `fillLocked`: a page can put what was
     ///   filled into a request's address.
@@ -311,6 +331,12 @@ extension BrowserEngine {
 
     /// An engine that is never given secrets never holds a fill lock.
     public func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock? { nil }
+
+    /// An engine that holds no fill lock has none to ease.
+    public func allowReadsAfterRejectedCode(in tab: TabID) async throws(EngineError) -> Bool { false }
+
+    /// An engine that is never given secrets knows of no filled field.
+    public func filledFieldsState(in tab: TabID) async throws(EngineError) -> FilledFieldsState { .unknown }
 
     /// An engine that renders no pixels has nothing to capture.
     public func screenshot(_ target: ScreenshotTarget, in tab: TabID, timeout: Duration) async throws(EngineError) -> Screenshot {

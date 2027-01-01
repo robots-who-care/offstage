@@ -145,9 +145,14 @@ struct ProfilePrecedenceTests {
             #expect(identity == profile.identity)
             #expect(identity.shownName == profile.name, "\(folder)")
             #expect(!identity.shownName.contains("/"))
+            // The menu's saved-logins item names the folder as the name has it, never the id suffix (ofs-1cv).
+            let shownFolder = try #require(identity.folderName)
+            #expect(profile.name == shownFolder + "~" + FolderProfileName.digest(of: CanonicalFolder.canonical(path)!.key), "\(folder)")
+            #expect(!shownFolder.contains("~") && !shownFolder.contains("/"))
         }
         let named = try #require(selector.resolve(request(flag: "Work")).profile)
         #expect(ProfileIdentity(storeKey: named.identity.storeKey)?.shownName == named.name)
+        #expect(ProfileIdentity(storeKey: named.identity.storeKey)?.folderName == nil, "a named profile has no folder")
         #expect(ProfileIdentity(storeKey: "work") == nil && ProfileIdentity(storeKey: "") == nil)
     }
 }

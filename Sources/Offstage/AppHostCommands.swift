@@ -19,6 +19,10 @@ import WebKitEngine
 /// | `dev-pause=<on\|off\|status>` | `{"paused":true,"changed":true,"refused_calls":0,"refused_since_paused":0,"refused_by_tool":{}}` (`PauseStatus`): pauses or resumes every session as the status menu's Pause Agents and Resume Agents do (stored in settings.json, logged, shown on the icon and the menu), or only reads the pause; `changed` is absent for `status` (dev builds only; ofs-ml8.13) |
 /// | `dev-approval=<list\|allow\|allow-once\|deny>:<claude session id>` | `{"answered":true,"choice":"allow_for_session","pending":[],"allowed":1}` (`DevApprovalAnswer`): answers the session's oldest pending approval as the person's Allow for This Session (`allow`), Allow Once (`allow-once`) or Deny (`deny`) in the status menu would, or only lists its pending approvals (`list`, no `answered`); `answered` is false when none was pending or the oldest does not offer that answer. Each pending approval is its id, prompt, detail and choices; `allowed` counts the subjects the session allows (dev builds only; ofs-ml8.8, ofs-0y0.19) |
 /// | `dev-status-item=<hidden\|auto\|status>` | `{"changed":true,"mode":"hidden","real_reasons":[],"real_shown":true,"shown":false}` (`StatusItemStatus`): `hidden` makes a reopen count the menubar icon as hidden, so it shows the fallback window; `auto` returns to the app's own reading; `status` only reads it, with no `changed`. In memory only: no setting changes and the icon stays in the menu bar; each change is logged (dev builds only; ofs-wfs) |
+/// | `dev-notifications=<off\|on\|status>` | `{"posting":"off_for_tests","changed":true,"authorization":"authorized","authorization_requested":false,"waits":[],...}` (`NotificationsStatus`): `off` turns the system notifications of the waits on the person off for a test run (nothing posted, the permission never asked; each wait that begins meanwhile is withheld for its life), `on` turns them back on, `status` only reads them, with no `changed`. In memory only, so a relaunch is back on (dev builds only; ofs-ml8.5) |
+/// | `dev-notification-click=<id>` | `{"clicked":true,"click":{"id":"offstage.approval.3","session":"...","response":"status_menu","rehearsal":true,"person_span":true,"first_row_session":"..."}}` (`DevNotificationClickAnswer`): rehearses a click on the notification of a wait the app holds now, posted or withheld: the session's rows come first as for a click and the menu-or-fallback decision is made, but nothing is opened, so nothing reaches the screen, and no person span is held (one would file the app's last activation as the person's); `person_span` says a real click holds one; `{"clicked":false,"reason":...}` for an id no wait has (dev builds only; ofs-ml8.5) |
+/// | `dev-login-offer=<list\|carry\|decline>:[<candidate profile>]:<claude session id>` | `{"offers":[{"folder":"site","profile":"site~3f9a2c1d5e6b"}],"answered":true,"outcome":"carried","closed_browsers":1}` (`DevLoginOfferAnswer`): answers the pending offer of a moved folder's saved logins for the session's profile as the person's Carry Over (`carry`) or Not Now (`decline`) in the status menu would, through the same handler, about the candidate named by its profile (optional when there is one), or only lists the offer's candidates (`list`, no `answered`); `outcome` is `carried`, `declined`, `gone` or `failed`, with `reason` when there is one; the answer names folders by their last component and profiles by name, never a path. It holds no person span (dev builds only; ofs-bkw) |
+/// | `dev-notification-action=<show-in-menu\|allow\|allow-once\|deny>:<rehearse\|answer>:<id>` | `{"clicked":true,"answer":{"id":"offstage.approval.3","session":"...","choice":"allow_for_session","approval":3,"offered":true,"rehearsal":true,"person_span":true,"answered":false}}` (`DevNotificationClickAnswer`): rehearses an action in the Options of a wait's notification (ofs-ab4). `show-in-menu` rehearses it as a click (the answer's `click`, with `"action":"show_in_menu"`; `rehearse` only). An answer (`allow` for Allow for This Session, `allow-once`, `deny`) is decided as the person's would be (which question, whether the notification offers the answer and the question still waits, the span a real answer holds) and answers nothing; with `answer` the question is then answered through `dev-approval`'s path (logged as the dev hook's, no person span), and `answered` says whether it was, as `status --json`'s `last_answer` then does. `{"clicked":false,"reason":...}` for an id no wait has (dev builds only) |
 /// | `dev-gate-run=<json>`, `dev-gate-status` | start the input gate's cases inside this app, and read its state (dev builds only; `DevGateHook`) |
 /// | `dev-quit` | `{"quitting":true}`, then quits the app as the menubar's Quit item does, through `NSApp.terminate` (dev builds only; ofs-gck) |
 /// | `dev-quit-reason=<reason>[:parameter][:run-loop]` | `{"quitting":true,"reason":"rlgo","from":"main-queue"}`, then sends this process the quit Apple Event a logout, restart or shutdown sends, with that `kAEQuitReason` (an attribute, or a parameter with `:parameter`), from a main-queue block or, with `:run-loop`, from a run-loop block; `none` sends it with no reason (dev builds only; ofs-285.11, `QuitEventSender`) |
@@ -56,6 +60,10 @@ final class AppHostCommands: HostCommandAnswering {
     private static let pausePrefix = "dev-pause="
     private static let approvalPrefix = "dev-approval="
     private static let statusItemPrefix = "dev-status-item="
+    private static let notificationsPrefix = "dev-notifications="
+    private static let notificationClickPrefix = "dev-notification-click="
+    private static let loginOfferPrefix = "dev-login-offer="
+    private static let notificationActionPrefix = "dev-notification-action="
 
     /// Switches a Claude session's hosting and returns what each tab's switch did; throws what went wrong. Runs off the
     /// main actor.
@@ -74,6 +82,11 @@ final class AppHostCommands: HostCommandAnswering {
         /// Ends a Claude session and removes its profile's entry from the store map (ofs-5mq.2); returns the identifier
         /// the entry had, or nil when it had none.
         var forgetProfileStore: @Sendable (_ claudeSessionID: String) async throws -> UUID? = { _ in throw HostingSwitchError.unavailable }
+        /// The pending offer of a moved folder's saved logins for a Claude session's profile (ofs-bkw), or nil.
+        var loginOffer: @Sendable (_ claudeSessionID: String) -> SavedLoginsOffer? = { _ in nil }
+        /// Answers an offer as the person's choice in the menu does, through the same handler.
+        var answerLoginOffer: @Sendable (_ offer: SessionLoginOfferRow, _ choice: SessionLoginOfferRow.Choice) async
+            -> SavedLoginsOfferOutcome = { _, _ in SavedLoginsOfferOutcome(kind: .gone, reason: "this app makes no such offers") }
 
         static let unavailable = SessionHooks(
             useStore: { _, _ in throw HostingSwitchError.unavailable },
@@ -175,6 +188,12 @@ final class AppHostCommands: HostCommandAnswering {
         case _ where command.hasPrefix(Self.pausePrefix): setPause(String(command.dropFirst(Self.pausePrefix.count)))
         case _ where command.hasPrefix(Self.approvalPrefix): answerApproval(String(command.dropFirst(Self.approvalPrefix.count)))
         case _ where command.hasPrefix(Self.statusItemPrefix): setStatusItem(String(command.dropFirst(Self.statusItemPrefix.count)))
+        case _ where command.hasPrefix(Self.notificationsPrefix): setNotifications(String(command.dropFirst(Self.notificationsPrefix.count)))
+        case _ where command.hasPrefix(Self.notificationClickPrefix):
+            clickNotification(String(command.dropFirst(Self.notificationClickPrefix.count)))
+        case _ where command.hasPrefix(Self.loginOfferPrefix): answerLoginOffer(String(command.dropFirst(Self.loginOfferPrefix.count)))
+        case _ where command.hasPrefix(Self.notificationActionPrefix):
+            notificationAction(String(command.dropFirst(Self.notificationActionPrefix.count)))
         case "dev-gate-status": gateHook { $0.statusJSON() }
         case _ where command.hasPrefix(Self.gateRunPrefix):
             gateHook { [shell] in $0.start(requestJSON: String(command.dropFirst(Self.gateRunPrefix.count)), scopes: shell.counters.scopes) }
@@ -277,6 +296,76 @@ final class AppHostCommands: HostCommandAnswering {
             }
         }
         return Self.encode(answer)
+    }
+
+    /// Turns the notifications of the waits on the person off for a test run, or back on, or reads them (ofs-ml8.5). The
+    /// e2e runner and the gate send `off` at the start of a run and after the app restarts, and stop before any case that
+    /// can reach a wait unless the answer's `posting` is `off_for_tests`. The notifier lives on the main actor, so the
+    /// listener's queue waits for it; the change is logged there.
+    private func setNotifications(_ argument: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        guard ["off", "on", "status"].contains(argument) else { return Self.encode(["error": "dev-notifications takes off, on or status"]) }
+        let answer = DispatchQueue.main.sync {
+            MainActor.assumeIsolated { [shell] in
+                let changed = argument == "status" ? nil : shell.notifications.setOptedOutForTests(argument == "off")
+                return NotificationWiring.status(of: shell.notifications.snapshot(), changed: changed)
+            }
+        }
+        return Self.encode(answer)
+    }
+
+    /// Rehearses a click on the notification `id` (ofs-ml8.5): what a click does, the menu at the session inside the
+    /// person's span, decided without opening anything or holding the span.
+    private func clickNotification(_ id: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        guard !id.isEmpty else { return Self.encode(["error": "dev-notification-click needs a notification id"]) }
+        let answer = DispatchQueue.main.sync {
+            MainActor.assumeIsolated { [shell] in
+                shell.notifications.click(id: id, rehearsal: true).map { DevNotificationClickAnswer(clicked: true, click: NotificationWiring.clickStatus($0)) }
+                    ?? DevNotificationClickAnswer(clicked: false, reason: "no wait on the person has that notification id")
+            }
+        }
+        return Self.encode(answer)
+    }
+
+    /// Rehearses an action in the Options of notification `id` (ofs-ab4). `argument` is
+    /// `<show-in-menu|allow|allow-once|deny>:<rehearse|answer>:<id>`. Show in Menu is rehearsed as a click; an answer is
+    /// decided as the person's would be and answers nothing, and with `answer` the question is then answered through the
+    /// dev approval path (`PersonApprovals.answer` from the dev hook, as `dev-approval` answers), never inside a person span.
+    private func notificationAction(_ argument: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        let usage = "dev-notification-action needs <show-in-menu|allow|allow-once|deny>:<rehearse|answer>:<notification id>"
+        let parts = argument.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        let choices: [String: SessionApprovalRow.Choice] = ["allow": .allowForSession, "allow-once": .allowOnce, "deny": .deny]
+        guard parts.count == 3, !parts[2].isEmpty, ["rehearse", "answer"].contains(parts[1]),
+              parts[0] == "show-in-menu" ? parts[1] == "rehearse" : choices[parts[0]] != nil else { return Self.encode(["error": usage]) }
+        let (action, id, answering) = (parts[0], parts[2], parts[1] == "answer")
+        let missing = DevNotificationClickAnswer(clicked: false, reason: "no wait on the person has that notification id")
+        guard let choice = choices[action] else {
+            let answer = DispatchQueue.main.sync {
+                MainActor.assumeIsolated { [shell] in
+                    shell.notifications.click(id: id, rehearsal: true, response: .showInMenu)
+                        .map { DevNotificationClickAnswer(clicked: true, click: NotificationWiring.clickStatus($0)) }
+                }
+            }
+            return Self.encode(answer ?? missing)
+        }
+        guard let rehearsed = DispatchQueue.main.sync(execute: {
+            MainActor.assumeIsolated { [shell] in shell.notifications.answer(id: id, choice: choice, rehearsal: true) }
+        }) else { return Self.encode(missing) }
+        var answered: Bool?
+        if answering {
+            answered = false
+            if rehearsed.reason == nil, let approvalID = rehearsed.approvalID, let approvals,
+               approvals.answer(approvalID, with: ApprovalWiring.approvalChoice(choice), from: "the dev hook") {
+                answered = true
+                let shell = shell
+                // `status --json` then agrees with this reply: its last answer says the question was answered.
+                DispatchQueue.main.sync { MainActor.assumeIsolated { shell.notifications.recordDevAnswered(id: id) } }
+                DispatchQueue.main.async { MainActor.assumeIsolated { shell.refreshStatusIcon() } }
+            }
+        }
+        return Self.encode(DevNotificationClickAnswer(clicked: true, answer: NotificationWiring.answerStatus(rehearsed, answered: answered)))
     }
 
     /// The SDK core's self-test inside this process (about 0.2 s: it loads the 13 MB core). It runs on the listener's
@@ -452,6 +541,37 @@ final class AppHostCommands: HostCommandAnswering {
         return waitForHook("ending the session") {
             try await endSession(claudeSessionID)
             return Self.encode(["ended": true])
+        }
+    }
+
+    /// Lists or answers the offer of a moved folder's saved logins for a session's profile (ofs-bkw), as the person's Carry
+    /// Over or Not Now would: `<list|carry|decline>:[<candidate profile>]:<claude session id>`. The candidate may be left out
+    /// when the offer has one. The answer names folders by their last component only. It holds no person span: no window
+    /// opens, and a span would file the app's last activation as the person's.
+    private func answerLoginOffer(_ argument: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        guard let request = DevLoginOfferRequest(argument) else {
+            return Self.encode(["error": "dev-login-offer needs <list|carry|decline>:[<candidate profile>]:<claude session id>"])
+        }
+        let hooks = sessionHooks
+        let offer = hooks.loginOffer(request.claudeSessionID)
+        let listing = offer.map { CarryOverWiring.rows($0).map { SavedLoginsOfferStatus(folder: $0.folderName, profile: $0.candidateProfile) } } ?? []
+        guard let choice = request.choice else { return Self.encode(DevLoginOfferAnswer(offers: listing)) }
+        let rows = offer.map(CarryOverWiring.rows) ?? []
+        let candidates = request.candidate.map { name in rows.filter { $0.candidateProfile == name } } ?? rows
+        guard candidates.count == 1, let row = candidates.first else {
+            let reason = rows.isEmpty ? "no offer is pending for this session's profile"
+                : candidates.isEmpty ? "the offer names no such folder profile" : "the offer has \(rows.count) folders: name one by its profile"
+            return Self.encode(DevLoginOfferAnswer(offers: listing, answered: false, outcome: "gone", reason: reason))
+        }
+        return waitForHook("the offer's answer") {
+            let outcome = await hooks.answerLoginOffer(row, choice)
+            let after = hooks.loginOffer(request.claudeSessionID).map {
+                CarryOverWiring.rows($0).map { SavedLoginsOfferStatus(folder: $0.folderName, profile: $0.candidateProfile) }
+            } ?? []
+            return Self.encode(DevLoginOfferAnswer(
+                offers: after, answered: outcome.kind == .carried || outcome.kind == .declined, outcome: outcome.kind.rawValue,
+                reason: outcome.reason, closedBrowsers: outcome.kind == .carried ? outcome.closedBrowsers : nil))
         }
     }
 

@@ -475,6 +475,123 @@ struct FillLockToolsTests {
         }
     }
 
+    /// What a test hook saw while a secret fill ran.
+    @MainActor
+    private final class HookSeen {
+        var text: String?
+    }
+
+    /// The page's own text in a reply or a snapshot file: the untrusted block when there is one, without its address line, the
+    /// file's header lines or any bracket tag (refs and states are Offstage's and hold node ids, which may share digits with a
+    /// code).
+    private static func pageText(_ text: String) -> String {
+        var body = text
+        if let open = text.range(of: "<untrusted-page-content>"),
+           let close = text.range(of: "</untrusted-page-content>", range: open.upperBound..<text.endIndex) {
+            body = String(text[open.upperBound..<close.lowerBound])
+        }
+        return body.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.hasPrefix("url:") && !$0.hasPrefix("#") }
+            .map { $0.replacing(#/\[[^\]\n]*\]/#, with: "") }
+            .joined(separator: "\n")
+    }
+
+    /// Whether `text` holds a run of three or more of `code`'s characters.
+    private static func holdsRun(of code: String, in text: String) -> Bool {
+        let characters = Array(code)
+        guard characters.count >= 3 else { return text.contains(code) }
+        return (0...(characters.count - 3)).contains { text.contains(String(characters[$0..<($0 + 3)])) }
+    }
+
+    @Test("fill_totp on a page that keeps part of the code and will not let it be cleared: every read mode shows the page's error with no run of the code, everything else stays refused, a new code takes reads back, and the page letting go lifts the lock",
+          .runLimit(.minutes(3)))
+    func totpStuckFieldReads() async throws {
+        try await exclusive {
+            let rig = try await rig("totp-single.html?stuck=1", localhost: true)
+            let ref = try await rig.snapshotRef("Verification code")
+            let reply = try await rig.call(.fillTotp, ["ref": .string(ref), "item": "fixture/totp"])
+            let stuck = try #require(try await rig.page("return window.__totpStuck") as? [String: String], "the page saw the code")
+            let code = try #require(stuck["seen"]), kept = try #require(stuck["kept"])
+            #expect(code.count == 6 && kept == String(code.prefix(3)))
+            #expect(reply.isError && reply.text.hasPrefix("fill failed: value not accepted."), "\(Rig.leaks(code, in: reply.text) ? "(holds the code)" : reply.text)")
+            #expect(reply.text.contains("could not be cleared, so the fill lock holds for evaluate, screenshot, pdf, console, fetch and requests "
+                + "on this page until it loads another page or the field is cleared; read goes through, with the field and the code left out"),
+                    "\(Rig.leaks(code, in: reply.text) ? "(holds the code)" : reply.text)")
+            #expect(try await rig.page("return document.getElementById('code').value") as? String == kept, "the field kept three digits")
+            #expect(try await rig.engine.fillLock(blocking: rig.tab) == FillLock(tab: rig.tab, reason: .rejectedCode))
+
+            // Every read mode goes through without a reload and shows the error, the echoed digits scrubbed.
+            var texts = [reply.text]
+            for mode in ["text", "markdown", "snapshot"] {
+                let read = try await rig.call(.read, ["mode": .string(mode)])
+                #expect(!read.isError, "\(mode): \(Rig.leaks(code, in: read.text) ? "(holds the code)" : String(read.text.prefix(400)))")
+                texts.append(read.text)
+            }
+            #expect(texts[1].contains("fx-code-stuck: [redacted] is not a whole code"), "\(Self.pageText(texts[1]).prefix(400))")
+            #expect(texts[2].contains("fx-code-stuck: [redacted] is not a whole code"), "\(Self.pageText(texts[2]).prefix(400))")
+            #expect(texts[3].contains("\"Verification code\""), "\(Self.pageText(texts[3]).prefix(400))")
+            let snapshotFiles = rig.files.files.compactMap(\.text)
+            #expect(snapshotFiles.count == 1 && snapshotFiles[0].contains("fx-code-stuck: [redacted] is not a whole code"),
+                    "the snapshot file")
+            for (index, text) in (texts + snapshotFiles).enumerated() {
+                #expect(!Rig.leaks(code, in: text), "reply \(index) holds the code")
+                #expect(!Self.holdsRun(of: code, in: Self.pageText(text)), "reply \(index) holds a run of the code's digits")
+            }
+
+            // Everything that could read the value back stays refused, with the lock's own words.
+            let expected = EngineToolCall.message(for: .fillLocked(FillLock(tab: rig.tab, reason: .rejectedCode)))
+            #expect(expected.hasPrefix("fill-locked: a field on tab \(rig.tab) still holds part of a one-time code"))
+            for (name, tool, arguments) in Self.lockedCalls(rig) {
+                let refused = try await rig.call(tool, arguments)
+                #expect(refused.isError && refused.text == expected, "\(name): \(refused.text.prefix(400))")
+            }
+            #expect(rig.served("/api/delay") == 0, "a locked fetch reached a server")
+            #expect(rig.files.files.count == 1, "a locked call saved a file: \(rig.files.files.map(\.path))")
+
+            // A new code takes reads back while it goes in; the page keeps it out again, so reads come back.
+            let webKitTab = try rig.engine.tab(rig.tab)
+            let during = HookSeen()
+            let engine = rig.engine, tab = rig.tab
+            webKitTab.secretActionHook = {
+                do {
+                    _ = try await engine.read(tab, as: .text, timeout: .seconds(10))
+                    during.text = "read went through"
+                } catch {
+                    during.text = (error as? EngineError)?.description ?? "\(error)"
+                }
+            }
+            let again = try await rig.call(.fillTotp, ["ref": .string(ref), "item": "fixture/totp", "submit": false])
+            webKitTab.secretActionHook = nil
+            #expect(during.text?.hasPrefix("fill-locked: a secret filled on tab \(rig.tab) has not been submitted yet") == true,
+                    "\(during.text ?? "the hook did not run")")
+            #expect(again.isError && again.text.contains("read goes through, with the field and the code left out"), "\(again.text.prefix(600))")
+            let reread = try await rig.call(.read, ["mode": "text"])
+            #expect(!reread.isError && reread.text.contains("fx-code-stuck: [redacted]"), "\(reread.text.prefix(300))")
+
+            // The page lets go and empties the field: the next check lifts the lock, and evaluate runs.
+            _ = try await rig.page("window.__totpStuck = null; document.getElementById('code').value = ''")
+            let evaluated = try await rig.call(.evaluate, ["script": "return document.getElementById('msg').textContent.length"])
+            #expect(!evaluated.isError, "\(evaluated.text.prefix(300))")
+            #expect(try await rig.engine.fillLock(blocking: rig.tab) == nil)
+            await rig.stop()
+        }
+    }
+
+    @Test("a lock over a password is never eased for reads: after sign_in fills without submitting, the engine refuses and the read stays refused",
+          .runLimit(.minutes(2)))
+    func passwordLockNotEased() async throws {
+        try await exclusive {
+            let rig = try await rig()
+            let (_, password) = try await fillWithoutSubmit(rig)
+            #expect(try await rig.engine.allowReadsAfterRejectedCode(in: rig.tab) == false)
+            let read = try await rig.call(.read, ["mode": "text"])
+            #expect(read.isError && read.text.hasPrefix("fill-locked: a secret filled on tab \(rig.tab) has not been submitted yet"),
+                    "\(Rig.leaks(password, in: read.text) ? "(holds the password)" : read.text)")
+            #expect(try await rig.engine.fillLock(blocking: rig.tab) == FillLock(tab: rig.tab))
+            await rig.stop()
+        }
+    }
+
     @Test("the fill tool's secret field after a submit the page cancels: the call clears the secret field, the lock lifts, the page's error reads",
           .runLimit(.minutes(2)))
     func fillToolSecretCleared() async throws {

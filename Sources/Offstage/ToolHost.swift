@@ -30,6 +30,9 @@ struct ToolHost {
     /// Deletes spilled output: the registry calls it when a session ends for good or a connection ends, and the app adds
     /// its launch age-out to the shell's state folder check.
     let spillPruner: StateSpillPruner
+    /// The offers to carry a moved folder's saved logins over (ofs-bkw): found when a session attaches, shown in the status
+    /// menu, answered only there (or by the dev hook in a dev build).
+    let carryOver: SavedLoginsCarryOver
 
     /// - Parameters:
     ///   - engine: The browser engine; `WebKitEngine` in the app.
@@ -48,11 +51,14 @@ struct ToolHost {
     ///     Claude session, and a session that ends forgets its allows.
     ///   - sessionNamed: Called (off the main actor) when a session gets a new name, so the menu
     ///     can show it at once.
+    ///   - home, bundleIdentifier: where the app's WebKit stores are, so an offer of a moved folder's saved logins (ofs-bkw)
+    ///     is made only for a store that holds data. No defaults reach them: only the app passes the real ones, and with
+    ///     either nil (tests) no store holds data and no offer is made.
     init(
         engine: any BrowserEngine & SessionAudioControl & SessionHostingControl, stateDirectory: StateDirectory,
         settings: SettingsStore, pause: SessionPause = SessionPause(), reveals: SessionReveals = SessionReveals(),
         credentials: (any CredentialProvider)? = nil, approvals: PersonApprovals = PersonApprovals(),
-        sessionNamed: @escaping @Sendable () -> Void = {}
+        sessionNamed: @escaping @Sendable () -> Void = {}, home: URL? = nil, bundleIdentifier: String? = nil
     ) {
         // Each session's profile is chosen when its helper attaches: --profile, OFFSTAGE_PROFILE, the state folder's
         // profile map, else the project folder's own.
@@ -61,8 +67,9 @@ struct ToolHost {
         let stores = Self.storeMap(in: stateDirectory)
         let storeRecord = DataStoreRecord(stateDirectory: stateDirectory)
         let spillPruner = StateSpillPruner(state: stateDirectory, log: { HostLog.host.info("\($0, privacy: .public)") })
+        let carryOver = Self.carryOver(in: stateDirectory, stores: stores, home: home, bundleIdentifier: bundleIdentifier)
         let registry = Self.makeRegistry(engine: engine, profiles: profiles, settings: settings, stores: stores,
-                                         storeRecord: storeRecord, spill: spillPruner,
+                                         storeRecord: storeRecord, spill: spillPruner, carryOver: carryOver,
                                          sessionNamed: sessionNamed, sessionEnded: { approvals.endSession($0) })
         let contract = ResponseContract(spillStore: StateSpillStore(state: stateDirectory))
         self.registry = registry
@@ -70,6 +77,7 @@ struct ToolHost {
         self.stores = stores
         self.storeRecord = storeRecord
         self.spillPruner = spillPruner
+        self.carryOver = carryOver
         // The steps tool (ofs-5uz.10) runs each step through the handler every other call goes to.
         // A file the session downloaded can go back out through the upload tool (ofs-xqd.6, ofs-xqd.7).
         let router = ToolRouter.standard(engine: engine, tabs: registry, credentials: credentials, approvals: approvals,
@@ -86,13 +94,26 @@ struct ToolHost {
     /// cannot drift from what the test checks.
     static func makeRegistry(
         engine: any BrowserEngine, profiles: ProfileSelector, settings: SettingsStore, stores: ProfileStoreMap? = nil,
-        storeRecord: DataStoreRecord? = nil, spill: (any SpillPruning)? = nil, sessionNamed: @escaping @Sendable () -> Void,
-        sessionEnded: @escaping @Sendable (String) -> Void = { _ in }
+        storeRecord: DataStoreRecord? = nil, spill: (any SpillPruning)? = nil, carryOver: SavedLoginsCarryOver? = nil,
+        sessionNamed: @escaping @Sendable () -> Void, sessionEnded: @escaping @Sendable (String) -> Void = { _ in }
     ) -> SessionRegistry {
         SessionRegistry(
             engine: engine, policies: StoredProfilePolicies(settings: settings), profiles: profiles,
             storage: ProfileStorage(stores: stores, record: storeRecord.map(RecordedDataStores.init)),
-            detachedRetention: { settings.detachedKeepSeconds }, spill: spill, sessionNamed: sessionNamed, sessionEnded: sessionEnded)
+            detachedRetention: { settings.detachedKeepSeconds }, spill: spill, carryOver: carryOver,
+            sessionNamed: sessionNamed, sessionEnded: sessionEnded)
+    }
+
+    /// The offers of a moved folder's saved logins (ofs-bkw) over the state folder's store map, with the declined pairs in
+    /// `carry-over-declines.json` (0600, renamed into place), and a store's data read in the app's own WebKit folder
+    /// (`StoreSweep.Roots.app`). With no home or a bundle that is not Offstage's, no store holds data and no offer is made.
+    nonisolated static func carryOver(in stateDirectory: StateDirectory, stores: ProfileStoreMap, home: URL?,
+                                      bundleIdentifier: String?) -> SavedLoginsCarryOver {
+        let roots = home.flatMap { StoreSweep.Roots.app(home: $0, bundleIdentifier: bundleIdentifier) }
+        return SavedLoginsCarryOver(
+            stores: stores, contents: StoreFolderContents(dataRoot: roots?.data),
+            declinesFile: stateDirectory.root.appending(path: SavedLoginsCarryOver.declinesFileName),
+            writeDeclines: { data in try stateDirectory.write(data, named: SavedLoginsCarryOver.declinesFileName) })
     }
 
     /// The extra folder a session's uploads may come from: that session's own downloads folder, the one the engine saves its

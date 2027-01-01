@@ -17,7 +17,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from skeleton import ORIGIN, ReadReply, Reply, ensure_fixture_server  # noqa: E402
 
-PAGE = f"{ORIGIN}/hosting-switch.html?case=idle-hosting-switch"
+# loop=0: no frame loop at the load, so the hidden page asks for no animation frame and the app's going live on demand
+# (ofs-57v.15) leaves the new session hidden until the case switches it.
+PAGE = f"{ORIGIN}/hosting-switch.html?case=idle-hosting-switch&loop=0"
 TITLE = "Hosting switch"
 SUSPEND_LIMIT = 30  # seconds from the switch back to hidden until the page's process must be suspended
 POLL_INTERVAL = 0.5

@@ -114,6 +114,20 @@
           for (const el of fields) if (el.isConnected && valueOf(el) !== '') count += 1;
           return count;
         },
+        /** How many registered fields still hold a value, are in the document but empty, or left it, replacements found
+         *  first (ofs-m0j): `{holding, empty, gone}`. Counts only, never a value. */
+        summary: () => {
+          if ([...fields].some(departed)) {
+            for (const el of valueFieldsOf(document)) if (!fields.has(el)) adopt(el);
+          }
+          const out = { holding: 0, empty: 0, gone: 0 };
+          for (const el of fields) {
+            if (!el.isConnected) out.gone += 1;
+            else if (valueOf(el) !== '') out.holding += 1;
+            else out.empty += 1;
+          }
+          return out;
+        },
         /** `text` (a frame's innerText) without the text of any registered editable content in the document; an input's or
          *  text area's value is never in innerText. Each line of the content is removed wherever it appears. */
         scrub: text => {

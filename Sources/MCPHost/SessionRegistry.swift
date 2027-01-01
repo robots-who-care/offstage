@@ -45,7 +45,7 @@ public enum SessionRegistryError: Error, Equatable, CustomStringConvertible, Sen
 public actor SessionRegistry {
     nonisolated let ledger: AttachmentLedger
     let engine: any BrowserEngine
-    private let storage: ProfileStorage
+    let storage: ProfileStorage
     /// What each profile allows (ofs-5uz.7): read on every call that a profile can switch off.
     let policies: any ProfilePolicyProviding
     /// Deletes the spill folder of a session that ended for good, and of a connection that ended; nil keeps every
@@ -60,14 +60,14 @@ public actor SessionRegistry {
     /// on the registry's actor; it must not wait.
     let sessionEnded: @Sendable (String) -> Void
 
-    private var creations: [String: Task<SessionID, any Error>] = [:]
+    var creations: [String: Task<SessionID, any Error>] = [:]
     private var eventTasks: [String: Task<Void, Never>] = [:]
     private var firstTabOpenings: [String: Task<TabID, any Error>] = [:]
     /// Claude sessions whose browser gets a persistent store with this identifier instead of the
     /// profile's storage. Only the dev hook behind `offstage-mcp --dev-store` sets it, so an
     /// end-to-end test can check what survives a quit (ofs-1t4.22); memory only, so a relaunch
     /// forgets it.
-    private var devStores: [String: UUID] = [:]
+    var devStores: [String: UUID] = [:]
     /// Claude sessions whose browser routes input by a dev pin (ofs-5uz.3): one route, and interaction SPI treated as
     /// missing. Only the dev hook behind `offstage-mcp --dev-input-route` sets it, so an end-to-end run can pin the route
     /// it measures; applied when the browser is created, or at once if it exists. Memory only.
@@ -85,14 +85,17 @@ public actor SessionRegistry {
     /// kept, read at each detach (24 h by default; the app reads the Settings window's keep time, ofs-ml8.19). `spill`
     /// deletes a session's spill folder when it ends for good (`end`) and a connection's when it ends
     /// (`connectionEnded`); without one, nothing is deleted. `sessionEnded` is told each session `end` forgets.
+    /// `carryOver` finds the offers to carry a moved folder's saved logins over (ofs-bkw); without one there are none.
     public init(engine: any BrowserEngine, policies: any ProfilePolicyProviding = StandardProfilePolicies(),
                 profiles: any SessionProfileResolving = ProfileSelector(),
                 storage: ProfileStorage = ProfileStorage(),
                 detachedRetention: @escaping @Sendable () -> TimeInterval = { SessionRegistry.defaultDetachedRetention },
                 spill: (any SpillPruning)? = nil,
+                carryOver: SavedLoginsCarryOver? = nil,
                 sessionNamed: @escaping @Sendable () -> Void = {},
                 sessionEnded: @escaping @Sendable (String) -> Void = { _ in }) {
-        self.init(engine: engine, ledger: AttachmentLedger(profiles: profiles, detachedRetention: detachedRetention),
+        self.init(engine: engine,
+                  ledger: AttachmentLedger(profiles: profiles, detachedRetention: detachedRetention, carryOver: carryOver),
                   storage: storage, policies: policies, spill: spill, sessionNamed: sessionNamed, sessionEnded: sessionEnded)
     }
 

@@ -40,8 +40,9 @@ public struct RequestRedirects: Sendable, Equatable {
     }
 }
 
-/// One request a tab's pages made, as the engine recorded it: no headers but `Accept`, no bodies. Its address is the full
-/// one, query included, so a reply must pass it through redaction (the response contract does) and never log it.
+/// One request a tab's pages made, as the engine recorded it: its headers as sent (no cookie), no bodies. Its address is
+/// the full one, query included, so a reply must pass it through redaction (the response contract does) and never log it;
+/// a secret header's value is never shown (`RequestHeader`).
 public struct LoggedRequest: Sendable, Equatable {
     /// Counts up from 1 in the tab, over every request it recorded, so a gap shows what the bounds dropped.
     public var id: Int
@@ -62,8 +63,15 @@ public struct LoggedRequest: Sendable, Equatable {
     public var document: Int?
     public var isMainFrame: Bool?
     public var redirects: RequestRedirects?
-    /// The `Accept` header it was sent with, which a GET re-fetch sends again. No other header is kept.
+    /// The `Accept` header it was sent with, which a GET re-fetch sends again when `headers` is nil.
     public var accept: String?
+    /// The headers it was sent with, in memory only (ofs-5uz.35; `RequestHeaders`): no `Cookie`, a secret one's value never
+    /// shown. Nil when none are held: WebKit reported none (a disk-cache hit), or the tab dropped them (`headersDropped`).
+    public var headers: [RequestHeader]?
+    /// More headers came than `RequestHeaders`' limits keep; the rest are not held.
+    public var headersCut: Bool
+    /// The tab dropped its headers: its main frame went to another site, or the tab closed.
+    public var headersDropped: Bool
     /// Offstage's own fetch sent it from the page (the fetch tool, or this tool's re-fetch), not the page's script.
     public var sentByOffstage: Bool
     /// It was sent while a secret filled on the tab's page, or a page that can reach it, was not yet submitted.
@@ -71,8 +79,8 @@ public struct LoggedRequest: Sendable, Equatable {
 
     public init(id: Int, method: String, url: URL, type: RequestType, status: Int? = nil, state: RequestState = .finished,
                 startedAgo: Duration = .zero, duration: Duration? = nil, fromCache: Bool = false, document: Int? = nil,
-                isMainFrame: Bool? = nil, redirects: RequestRedirects? = nil, accept: String? = nil, sentByOffstage: Bool = false,
-                sentWhileFillLocked: Bool = false) {
+                isMainFrame: Bool? = nil, redirects: RequestRedirects? = nil, accept: String? = nil, headers: [RequestHeader]? = nil,
+                headersCut: Bool = false, headersDropped: Bool = false, sentByOffstage: Bool = false, sentWhileFillLocked: Bool = false) {
         self.id = id
         self.method = method
         self.url = url
@@ -86,6 +94,9 @@ public struct LoggedRequest: Sendable, Equatable {
         self.isMainFrame = isMainFrame
         self.redirects = redirects
         self.accept = accept
+        self.headers = headers
+        self.headersCut = headersCut
+        self.headersDropped = headersDropped
         self.sentByOffstage = sentByOffstage
         self.sentWhileFillLocked = sentWhileFillLocked
     }

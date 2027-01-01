@@ -18,7 +18,9 @@
     intersection-early  the same, observing while the document is still parsing
     resize            a ResizeObserver on an element, observing from the load
   &loop=1 also runs a requestAnimationFrame loop for the page's life, counting frames in window.__fc.loopFrames.
-  window.__fc: { variant, fired, firedAtMs, visibilityAtStart, visibilityAtFire, steps, loopFrames }; the note field
+  &after=<ms> starts the variant that long after the load instead of at it (not intersection-early), so a navigation's
+  settle ends before the page asks for anything; window.__fc.started turns true when it starts.
+  window.__fc: { variant, started, fired, firedAtMs, visibilityAtStart, visibilityAtFire, steps, loopFrames }; the note field
   (#note, default "-") is there for a test to change; nothing is ever submitted.
 -->
 <h1>Enter code</h1>
@@ -29,7 +31,7 @@
 <input id="note" name="note" value="-" aria-label="Note">
 <script>
 const variant = new URLSearchParams(location.search).get('variant') || 'raf';
-const fc = window.__fc = { variant, fired: false, firedAtMs: null, visibilityAtStart: document.visibilityState,
+const fc = window.__fc = { variant, started: false, fired: false, firedAtMs: null, visibilityAtStart: document.visibilityState,
   visibilityAtFire: null, steps: [] };
 const step = name => fc.steps.push(name + '@' + Math.round(performance.now()));
 fc.loopFrames = 0;
@@ -60,8 +62,9 @@ const observeIntersection = () => {
   step('observing');
 };
 if (variant === 'intersection-early') observeIntersection();
-window.addEventListener('load', () => {
-  step('load');
+const start = () => {
+  fc.started = true;
+  step('start');
   const pane = document.getElementById('pane');
   switch (variant) {
     case 'timer': setTimeout(() => addInput('timer'), 50); break;
@@ -91,6 +94,11 @@ window.addEventListener('load', () => {
       break;
     }
   }
+};
+window.addEventListener('load', () => {
+  step('load');
+  const after = Number(new URLSearchParams(location.search).get('after')) || 0;
+  if (after > 0) setTimeout(start, after); else start();
 });
 </script>
 </body></html>

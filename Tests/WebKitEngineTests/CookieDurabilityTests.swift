@@ -65,16 +65,31 @@ struct CookieDurabilityTests {
     /// is set (spike 7), so on a loaded machine it can land before the test's flush, and such a run
     /// shows nothing. Up to three fresh rigs are tried before the test fails.
     private func withUnwrittenRig(_ body: (Rig) async throws -> Void) async throws {
-        for attempt in 1...3 {
-            var ran = false
-            try await withRig { rig in
-                guard !Self.isOnDisk(rig.cookie, profile: rig.profile) else { return }
-                ran = true
-                try await body(rig)
-            }
-            if ran { return }
-            if attempt == 3 { Issue.record("the cookie reached disk before the flush in 3 runs: the machine is too loaded to show it") }
+        try await untilShown { rig in
+            try await body(rig)
+            return nil
         }
+    }
+
+    /// Runs `body` on fresh rigs whose cookie is not on disk yet, until one run shows what the test is for: `body` returns
+    /// nil when its run did, or why it could not (the network process may have written the cookie itself), and is then
+    /// run again on a fresh rig. A run that shows nothing records no issue, and its checks are not made; three such runs
+    /// fail the test with their reasons, so a product that never shows it still fails.
+    private func untilShown(_ body: (Rig) async throws -> String?) async throws {
+        var reasons: [String] = []
+        for run in 1...3 {
+            var shown = false
+            try await withRig { rig in
+                guard !Self.isOnDisk(rig.cookie, profile: rig.profile) else {
+                    reasons.append("the cookie reached disk before the flush")
+                    return
+                }
+                if let reason = try await body(rig) { reasons.append(reason) } else { shown = true }
+            }
+            if shown { return }
+            print("COOKIE-RECORD run \(run) showed nothing, made again: \(reasons.last ?? "")")
+        }
+        Issue.record("no run of 3 could show it, the machine too loaded: \(reasons.joined(separator: "; "))")
     }
 
     private func withRig(flushes: Bool = true, _ body: (Rig) async throws -> Void) async throws {
@@ -118,15 +133,27 @@ struct CookieDurabilityTests {
 
     private static func notOnDisk(_ profile: UUID) -> Comment { CookieStoreFiles.notOnDisk(profile) }
 
+    /// A run shows the flush only when the cookie was not on disk before the unload and the unload ended well inside the
+    /// network process's own 2 s delay. In full runs the cookie was on disk before the unload in some runs (ofs-nox): other
+    /// tests held the main actor for seconds between the set and the check. Such a run, and one whose unload ended late
+    /// because the main actor was held meanwhile (its lag, `MainActorLag`, accounts for the lateness), shows nothing and is
+    /// made again on a fresh rig (`untilShown`). An unload that is late by itself fails at once.
     @Test("unload writes a persistent session's just-set cookie before it returns, well inside the network process's 2 s delay")
     func unloadWritesCookie() async throws {
         try #require(SPIRegistry.isUsable(.cookieFlush))
-        try await withRig { rig in
-            #expect(!Self.isOnDisk(rig.cookie, profile: rig.profile), "already on disk before the unload: this run cannot show the flush")
+        let bound = Duration.milliseconds(1500)
+        try await untilShown { rig in
+            let lag = MainActorLag()
             try await rig.engine.unload(rig.session, depth: .releasePages)
             let age = ContinuousClock.now - rig.setAt
-            #expect(await Self.becomesOnDisk(rig.cookie, profile: rig.profile), Self.notOnDisk(rig.profile))
-            #expect(age < .milliseconds(1500), "the unload ended \(age) after the cookie was set; the network process may have written it itself")
+            let held = lag.stop().total
+            let onDisk = await Self.becomesOnDisk(rig.cookie, profile: rig.profile)
+            if age >= bound, age - held < bound {
+                return "the unload ended \(age) after the cookie was set, \(held) of it the main actor held by other work"
+            }
+            #expect(onDisk, Self.notOnDisk(rig.profile))
+            #expect(age < bound, "the unload ended \(age) after the cookie was set (main-actor lag \(held)); the network process may have written it itself")
+            return nil
         }
     }
 
@@ -237,11 +264,15 @@ struct CookieDurabilityTests {
 
         try await withUnwrittenRig { rig in
             _ = try await rig.engine.createSession(SessionOptions(storage: .ephemeral))
+            // The flush's time less the main actor's lag over it (`MainActorLag`): WebKit's completion is a main-actor job,
+            // and under other worktrees' load a flush took 1.12 s (ofs-w0s).
+            let lag = MainActorLag()
             let flush = await rig.engine.flushPersistentState(timeout: .seconds(2))
+            let held = lag.stop().total
             #expect(flush.method == .flushed, "\(flush)")
             #expect(flush.stores == 1)
             #expect(flush.failures.isEmpty, "\(flush)")
-            #expect(flush.elapsed < .milliseconds(500), "\(flush)")
+            #expect(flush.elapsed - held < .milliseconds(500), "\(flush), main-actor lag \(held)")
             #expect(await Self.becomesOnDisk(rig.cookie, profile: rig.profile), "\(Self.notOnDisk(rig.profile)) after the flush: \(flush)")
         }
     }

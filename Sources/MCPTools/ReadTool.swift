@@ -19,8 +19,9 @@ import OffstageEngine
 /// as one that kept navigating (`EngineError.pageKeptNavigating`, ofs-5uz.4).
 ///
 /// On a hidden tab whose page waits on rendering a hidden tab never does (animation frames it asked for, animations held at
-/// their start), the reply's last detail says so (`RenderingWaitReply`, ofs-od0): what the page adds after them is not in
-/// the read.
+/// their start), the engine makes the tab live in place and reads it again when going live on demand is on (ofs-57v.15),
+/// and the session's notices say so. Otherwise, or when the switch could not be made, the reply's last detail says so
+/// (`RenderingWaitReply`, ofs-od0): what the page adds after them is not in the read.
 public struct ReadTool: ToolRunning {
     /// How long a read may take when the call gives no `timeoutMs`.
     public static let defaultTimeout: Duration = .seconds(15)

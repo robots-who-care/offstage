@@ -50,43 +50,80 @@ public struct StatusIconRenderer {
         }
     }
 
-    // MARK: Beam frames
+    // MARK: Beam
 
-    /// The beam's three rays on the 24 unit glyph grid (y down), from the bottom one up: the regions the sweep dims.
-    nonisolated static let beamRays: [NSRect] = [
-        NSRect(x: 14.0, y: 18.0, width: 4.0, height: 5.2),
-        NSRect(x: 15.7, y: 14.8, width: 5.9, height: 4.3),
-        NSRect(x: 17.5, y: 9.5, width: 5.0, height: 4.7),
+    /// The regions of the beam's three rays on the 24 unit glyph grid (y down), from the bottom ray up. Each region is one
+    /// or more rectangles that cover its ray's stroke, round caps and their antialiased edge with a margin; the regions
+    /// do not overlap each other (the middle ray's leaves out the bottom ray's corner) and none reaches the body of the
+    /// spotlight, which stays left of x 16 and, below y 14.5, left of x 14.5.
+    nonisolated static let beamRayRegions: [[NSRect]] = [
+        [NSRect(x: 14.0, y: 18.0, width: 4.0, height: 5.6)],
+        [NSRect(x: 15.7, y: 14.5, width: 6.9, height: 3.5), NSRect(x: 18.0, y: 18.0, width: 4.6, height: 1.6)],
+        [NSRect(x: 17.5, y: 9.5, width: 5.9, height: 4.7)],
     ]
-    /// Which rays are lit in each sweep frame, in order: the beam travels up the rays and back down.
-    nonisolated static let beamSweep: [Int] = [0, 1, 2, 1]
-    /// How much of an unlit ray's ink is taken away.
-    nonisolated static let dimmedRayAlpha: CGFloat = 0.7
 
-    /// The acting state's sweep: the filled glyph with one ray lit and the other two dimmed, one template image per
-    /// step of `beamSweep`. Dimming changes the alpha only, so the frames stay template images. Each frame draws when
-    /// AppKit first asks for it; the animator builds the list once.
-    public func actingFrames() -> [StatusIcon] {
-        Self.beamSweep.map { lit in
-            StatusIcon(image: template(draw: drawBeamFrame(lit: lit)), appearsDisabled: false)
+    /// The body of the acting glyph with the rays taken out: the status button's image while the rays are animated
+    /// layers over it (`StatusBeamAnimator`). A template image, so AppKit tints it like every state's image.
+    public func beamBody() -> NSImage {
+        template(draw: drawBeamFrame(levels: Self.beamRayRegions.map { _ in 0 }))
+    }
+
+    /// One ray of the acting glyph alone, at full ink, the size of the whole icon so it lines up with the body when drawn
+    /// in the same rectangle. A template image: the ray layers draw it with the status button's own cell, so it takes the
+    /// button's tint.
+    public func beamRay(_ ray: Int) -> NSImage {
+        let glyph = filled
+        let region = Self.beamRayRegions[ray]
+        return template { rect in
+            guard let context = NSGraphicsContext.current else { return }
+            context.saveGraphicsState()
+            let clip = NSBezierPath()
+            for part in region { clip.appendRect(Self.imageRect(of: part, in: rect)) }
+            clip.addClip()
+            glyph.image.draw(in: rect)
+            context.restoreGraphicsState()
         }
     }
 
-    private func drawBeamFrame(lit: Int) -> @Sendable (NSRect) -> Void {
+    /// The fallback wave's levels, one row per frame at `StatusBeamAnimator.frameInterval` over one period of
+    /// `StatusBeamWave`: each ray's level from the same curve the layers follow.
+    nonisolated static let beamFrameLevels: [[CGFloat]] = {
+        let step = StatusBeamAnimator.frameIntervalSeconds
+        let count = Int((StatusBeamWave.period / step).rounded())
+        return (0..<count).map { frame in
+            beamRayRegions.indices.map { ray in StatusBeamWave.level(ray: ray, at: Double(frame) * step) }
+        }
+    }()
+
+    /// The fallback wave (`BeamDrawing.frames`): the filled glyph with each ray's ink scaled to its level, one template
+    /// image per row of `beamFrameLevels`. Dimming changes the alpha only, so the frames stay template images. Each frame
+    /// draws when AppKit first asks for it; the animator builds the list once.
+    public func actingFrames() -> [StatusIcon] {
+        Self.beamFrameLevels.map { levels in
+            StatusIcon(image: template(draw: drawBeamFrame(levels: levels)), appearsDisabled: false)
+        }
+    }
+
+    private func drawBeamFrame(levels: [CGFloat]) -> @Sendable (NSRect) -> Void {
         let glyph = filled
         return { rect in
             glyph.image.draw(in: rect)
             guard let context = NSGraphicsContext.current else { return }
             context.saveGraphicsState()
             context.compositingOperation = .destinationOut
-            NSColor.black.withAlphaComponent(Self.dimmedRayAlpha).setFill()
-            let scale = rect.width / 24
-            for (index, ray) in Self.beamRays.enumerated() where index != lit {
-                NSRect(x: rect.minX + ray.minX * scale, y: rect.minY + (24 - ray.maxY) * scale,
-                       width: ray.width * scale, height: ray.height * scale).fill()
+            for (region, level) in zip(Self.beamRayRegions, levels) where level < 1 {
+                NSColor.black.withAlphaComponent(1 - level).setFill()
+                for part in region { Self.imageRect(of: part, in: rect).fill() }
             }
             context.restoreGraphicsState()
         }
+    }
+
+    /// A rectangle on the 24 unit glyph grid (y down) in the image's own coordinates (y up) when it is drawn in `rect`.
+    nonisolated private static func imageRect(of part: NSRect, in rect: NSRect) -> NSRect {
+        let scale = rect.width / 24
+        return NSRect(x: rect.minX + part.minX * scale, y: rect.minY + (24 - part.maxY) * scale,
+                      width: part.width * scale, height: part.height * scale)
     }
 
     // MARK: Drawing

@@ -88,7 +88,9 @@ extension WebKitSession {
             guard self.tab(tab.id) === tab, !tab.isClosed else { throw .unknownTab(tab.id) }
             guard !isRevealed else { throw .invalidRequest("the session is shown in a window already") }
             let others = liveTabs(outsideOpenerGroupOf: tab)
-            let moving = others + liveTabsInOpenerGroup(of: tab) + (tab.hostingMode == .hidden ? [tab] : [])
+            // The tab itself is always among them: a live one is about to move into the person's window as well, so a call
+            // running in it is waited for like any other (ofs-23q).
+            let moving = others + liveTabsInOpenerGroup(of: tab) + [tab]
             hostingSwitches.startMoving(moving.map(\.id))
             defer {
                 hostingSwitches.finishMoving(moving.map(\.id))

@@ -236,8 +236,88 @@ struct TotpToolTests {
         let (rig, _) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
         // No lock after the fill (the page left the document as the code's last digit went in): nothing is pressed.
         let reply = try await rig.call()
-        #expect(!reply.isError && reply.outcome.hasPrefix("Typed the one-time code of the saved login \"Login A\"."), "\(reply)")
+        #expect(!reply.isError && reply.outcome == "Typed the one-time code of the saved login \"Login A\". " + Self.acted, "\(reply)")
         #expect(await rig.engine.performs.isEmpty, "no Enter went to a page that moved on")
+        #expect(await rig.engine.filledFieldsAsks == 1, "the fields were asked what became of them")
+    }
+
+    // MARK: A page that acts by itself (ofs-m0j)
+
+    private static let acted = "The page acted on the code by itself after its last digit, so Offstage sent no submit of its own."
+
+    @Test("a page that submits the code itself at the last digit and loads the next page: its answer is waited for first, no Enter, and the fields are not asked")
+    func submittedByPage() async throws {
+        let (rig, _) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        await rig.engine.loadDuringNextSecretFill(next.url)
+        let settled = await rig.engine.settleRequests.count
+        let reply = try await rig.call()
+        #expect(!reply.isError, "\(reply)")
+        #expect(reply.outcome == "Typed the one-time code of the saved login \"Login A\". " + Self.acted + " The page then loaded a new page.")
+        #expect(reply.details.contains("submit: none needed: the page acted on the code by itself after its last digit"), "\(reply.details)")
+        #expect(await rig.engine.performs.isEmpty, "no Enter, no clear")
+        #expect(await rig.engine.settleRequests.count == settled + 1, "one settle: the page's own answer")
+        #expect(await rig.engine.fillLockQueries == 1)
+        #expect(await rig.engine.filledFieldsAsks == 0)
+        #expect(reply.page?.url == next.url.absoluteString)
+    }
+
+    @Test("a page that empties the code field by itself with no new page rejected the code: code_rejected, an error, nothing cleared or pressed")
+    func emptiedByPage() async throws {
+        let (rig, _) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        await rig.engine.setFilledFieldsState(.emptied)
+        let reply = try await rig.call()
+        #expect(reply.isError, "\(reply)")
+        #expect(reply.outcome == TotpTool.rejectedCategory + " Typed the one-time code of the saved login \"Login A\". " + Self.acted + " "
+            + TotpTool.rejectedSentence, "\(reply)")
+        #expect(await rig.engine.performs.isEmpty, "the page is left as it is")
+        #expect(await rig.engine.filledFieldsAsks == 1)
+        let rendered = try await rig.rendered()
+        #expect(rendered.isError && rendered.text.hasPrefix("code_rejected: the page did not take the code."), "\(rendered.text)")
+        #expect(!rendered.text.contains(Self.codeNow(Self.midPeriod)))
+
+        // After an Enter of Offstage's own, the same: the lock held until the submit, then the page emptied the field.
+        let (pressed, tab) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        await pressed.engine.queueFillLocks([FillLock(tab: tab), nil])
+        await pressed.engine.script([PageEngine.ScriptedAction(result: .success(Self.pressed()))])
+        await pressed.engine.setFilledFieldsState(.emptied)
+        let before = await pressed.engine.settleRequests.count
+        let afterEnter = try await pressed.call()
+        #expect(afterEnter.isError && afterEnter.outcome.hasPrefix(TotpTool.rejectedCategory + " Typed the one-time code")
+            && afterEnter.outcome.hasSuffix("and pressed Enter in the field to submit. " + TotpTool.rejectedSentence), "\(afterEnter)")
+        #expect(await pressed.engine.performs.map(\.action) == [.press(keys: "Enter", target: .ref("21"))], "pressed once, nothing cleared")
+        #expect(await pressed.engine.settleRequests.count == before + 2, "the page's own answer, then the submit's")
+    }
+
+    @Test("a fill the page emptied before it could be read back fails as value not accepted and says the page rejected the code")
+    func emptiedBeforeReadBack() async throws {
+        let (rig, _) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        await rig.engine.failSecretFills([.actionFailed(SecretActionFailure.notAccepted.message)])
+        await rig.engine.setFilledFieldsState(.emptied)
+        let reply = try await rig.call()
+        #expect(reply.isError && reply.outcome == "fill failed: value not accepted. " + TotpTool.rejectedSentence, "\(reply)")
+        #expect(await rig.engine.performs.isEmpty, "nothing to clear")
+    }
+
+    @Test("a page that takes the code field away with no new page moved on in place: no error")
+    func goneInPlace() async throws {
+        let (rig, _) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        await rig.engine.setFilledFieldsState(.gone)
+        let reply = try await rig.call()
+        #expect(!reply.isError && reply.outcome == "Typed the one-time code of the saved login \"Login A\". " + Self.acted
+            + " The code field then left the page with no new page loaded: the page took the code and moved on in place; read it to see "
+            + "where it is.", "\(reply)")
+        #expect(await rig.engine.performs.isEmpty)
+    }
+
+    @Test("a field still held after the page's answer gets Enter; one the page still holds after it is cleared, and the fields are not asked")
+    func heldGetsEnter() async throws {
+        let (rig, tab) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        await rig.engine.queueFillLocks([FillLock(tab: tab), FillLock(tab: tab), nil])
+        await rig.engine.script([PageEngine.ScriptedAction(result: .success(Self.pressed())), PageEngine.ScriptedAction(result: .success(Self.cleared()))])
+        await rig.engine.setFilledFieldsState(.emptied)
+        let reply = try await rig.call()
+        #expect(!reply.isError && reply.outcome.contains("The code did not take within the settle time"), "\(reply)")
+        #expect(await rig.engine.filledFieldsAsks == 0, "a held lock is cleared, not asked about")
     }
 
     // MARK: Choosing
@@ -387,6 +467,52 @@ struct TotpToolTests {
         let code = Self.codeNow(Self.midPeriod)
         #expect(!(try await rig.rendered()).text.contains(code))
         #expect(!"\(reply)".contains(code))
+    }
+
+    @Test("a field that keeps part of the code and cannot be cleared: the call asks the engine to let reads through, and says what still holds")
+    func stuckFieldLetsReadsThrough() async throws {
+        let (rig, tab) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        await rig.engine.failSecretFills([.actionFailed(SecretActionFailure.notAccepted.message)])
+        await rig.engine.queueFillLocks([FillLock(tab: tab), FillLock(tab: tab, reason: .rejectedCode)])
+        await rig.engine.script([PageEngine.ScriptedAction(result: .failure(.actionFailed(SecretActionFailure.notAccepted.message)))])
+        await rig.engine.setLetsReadsAfterRejectedCode(true)
+        let reply = try await rig.call()
+        #expect(reply.isError && reply.outcome == "fill failed: value not accepted.", "\(reply)")
+        #expect(reply.details.contains { $0.hasPrefix("cleared: the code field could not be cleared, so the fill lock holds for evaluate, "
+            + "screenshot, pdf, console, fetch and requests on this page until it loads another page or the field is cleared; read goes "
+            + "through, with the field and the code left out; fill failed: ") }, "\(reply.details)")
+        #expect(reply.details.contains { $0.hasPrefix("The page did not keep the code") && $0.contains("read the page to see what it says") })
+        #expect(await rig.engine.readsAfterRejectedCodeAsks == [tab], "asked once, after the clear failed")
+        let code = Self.codeNow(Self.midPeriod)
+        #expect(!"\(reply)".contains(code))
+
+        // After a submit that did not take, the same: the outcome says the page reads.
+        let (submitted, second) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        await submitted.engine.queueFillLocks([FillLock(tab: second), FillLock(tab: second), FillLock(tab: second, reason: .rejectedCode)])
+        await submitted.engine.script([PageEngine.ScriptedAction(result: .success(Self.pressed())),
+                                       PageEngine.ScriptedAction(result: .failure(.actionFailed(SecretActionFailure.notAccepted.message)))])
+        await submitted.engine.setLetsReadsAfterRejectedCode(true)
+        let taken = try await submitted.call()
+        #expect(!taken.isError && taken.outcome.hasSuffix("so Offstage tried to clear it, but the field kept part of the code, so the page "
+            + "is still fill-locked for everything but reads (see the cleared line); read the page to see what it says."), "\(taken)")
+
+        // An engine that keeps the whole lock (a page that also holds a password): the old words, reads refused.
+        let (strict, third) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        await strict.engine.failSecretFills([.actionFailed(SecretActionFailure.notAccepted.message)])
+        await strict.engine.queueFillLocks([FillLock(tab: third), FillLock(tab: third)])
+        await strict.engine.script([PageEngine.ScriptedAction(result: .failure(.actionFailed(SecretActionFailure.notAccepted.message)))])
+        let held = try await strict.call()
+        #expect(held.details.contains { $0.hasPrefix("cleared: the code field could not be cleared, so the fill lock holds: read, evaluate, "
+            + "screenshot, pdf, console, fetch and requests on this page are refused until it loads another page or the field is cleared; "
+            + "fill failed: ") }, "\(held.details)")
+        #expect(await strict.engine.readsAfterRejectedCodeAsks == [third])
+        // A clear that lifts the lock asks nothing.
+        let (lifted, _) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        await lifted.engine.failSecretFills([.actionFailed(SecretActionFailure.notAccepted.message)])
+        await lifted.engine.queueFillLocks([FillLock(tab: try await lifted.tab()), nil])
+        await lifted.engine.script([PageEngine.ScriptedAction(result: .success(Self.cleared()))])
+        _ = try await lifted.call()
+        #expect(await lifted.engine.readsAfterRejectedCodeAsks.isEmpty)
     }
 
     @Test("without a key press the fill fails as input unavailable, with the reason and no code anywhere")

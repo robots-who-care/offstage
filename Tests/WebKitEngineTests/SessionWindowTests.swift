@@ -324,6 +324,11 @@ struct SessionWindowTests {
             #expect(window.styleMask == [.borderless], "\(step): style \(window.styleMask)", sourceLocation: sourceLocation)
             #expect(window.frame.origin == SessionWindow.parkedOrigin, "\(step): at \(window.frame)", sourceLocation: sourceLocation)
             #expect(NSScreen.screens.allSatisfy { !$0.frame.intersects(window.frame) }, "\(step): on a display", sourceLocation: sourceLocation)
+            // The window server's copy too, which AppKit's frame does not always match (ofs-n7m); a window it does not list
+            // yet (AppKit sends a new one at the end of the run loop's turn) is not on a display either.
+            let listed = ParkedWindowGuard.windowServerBounds(of: window)
+            #expect(listed.map { !ParkedWindowGuard.meetsAnyDisplay($0) } ?? true,
+                    "\(step): the window server lists it on a display at \(String(describing: listed))", sourceLocation: sourceLocation)
             #expect(window.alphaValue == 0 && window.ignoresMouseEvents, "\(step): not transparent and click-through", sourceLocation: sourceLocation)
             #expect(!window.canBecomeKey && !window.canBecomeMain && !window.isKeyWindow, "\(step): key", sourceLocation: sourceLocation)
             #expect(window.sharingType == .none, "\(step): sharing \(window.sharingType)", sourceLocation: sourceLocation)

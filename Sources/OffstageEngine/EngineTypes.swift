@@ -574,6 +574,10 @@ public enum EngineError: Error, Sendable, Equatable, CustomStringConvertible {
         case .fillLocked(let lock) where lock.reason == .filledField:
             "fill-locked: a field on tab \(lock.tab) still holds a secret Offstage filled, so that page, and pages that can reach it, "
                 + "are not scripted until the field is cleared or the page loads another document"
+        case .fillLocked(let lock) where lock.reason == .rejectedCode:
+            "fill-locked: a field on tab \(lock.tab) still holds part of a one-time code that the page did not take and Offstage "
+                + "could not clear, so that page, and pages that can reach it, are read with the field and the code left out but are "
+                + "not scripted, captured or fetched from until the field is cleared or the page loads another document"
         case .fillLocked(let lock):
             "fill-locked: a secret filled on tab \(lock.tab) has not been submitted yet, so that page, and pages that can reach it, "
                 + "are not read or scripted until the form's submit loads another page or the field is cleared"
@@ -634,6 +638,11 @@ public enum CapabilityGap: Sendable, Equatable {
     case notOnRoute(ActionRoute)
     /// No input route can do this action here, so nothing was sent; the detail gives each route's reason.
     case noInputRoute
+    /// The NSEvent route is refused because a session window is revealed to the person (`InjectionScope.Refusal`,
+    /// ofs-i77): it works again once they close the window. Given when the route refuses so itself, and for an action with no
+    /// route left when the NSEvent route was ruled out for this reason. Nothing this Mac lacks, so the hint says when it
+    /// ends instead.
+    case sessionRevealed
 }
 
 /// Why input at a ref was refused (`EngineError.targetRefused`, ofs-vhe.8), or what an actionability check found

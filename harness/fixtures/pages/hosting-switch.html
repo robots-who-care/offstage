@@ -9,7 +9,9 @@ button,input{display:block;margin:6px 0;padding:6px 12px;font:16px -apple-system
      idle-hosting-switch). Tall, so a scroll position can be restored; a page-world log of trusted clicks and key input;
      a form that posts (the restore must never send it again); a popup and a confirm (policies after a replacement). The
      page counts its own animation frames and visibility changes in window.__hs. Nothing here opens a picker, plays
-     sound or asks for a permission. With ?posted=1 it says it was posted; ?stamp shows the load's stamp. -->
+     sound or asks for a permission. With ?posted=1 it says it was posted; ?stamp shows the load's stamp. ?loop=0 starts
+     no frame loop at the load, so a hidden tab's page asks for no animation frame and the app does not take it live on
+     demand (ofs-57v.15); __hs.fps() still asks for its own. -->
 <h1 id="title">Hosting switch</h1>
 <p id="mode">Plain page</p>
 <p id="stamp"></p>
@@ -62,7 +64,7 @@ button,input{display:block;margin:6px 0;padding:6px 12px;font:16px -apple-system
     }
     requestAnimationFrame(tick);
   };
-  requestAnimationFrame(tick);
+  if (new URLSearchParams(location.search).get('loop') !== '0') requestAnimationFrame(tick);
   document.addEventListener('visibilitychange', () => state.visibility.push(document.visibilityState));
   const params = new URLSearchParams(location.search);
   if (params.get('posted') === '1') document.getElementById('mode').textContent = 'Posted page';

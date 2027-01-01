@@ -52,6 +52,13 @@ final class MainActorLag {
         beats += 1
     }
 
+    /// The summed lateness so far, a beat that is due and still waiting included, without stopping the heartbeat: for a
+    /// wait that bounds its own time while it runs.
+    var soFar: Duration {
+        guard task != nil else { return total }
+        return total + max(.zero, due.duration(to: .now) - Self.allowance)
+    }
+
     /// Stops the heartbeat and returns the summed lateness past each beat's allowance, the worst single beat (in full) and
     /// the beat count. A beat that is due
     /// and still waiting counts too: the job that stops the probe (a call's end) can run before a beat queued with it.

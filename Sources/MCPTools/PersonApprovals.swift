@@ -31,15 +31,32 @@ public struct ApprovalRequest: Sendable, Equatable {
     public var detail: String?
     /// The answers offered, in the menu's order.
     public var choices: [ApprovalChoice]
+    /// What the question's system notification names (ofs-ab4): the login's title for a first fill, nil otherwise. Never a
+    /// username, a password, a code or page text.
+    public var itemTitle: String?
+    /// The site the question is about, for its system notification: the frame's host for a first fill (no scheme, port,
+    /// path or query), the relying party ID for a passkey; nil when the question names none.
+    public var site: String?
+    /// For a question asked by a frame embedded in another site (a passkey request from a cross-origin frame), the host of
+    /// the top-level page, for its system notification; nil otherwise. The notification names it and offers no answer, so
+    /// the person answers in the menu, where the question's second line says where the request comes from.
+    public var topSite: String?
 
     public init(session: String, subject: String, prompt: String, detail: String? = nil,
-                choices: [ApprovalChoice] = [.allowForSession, .deny]) {
+                choices: [ApprovalChoice] = [.allowForSession, .deny], itemTitle: String? = nil, site: String? = nil,
+                topSite: String? = nil) {
         self.session = session
         self.subject = subject
         self.prompt = prompt
         self.detail = detail
         self.choices = choices
+        self.itemTitle = itemTitle
+        self.site = site
+        self.topSite = topSite
     }
+
+    /// The subject's kind, the part before its colon (`login` of `login:<item id>`), which names no item or site.
+    public var kind: String { PersonApprovals.kind(of: subject) }
 }
 
 /// A request waiting for the person's answer.
@@ -289,7 +306,8 @@ public final class PersonApprovals: PersonApproving, Sendable {
 
     // MARK: Answers and endings
 
-    /// The person's answer to the pending request `id`, from the status menu (or the dev hook). Every call waiting on it
+    /// The person's answer to the pending request `id`, from the status menu, a notification's Options (ofs-ab4) or the dev
+    /// hook, which `origin` names in the log line ("the status menu", "a notification"). Every call waiting on it
     /// goes on (`allowed`) or fails (`denied`); Allow for This Session is remembered for the session and subject. Returns
     /// false, changing nothing, when no such request is pending (answered, timed out or ended meanwhile) or the request does
     /// not offer `choice`.

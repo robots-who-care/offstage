@@ -60,14 +60,33 @@ struct SessionMenuActionTests {
         _ = NSApplication.shared
         var asked: [(String, Bool)] = []
         let items = SessionMenuItems.items(for: [row()], setProfileKeepsSavedLogins: { asked.append(($0.storeKey, $1)) })
-        #expect(items.map(\.title) == ["Checkout", "No Saved Logins in Future Sessions"])
+        #expect(items.map(\.title) == ["Checkout", "Don't Save Logins for This Profile"])
         let item = items[1]
         #expect(item.state == .off && item.indentationLevel == 1 && item.isEnabled)
-        #expect(item.toolTip?.contains("start signed out and keep nothing after it ends") == true)
-        #expect(item.toolTip?.contains("\"work\"") == true)
-        #expect(item.toolTip?.contains("not deleted") == true)
+        #expect(item.toolTip == "New sessions on the \u{201C}work\u{201D} profile will start signed out and save nothing. This session keeps "
+            + "working as it is, and logins already saved aren't deleted.")
         try send(item)
         #expect(asked.map(\.0) == ["name:work"] && asked.map(\.1) == [false])
+    }
+
+    @Test("a folder profile's tooltips name its project folder, never the profile id, nor the words browser or profile")
+    func savedLoginsFolder() throws {
+        _ = NSApplication.shared
+        for keeps in [true, false] {
+            let logins = SessionProfileLogins(storeKey: "folder:/private/tmp/placeholder/Shop", name: "shop~3f9a2c1d5e6b", folder: "shop",
+                                              keepsSavedLogins: keeps)
+            let item = SessionMenuItems.items(for: [row(logins: logins)], setProfileKeepsSavedLogins: { _, _ in })[1]
+            let tip = try #require(item.toolTip)
+            #expect(item.title == "Don't Save Logins for This Folder")
+            #expect(tip.hasPrefix("New sessions in the \u{201C}shop\u{201D} project folder "), "\(tip)")
+            #expect(tip.hasSuffix("This session keeps working as it is, and logins already saved aren't deleted."), "\(tip)")
+            for word in ["3f9a2c1d5e6b", "~", "/private", "browser", "profile"] {
+                #expect(!tip.contains(word), "\(word) in \(tip)")
+            }
+        }
+        let off = SessionProfileLogins(storeKey: "folder:/private/tmp/placeholder/Shop", name: "shop~3f9a2c1d5e6b", folder: "shop")
+        #expect(SessionMenuItems.savedLoginsToolTip(off, isOn: false) == "New sessions in the \u{201C}shop\u{201D} project folder will start "
+            + "signed out and save nothing. This session keeps working as it is, and logins already saved aren't deleted.")
     }
 
     @Test("the item is checked while the profile keeps none, and choosing it asks to keep them again")
@@ -78,7 +97,9 @@ struct SessionMenuActionTests {
         let items = SessionMenuItems.items(for: [row(logins: off)], setProfileKeepsSavedLogins: { asked.append($1) })
         let item = items[1]
         #expect(item.state == .on)
-        #expect(item.toolTip?.contains("set to keep no saved logins") == true)
+        #expect(item.title == "Don't Save Logins for This Profile")
+        #expect(item.toolTip?.contains("start signed out and save nothing. Choose this again to let new sessions save logins.") == true)
+        #expect(item.toolTip?.hasSuffix("logins already saved aren't deleted.") == true)
         try send(item)
         #expect(asked == [true])
     }
@@ -100,7 +121,7 @@ struct SessionMenuActionTests {
             profileLogins: SessionProfileLogins(storeKey: "name:work", name: "work"))
         let items = SessionMenuItems.items(
             for: [readOnly], turnOffReadOnly: { _ in }, setProfileKeepsSavedLogins: { _, _ in }, endSession: { _ in })
-        #expect(items.map(\.title) == ["Checkout", "Turn Off Read-Only", "No Saved Logins in Future Sessions", "End Session"])
+        #expect(items.map(\.title) == ["Checkout", "Turn Off Read-Only", "Don't Save Logins for This Profile", "End Session"])
     }
 
     @Test("the status menu follows handlers set at any time, and the items come with the rows' own state")
@@ -113,9 +134,9 @@ struct SessionMenuActionTests {
         var asked: [Bool] = []
         menu.onEndSession = { ended.append($0) }
         menu.onSetProfileKeepsSavedLogins = { asked.append($1) }
-        #expect(menu.sessionTitles == ["Checkout", "No Saved Logins in Future Sessions", "End Session"])
+        #expect(menu.sessionTitles == ["Checkout", "Don't Save Logins for This Profile", "End Session"])
         try send(try #require(menu.menu.items.first { $0.title == "End Session" }))
-        try send(try #require(menu.menu.items.first { $0.title == "No Saved Logins in Future Sessions" }))
+        try send(try #require(menu.menu.items.first { $0.title == "Don't Save Logins for This Profile" }))
         #expect(ended == ["claude-a"] && asked == [false])
         // A detached session can be ended too.
         menu.showSessions([])

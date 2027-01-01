@@ -53,7 +53,16 @@ struct StatusReporter: Sendable {
             savedLogins: record.engineSessionID == nil ? nil : record.isPersistent,
             endsAt: record.state == .detached ? record.keepUntil : nil,
             profilePeers: Optional(ledger.peerIDs(of: record)).flatMap { $0.isEmpty ? nil : $0 },
-            readOnly: record.readOnly.map(Self.readOnlyStatus), savedLoginsOff: record.savedLoginsOff?.rawValue)
+            readOnly: record.readOnly.map(Self.readOnlyStatus), savedLoginsOff: record.savedLoginsOff?.rawValue,
+            savedLoginsOffers: savedLoginsOffers(of: record))
+    }
+
+    /// The pending offer of a moved folder's saved logins for the session's profile (ofs-bkw), by folder names and profile
+    /// names only; nil when there is none.
+    private func savedLoginsOffers(of record: AttachmentLedger.SessionRecord) -> [SavedLoginsOfferStatus]? {
+        guard let storeKey = record.profileChoice?.resolution.profile?.identity.storeKey,
+              let offer = ledger.carryOver?.offer(for: storeKey), !offer.candidates.isEmpty else { return nil }
+        return offer.candidates.map { SavedLoginsOfferStatus(folder: $0.folderName, profile: $0.profile) }
     }
 
     /// The read-only switch as status shows it (ofs-5uz.32).

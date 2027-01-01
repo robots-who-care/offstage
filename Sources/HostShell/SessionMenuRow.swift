@@ -73,6 +73,21 @@ public struct SessionApprovalRow: Sendable, Equatable {
         }
     }
 
+    /// Where the person chose an answer: an item under the question in the status menu, or an action in the Options of
+    /// the question's system notification (ofs-ab4). The app's record of the answer names it.
+    public enum AnswerSource: Sendable, Equatable {
+        case statusMenu
+        case notification
+
+        /// How the record of the answer names it: "the status menu", "a notification".
+        public var phrase: String {
+            switch self {
+            case .statusMenu: "the status menu"
+            case .notification: "a notification"
+            }
+        }
+    }
+
     /// The pending approval's id, which the answer names.
     public var id: Int
     /// The question, one line.
@@ -90,21 +105,79 @@ public struct SessionApprovalRow: Sendable, Equatable {
     }
 }
 
+/// An offer of a moved folder's saved logins (ofs-bkw), shown beneath the row of a session on the new folder's profile: the
+/// old folder's location as the prompt ("Saved logins from ~/code/site"), then Carry Over and Not Now. Only the person sees
+/// the location: `status --json` reports the folder's last component and its profile's name. Nothing waits on the answer,
+/// so the row's badge does not change.
+public struct SessionLoginOfferRow: Sendable, Equatable {
+    /// An answer the person can choose, as a menu item.
+    public enum Choice: String, Sendable, Equatable, CaseIterable {
+        case carryOver = "carry_over"
+        case notNow = "not_now"
+
+        /// The menu item's title.
+        public var title: String {
+            switch self {
+            case .carryOver: "Carry Over"
+            case .notNow: "Not Now"
+            }
+        }
+
+        /// The menu item's tooltip: what choosing it does.
+        public func toolTip(location: String) -> String {
+            switch self {
+            case .carryOver:
+                "This folder's profile takes over the saved logins of \(location), which is no longer there. Browsers open on "
+                    + "either profile are closed, and the next one opens with those logins."
+            case .notNow:
+                "Keep this folder's profile as it is. Offstage won't offer the saved logins of \(location) to this folder again."
+            }
+        }
+    }
+
+    /// The new folder's profile identity (`storeKey`), which the answer names.
+    public var storeKey: String
+    /// The old folder's profile name (`site~3f9a2c1d5e6b`), which the answer names.
+    public var candidateProfile: String
+    /// The old folder's last component.
+    public var folderName: String
+    /// Where the old folder was, the home folder as `~`: shown to the person only.
+    public var location: String
+
+    /// The prompt's second line.
+    public static let detail = "That folder is gone. Use its saved logins in this folder?"
+
+    /// The prompt: where the logins come from.
+    public var prompt: String { "Saved logins from \(location)" }
+
+    public init(storeKey: String, candidateProfile: String, folderName: String, location: String) {
+        self.storeKey = storeKey
+        self.candidateProfile = candidateProfile
+        self.folderName = folderName
+        self.location = location
+    }
+}
+
 /// A session's profile and whether it keeps saved logins (ofs-ml8.9): what the row's saved-logins item shows and sets. The
 /// item writes the profile's `savedLogins` setting, which each new browser on the profile reads when it is created.
 public struct SessionProfileLogins: Sendable, Equatable {
     /// The profile's identity (`ProfileIdentity.storeKey`), the key of its settings.
     public var storeKey: String
-    /// The profile's name, for the item's tooltip.
+    /// The profile's name (`ResolvedProfile.name`), which the Profiles pane and `status --json` show.
     public var name: String
+    /// The project folder a folder profile is named for, as its name has it without the id suffix (`site` of
+    /// `site~3f9a2c1d5e6b`), which the item's tooltip names (ofs-1cv); nil for a profile a person named, whose tooltip names
+    /// `name`.
+    public var folder: String?
     /// Whether the profile's future browsers keep its saved logins (the setting is on, which is the default).
     public var keepsSavedLogins: Bool
     /// False while the stored settings cannot be used: the item is dimmed, since a write would replace the file.
     public var isEditable: Bool
 
-    public init(storeKey: String, name: String, keepsSavedLogins: Bool = true, isEditable: Bool = true) {
+    public init(storeKey: String, name: String, folder: String? = nil, keepsSavedLogins: Bool = true, isEditable: Bool = true) {
         self.storeKey = storeKey
         self.name = name
+        self.folder = folder
         self.keepsSavedLogins = keepsSavedLogins
         self.isEditable = isEditable
     }
@@ -136,14 +209,17 @@ public struct SessionMenuFacts: Sendable, Equatable {
     public var profileLogins: SessionProfileLogins?
     /// What the person's reveal of the session is doing or why it failed (ofs-2wl); nil when there is nothing to say.
     public var revealNote: SessionRevealNote?
+    /// The offers of a moved folder's saved logins shown under the row (ofs-bkw), one per candidate folder.
+    public var loginOffers: [SessionLoginOfferRow]
 
     public init(
         claudeSessionID: String, sessionName: String? = nil, projectFolder: String, profile: String, tabTitle: String? = nil,
         isDetached: Bool = false, keepUntil: Date? = nil, callsWorking: Int = 0, callsWaitingForHuman: Int = 0,
         isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false, isReadOnly: Bool = false,
         approvals: [SessionApprovalRow] = [], profileLogins: SessionProfileLogins? = nil,
-        revealNote: SessionRevealNote? = nil
+        revealNote: SessionRevealNote? = nil, loginOffers: [SessionLoginOfferRow] = []
     ) {
+        self.loginOffers = loginOffers
         self.revealNote = revealNote
         self.profileLogins = profileLogins
         self.isReadOnly = isReadOnly
@@ -203,6 +279,9 @@ public struct SessionMenuRow: Sendable, Equatable {
     /// The reveal's note (ofs-2wl), which is the whole subtitle while it shows; nil otherwise.
     public let revealNote: SessionRevealNote?
 
+    /// The offers of a moved folder's saved logins shown beneath the row (ofs-bkw), each with Carry Over and Not Now.
+    public let loginOffers: [SessionLoginOfferRow]
+
     /// What VoiceOver reads for the row: title, subtitle and badge, so a note's words are read with the row.
     public var accessibilityLabel: String {
         [title, subtitle, badge.rawValue].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
@@ -210,7 +289,9 @@ public struct SessionMenuRow: Sendable, Equatable {
 
     public init(title: String, subtitle: String?, badge: SessionBadge, toolTip: String? = nil, claudeSessionID: String? = nil,
                 canReveal: Bool = false, isRevealed: Bool = false, isReadOnly: Bool = false, approvals: [SessionApprovalRow] = [],
-                profileLogins: SessionProfileLogins? = nil, revealNote: SessionRevealNote? = nil) {
+                profileLogins: SessionProfileLogins? = nil, revealNote: SessionRevealNote? = nil,
+                loginOffers: [SessionLoginOfferRow] = []) {
+        self.loginOffers = loginOffers
         self.revealNote = revealNote
         self.profileLogins = profileLogins
         self.isReadOnly = isReadOnly
@@ -245,6 +326,7 @@ public struct SessionMenuRow: Sendable, Equatable {
         isReadOnly = facts.isReadOnly
         approvals = facts.isDetached ? [] : facts.approvals
         profileLogins = facts.profileLogins
+        loginOffers = facts.loginOffers
         let keptUntil = facts.isDetached
             ? facts.keepUntil.map { "kept until " + Self.keepUntilText($0, now: now, locale: locale, timeZone: timeZone) }
             : nil

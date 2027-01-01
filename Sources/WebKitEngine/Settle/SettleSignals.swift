@@ -65,10 +65,11 @@ final class SettleSignals {
 
     var isLoading: Bool { webView?.isLoading ?? false }
 
-    func mainFrameCommitted() {
+    /// The main frame committed a document, at `url` when known (the request log drops headers at a change of site).
+    func mainFrameCommitted(url: URL? = nil) {
         let endsPolling = documentPolls
         documentPolls = false
-        requests.mainFrameCommitted()
+        requests.mainFrameCommitted(url: url)
         // Normally still loading here; if not, the committed document's own load has already ended.
         if webView?.isLoading == false { requests.mainFrameStoppedLoading() }
         // A wait that set the request count aside for the old document takes it back now (`SettleWait.run`).
@@ -86,12 +87,14 @@ final class SettleSignals {
     /// count aside until the document ends.
     fileprivate func noteDocumentPolls() { documentPolls = true }
 
-    /// The tab is closing: waits end with `.tabClosed`, and the observers come off the web view.
+    /// The tab is closing: waits end with `.tabClosed`, the observers come off the web view, and the request log drops
+    /// the headers it held (ofs-5uz.35).
     func close() {
         isClosed = true
         loadingObservation?.invalidate()
         loadingObservation = nil
         if let webView { requests.detach(from: webView) }
+        requests.dropHeaders()
         changes.notify()
     }
 

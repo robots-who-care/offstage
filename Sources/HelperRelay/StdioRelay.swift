@@ -91,6 +91,32 @@ public enum HelperCommands {
         return "dev-approval=\(action):\(sessionID)"
     }
 
+    /// `--dev-login-offer list|carry|decline [<folder profile>]`: in a dev-signed app, answers the offer of a moved folder's
+    /// saved logins for the profile of the session named by this process's `CLAUDE_CODE_SESSION_ID` as the person's Carry
+    /// Over or Not Now in the status menu would, about the candidate named by its folder profile (needed when the offer
+    /// lists several), or only lists the offer (ofs-bkw). The persistence suite's moved-folder case uses it. Prints the
+    /// app's answer as JSON.
+    public static func loginOfferForTests(_ action: String, candidate: String? = nil,
+                                          environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
+        guard let command = loginOfferCommand(action: action, candidate: candidate, sessionID: environment["CLAUDE_CODE_SESSION_ID"]) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-login-offer takes list, carry or decline and an optional folder profile (no colon or white space), and needs CLAUDE_CODE_SESSION_ID in the environment\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-login-offer` (the session id last, since it may hold a colon), or nil for another action,
+    /// a candidate with a colon, white space or control characters, or no session id.
+    static func loginOfferCommand(action: String, candidate: String?, sessionID: String?) -> String? {
+        guard ["list", "carry", "decline"].contains(action), let sessionID, !sessionID.isEmpty else { return nil }
+        if let candidate {
+            guard !candidate.isEmpty, candidate.count <= 80,
+                  !candidate.unicodeScalars.contains(where: { $0 == ":" || CharacterSet.whitespacesAndNewlines.contains($0)
+                      || CharacterSet.controlCharacters.contains($0) }) else { return nil }
+        }
+        return "dev-login-offer=\(action):\(candidate ?? ""):\(sessionID)"
+    }
+
     /// `--dev-status-item hidden|auto|status`: in a dev-signed app, makes a reopen count the menubar icon as hidden, so it
     /// shows the fallback window (`hidden`), follows the app's own reading again (`auto`), or only reads the switch
     /// (ofs-wfs). In memory only: nothing of the person's or the system's changes, and a relaunch is back to `auto`.
@@ -106,6 +132,71 @@ public enum HelperCommands {
     /// The wire command for `--dev-status-item`, or nil for anything but `hidden`, `auto` or `status`.
     static func statusItemCommand(state: String) -> String? {
         ["hidden", "auto", "status"].contains(state) ? "dev-status-item=\(state)" : nil
+    }
+
+    /// `--dev-notifications off|on|status`: in a dev-signed app, turns the system notifications of the waits on the person
+    /// off for a test run, back on, or only reads them (ofs-ml8.5). The e2e runner and the gate send `off` at the start of
+    /// each run and stop unless the answer says `"posting":"off_for_tests"`. In memory only: a relaunch is back on. Prints
+    /// the app's answer as JSON (`NotificationsStatus`).
+    public static func notificationsForTests(_ state: String) -> Int32 {
+        guard let command = notificationsCommand(state: state) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-notifications takes off, on or status\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-notifications`, or nil for anything but `off`, `on` or `status`.
+    static func notificationsCommand(state: String) -> String? {
+        ["off", "on", "status"].contains(state) ? "dev-notifications=\(state)" : nil
+    }
+
+    /// `--dev-notification-click <id>`: in a dev-signed app, rehearses a click on the notification of a wait on the person
+    /// (ofs-ml8.5): the menu at its session, decided as a click decides it, without opening anything or holding the person's
+    /// span. The id is one of `status --json`'s `app.notifications.waits`. Prints the app's answer as JSON
+    /// (`DevNotificationClickAnswer`).
+    public static func notificationClickForTests(_ id: String) -> Int32 {
+        guard let command = notificationClickCommand(id: id) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-notification-click takes a notification id from status --json\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-notification-click`, or nil for an empty id or one with white space or control
+    /// characters.
+    static func notificationClickCommand(id: String) -> String? {
+        guard isNotificationID(id) else { return nil }
+        return "dev-notification-click=\(id)"
+    }
+
+    /// `--dev-notification-click <id> --action <show-in-menu|allow|allow-once|deny> [--answer]`: in a dev-signed app,
+    /// rehearses an action in the Options of the notification of a wait on the person (ofs-ab4). Show in Menu is rehearsed
+    /// as a click; an answer (`allow` is Allow for This Session) is decided as the person's would be and answers nothing,
+    /// unless `--answer` asks the app to answer the question through `--dev-approval`'s path. Prints the app's answer as
+    /// JSON (`DevNotificationClickAnswer`).
+    public static func notificationActionForTests(_ id: String, action: String, answer: Bool) -> Int32 {
+        guard let command = notificationActionCommand(id: id, action: action, answer: answer) else {
+            FileHandle.standardError.write(Data(("offstage-mcp: --dev-notification-click <id> --action takes show-in-menu, allow, allow-once "
+                + "or deny; --answer only follows allow, allow-once or deny\n").utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-notification-click <id> --action <action> [--answer]`, or nil for a bad id, an action
+    /// that is not one of the four, or `--answer` after `show-in-menu`.
+    static func notificationActionCommand(id: String, action: String, answer: Bool) -> String? {
+        guard isNotificationID(id), ["show-in-menu", "allow", "allow-once", "deny"].contains(action),
+              !(answer && action == "show-in-menu") else { return nil }
+        return "dev-notification-action=\(action):\(answer ? "answer" : "rehearse"):\(id)"
+    }
+
+    /// A notification id as `status --json` lists them: not empty, at most 300 characters, no white space or control
+    /// characters.
+    private static func isNotificationID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 300
+            && !id.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.properties.generalCategory == .control })
     }
 
     /// `--dev-force-activation`: asks a dev-signed app to count one activation without activating

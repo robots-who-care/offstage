@@ -593,8 +593,10 @@ struct SecretFillTests {
         }
     }
 
+    /// Off the main actor (`@concurrent`): it reads and searches every WebKitEngine source file, and the page tests running
+    /// alongside need the main thread. A synchronous test in this `@MainActor` suite runs on the main thread.
     @Test("every script call and user script in WebKitEngine goes through the script source tap")
-    func everyCallSiteIsTapped() throws {
+    @concurrent nonisolated func everyCallSiteIsTapped() async throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "Sources/WebKitEngine")
         let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?

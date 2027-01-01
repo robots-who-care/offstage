@@ -82,7 +82,7 @@ struct FetchRulesTests {
         #expect(Self.refusal(FetchRequest(url: url, headers: long))?.hasPrefix("the headers are") == true)
     }
 
-    @Test("one origin is scheme, host and port, default ports filled in; one host is the host alone")
+    @Test("one origin is scheme, host and port, default ports filled in; one host is the host alone; a redirect that carries a replayed Authorization header stays on one origin")
     func origins() {
         #expect(FetchRules.isSameOrigin(Self.url("https://a.test/x"), Self.url("https://A.TEST:443/y?z")))
         #expect(FetchRules.isSameOrigin(Self.url("http://127.0.0.1:80/"), Self.url("http://127.0.0.1/api")))
@@ -93,6 +93,22 @@ struct FetchRulesTests {
         #expect(FetchRules.isSameHost(Self.url("http://a.test/"), Self.url("https://A.test:8443/next")))
         #expect(!FetchRules.isSameHost(Self.url("https://a.test/"), Self.url("https://www.a.test/")))
         #expect(!FetchRules.isSameHost(Self.url("https://a.test/"), Self.url("ftp://a.test/")))
+
+        // The copied-cookie route's redirects: on one host; with a replayed Authorization header, on one origin only, so an
+        // https request's token never follows a redirect to http on its host, nor to another port.
+        func stop(_ from: String, _ to: String?, authorization: Bool) -> FetchStoppedRedirect.Reason? {
+            FetchRules.redirectStop(from: Self.url(from), to: to.map(Self.url), carryingAuthorization: authorization)
+        }
+        #expect(stop("https://a.test/api", "http://a.test/api", authorization: true) == .anotherOrigin)
+        #expect(stop("https://a.test/api", "http://a.test/api", authorization: false) == nil)
+        #expect(stop("https://a.test/api", "https://a.test:8443/api", authorization: true) == .anotherOrigin)
+        #expect(stop("http://a.test/api", "https://a.test/api", authorization: true) == .anotherOrigin)
+        #expect(stop("https://a.test/api", "https://A.TEST:443/next?page=2", authorization: true) == nil)
+        #expect(stop("http://127.0.0.1:8080/a", "http://127.0.0.1:8080/b", authorization: true) == nil)
+        #expect(stop("https://a.test/api", "https://b.test/api", authorization: true) == .anotherHost)
+        #expect(stop("https://a.test/api", "https://b.test/api", authorization: false) == .anotherHost)
+        #expect(stop("https://a.test/api", "ftp://a.test/api", authorization: false) == .anotherHost)
+        #expect(stop("https://a.test/api", nil, authorization: false) == .anotherHost)
     }
 
     private static func cookie(_ name: String, domain: String, path: String = "/", secure: Bool = false,

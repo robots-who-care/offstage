@@ -51,8 +51,10 @@ public struct EngineSessionDiagnostics: Sendable, Equatable, Codable {
     /// Nil when the engine has no audio control.
     public var silence: SilenceDiagnostics?
     /// Hosting switches the engine made on its own, newest last: the abandoned-call fallback (ofs-zrb) replacing a hidden
-    /// page's view, or saying why it did not, and a screenshot's live detour (ofs-5uz.11), two reports each: to live, and
-    /// back to hidden. Nil or empty when there were none.
+    /// page's view, or saying why it did not, a screenshot's live detour (ofs-5uz.11), two reports each: to live, and
+    /// back to hidden, and going live on demand (ofs-57v.15): the switch to live, its reason naming the trigger and the
+    /// cause, and the return to hidden in place when the tab loaded a page on another host. Nil or empty when there were
+    /// none.
     public var automaticSwitches: [HostingSwitchReport]?
 
     public init(hosting: HostingMode, tabCount: Int, times: HostingTimes, processes: [EngineProcess], silence: SilenceDiagnostics?,

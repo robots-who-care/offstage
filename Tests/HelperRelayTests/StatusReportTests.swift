@@ -58,6 +58,21 @@ struct StatusReportTests {
         #expect(try StatusJSON.decode(StatusReport.self, from: json).app.launchMs == 812.5)
     }
 
+    @Test("is_active round-trips with the app's reading, the listing says it, and an app that predates it leaves both out (ofs-4k2)")
+    func isActive() throws {
+        for value in [false, true] {
+            var report = sampleReport()
+            report.app.isActive = value
+            let json = report.jsonString()
+            #expect(json.contains("\"is_active\":\(value)"))
+            #expect(try StatusJSON.decode(StatusReport.self, from: json).app.isActive == value)
+            #expect(StatusRenderer.render(report).contains("\nApp active: \(value ? "yes" : "no")\n"))
+        }
+        let older = sampleReport()
+        #expect(!older.jsonString().contains("is_active") && !StatusRenderer.render(older).contains("App active"))
+        #expect(try StatusJSON.decode(StatusReport.self, from: older.jsonString()).app.isActive == nil)
+    }
+
     @Test("launch_ms is omitted when absent and decodes to nil")
     func launchMillisecondsAbsent() throws {
         let report = sampleReport()
@@ -120,6 +135,24 @@ struct StatusReportTests {
 
         let kept = sampleReport()
         #expect(!kept.jsonString().contains("saved_logins_off") && !StatusRenderer.render(kept).contains("saved logins: none"))
+    }
+
+    @Test("a pending offer of a moved folder's saved logins round-trips as saved_logins_offers, shows in the listing, and is left out when none (ofs-bkw)")
+    func savedLoginsOffers() throws {
+        var report = sampleReport()
+        report.sessions[0].savedLoginsOffers = [SavedLoginsOfferStatus(folder: "site", profile: "site~3f9a2c1d5e6b")]
+        report.app.menuSessions = [MenuSessionStatus(
+            title: "site · 9f3c1a · site~0a1b2c3d4e5f", subtitle: nil, badge: "idle", toolTip: nil,
+            loginOffers: [MenuLoginOfferStatus(folder: "site", profile: "site~3f9a2c1d5e6b", choices: ["Carry Over", "Not Now"])])]
+        let json = report.jsonString()
+        #expect(json.contains(#""saved_logins_offers":[{"folder":"site","profile":"site~3f9a2c1d5e6b"}]"#))
+        #expect(json.contains(#""login_offers":[{"choices":["Carry Over","Not Now"],"folder":"site","profile":"site~3f9a2c1d5e6b"}]"#), "\(json)")
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+        #expect(StatusRenderer.render(report).contains(
+            "  saved logins offer: from site (site~3f9a2c1d5e6b), waiting for the person in the status menu"))
+
+        let none = sampleReport()
+        #expect(!none.jsonString().contains("saved_logins_offers") && !StatusRenderer.render(none).contains("saved logins offer"))
     }
 
     @Test("the credential provider's state round-trips, shows in the listing, and is left out when absent")
@@ -225,6 +258,67 @@ struct StatusReportTests {
         report.app.passkeys = PasskeyStatus(total: 0, sites: [], problem: "the Keychain is locked")
         #expect(StatusRenderer.render(report).contains("Passkeys: not listed (the Keychain is locked)"))
         #expect(report.jsonString().contains(#""problem":"the Keychain is locked""#))
+    }
+
+    @Test("the notifications round-trip under snake_case keys, show in the listing, and are left out when absent (ofs-ml8.5)")
+    func notifications() throws {
+        #expect(!sampleReport().jsonString().contains("notifications"), "an app that predates them reports none")
+        #expect(!StatusRenderer.render(sampleReport()).contains("Notifications:"))
+        var report = sampleReport()
+        report.app.notifications = NotificationsStatus(
+            authorization: "not_determined", authorizationRequested: false, posting: "off_for_tests",
+            waits: [.init(id: "offstage.approval.2", session: "abc", kind: "login_approval", title: "Wi-Fi check",
+                          body: "Waiting for your approval to use a saved login", state: "withheld_for_tests")],
+            began: 1, posted: 0, withdrawn: 0, withheldForTests: 1, clicks: 1,
+            lastClick: .init(id: "offstage.approval.2", session: "abc", response: "status_menu", rehearsal: true, personSpan: true,
+                             firstRowSession: "abc"))
+        let json = report.jsonString()
+        #expect(json.contains(#""notifications":{"authorization":"not_determined","authorization_requested":false,"began":1,"clicks":1,"#
+            + #""last_click":{"first_row_session":"abc","id":"offstage.approval.2","person_span":true,"rehearsal":true,"response":"status_menu","#
+            + #""session":"abc"},"posted":0,"posting":"off_for_tests","waits":[{"body":"Waiting for your approval to use a saved login","#
+            + #""id":"offstage.approval.2","kind":"login_approval","session":"abc","state":"withheld_for_tests","title":"Wi-Fi check"}],"#
+            + #""withdrawn":0,"withheld_for_tests":1}"#), "\(json)")
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+        #expect(StatusRenderer.render(report).contains(
+            "Notifications: off for a test run, permission not determined; 1 wait(s) on the person now, 0 posted since launch"))
+        report.app.notifications?.posting = "on"
+        report.app.notifications?.authorization = "authorized"
+        report.app.notifications?.authorizationRequested = true
+        #expect(StatusRenderer.render(report).contains("Notifications: on, permission authorized, asked this run;"))
+        let click = DevNotificationClickAnswer(clicked: false, reason: "no wait on the person has that notification id")
+        #expect(StatusJSON.string(from: click) == #"{"clicked":false,"reason":"no wait on the person has that notification id"}"#)
+    }
+
+    @Test("a click's Show in Menu and highlight, and the answers chosen in notifications, round-trip under snake_case keys (ofs-ab4, ofs-4hx)")
+    func notificationAnswers() throws {
+        var report = sampleReport()
+        report.app.notifications = NotificationsStatus(
+            authorization: "authorized", authorizationRequested: true, posting: "on", waits: [], began: 1, posted: 1, withdrawn: 1,
+            withheldForTests: 0, clicks: 1,
+            lastClick: .init(id: "offstage.approval.2", session: "abc", response: "status_menu", rehearsal: false, personSpan: true,
+                             firstRowSession: "abc", action: "show_in_menu", highlight: "allow_for_session", highlightRoute: "menu_highlight",
+                             highlightResult: "applied"),
+            answers: 1,
+            lastAnswer: .init(id: "offstage.approval.2", session: "abc", choice: "deny", approval: 2, offered: true, rehearsal: false,
+                              personSpan: true, answered: true))
+        let json = report.jsonString()
+        #expect(json.contains(#""answers":1,"#), "\(json)")
+        #expect(json.contains(#""last_answer":{"answered":true,"approval":2,"choice":"deny","id":"offstage.approval.2","offered":true,"#
+            + #""person_span":true,"rehearsal":false,"session":"abc"}"#), "\(json)")
+        #expect(json.contains(#""action":"show_in_menu","first_row_session":"abc","highlight":"allow_for_session","#
+            + #""highlight_result":"applied","highlight_route":"menu_highlight","#), "\(json)")
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+        // An app that predates the highlight's result reports none; its report still decodes.
+        let noResult = json.replacingOccurrences(of: #""highlight_result":"applied","#, with: "")
+        #expect(try StatusJSON.decode(StatusReport.self, from: noResult).app.notifications?.lastClick?.highlightResult == nil)
+        // An app that predates the answers reports neither; its report still decodes.
+        let older = json.replacingOccurrences(of: #""answers":1,"#, with: "")
+        #expect(try StatusJSON.decode(StatusReport.self, from: older).app.notifications?.answers == nil)
+        let answer = DevNotificationClickAnswer(clicked: true, answer: .init(
+            id: "offstage.approval.2", session: "abc", choice: "allow_for_session", approval: 2, offered: true, rehearsal: true,
+            personSpan: true, answered: false))
+        #expect(StatusJSON.string(from: answer) == #"{"answer":{"answered":false,"approval":2,"choice":"allow_for_session","id":"offstage.approval.2","#
+            + #""offered":true,"person_span":true,"rehearsal":true,"session":"abc"},"clicked":true}"#)
     }
 
     @Test("the listing names the processes, footprints, state times and non-zero counters")

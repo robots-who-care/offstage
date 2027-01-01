@@ -53,8 +53,12 @@ final class WebKitSession: TabLifecycleHandling {
     /// How long after its timeout an agent script call the page did not end may keep a hidden page's process awake
     /// before the view is replaced (ofs-zrb, `AbandonedCalls.swift`); tests shorten it.
     let abandonedCallGrace: Duration
-    /// The hosting switches the session made on its own (the abandoned-call fallback), newest last, for `status`.
+    /// The hosting switches the session made on its own (the abandoned-call fallback, a screenshot's detour, going live on
+    /// demand), newest last, for `status`.
     var automaticSwitches: [HostingSwitchReport] = []
+    /// Going live on demand (ofs-57v.15, `LiveOnDemand.swift`): the hosts listed as stalling while hidden when it is on, nil
+    /// when it is off. The engine sets it as it makes the session (`WebKitEngine.goesLiveOnDemand`).
+    var liveOnDemand: StallingHosts?
     /// Flushes the store's cookies shortly after each change while a page is open (ofs-9q7). Nil for a non-persistent
     /// store, and when the engine's change flush is off.
     private(set) var cookieChanges: CookieChangeFlush?
@@ -171,6 +175,8 @@ final class WebKitSession: TabLifecycleHandling {
             if let self { self.scriptCallAbandoned(call, on: tab) } else { tab.sendEnd(for: call) }
         }
         tab.readOnly = readOnly
+        // A commit may take the tab live on demand, or back to hidden (ofs-57v.15).
+        tab.onDocumentCommit = { [weak self] tab in self?.mainFrameCommitted(in: tab) }
         // The request log notes the requests sent while a fill lock blocks the page (the requests tool, ofs-xqd.3).
         tab.settle.requests.fillLockHeld = { [weak self, weak tab] in
             guard let self, let tab else { return false }
@@ -382,22 +388,34 @@ final class WebKitSession: TabLifecycleHandling {
         return tabs.filter { $0 === tab || rootOpener(of: $0) == root }
     }
 
-    /// The fill lock that blocks `tab`: its own, or one held by a tab its page can reach.
-    func fillLock(blocking tab: WebKitTab) -> FillLock? {
-        if tab.fillLockState.isHeld { return FillLock(tab: tab.id) }
-        return scriptReachable(from: tab).first { $0.fillLockState.isHeld }.map { FillLock(tab: $0.id) }
+    /// The fill lock that blocks `tab`: its own, or one held by a tab its page can reach. A lock that lets reads through
+    /// after a one-time code that did not take (ofs-fwl) answers `FillLock.Reason.rejectedCode`, and with `reading` (a read,
+    /// in any mode) it does not block at all.
+    func fillLock(blocking tab: WebKitTab, reading: Bool = false) -> FillLock? {
+        let holder = ([tab] + scriptReachable(from: tab)).first { page in
+            page.fillLockState.isHeld && !(reading && page.fillLockState.letsReadsThrough)
+        }
+        return holder.map { FillLock(tab: $0.id, reason: $0.fillLockState.letsReadsThrough ? .rejectedCode : .awaitingSubmit) }
     }
 
     /// The fill lock that blocks `tab`, once every lock in its opener family that guards nothing any more has been lifted
     /// (ofs-57v.7): each held lock's page is asked, within `timeout`, whether a field it holds still has a filled secret
     /// (`WebKitTab.releaseFillLockIfSpent`), and a page a held dialog pauses is not asked (it could not answer; its lock
-    /// stays). No page is asked while no lock is held. Reads, evaluate and screenshots check this before they start.
-    func fillLock(blocking tab: WebKitTab, liftingSpentWithin timeout: Duration) async -> FillLock? {
+    /// stays). No page is asked while no lock is held. Reads, evaluate and screenshots check this before they start; a read
+    /// passes `reading`.
+    func fillLock(blocking tab: WebKitTab, liftingSpentWithin timeout: Duration, reading: Bool = false) async -> FillLock? {
         guard fillLock(blocking: tab) != nil else { return nil }
         for page in scriptReachable(from: tab) where page.fillLockState.isHeld && blockingDialog(for: page) == nil {
             await page.releaseFillLockIfSpent(timeout: timeout)
         }
-        return fillLock(blocking: tab)
+        return fillLock(blocking: tab, reading: reading)
+    }
+
+    /// What a read of `tab` that the fill locks let through must be scrubbed of (ofs-fwl): the one-time codes of every lock
+    /// in its opener family that lets reads through, or nil when none does.
+    func rejectedCodeScrub(for tab: WebKitTab) -> OneTimeCodeScrub? {
+        let easing = scriptReachable(from: tab).filter { $0.rejectedCodeScrub != nil }
+        return OneTimeCodeScrub(codes: easing.flatMap(\.documentSecrets.codes))
     }
 
     /// The mark to compare against when a call that reads the page ends.
@@ -411,8 +429,8 @@ final class WebKitSession: TabLifecycleHandling {
     /// has been released since: a call that ran meanwhile may have read the secret, so its result must not come back.
     /// An action carrying a secret that began on such a tab since counts the same way (`FillLock.Reason.filledField`,
     /// ofs-57v.5). A tab that became reachable since (a new popup) counts from zero.
-    func fillLock(blocking tab: WebKitTab, engagedSince mark: FillLockMark) -> FillLock? {
-        if let held = fillLock(blocking: tab) { return held }
+    func fillLock(blocking tab: WebKitTab, engagedSince mark: FillLockMark, reading: Bool = false) -> FillLock? {
+        if let held = fillLock(blocking: tab, reading: reading) { return held }
         let reachable = scriptReachable(from: tab)
         if let engaged = reachable.first(where: { $0.fillLockState.engagements > mark.engagements[$0.id, default: 0] }) {
             return FillLock(tab: engaged.id)
@@ -433,10 +451,7 @@ final class WebKitSession: TabLifecycleHandling {
 
     /// The tab at the root of `tab`'s opener chain: `tab` itself unless a page opened it.
     func rootOpener(of tab: WebKitTab) -> TabID {
-        var current = tab
-        var seen: Set<TabID> = [tab.id]
-        while let opener = current.openedBy, let parent = self.tab(opener), seen.insert(opener).inserted { current = parent }
-        return current.id
+        openerChain(of: tab).last?.id ?? tab.id
     }
 
     /// Runs a call that needs `tab`'s page, so that it never waits on a page a dialog pauses
@@ -456,11 +471,47 @@ final class WebKitSession: TabLifecycleHandling {
     /// session's pages are in the person's window (ofs-ml8.3). Every other call is refused then with `humanActive`, before
     /// anything reaches the page and after the hosting switch or reveal it waited for, so a call that arrived while a reveal
     /// was moving its page never acts in the person's window.
+    ///
+    /// A hosting change a main-frame commit asked for while the call ran (going live on demand on a listed host, or back to
+    /// hidden: ofs-57v.15) is made once the call has ended, before this returns. So is one that waited on this call from a
+    /// tab up `tab`'s opener chain: a return to hidden moves the tab's live popups with it, so a call running in a popup
+    /// holds it back until that call ends.
     func whileUnblocked<Value: Sendable>(
         _ tab: WebKitTab,
         kind: ClipboardCapture.CallKind = .mayAct,
         observesOnly: Bool = false,
         ifDialogOpens resolve: @escaping @MainActor (PageDialog) -> Result<Value, EngineError> = { .failure(.blockedByDialog($0)) },
+        _ operation: @escaping @MainActor () async throws(EngineError) -> Value
+    ) async throws(EngineError) -> Value {
+        let result: Result<Value, EngineError>
+        do {
+            result = .success(try await runUnblocked(tab, kind: kind, observesOnly: observesOnly, ifDialogOpens: resolve, operation))
+        } catch {
+            result = .failure(error)
+        }
+        if tab.pendingHostingChange != nil { await applyPendingHostingChange(of: tab) }
+        for opener in openerChain(of: tab) where opener.pendingHostingChange != nil { await applyPendingHostingChange(of: opener) }
+        return try result.get()
+    }
+
+    /// The tabs up `tab`'s opener chain, nearest first, `tab` left out; a tab already closed, or a loop, ends it.
+    private func openerChain(of tab: WebKitTab) -> [WebKitTab] {
+        var chain: [WebKitTab] = []
+        var seen: Set<TabID> = [tab.id]
+        var current = tab
+        while let opener = current.openedBy, let parent = self.tab(opener), seen.insert(opener).inserted {
+            chain.append(parent)
+            current = parent
+        }
+        return chain
+    }
+
+    /// `whileUnblocked` without the pending hosting change.
+    private func runUnblocked<Value: Sendable>(
+        _ tab: WebKitTab,
+        kind: ClipboardCapture.CallKind,
+        observesOnly: Bool,
+        ifDialogOpens resolve: @escaping @MainActor (PageDialog) -> Result<Value, EngineError>,
         _ operation: @escaping @MainActor () async throws(EngineError) -> Value
     ) async throws(EngineError) -> Value {
         // A hosting switch moving this tab finishes first (ofs-3jg.3); the call then runs on the tab's view as it is.

@@ -39,11 +39,17 @@ public struct HostSessionSummary: Sendable, Equatable {
     public var keepUntil: Date?
     public var callsWorking: Int
     public var callsWaitingForHuman: Int
+    /// The calls among `callsWaitingForHuman` that are handoffs (`request_human`), each a wait on the person that posts a
+    /// notification (ofs-ml8.5); a call waiting on a question is counted by the question instead.
+    public var callsWaitingForHandoff: Int
     /// Whether the session is read-only (ofs-5uz.32).
     public var isReadOnly: Bool
     /// The session's profile identity (`ProfileIdentity.storeKey`), which the profile's settings are keyed by; nil when
     /// Offstage refused to choose a profile (ofs-ml8.9).
     public var profileStoreKey: String?
+    /// The pending offer to carry a moved folder's saved logins over to the session's profile (ofs-bkw); nil when there is
+    /// none. The same offer is on every session of the profile.
+    public var savedLoginsOffer: SavedLoginsOffer?
 
     /// What the menu shows for a session whose profile Offstage refused to choose (`status --json` says why).
     public static let noProfile = "no profile"
@@ -51,8 +57,11 @@ public struct HostSessionSummary: Sendable, Equatable {
     public init(
         claudeSessionID: String, sessionName: String? = nil, projectFolder: String, profile: String, tabTitle: String? = nil,
         isDetached: Bool = false, keepUntil: Date? = nil, callsWorking: Int = 0, callsWaitingForHuman: Int = 0,
-        isReadOnly: Bool = false, profileStoreKey: String? = nil
+        isReadOnly: Bool = false, profileStoreKey: String? = nil, callsWaitingForHandoff: Int = 0,
+        savedLoginsOffer: SavedLoginsOffer? = nil
     ) {
+        self.savedLoginsOffer = savedLoginsOffer
+        self.callsWaitingForHandoff = callsWaitingForHandoff
         self.profileStoreKey = profileStoreKey
         self.isReadOnly = isReadOnly
         self.claudeSessionID = claudeSessionID
@@ -76,22 +85,26 @@ extension MCPHostService {
             .map(\.lastHelperPID)
         return HostActivity(
             sessionCount: snapshot.sessions.count, callsInFlight: callActivity.callsInFlight, deadHelperPIDs: deadHelpers,
-            sessions: Self.summaries(of: snapshot.sessions, calls: callActivity.callsBySession()))
+            sessions: Self.summaries(of: snapshot.sessions, calls: callActivity.callsBySession(),
+                                     offers: ledger.carryOver?.offers() ?? [:]))
     }
 
     /// The menubar's view of the ledger's records: attached sessions first, each group in the
     /// order the sessions first attached (the records arrive in that order).
     static func summaries(
-        of records: [AttachmentLedger.SessionRecord], calls: [String: ToolCallActivity.SessionCalls]
+        of records: [AttachmentLedger.SessionRecord], calls: [String: ToolCallActivity.SessionCalls],
+        offers: [String: SavedLoginsOffer] = [:]
     ) -> [HostSessionSummary] {
         let summaries = records.map { record in
             let sessionCalls = calls[record.claudeSessionID] ?? ToolCallActivity.SessionCalls()
+            let storeKey = record.profileChoice?.resolution.profile?.identity.storeKey
             return HostSessionSummary(
                 claudeSessionID: record.claudeSessionID, sessionName: record.sessionName, projectFolder: projectFolder(of: record),
                 profile: record.profile ?? HostSessionSummary.noProfile, tabTitle: tabTitle(of: record),
                 isDetached: record.state == .detached, keepUntil: record.state == .detached ? record.keepUntil : nil,
                 callsWorking: sessionCalls.working, callsWaitingForHuman: sessionCalls.waitingForHuman,
-                isReadOnly: record.readOnly != nil, profileStoreKey: record.profileChoice?.resolution.profile?.identity.storeKey)
+                isReadOnly: record.readOnly != nil, profileStoreKey: storeKey,
+                callsWaitingForHandoff: sessionCalls.waitingForHandoff, savedLoginsOffer: storeKey.flatMap { offers[$0] })
         }
         return summaries.filter { !$0.isDetached } + summaries.filter(\.isDetached)
     }

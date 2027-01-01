@@ -42,11 +42,22 @@ struct NavigationRetryTests {
 
         /// Waits up to `limit` for the main frame to commit a document after `commits` (the tab's count): true when it did.
         func waitForCommit(after commits: Int, limit: Duration = .seconds(6)) async -> Bool {
+            await Self.poll(for: limit) { webKitTab.mainFrameCommits > commits }
+        }
+
+        /// Polls `condition` every 10 ms until it holds or `limit` has passed, less the main actor's lag meanwhile
+        /// (`MainActorLag`): true when it held. The commit, the witness request and the load each reach this test through
+        /// main-actor callbacks, and in full runs other tests held the main actor for seconds; a wait counted in wall time
+        /// then ended with the commit still queued behind the hold (ofs-w0s: NavigationRetryTests.swift:529 in a full run,
+        /// passing alone). A page that never commits still fails after `limit` of the test's own time.
+        static func poll(for limit: Duration, _ condition: () -> Bool) async -> Bool {
             let started = ContinuousClock.now
-            while webKitTab.mainFrameCommits <= commits, started.duration(to: .now) < limit {
+            let lag = MainActorLag()
+            defer { _ = lag.stop() }
+            while !condition(), started.duration(to: .now) - lag.soFar < limit {
                 try? await Task.sleep(for: .milliseconds(10))
             }
-            return webKitTab.mainFrameCommits > commits
+            return condition()
         }
 
         /// Has the page load its next document by its own `__navRetry.go()` (`location.assign`, a form or a meta refresh, as
@@ -72,9 +83,7 @@ struct NavigationRetryTests {
 
         /// Waits up to `limit` for a main-frame load that has begun and not committed: true when there is one.
         func waitForUncommittedLoad(limit: Duration = .seconds(3)) async -> Bool {
-            let started = ContinuousClock.now
-            while !webKitTab.hasUncommittedLoad, started.duration(to: .now) < limit { try? await Task.sleep(for: .milliseconds(10)) }
-            return webKitTab.hasUncommittedLoad
+            await Self.poll(for: limit) { webKitTab.hasUncommittedLoad }
         }
 
         /// The values of `?fxmark=` the server saw, with each request's `doc`.
@@ -93,9 +102,7 @@ struct NavigationRetryTests {
 
         /// Waits up to `limit` for `count` witness requests of `mark`: true when they came.
         func waitForWitnesses(_ mark: String, count: Int, limit: Duration = .seconds(6)) async -> Bool {
-            let started = ContinuousClock.now
-            while witnesses(mark).count < count, started.duration(to: .now) < limit { try? await Task.sleep(for: .milliseconds(10)) }
-            return witnesses(mark).count >= count
+            await Self.poll(for: limit) { witnesses(mark).count >= count }
         }
 
         /// Runs `script` through the engine's repeatable evaluate in a task of its own, so the test can move the page on

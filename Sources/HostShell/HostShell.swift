@@ -14,6 +14,9 @@ public final class HostShell {
     public static let lastRunCountersFileName = "last-run-counters.json"
 
     public let counters = HostCounters()
+    /// The system notifications of the states that wait on the person (ofs-ml8.5). It posts nothing until the app gives it
+    /// the system's center (`startNotifications`), which only the app itself does; a report run and the tests never do.
+    public let notifications = PersonWaitNotifier(log: { HostLog.host.notice("\($0, privacy: .public)") })
     public let stateDirectory: StateDirectory
     /// What the person set in the Settings window (`settings.json`), read by the tool host on every call and detach.
     public let settings: SettingsStore
@@ -27,6 +30,13 @@ public final class HostShell {
     private var stateMaintenance: [@Sendable () -> Void] = []
     private var iconInputs: @MainActor () -> StatusIconInputs = { StatusIconInputs() }
     private var sessionRows: @MainActor () -> [SessionMenuRow] = { [] }
+    /// The waits on the person now (ofs-ml8.5), which the notifier follows at every refresh.
+    private var personWaits: @MainActor () -> [PersonWait] = { [] }
+    /// The session a notification's click opened the menu at (ofs-ml8.5): its rows come first until the menu closes or the
+    /// person's span ends.
+    private var menuFocusSession: String?
+    /// The highlight a notification's click asked the status menu for, until the menu reports whether it took (ofs-4hx).
+    private var highlightWatch = MenuHighlightWatch()
     private var quitSessions: @MainActor () -> [QuitWarningSession] = { [] }
     private var capabilityProblems: [String] = []
     /// The launch report's rows, for Settings' Advanced pane; empty while the checks run.
@@ -48,7 +58,8 @@ public final class HostShell {
     private var savedLoginsHandler: (@MainActor (SessionProfileLogins, Bool) -> Void)?
     private var endSessionHandler: (@MainActor (String) -> Void)?
     /// What choosing an answer under a session's question does (ofs-ml8.8): the app's approvals; nil until the app sets it.
-    private var approvalHandler: (@MainActor (Int, SessionApprovalRow.Choice) -> Void)?
+    private var approvalHandler: (@MainActor (Int, SessionApprovalRow.Choice, SessionApprovalRow.AnswerSource) -> Void)?
+    private var loginOfferHandler: (@MainActor (SessionLoginOfferRow, SessionLoginOfferRow.Choice) -> Void)?
     /// Told when the person has nothing of Offstage's open any more (`setPersonIdleHandler`, ofs-y16).
     private var personIdleHandler: (@MainActor () -> Void)?
     /// The dev switch that can make a reopen count the icon as hidden (ofs-wfs): `auto` until the dev hook says otherwise,
@@ -144,7 +155,18 @@ public final class HostShell {
             revealFrames: RevealFrameMemory(stateDirectory: stateProblem == nil ? stateDirectory : nil),
             statusItemDevSwitch: statusItemDevSwitch,
             log: { HostLog.host.notice("\($0, privacy: .public)") })
-        personWindows?.onIdle = { [weak self] in self?.reportPersonIdle() }
+        personWindows?.onIdle = { [weak self] in
+            self?.clearMenuFocus()
+            self?.reportPersonIdle()
+        }
+        notifications.openMenu = { [weak self] session, approvalID, rehearsal in
+            self?.openMenu(atSession: session, highlightingApproval: approvalID, rehearsal: rehearsal)
+                ?? MenuAtSession(response: "none", personSpan: false, firstRowSession: nil)
+        }
+        notifications.answerApproval = { [weak self] approvalID, choice, rehearsal in
+            self?.answerFromNotification(approvalID, with: choice, rehearsal: rehearsal)
+                ?? NotificationAnswerOutcome(isPending: false, answered: false, personSpan: false)
+        }
         startIconTimer()
         HostLog.host.info("host shell started, version \(self.version, privacy: .public)")
     }
@@ -157,6 +179,7 @@ public final class HostShell {
         LaunchClock.mark("status item made")
         // A menu item's action (Settings…) runs as the menu closes, so the check waits a moment for what it opens.
         statusItem?.onMenuClosed = { [weak self] in
+            self?.clearMenuFocus()
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.menuCloseSettle.timeInterval) {
                 MainActor.assumeIsolated { self?.reportPersonIdle() }
             }
@@ -167,7 +190,9 @@ public final class HostShell {
         statusItem?.onTurnOffReadOnly = readOnlyOffHandler
         statusItem?.onSetProfileKeepsSavedLogins = savedLoginsHandler
         statusItem?.onEndSession = endSessionHandler
-        statusItem?.onAnswerApproval = approvalHandler
+        statusItem?.onAnswerApproval = approvalHandler.map(Self.menuAnswer)
+        statusItem?.onHighlightResult = { [weak self] identifier, applied in self?.highlightReported(identifier, applied: applied) }
+        statusItem?.onAnswerLoginOffer = loginOfferHandler
         statusItem?.onQuit = { [weak self] in self?.requestQuit() }
         statusItem?.onSetPaused = { [weak self] paused in self?.setAllSessionsPaused(paused) }
         refreshStatusIcon()
@@ -293,10 +318,25 @@ public final class HostShell {
     }
 
     /// Tells the shell what choosing an answer under a session's question does (ofs-ml8.8): the app's answer to that
-    /// approval, with its id and the choice. Only the person's choice reaches it; the menu follows the change at once.
-    public func setApprovalHandler(_ handler: @escaping @MainActor (Int, SessionApprovalRow.Choice) -> Void) {
+    /// approval, with its id, the choice and where the person chose it (the status menu, or a notification's Options,
+    /// ofs-ab4). Only the person's choice reaches it; the menu follows the change at once.
+    public func setApprovalHandler(_ handler: @escaping @MainActor (Int, SessionApprovalRow.Choice, SessionApprovalRow.AnswerSource) -> Void) {
         approvalHandler = handler
-        statusItem?.onAnswerApproval = handler
+        statusItem?.onAnswerApproval = Self.menuAnswer(handler)
+    }
+
+    /// The handler as the status menu's answer items call it: every answer there is chosen in the menu.
+    private static func menuAnswer(_ handler: @escaping @MainActor (Int, SessionApprovalRow.Choice, SessionApprovalRow.AnswerSource) -> Void)
+        -> @MainActor (Int, SessionApprovalRow.Choice) -> Void {
+        { handler($0, $1, .statusMenu) }
+    }
+
+    /// Tells the shell what choosing Carry Over or Not Now under an offer of a moved folder's saved logins does (ofs-bkw):
+    /// the app's answer, with the offer and the choice. Only the person's choice in the menu calls it, inside the press's
+    /// person span; the span ends when the handler returns, so work the handler starts for later runs outside it.
+    public func setLoginOfferHandler(_ handler: @escaping @MainActor (SessionLoginOfferRow, SessionLoginOfferRow.Choice) -> Void) {
+        loginOfferHandler = handler
+        statusItem?.onAnswerLoginOffer = handler
     }
 
     /// Shows a session's page in its reveal window (`PersonWindowCoordinator.showReveal`), or brings the open one forward.
@@ -331,6 +371,106 @@ public final class HostShell {
         guard let pauseSwitch else { return }
         pauseSwitch.setPaused(paused)
         refreshStatusIcon()
+    }
+
+    // MARK: Notifications (ofs-ml8.5)
+
+    /// Gives the notifier the system's notification center. Only the app itself calls it, at launch: the permission is read
+    /// then, never asked; it is asked when the first wait on the person begins.
+    public func startNotifications(_ poster: any NotificationPosting) {
+        notifications.attach(poster)
+    }
+
+    /// Tells the shell where the waits on the person come from; the notifier follows them at every refresh, once a second
+    /// and at once on a change.
+    public func setPersonWaits(_ waits: @escaping @MainActor () -> [PersonWait]) {
+        personWaits = waits
+        refreshStatusIcon()
+    }
+
+    /// Opens the menu at a session, for a click on its notification: the session's rows come first, then the person's span
+    /// opens and the menu opens as a reopen opens it (or the fallback window when the icon is hidden). With
+    /// `highlightingApproval`, that question's Allow for This Session item (Allow Once for a question without it) is
+    /// highlighted once the menu tracks, through the private NSMenu highlighting (ofs-4hx); without it, or in the fallback
+    /// window, the rows' order is all. With `rehearsal` (the dev hook's simulated click) the same is decided without opening
+    /// anything or holding the person's span, and the rows go back to their order at once. Nil before `start()`.
+    ///
+    /// The answer's `highlightResult` says what became of the highlight, as the status menu reports it: known when the menu
+    /// reported during this call, otherwise pending until it does (then `PersonWaitNotifier.highlightResolved`).
+    @discardableResult
+    public func openMenu(atSession claudeSessionID: String?, highlightingApproval approvalID: Int? = nil, rehearsal: Bool = false)
+        -> MenuAtSession? {
+        guard let personWindows else { return nil }
+        menuFocusSession = claudeSessionID
+        refreshStatusIcon()
+        let rows = statusItem?.shownSessionRows ?? Self.ordered(sessionRows(), focus: claudeSessionID)
+        let choice = approvalID.flatMap { SessionMenuItems.highlightChoice(in: rows, approvalID: $0) }
+        let target = approvalID.flatMap { id in choice.map { SessionMenuItems.approvalChoiceIdentifier(approvalID: id, choice: $0) } }
+        highlightWatch.begin(rehearsal ? nil : target)
+        let (response, personSpan) = personWindows.openMenuForNotification(rehearsal: rehearsal, highlighting: target)
+        if rehearsal { clearMenuFocus() }
+        let route: MenuAtSession.HighlightRoute? = choice.map { _ in
+            response == .statusMenu && MenuHighlight.isUsable() ? .menuHighlight : .rowsFirst
+        }
+        let result = highlightWatch.finish(attempted: route == .menuHighlight)
+        return MenuAtSession(response: response.rawValue, personSpan: personSpan, firstRowSession: rows.first?.claudeSessionID,
+                             highlightChoice: choice, highlightRoute: route, highlightResult: result)
+    }
+
+    /// The status item tried the highlight a click asked for (ofs-4hx): a click already recorded as pending is settled.
+    private func highlightReported(_ identifier: NSUserInterfaceItemIdentifier, applied: Bool) {
+        guard let outcome = highlightWatch.report(identifier, applied: applied) else { return }
+        notifications.highlightResolved(applied: outcome)
+    }
+
+    /// Answers question `approvalID` with `choice` for the person's choice on its notification (ofs-ab4): the menu's own
+    /// answer (the handler `setApprovalHandler` set, told the answer came from a notification), run inside the person's
+    /// span (`PersonWindowCoordinator.beginPersonAction`) as a press in the menu is. Nothing is opened, brought forward or
+    /// activated, and a question that no longer waits, or does not offer the answer, is left alone. With `rehearsal` (the
+    /// dev hook) the same is decided and nothing is answered. Before `start()` nothing is answered.
+    public func answerFromNotification(_ approvalID: Int, with choice: SessionApprovalRow.Choice, rehearsal: Bool = false)
+        -> NotificationAnswerOutcome {
+        var beginPersonAction: (@MainActor () -> @MainActor () -> Void)?
+        if let personWindows {
+            beginPersonAction = { personWindows.beginPersonAction() }
+        }
+        let counters = counters
+        return Self.answer(approvalID, with: choice, rehearsal: rehearsal, rows: sessionRows(), handler: approvalHandler,
+                           beginPersonAction: beginPersonAction, isPersonSpanOpen: { counters.scopes.isOpen(.humanReveal) })
+    }
+
+    /// `answerFromNotification` over its parts: the rows now (whether the question still waits and offers `choice`), the
+    /// menu's answer (given `.notification` as the answer's source), and the person's span.
+    static func answer(_ approvalID: Int, with choice: SessionApprovalRow.Choice, rehearsal: Bool, rows: [SessionMenuRow],
+                       handler: (@MainActor (Int, SessionApprovalRow.Choice, SessionApprovalRow.AnswerSource) -> Void)?,
+                       beginPersonAction: (@MainActor () -> @MainActor () -> Void)?,
+                       isPersonSpanOpen: @MainActor () -> Bool) -> NotificationAnswerOutcome {
+        let isPending = rows.contains { row in row.approvals.contains { $0.id == approvalID && $0.choices.contains(choice) } }
+        guard isPending, let handler else { return NotificationAnswerOutcome(isPending: isPending, answered: false, personSpan: false) }
+        if rehearsal { return NotificationAnswerOutcome(isPending: true, answered: false, personSpan: true) }
+        guard let beginPersonAction else { return NotificationAnswerOutcome(isPending: true, answered: false, personSpan: false) }
+        let end = beginPersonAction()
+        let personSpan = isPersonSpanOpen()
+        handler(approvalID, choice, .notification)
+        end()
+        return NotificationAnswerOutcome(isPending: true, answered: true, personSpan: personSpan)
+    }
+
+    /// `rows` with the rows of `focus` first, the rest in their order.
+    nonisolated static func ordered(_ rows: [SessionMenuRow], focus: String?) -> [SessionMenuRow] {
+        guard let focus else { return rows }
+        return rows.filter { $0.claudeSessionID == focus } + rows.filter { $0.claudeSessionID != focus }
+    }
+
+    private func clearMenuFocus() {
+        guard menuFocusSession != nil else { return }
+        menuFocusSession = nil
+        refreshStatusIcon()
+    }
+
+    /// Whether the person is looking at the menu's items now: the status menu or the fallback window is open.
+    private var isMenuShowing: Bool {
+        (statusItem?.isMenuOpen ?? false) || personWindows?.fallbackWindow != nil
     }
 
     /// Tells the shell where the quit warning reads the sessions from, attached and detached (it counts the attached).
@@ -409,18 +549,26 @@ public final class HostShell {
         statusItem?.facts().iconDescription ?? iconAssessment().state.accessibilityDescription
     }
 
-    /// Derives the icon state and shows it.
+    /// The state the status button shows now (acting during the acting hold, ofs-ml8.23) and what the beam shows
+    /// (`StatusBeamAnimator.Style`); nil without a status item.
+    public func statusIconShown() -> (state: StatusIconState?, beam: StatusBeamAnimator.Style)? {
+        statusItem.map { ($0.shownIconState, $0.beamStyle) }
+    }
+
+    /// Derives the icon state and shows it. A state the dev hook forces skips the acting hold.
     public func refreshStatusIcon() {
-        statusItem?.show(iconAssessment().state)
+        statusItem?.show(iconAssessment().state, immediately: iconOverride != nil)
         statusItem?.showPaused(pauseSwitch?.isPaused() ?? false)
-        statusItem?.showSessions(sessionRows())
+        statusItem?.showSessions(Self.ordered(sessionRows(), focus: menuFocusSession))
         personWindows?.refresh()
+        notifications.update(personWaits(), isMenuShowing: isMenuShowing)
     }
 
     /// Stops the counters, saves them to the state folder and takes the status item down.
     public func stop() {
         iconTimer?.cancel()
         iconTimer = nil
+        notifications.stop()
         counters.stop()
         saveCounters()
         statusItem?.remove()

@@ -246,3 +246,76 @@ struct DevCredentialsProbeCommandTests {
         #expect(HelperCommands.credentialsProbeForTests(origin: "example.com", resolve: false) == 64)
     }
 }
+
+@Suite("offstage-mcp --dev-notifications and --dev-notification-click (ofs-ml8.5, ofs-ab4)")
+struct DevNotificationFlagTests {
+    @Test("off, on and status each become the app's dev-notifications command; an id becomes dev-notification-click")
+    func buildsCommand() {
+        #expect(HelperCommands.notificationsCommand(state: "off") == "dev-notifications=off")
+        #expect(HelperCommands.notificationsCommand(state: "on") == "dev-notifications=on")
+        #expect(HelperCommands.notificationsCommand(state: "status") == "dev-notifications=status")
+        #expect(HelperCommands.notificationClickCommand(id: "offstage.approval.3") == "dev-notification-click=offstage.approval.3")
+        #expect(HelperCommands.notificationClickCommand(id: "offstage.handoff.abc123-e2e") == "dev-notification-click=offstage.handoff.abc123-e2e")
+    }
+
+    @Test("anything else builds nothing, and the command exits 64 without asking the app")
+    func refusesBadInput() {
+        for state in ["", "OFF", "yes", "off ", "auto"] {
+            #expect(HelperCommands.notificationsCommand(state: state) == nil, "\(state)")
+        }
+        for id in ["", "a b", "a\nb", "a\u{0007}", String(repeating: "x", count: 301)] {
+            #expect(HelperCommands.notificationClickCommand(id: id) == nil, "\(id.debugDescription)")
+        }
+        #expect(HelperCommands.notificationsForTests("maybe") == 64)
+        #expect(HelperCommands.notificationClickForTests("") == 64)
+    }
+
+    @Test("--action rehearses an action of the notification's Options; --answer asks for the answer to be given (ofs-ab4)")
+    func buildsActionCommand() {
+        let id = "offstage.approval.3"
+        #expect(HelperCommands.notificationActionCommand(id: id, action: "show-in-menu", answer: false)
+            == "dev-notification-action=show-in-menu:rehearse:offstage.approval.3")
+        #expect(HelperCommands.notificationActionCommand(id: id, action: "allow", answer: false) == "dev-notification-action=allow:rehearse:offstage.approval.3")
+        #expect(HelperCommands.notificationActionCommand(id: id, action: "allow-once", answer: true)
+            == "dev-notification-action=allow-once:answer:offstage.approval.3")
+        #expect(HelperCommands.notificationActionCommand(id: id, action: "deny", answer: true) == "dev-notification-action=deny:answer:offstage.approval.3")
+    }
+
+    @Test("an unknown action, --answer after show-in-menu or a bad id builds nothing, and the command exits 64 without asking the app")
+    func refusesBadAction() {
+        for action in ["", "Allow", "allow_for_session", "allow_once", "click", "dismiss"] {
+            #expect(HelperCommands.notificationActionCommand(id: "offstage.approval.3", action: action, answer: false) == nil, "\(action)")
+        }
+        #expect(HelperCommands.notificationActionCommand(id: "offstage.approval.3", action: "show-in-menu", answer: true) == nil)
+        for id in ["", "a b", "a\nb", String(repeating: "x", count: 301)] {
+            #expect(HelperCommands.notificationActionCommand(id: id, action: "deny", answer: true) == nil, "\(id.debugDescription)")
+        }
+        #expect(HelperCommands.notificationActionForTests("offstage.approval.3", action: "maybe", answer: false) == 64)
+        #expect(HelperCommands.notificationActionForTests("offstage.approval.3", action: "show-in-menu", answer: true) == 64)
+    }
+}
+
+@Suite("offstage-mcp --dev-login-offer (ofs-bkw)")
+struct DevLoginOfferFlagTests {
+    @Test("list, carry and decline become the app's dev-login-offer command, the candidate before the session id")
+    func buildsCommand() {
+        #expect(HelperCommands.loginOfferCommand(action: "list", candidate: nil, sessionID: "claude-a") == "dev-login-offer=list::claude-a")
+        #expect(HelperCommands.loginOfferCommand(action: "carry", candidate: "site~3f9a2c1d5e6b", sessionID: "id:with:colon")
+            == "dev-login-offer=carry:site~3f9a2c1d5e6b:id:with:colon")
+        #expect(HelperCommands.loginOfferCommand(action: "decline", candidate: nil, sessionID: "claude-a") == "dev-login-offer=decline::claude-a")
+    }
+
+    @Test("another action, a candidate with a colon, white space or control characters, or no session id builds nothing; the command exits 64")
+    func refusesBadInput() {
+        for action in ["", "accept", "Carry", "carry "] {
+            #expect(HelperCommands.loginOfferCommand(action: action, candidate: nil, sessionID: "claude-a") == nil, "\(action)")
+        }
+        for candidate in ["", "a:b", "a b", "a\u{7}b", String(repeating: "a", count: 81)] {
+            #expect(HelperCommands.loginOfferCommand(action: "carry", candidate: candidate, sessionID: "claude-a") == nil, "\(candidate)")
+        }
+        #expect(HelperCommands.loginOfferCommand(action: "list", candidate: nil, sessionID: nil) == nil)
+        #expect(HelperCommands.loginOfferCommand(action: "list", candidate: nil, sessionID: "") == nil)
+        #expect(HelperCommands.loginOfferForTests("list", environment: [:]) == 64)
+        #expect(HelperCommands.loginOfferForTests("maybe", environment: ["CLAUDE_CODE_SESSION_ID": "claude-a"]) == 64)
+    }
+}

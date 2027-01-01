@@ -268,6 +268,22 @@ struct PressWaitPageTests {
         await finish(rig)
     }
 
+    /// The order a loaded main actor can give (ofs-w0s): the page's dialog reaches the call's watcher, which ends the wait,
+    /// before the task that runs the wait has begun. Made here directly, so it does not depend on the load.
+    @Test("a wait a dialog ended before it began takes no timer lease and arms nothing", .runLimit(.minutes(1)))
+    func endedBeforeItBegan() async throws {
+        let rig = try await rig(page: "wait-conditions.html")
+        let wait = ConditionWait(tab: try rig.engine.tab(rig.tab), condition: PageCondition(text: "fx-never-there"), timeout: .seconds(5))
+        wait.end(abortingSlices: false)
+        let running = Task { @MainActor in await wait.run() }
+        running.cancel()
+        let outcome = await running.value
+        #expect(outcome.end == .canceled, "\(outcome)")
+        #expect(TimerThrottlingLeases.activeCount(for: rig.view.configuration.preferences) == 0, "the ended wait took a lease")
+        #expect(await rig.armedSlices() == 0, "the ended wait armed a slice")
+        await finish(rig)
+    }
+
     @Test("a canceled wait (an MCP cancellation) ends at once and releases its observers; a closed tab ends a wait as not met", .runLimit(.minutes(2)))
     func cancellationAndClosedTab() async throws {
         let rig = try await rig(page: "wait-conditions.html")

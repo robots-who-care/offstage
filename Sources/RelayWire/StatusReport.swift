@@ -96,14 +96,25 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var statusItem: StatusItemStatus?
     /// The agent's stored passkeys, counted per site (ofs-0y0.19). Nil from an app that predates it or has no store.
     public var passkeys: PasskeyStatus?
+    /// The system notifications for the states that wait on the person (ofs-ml8.5): the permission, whether posting is on,
+    /// and each wait's notification. Nil from an app that predates it or has no status item.
+    public var notifications: NotificationsStatus?
+    /// Whether AppKit counts Offstage as the active app (`NSApp.isActive`, ofs-4k2), so a sitting can see whether a
+    /// hand-back or a deactivation took. False in a normal run, whenever no window the person asked for is open. Nil from
+    /// an app that predates it.
+    public var isActive: Bool?
 
     public init(
         pid: Int, version: String, iconState: String, iconReasons: [String], counters: [String: Int],
         suppression: [String: Int], footprint: FootprintStatus, sharedProcesses: [ProcessStatus],
         windows: [WindowStatus]?, launchMs: Double? = nil, menuSessions: [MenuSessionStatus]? = nil,
         credentials: CredentialStatus? = nil, iconDescription: String? = nil, iconDescriptions: [String: String]? = nil,
-        pause: PauseStatus? = nil, reveal: RevealStatus? = nil, statusItem: StatusItemStatus? = nil, passkeys: PasskeyStatus? = nil
+        pause: PauseStatus? = nil, reveal: RevealStatus? = nil, statusItem: StatusItemStatus? = nil, passkeys: PasskeyStatus? = nil,
+        notifications: NotificationsStatus? = nil,
+        isActive: Bool? = nil
     ) {
+        self.notifications = notifications
+        self.isActive = isActive
         self.passkeys = passkeys
         self.statusItem = statusItem
         self.reveal = reveal
@@ -125,7 +136,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case pid, version, counters, suppression, footprint, windows, credentials, pause, reveal, passkeys
+        case pid, version, counters, suppression, footprint, windows, credentials, pause, reveal, passkeys, notifications
         case launchMs = "launch_ms"
         case iconState = "icon_state"
         case iconReasons = "icon_reasons"
@@ -134,6 +145,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
         case sharedProcesses = "shared_processes"
         case menuSessions = "menu_sessions"
         case statusItem = "status_item"
+        case isActive = "is_active"
     }
 }
 
@@ -151,19 +163,31 @@ public struct StatusItemStatus: Codable, Equatable, Sendable {
     public var realReasons: [String]
     /// Whether the dev hook's `hidden` or `auto` changed the switch; nil in `status` and for the hook's `status`.
     public var changed: Bool?
+    /// The icon state the status button shows now (ofs-ml8.23): `acting` also during the second after the last call
+    /// ends, while `AppStatus.iconState` already says the assessed state. Nil without a status item.
+    public var iconShown: String?
+    /// What the menu bar beam shows now: `none`, `layers` (Core Animation), `frames` (the timer fallback) or `still`
+    /// (Reduce Motion). Nil without a status item.
+    public var beam: String?
 
-    public init(mode: String, shown: Bool, realShown: Bool, realReasons: [String], changed: Bool? = nil) {
+    public init(
+        mode: String, shown: Bool, realShown: Bool, realReasons: [String], changed: Bool? = nil, iconShown: String? = nil,
+        beam: String? = nil
+    ) {
         self.mode = mode
         self.shown = shown
         self.realShown = realShown
         self.realReasons = realReasons
         self.changed = changed
+        self.iconShown = iconShown
+        self.beam = beam
     }
 
     private enum CodingKeys: String, CodingKey {
-        case mode, shown, changed
+        case mode, shown, changed, beam
         case realShown = "real_shown"
         case realReasons = "real_reasons"
+        case iconShown = "icon_shown"
     }
 }
 
@@ -234,6 +258,203 @@ public struct RevealStatus: Codable, Equatable, Sendable {
     }
 }
 
+/// The notifications of the states that wait on the person as `status` reports them (ofs-ml8.5). No page text, path,
+/// query, username, password or code: each wait's title is its session's name as the menu row shows it and its body names
+/// what waits; a question's body names what it approves, the login's title and the site's host, or the passkey's site
+/// (ofs-ab4). `offstage-mcp --dev-notifications` answers the same object, with `changed` for `off` and `on`.
+public struct NotificationsStatus: Codable, Equatable, Sendable {
+    /// The system's answer to the notification permission, as last read: `unknown` (not read yet), `not_determined`,
+    /// `denied`, `authorized`, `provisional`, or `unavailable` (no notification center: not a bundled app).
+    public var authorization: String
+    /// Whether this run of the app asked the person for the permission (the system's prompt), which it does at most once,
+    /// when the first wait on the person begins.
+    public var authorizationRequested: Bool
+    /// `on`, `off_for_tests` (the test runs' opt-out: nothing is posted and the permission is never asked) or
+    /// `unavailable`.
+    public var posting: String
+    /// The waits on the person now, oldest first.
+    public var waits: [NotificationWaitStatus]
+    /// Waits begun, notifications posted, posted ones withdrawn, waits withheld by the opt-out, and clicks, since launch.
+    public var began: Int
+    public var posted: Int
+    public var withdrawn: Int
+    public var withheldForTests: Int
+    public var clicks: Int
+    /// The last click, a real one or the dev hook's simulated one; nil before any.
+    public var lastClick: NotificationClickStatus?
+    /// Answers chosen in notifications' Options since launch (ofs-ab4), the dev hook's simulated ones included (nil from an
+    /// app that predates them), and the last (nil before any).
+    public var answers: Int?
+    public var lastAnswer: NotificationAnswerStatus?
+    /// Whether the dev hook's `off` or `on` changed the opt-out; nil in `status` and for the hook's `status`.
+    public var changed: Bool?
+
+    public init(authorization: String, authorizationRequested: Bool, posting: String, waits: [NotificationWaitStatus],
+                began: Int, posted: Int, withdrawn: Int, withheldForTests: Int, clicks: Int,
+                lastClick: NotificationClickStatus? = nil, answers: Int? = nil, lastAnswer: NotificationAnswerStatus? = nil,
+                changed: Bool? = nil) {
+        self.answers = answers
+        self.lastAnswer = lastAnswer
+        self.authorization = authorization
+        self.authorizationRequested = authorizationRequested
+        self.posting = posting
+        self.waits = waits
+        self.began = began
+        self.posted = posted
+        self.withdrawn = withdrawn
+        self.withheldForTests = withheldForTests
+        self.clicks = clicks
+        self.lastClick = lastClick
+        self.changed = changed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case authorization, posting, waits, began, posted, withdrawn, clicks, answers, changed
+        case authorizationRequested = "authorization_requested"
+        case withheldForTests = "withheld_for_tests"
+        case lastClick = "last_click"
+        case lastAnswer = "last_answer"
+    }
+}
+
+/// One wait on the person and its notification (ofs-ml8.5).
+public struct NotificationWaitStatus: Codable, Equatable, Sendable {
+    /// The notification's identifier, which `offstage-mcp --dev-notification-click` names.
+    public var id: String
+    /// The Claude session that waits.
+    public var session: String
+    /// `login_approval`, `passkey_creation`, `passkey_sign_in`, `approval` or `handoff`.
+    public var kind: String
+    public var title: String
+    public var body: String
+    /// `posted`, `awaiting_authorization`, `withheld_for_tests`, `skipped_menu_open`, `skipped_revealed`,
+    /// `not_posted_denied` or `not_posted_unavailable`.
+    public var state: String
+    /// The titles of the actions in the notification's Options, in order (ofs-ab4): a question's answers as its menu offers
+    /// them, then Show in Menu; Show in Menu alone for a question a frame embedded in another site asked. Nil for a wait
+    /// with none (a handoff) and from an app that predates them.
+    public var actions: [String]?
+
+    public init(id: String, session: String, kind: String, title: String, body: String, state: String, actions: [String]? = nil) {
+        self.id = id
+        self.session = session
+        self.kind = kind
+        self.title = title
+        self.body = body
+        self.state = state
+        self.actions = actions
+    }
+}
+
+/// What a click on a notification did (ofs-ml8.5): it opens Offstage's menu at the session, inside the person's span.
+public struct NotificationClickStatus: Codable, Equatable, Sendable {
+    public var id: String
+    /// The session the menu opened at; nil when the click named none.
+    public var session: String?
+    /// `status_menu`, `fallback_window`, `bring_forward` (the fallback window was open), `menu_already_open` or `none`.
+    public var response: String
+    /// True for the dev hook's simulated click, which decides as a click does but puts nothing on the screen.
+    public var rehearsal: Bool
+    /// Whether the person's span was open when the menu was opened (or would have been).
+    public var personSpan: Bool
+    /// The session of the menu's first row at that moment: the clicked session, brought to the top.
+    public var firstRowSession: String?
+    /// `show_in_menu` when it came from the notification's Show in Menu (ofs-ab4); nil for a click on the notification.
+    public var action: String?
+    /// The answer whose item the menu highlights (ofs-4hx): `allow_for_session`, or `allow_once` for a question without
+    /// it; nil when the wait has no question in the menu.
+    public var highlight: String?
+    /// How it was meant to be shown: `menu_highlight` (the private NSMenu highlighting, in the status menu) or
+    /// `rows_first` (nothing highlighted: the highlighting is missing, or the menu did not open for the click); nil without
+    /// `highlight`.
+    public var highlightRoute: String?
+    /// What became of a real click's `menu_highlight`, as the status menu reports it: `pending` (it has not tried yet),
+    /// `applied` (the open menu's highlighted item was the Allow item after the call) or `not_applied` (the menu did not
+    /// open in time, closed first, no longer had the item, or the highlight did not take after one more try). Nil when none
+    /// was tried (a rehearsal, `rows_first`) and from an app that predates it.
+    public var highlightResult: String?
+
+    public init(id: String, session: String?, response: String, rehearsal: Bool, personSpan: Bool, firstRowSession: String?,
+                action: String? = nil, highlight: String? = nil, highlightRoute: String? = nil, highlightResult: String? = nil) {
+        self.id = id
+        self.session = session
+        self.response = response
+        self.rehearsal = rehearsal
+        self.personSpan = personSpan
+        self.firstRowSession = firstRowSession
+        self.action = action
+        self.highlight = highlight
+        self.highlightRoute = highlightRoute
+        self.highlightResult = highlightResult
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, session, response, rehearsal, action, highlight
+        case personSpan = "person_span"
+        case firstRowSession = "first_row_session"
+        case highlightRoute = "highlight_route"
+        case highlightResult = "highlight_result"
+    }
+}
+
+/// What an answer chosen in a notification's Options did (ofs-ab4): it answers the question as the menu's item of that
+/// answer does, inside the person's span, without bringing Offstage forward.
+public struct NotificationAnswerStatus: Codable, Equatable, Sendable {
+    public var id: String
+    /// The session whose question it answers.
+    public var session: String
+    /// `allow_for_session`, `allow_once` or `deny`.
+    public var choice: String
+    /// The question's id in the menu (as `offstage-mcp --dev-approval` lists it); nil for a wait with no question.
+    public var approval: Int?
+    /// Whether the notification's Options offer this answer for the wait's kind.
+    public var offered: Bool
+    /// True for the dev hook's simulated answer, which decides as the person's does.
+    public var rehearsal: Bool
+    /// Whether the person's span was open while the answer ran (rehearsed: whether a real answer holds one).
+    public var personSpan: Bool
+    /// Whether the question was answered: by the person's answer, or, for the dev hook, through its approval path when the
+    /// caller asked for it (`--answer`); a rehearsal alone answers nothing.
+    public var answered: Bool
+    /// Why nothing was answered, nil when it was (or, rehearsed, would be).
+    public var reason: String?
+
+    public init(id: String, session: String, choice: String, approval: Int?, offered: Bool, rehearsal: Bool, personSpan: Bool,
+                answered: Bool, reason: String? = nil) {
+        self.id = id
+        self.session = session
+        self.choice = choice
+        self.approval = approval
+        self.offered = offered
+        self.rehearsal = rehearsal
+        self.personSpan = personSpan
+        self.answered = answered
+        self.reason = reason
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, session, choice, approval, offered, rehearsal, answered, reason
+        case personSpan = "person_span"
+    }
+}
+
+/// `offstage-mcp --dev-notification-click`'s answer: the click (or Show in Menu), the answer chosen in the Options
+/// (ofs-ab4), or why there was none.
+public struct DevNotificationClickAnswer: Codable, Equatable, Sendable {
+    /// Whether a wait the app holds now had the notification id.
+    public var clicked: Bool
+    public var click: NotificationClickStatus?
+    public var answer: NotificationAnswerStatus?
+    public var reason: String?
+
+    public init(clicked: Bool, click: NotificationClickStatus? = nil, answer: NotificationAnswerStatus? = nil, reason: String? = nil) {
+        self.clicked = clicked
+        self.click = click
+        self.answer = answer
+        self.reason = reason
+    }
+}
+
 /// The agent's stored passkeys as `status` reports them (ofs-0y0.19): how many per site and profile, never a credential
 /// ID, an account or a key. Passkeys of a non-persistent session live in memory and are not listed.
 public struct PasskeyStatus: Codable, Equatable, Sendable {
@@ -295,9 +516,13 @@ public struct MenuSessionStatus: Codable, Equatable, Sendable {
     /// The questions the session's calls wait on the person for, as the menu shows them under the row (ofs-ml8.8); absent
     /// when there are none and from an app that predates them.
     public var approvals: [MenuApprovalStatus]?
+    /// The offers of a moved folder's saved logins the menu shows under the row (ofs-bkw), by folder name and answers,
+    /// never the path the menu shows the person; absent when there are none.
+    public var loginOffers: [MenuLoginOfferStatus]?
 
     public init(title: String, subtitle: String?, badge: String, toolTip: String?, shown: Bool? = nil,
-                approvals: [MenuApprovalStatus]? = nil) {
+                approvals: [MenuApprovalStatus]? = nil, loginOffers: [MenuLoginOfferStatus]? = nil) {
+        self.loginOffers = loginOffers
         self.title = title
         self.subtitle = subtitle
         self.badge = badge
@@ -309,6 +534,21 @@ public struct MenuSessionStatus: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case title, subtitle, badge, shown, approvals
         case toolTip = "tool_tip"
+        case loginOffers = "login_offers"
+    }
+}
+
+/// An offer of a moved folder's saved logins under a session's menu row (ofs-bkw): the old folder's last component, its
+/// profile's name and the answers' titles. The menu shows the person where the folder was; this never does.
+public struct MenuLoginOfferStatus: Codable, Equatable, Sendable {
+    public var folder: String
+    public var profile: String
+    public var choices: [String]
+
+    public init(folder: String, profile: String, choices: [String]) {
+        self.folder = folder
+        self.profile = profile
+        self.choices = choices
     }
 }
 
@@ -613,6 +853,10 @@ public struct SessionStatus: Codable, Equatable, Sendable {
     /// The ids of the other sessions on the same profile, which share its saved logins live (ofs-5mq.17); nil when there
     /// are none (a session alone, or a test session, which keeps no logins).
     public var profilePeers: [String]?
+    /// The folders whose saved logins Offstage offers, in its status menu, to carry over to this session's profile because
+    /// they look moved (ofs-bkw); nil when no offer is pending. Each names its folder by its last component and its
+    /// profile's name, never by a path; only the person answers it, in the menu.
+    public var savedLoginsOffers: [SavedLoginsOfferStatus]?
     /// When a detached session will be ended (its detach time plus the keep time, or a later extension), as an ISO 8601
     /// date; nil while attached. A session shown in a window is ended after it is hidden, once this has passed.
     public var endsAt: Date?
@@ -636,8 +880,10 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         toolCallsInSteps: [String: Int]? = nil,
         tabs: [Tab], browser: Browser?, browserProblem: String?, sessionName: String? = nil,
         profileSource: String? = nil, profileProblem: String? = nil, savedLogins: Bool? = nil,
-        endsAt: Date? = nil, profilePeers: [String]? = nil, readOnly: ReadOnly? = nil, savedLoginsOff: String? = nil
+        endsAt: Date? = nil, profilePeers: [String]? = nil, readOnly: ReadOnly? = nil, savedLoginsOff: String? = nil,
+        savedLoginsOffers: [SavedLoginsOfferStatus]? = nil
     ) {
+        self.savedLoginsOffers = savedLoginsOffers
         self.savedLoginsOff = savedLoginsOff
         self.readOnly = readOnly
         self.profilePeers = profilePeers
@@ -680,6 +926,19 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         case profilePeers = "profile_peers"
         case endsAt = "ends_at"
         case readOnly = "read_only"
+        case savedLoginsOffers = "saved_logins_offers"
+    }
+}
+
+/// A folder whose saved logins wait, in Offstage's status menu, to be carried over to a session's profile (ofs-bkw): its
+/// last component and its profile's name (`site~3f9a2c1d5e6b`), which names it to the dev hook. Never a path.
+public struct SavedLoginsOfferStatus: Codable, Equatable, Sendable {
+    public var folder: String
+    public var profile: String
+
+    public init(folder: String, profile: String) {
+        self.folder = folder
+        self.profile = profile
     }
 }
 

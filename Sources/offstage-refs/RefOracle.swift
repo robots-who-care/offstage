@@ -645,6 +645,8 @@ final class RefOracle {
     /// - `capabilityUnavailable` with the gap `notOnRoute` is `routeGap`, with the route's reason (its first clause);
     /// - `capabilityUnavailable` with the gap `noInputRoute` is unresolved, `action: no input route`: the router ruled the
     ///   pinned route out before anything was sent (on nsevent, a tab not hosted live);
+    /// - `capabilityUnavailable` with the gap `sessionRevealed` is unresolved, `action: session revealed`: the NSEvent route
+    ///   was refused while a session window was shown to the person, which says nothing about the ref (ofs-i77);
     /// - anything else is unresolved, with the error's short category (`cause(of:step:)`).
     static func failure(of error: EngineError) -> ClickFailure {
         if let reason = error.refusal, let cover = cover(of: reason) {
@@ -662,6 +664,10 @@ final class RefOracle {
             return failure
         case .capabilityUnavailable(let detail, gap: .noInputRoute):
             var failure = ClickFailure(outcome: .unresolved, cause: "action: no input route")
+            failure.note = String(detail.prefix(200))
+            return failure
+        case .capabilityUnavailable(let detail, gap: .sessionRevealed):
+            var failure = ClickFailure(outcome: .unresolved, cause: "action: session revealed")
             failure.note = String(detail.prefix(200))
             return failure
         default:

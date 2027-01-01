@@ -501,6 +501,55 @@ struct RevealTests {
         await rig.stop()
     }
 
+    @Test("a reveal of a tab that is live already waits for a call running in it like any other: onWaiting once, then the reveal or the call-wait refusal, the call ending in its own page; with no call running it is unchanged (ofs-23q)",
+          .runLimit(.minutes(2)), .runsAlone)
+    func liveTabWaits() async throws {
+        let rig = try await rig("reveal-live-waiting")
+        let session = try await rig.base.session()
+        let tab = try await rig.base.tab(in: session, page: "handoff.html?s=livewait")
+        // Bring the tab live through a reveal and a hide.
+        let first = try await rig.engine.reveal(tab, callWait: .seconds(10), onEnd: {})
+        rig.panel.show(first.content)
+        #expect(rig.engine.conceal(session))
+        #expect(try await rig.engine.hostingMode(ofTab: tab) == .live, "the tab is live before the reveal under test")
+
+        // No call running: unchanged, onWaiting never runs.
+        var quietWaits = 0
+        let quiet = try await rig.engine.reveal(tab, callWait: .seconds(10), onEnd: {}, onWaiting: { quietWaits += 1 })
+        rig.panel.show(quiet.content)
+        #expect(quietWaits == 0 && rig.engine.isRevealed(session))
+        #expect(rig.engine.conceal(session))
+
+        let running = Task { @MainActor in
+            try await rig.engine.evaluate("await new Promise(done => setTimeout(done, 2500)); return 1", arguments: [:], in: tab,
+                                          timeout: .seconds(10))
+        }
+        let entered = ContinuousClock.now + .seconds(5)
+        while !rig.base.page(tab).hasPageCallRunning, ContinuousClock.now < entered { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(rig.base.page(tab).hasPageCallRunning, "the call is running in the live page")
+
+        var refusedWaits: [Bool] = []
+        let refusal = await #expect(throws: EngineError.self) {
+            _ = try await rig.engine.reveal(tab, callWait: .milliseconds(300), onEnd: {},
+                                            onWaiting: { refusedWaits.append(rig.engine.isRevealed(session)) })
+        }
+        #expect(refusedWaits == [false], "once, before anything was shown: \(refusedWaits)")
+        #expect(refusal.map(WebKitEngine.isCallWaitRefusal) == true, "\(String(describing: refusal))")
+        #expect(rig.base.page(tab).hasPageCallRunning && !rig.engine.isRevealed(session), "the refusal left the call running")
+
+        var shownWaits: [Bool] = []
+        let revealed = try await rig.engine.reveal(tab, callWait: .seconds(10), onEnd: {},
+                                                   onWaiting: { shownWaits.append(rig.engine.isRevealed(session)) })
+        #expect(shownWaits == [false], "once, before anything was shown: \(shownWaits)")
+        #expect(!rig.base.page(tab).hasPageCallRunning, "the call ended before the page moved")
+        let value = try await running.value
+        #expect("\(value)".contains("1"), "the call finished in its own page: \(value)")
+        rig.panel.show(revealed.content)
+        #expect(rig.engine.isRevealed(session))
+        rig.checkUnseen("after the live reveals")
+        await rig.stop()
+    }
+
     // MARK: File chooser
 
     @Test("a revealed page's file chooser shows the person a panel and the page gets the chosen file's name and size; hidden, it is held for the agent",

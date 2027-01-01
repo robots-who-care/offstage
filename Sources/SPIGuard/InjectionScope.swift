@@ -42,9 +42,16 @@ public enum InjectionScope {
             switch self {
             case .offMainThread: "an injection scope opens only on the main thread"
             case .sessionRevealed(let count):
-                "\(count) session window\(count == 1 ? " is" : "s are") revealed to the person, so no NSEvent is injected: "
-                    + "making a hidden window key would take the person's key window"
+                "\(count) session window\(count == 1 ? " is" : "s are") revealed to the person, " + Self.sessionRevealedTail
             }
+        }
+
+        /// How the reveal refusal's description ends, whatever the count: a route's reason that ends so is this refusal.
+        public static let sessionRevealedTail = "so no NSEvent is injected: making a hidden window key would take the person's key window"
+
+        /// Whether a route's reason is the reveal refusal's description.
+        public static func isSessionRevealed(_ reason: String) -> Bool {
+            reason.hasSuffix(sessionRevealedTail)
         }
     }
 

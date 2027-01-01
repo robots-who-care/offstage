@@ -24,6 +24,7 @@ PASSWORDS = [item["password"] for item in CREDS["items"] if item.get("password")
 TOTP = next(item["totp"] for item in CREDS["items"] if item.get("totp"))
 SERVER_SOURCE = leaks.FIXTURE_SERVER.read_text()
 COOKIE = leaks.session_cookie(SERVER_SOURCE)
+TOKEN = leaks.bearer_token(SERVER_SOURCE)
 RFC_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"  # RFC 6238's SHA-1 key "12345678901234567890" in base32
 
 
@@ -58,6 +59,10 @@ class Values(unittest.TestCase):
         self.assertEqual(COOKIE, fixture_server().SESSION)
         self.assertIsNone(leaks.session_cookie("SESSION = 42\n"))
 
+    def test_bearer_token_is_the_fixture_servers(self):
+        self.assertEqual(TOKEN, fixture_server().TOKEN)
+        self.assertIsNone(leaks.bearer_token("TOKEN = 42\n"))
+
     def test_spellings(self):
         forms = leaks.spellings('a&b c/d"<e>')
         for form in ('a&b c/d"<e>', "a%26b%20c%2Fd%22%3Ce%3E", "a%26b+c%2Fd%22%3Ce%3E", "a&amp;b c/d&quot;&lt;e&gt;", 'a&b c/d\\"<e>'):
@@ -78,6 +83,7 @@ class Values(unittest.TestCase):
         kinds = [needle.kind for needle in needles]
         self.assertEqual(kinds.count(leaks.PASSWORD), len(PASSWORDS))
         self.assertEqual(kinds.count(leaks.COOKIE), 1)
+        self.assertEqual(kinds.count(leaks.BEARER), 1)
         self.assertEqual(kinds.count(leaks.SUMMARY), len(leaks.SPI_SUMMARIES))
         codes = [needle for needle in needles if needle.kind == leaks.CODE]
         # Every period from one before the window (with its margin) to one after it.
@@ -85,7 +91,7 @@ class Values(unittest.TestCase):
         last = int((started + 300 + leaks.LOG_MARGIN_AFTER) // 30) + 1
         self.assertEqual(len(codes), last - first + 1)
         self.assertTrue(all(needle.exclusive for needle in needles if needle.kind in (leaks.PASSWORD, leaks.COOKIE)))
-        self.assertFalse(any(needle.exclusive for needle in needles if needle.kind in (leaks.CODE, leaks.SUMMARY)))
+        self.assertFalse(any(needle.exclusive for needle in needles if needle.kind in (leaks.CODE, leaks.SUMMARY, leaks.BEARER)))
         code = codes[3]
         low, high = code.window
         self.assertTrue(code.counts_at(low) and code.counts_at(high - 1) and not code.counts_at(high) and not code.counts_at(low - 1))
@@ -94,6 +100,7 @@ class Values(unittest.TestCase):
     def test_no_password_or_no_cookie_cannot_be_judged(self):
         self.assertIn("no password", leaks.build_needles({"items": []}, SERVER_SOURCE, 0, 1)[1])
         self.assertIn("SESSION", leaks.build_needles(CREDS, "", 0, 1)[1])
+        self.assertIn("TOKEN", leaks.build_needles(CREDS, f'SESSION = "{COOKIE}"\n', 0, 1)[1])
 
 
 class Masking(unittest.TestCase):
@@ -208,6 +215,15 @@ class Judging(unittest.TestCase):
         hits = self.hits()
         self.assertEqual([(hit["kind"], hit["source"]) for hit in hits], [(leaks.CODE, "spill folder (recorded)")])
         self.assertNotIn(self.record.code, json.dumps(hits))
+
+    def test_bearer_token_in_a_spill_file_and_in_the_apps_webkit_log_but_not_another_apps(self):
+        self.record.add("spill/e2e-test-1/requests-1-0000.txt", f"seen credentials: {TOKEN}")
+        self.record.log.append(log_line(self.record.used, "com.apple.WebKit.Networking", 9999, f"Authorization: Bearer {TOKEN}"))
+        hits = self.hits()
+        self.assertEqual([(hit["kind"], hit["source"]) for hit in hits], [(leaks.BEARER, "spill folder (recorded)")])
+        self.assertNotIn(TOKEN, json.dumps(hits))
+        self.record.log.append(log_line(self.record.used, "com.apple.WebKit.Networking", 4200, f"Authorization: Bearer {TOKEN}"))
+        self.assertEqual(sorted(hit["source"] for hit in self.hits()), ["spill folder (recorded)", "unified log"])
 
     def test_code_from_long_before_the_run_is_not_a_code(self):
         old = leaks.totp_code(TOTP, self.record.started - 3600)

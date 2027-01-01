@@ -215,10 +215,14 @@ struct InputRouter {
         }
     }
 
-    /// The error for an action no route can take: every route's reason, nothing sent.
+    /// The error for an action no route can take: every route's reason, nothing sent. When the NSEvent route was ruled out
+    /// because a session window is revealed to the person, the gap says so (`sessionRevealed`, ofs-i77): the refusal ends
+    /// when they close the window, which the hint tells the agent, where `noInputRoute` would say this Mac lacks it.
     static func noRoute(for action: PageAction, ruledOut: [(route: ActionRoute, reason: String)]) -> EngineError {
         let reasons = ruledOut.map { "\($0.route.rawValue): \($0.reason)" }.joined(separator: "; ")
-        return .capabilityUnavailable("no input route can \(action.verb) here, so nothing was sent (\(reasons))", gap: .noInputRoute)
+        let revealed = ruledOut.contains { $0.route == .nsevent && InjectionScope.Refusal.isSessionRevealed($0.reason) }
+        return .capabilityUnavailable("no input route can \(action.verb) here, so nothing was sent (\(reasons))",
+                                      gap: revealed ? .sessionRevealed : .noInputRoute)
     }
 }
 
@@ -253,6 +257,9 @@ final class InputAttempt {
     var secretBinding: SecretFillBinding?
     /// The dev faults of the session's pin (ofs-57v.10, `InputFault`), set by the router; empty outside such a pin.
     var faults: Set<InputFault> = []
+    /// The action is a fill of a one-time code (`SecretFillRequest.oneTimeCode`, set by `WebKitTab.perform`): text entry then
+    /// also finds a split code whose boxes carry no maxlength (ofs-m0j).
+    var oneTimeCode = false
 
     init(firstRoute: ActionRoute? = nil) {
         route = firstRoute

@@ -122,6 +122,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         self.shell = shell
         LaunchClock.mark("shell made")
         let engine = WebKitEngine(redactingWith: { RedactionSet.shared.redact($0) })
+        // A hidden page that waits on rendering, or one on a site listed as stalling while hidden, goes live in place on its
+        // own, never shown (ofs-57v.15).
+        engine.goesLiveOnDemand = true
         self.engine = engine
         LaunchClock.mark("engine made")
         let onePassword = OnePasswordProvider(
@@ -145,10 +148,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         // A new session name reaches the menu at once, not at the shell's next once-a-second refresh.
         LaunchClock.mark("settings ready")
         // sign_in fills from the provider that registers every password it resolves for redaction (ofs-57v.6, .8).
+        // The app's own WebKit folder tells a moved folder's store with data from an empty one (ofs-bkw).
         let toolHost = ToolHost(engine: engine, stateDirectory: stateDirectory, settings: settings, pause: pause.pause,
-                                reveals: reveals, credentials: appCredentials.provider, approvals: approvals) { [weak shell] in
-            Task { @MainActor in shell?.refreshStatusIcon() }
-        }
+                                reveals: reveals, credentials: appCredentials.provider, approvals: approvals,
+                                sessionNamed: { [weak shell] in Task { @MainActor in shell?.refreshStatusIcon() } },
+                                home: FileManager.default.homeDirectoryForCurrentUser, bundleIdentifier: Bundle.main.bundleIdentifier)
         LaunchClock.mark("tool host made")
         let registry = toolHost.registry
         self.registry = registry
@@ -209,7 +213,13 @@ final class AppController: NSObject, NSApplicationDelegate {
                     useStore: { store, claudeSessionID in try await registry.useDevStore(store, forClaudeSession: claudeSessionID) },
                     endSession: { claudeSessionID in try await registry.endKnownSession(claudeSessionID) },
                     pinInputRoute: { pin, claudeSessionID in try await registry.pinDevInputRoute(pin, forClaudeSession: claudeSessionID) },
-                    forgetProfileStore: { claudeSessionID in try await registry.forgetProfileStore(ofClaudeSession: claudeSessionID) }),
+                    forgetProfileStore: { claudeSessionID in try await registry.forgetProfileStore(ofClaudeSession: claudeSessionID) },
+                    loginOffer: { claudeSessionID in registry.savedLoginsOffer(ofClaudeSession: claudeSessionID) },
+                    answerLoginOffer: { offer, choice in
+                        let outcome = await CarryOverWiring.answer(offer, choice, registry: registry)
+                        await MainActor.run { shell.refreshStatusIcon() }
+                        return outcome
+                    }),
                 credentials: AppHostCommands.CredentialHooks(
                     status: {
                         let provider = credentials.selected
@@ -280,7 +290,18 @@ final class AppController: NSObject, NSApplicationDelegate {
         } else {
             showIcon()
         }
+        startNotifications()
         Task { await finishLaunching() }
+    }
+
+    /// Gives the shell the system's notification center (ofs-ml8.5), in the app itself only: a report run never posts, and
+    /// a process that is not a bundled app has no center. This reads the permission and asks nothing: the person is asked
+    /// when the first wait on them begins. Before the first tool call, so no wait can begin without it.
+    private func startNotifications() {
+        guard options == .app, let shell,
+              let center = SystemNotificationCenter.makeIfUsable(log: { HostLog.host.notice("\($0, privacy: .public)") }) else { return }
+        shell.startNotifications(center)
+        LaunchClock.mark("notifications ready")
     }
 
     private func showIcon() {
@@ -458,16 +479,28 @@ final class AppController: NSObject, NSApplicationDelegate {
             let (stored, settingsProblem) = settings?.snapshot ?? (OffstageSettings(), nil)
             let paused = pause.pause.isPaused
             let questions = ApprovalWiring.rowsBySession(approvals.pending())
-            return listener.activity().sessions.map { summary in
+            let sessions = listener.activity().sessions
+            let offers = CarryOverWiring.rowsBySession(sessions)
+            return sessions.map { summary in
                 let id = summary.claudeSessionID
                 return SessionMenuRow(SessionMenuFacts(
                     summary, isPaused: paused, canReveal: registry.revealTarget(ofClaudeSession: id) != nil,
                     isRevealed: reveal?.isShown(id) ?? false, approvals: questions[id] ?? [],
                     profileLogins: summary.profileStoreKey.map { key in
                         SessionProfileLogins(
-                            storeKey: key, name: summary.profile, keepsSavedLogins: stored.keepsSavedLogins(storeKey: key),
+                            storeKey: key, name: summary.profile, folder: ProfileIdentity(storeKey: key)?.folderName,
+                            keepsSavedLogins: stored.keepsSavedLogins(storeKey: key),
                             isEditable: settings != nil && settingsProblem == nil)
-                    }, revealNote: reveal?.note(for: id)), now: now)
+                    }, revealNote: reveal?.note(for: id), loginOffers: offers[id] ?? []), now: now)
+            }
+        }
+        // Carry Over and Not Now under an offer of a moved folder's saved logins (ofs-bkw): the person's answer, chosen in a
+        // person action. The press's person span ends when this handler returns, so the answer runs after it, in the task;
+        // it opens no window and needs no span. The menu and the icon follow once it is done.
+        shell?.setLoginOfferHandler { [weak shell] offer, choice in
+            Task { @MainActor in
+                _ = await CarryOverWiring.answer(offer, choice, registry: registry)
+                shell?.refreshStatusIcon()
             }
         }
         // A read-only session's Turn Off Read-Only (ofs-5uz.32): the one way read-only goes off, the person's choice.
@@ -502,16 +535,25 @@ final class AppController: NSObject, NSApplicationDelegate {
             }
             shell?.refreshStatusIcon()
         }
-        // The answers under a session's question (ofs-ml8.8): the person's choice goes to the approvals, and the menu and
-        // the icon follow at once.
-        shell?.setApprovalHandler { [weak shell] id, choice in
-            approvals.answer(id, with: ApprovalWiring.approvalChoice(choice))
+        // The answers under a session's question (ofs-ml8.8), and the same answers in a question's notification (ofs-ab4):
+        // the person's choice goes to the approvals, recorded with where it was made, and the menu and the icon follow at
+        // once.
+        shell?.setApprovalHandler { [weak shell] id, choice, source in
+            approvals.answer(id, with: ApprovalWiring.approvalChoice(choice), from: source.phrase)
             shell?.refreshStatusIcon()
         }
         // The menu's Pause Agents and Resume Agents (ofs-ml8.13); the icon above shows the pause over every
         // other state.
         shell?.setPauseSwitch(HostShell.PauseSwitch(
             isPaused: { pause.pause.isPaused }, setPaused: { pause.setPaused($0, from: .menu) }))
+        // Every wait on the person posts a system notification (ofs-ml8.5): the questions under the rows and the handoffs,
+        // each titled with the session's name as its row shows it.
+        shell?.setPersonWaits {
+            NotificationWiring.waits(
+                sessions: listener.activity().sessions, pending: approvals.pending(),
+                title: { SessionMenuRow(SessionMenuFacts($0), now: Date()).title },
+                isRevealed: { reveal?.isShown($0) ?? false })
+        }
         // The person's Quit warns while a session has a helper attached (ofs-aua); it reads the sessions when asked.
         shell?.setQuitWarningSessions {
             listener.activity().sessions.map { QuitWarningSession(SessionMenuFacts($0)) }
@@ -844,14 +886,14 @@ extension SessionMenuFacts {
     /// whether the person can show it and has it shown (ofs-ml8.3), and the questions its calls wait on (ofs-ml8.8).
     init(_ summary: HostSessionSummary, isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false,
          approvals: [SessionApprovalRow] = [], profileLogins: SessionProfileLogins? = nil,
-         revealNote: SessionRevealNote? = nil) {
+         revealNote: SessionRevealNote? = nil, loginOffers: [SessionLoginOfferRow] = []) {
         self.init(
             claudeSessionID: summary.claudeSessionID, sessionName: summary.sessionName, projectFolder: summary.projectFolder,
             profile: summary.profile,
             tabTitle: summary.tabTitle, isDetached: summary.isDetached, keepUntil: summary.keepUntil,
             callsWorking: summary.callsWorking, callsWaitingForHuman: summary.callsWaitingForHuman, isPaused: isPaused,
             canReveal: canReveal, isRevealed: isRevealed, isReadOnly: summary.isReadOnly, approvals: approvals,
-            profileLogins: profileLogins, revealNote: revealNote)
+            profileLogins: profileLogins, revealNote: revealNote, loginOffers: loginOffers)
     }
 }
 

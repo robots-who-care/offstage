@@ -13,8 +13,9 @@ public struct FetchHeader: Sendable, Equatable {
 
 /// One HTTP request through a session's login (the fetch tool, ofs-5uz.9; docs/architecture.md, "The fetch tool"). The
 /// login is the session's cookies, which the engine attaches itself: a request never carries a cookie or a credential
-/// header of its own (`FetchRules.check`).
-public struct FetchRequest: Sendable, Equatable {
+/// header of its own (`FetchRules.check`), except the `Authorization` header a page's own GET carried, which the requests
+/// tool's re-fetch sends again (`replayedAuthorization`). Its descriptions never print that value.
+public struct FetchRequest: Sendable, Equatable, CustomReflectable {
     /// In capitals: one of `FetchRules.methods`.
     public var method: String
     /// An absolute http or https address with a host and no user name or password.
@@ -24,14 +25,26 @@ public struct FetchRequest: Sendable, Equatable {
     public var body: Data?
     /// The most body bytes the response keeps; past it the body is cut there (`FetchResponse.isBodyCut`).
     public var maximumBodyBytes: Int
+    /// The `Authorization` header the page's own request carried, sent again by the requests tool's GET re-fetch
+    /// (ofs-5uz.35). Never from an agent: the fetch tool refuses the header in `headers`, and only a GET may carry this.
+    /// Memory only: never logged, and the descriptions of a request show it as redacted.
+    public var replayedAuthorization: String?
 
     public init(method: String = "GET", url: URL, headers: [FetchHeader] = [], body: Data? = nil,
-                maximumBodyBytes: Int = FetchRules.maximumBodyBytes) {
+                maximumBodyBytes: Int = FetchRules.maximumBodyBytes, replayedAuthorization: String? = nil) {
         self.method = method
         self.url = url
         self.headers = headers
         self.body = body
         self.maximumBodyBytes = maximumBodyBytes
+        self.replayedAuthorization = replayedAuthorization
+    }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: [
+            "method": method, "url": url, "headers": headers, "body": body as Any, "maximumBodyBytes": maximumBodyBytes,
+            "replayedAuthorization": replayedAuthorization.map { _ in RequestHeaders.hiddenValue } as Any,
+        ], displayStyle: .struct)
     }
 }
 
@@ -45,14 +58,26 @@ public enum FetchRoute: String, Sendable, Equatable {
     case copiedCookies = "copied-cookies"
 }
 
-/// A redirect the copied-cookie route did not follow, because it leads to another host: the session's cookies for the
-/// target never go to a host they were not copied for.
+/// A redirect the copied-cookie route did not follow (`FetchRules.redirectStop`): one to another host, so the session's
+/// cookies for the target never go to a host they were not copied for; or, while the request carries a replayed
+/// Authorization header, one to another origin on the host, so that header goes only to the origin the page sent it to.
 public struct FetchStoppedRedirect: Sendable, Equatable {
+    /// Why a redirect was not followed.
+    public enum Reason: String, Sendable, Equatable {
+        /// It leads to another host (or out of http and https).
+        case anotherHost = "another-host"
+        /// It stays on the host but changes the scheme or the port (https to http, another port's service), and the request
+        /// carries a replayed Authorization header (`FetchRequest.replayedAuthorization`).
+        case anotherOrigin = "another-origin"
+    }
+
     /// Where the server pointed. Chosen by the server: untrusted.
     public var location: URL?
+    public var reason: Reason
 
-    public init(location: URL?) {
+    public init(location: URL?, reason: Reason = .anotherHost) {
         self.location = location
+        self.reason = reason
     }
 }
 
@@ -70,7 +95,7 @@ public struct FetchResponse: Sendable, Equatable {
     /// How many redirects were followed, when the route can count them (the copied-cookie route; the page route sees
     /// only whether there was one).
     public var redirectCount: Int?
-    /// A redirect to another host that was not followed; the response is then the redirect itself.
+    /// A redirect that was not followed (`FetchStoppedRedirect.reason` says why); the response is then the redirect itself.
     public var stoppedRedirect: FetchStoppedRedirect?
     public var headers: [FetchHeader]
     /// The body, or its first `FetchRequest.maximumBodyBytes` bytes when it was longer. Never logged.
@@ -141,7 +166,17 @@ public enum FetchRules {
         if let body = request.body, body.count > maximumRequestBodyBytes {
             throw .invalidRequest("the body is \(body.count) bytes, over the \(maximumRequestBodyBytes)-byte limit")
         }
-        try checkHeaders(request.headers)
+        var extraBytes = 0
+        if let authorization = request.replayedAuthorization {
+            guard request.method == "GET" else {
+                throw .invalidRequest("only a GET sends a page's Authorization header again, not a \(request.method)")
+            }
+            guard !authorization.isEmpty, RequestHeaders.isOneLine(authorization) else {
+                throw .invalidRequest("the page's Authorization header must be one line to be sent again")
+            }
+            extraBytes = "Authorization".utf8.count + authorization.utf8.count
+        }
+        try checkHeaders(request.headers, extraBytes: extraBytes)
         guard request.maximumBodyBytes > 0 else { throw .invalidRequest("the body limit must be at least one byte") }
     }
 
@@ -165,11 +200,12 @@ public enum FetchRules {
     }
 
     /// Header names that are tokens, values on one line, and none that carries a login or that the browser sets.
-    public static func checkHeaders(_ headers: [FetchHeader]) throws(EngineError) {
+    /// `extraBytes` counts toward the byte limit: a replayed Authorization header's (`FetchRequest.replayedAuthorization`).
+    public static func checkHeaders(_ headers: [FetchHeader], extraBytes: Int = 0) throws(EngineError) {
         guard headers.count <= maximumRequestHeaders else {
             throw .invalidRequest("at most \(maximumRequestHeaders) headers, not \(headers.count)")
         }
-        var bytes = 0
+        var bytes = extraBytes
         for header in headers {
             let name = header.name
             guard !name.isEmpty, name.utf8.allSatisfy(isTokenByte) else {
@@ -224,6 +260,15 @@ public enum FetchRules {
     public static func isSameHost(_ from: URL, _ to: URL) -> Bool {
         guard let first = origin(of: from), let second = origin(of: to) else { return false }
         return first.1 == second.1
+    }
+
+    /// Why the copied-cookie route does not follow a redirect from `from` (the request's own address; each hop is checked
+    /// against it) to `to`, or nil when it follows it. It follows one on the same host over http or https; while the request
+    /// carries a replayed Authorization header, only one on the same origin (scheme, host and port), where the route sets
+    /// the header again, so it never goes in cleartext after https, nor to another port's service on the host.
+    public static func redirectStop(from: URL, to: URL?, carryingAuthorization: Bool) -> FetchStoppedRedirect.Reason? {
+        guard let to, isSameHost(from, to) else { return .anotherHost }
+        return carryingAuthorization && !isSameOrigin(from, to) ? .anotherOrigin : nil
     }
 
     // MARK: Cookies

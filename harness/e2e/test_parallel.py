@@ -102,6 +102,7 @@ class StandInSession(runner.Session):
         self.agent_label = "stand-in"
         self.app_pids = set()
         self.provider = types.SimpleNamespace(before_case=lambda: "")
+        self.notifications = types.SimpleNamespace(before_case=lambda: "")
         self.setup_groups(parallel)
 
     def read_counters(self):
@@ -462,6 +463,8 @@ class WholeRun(unittest.TestCase):
             session = StandInSession(self.app, parallel=arguments.parallel)
             session.provider = types.SimpleNamespace(start=lambda: "", before_case=lambda: "", finish=lambda: "", events=[],
                                                      summary=lambda: "")
+            session.notifications = types.SimpleNamespace(start=lambda: "", before_case=lambda: "", finish=lambda: "", events=[],
+                                                          summary=lambda: "")
             self.sessions.append(session)
             return session
         runner.Session = stand_in
@@ -500,6 +503,30 @@ class WholeRun(unittest.TestCase):
         self.assertEqual(len(self.readings), 2)
         self.assertGreaterEqual(self.readings[0], report["groups"][0]["window"][0] - 0.001)
         self.assertFalse((self.root / "scratch").exists(), "the run's scratch folder is removed")
+
+    def test_a_provider_put_back_that_raises_still_turns_notifications_back_on(self):
+        """ofs-ml8.5: the end of the run puts the provider and the notifications back on their own, so a provider switch that
+        raises cannot leave the person's app silent; both failures are reported and fail the run."""
+        finished = []
+        stand_in = runner.Session
+
+        def raising(*arguments):
+            session = stand_in(*arguments)
+
+            def provider_finish():
+                raise TimeoutError("offstage-mcp did not exit")
+            session.provider.finish = provider_finish
+            session.notifications.finish = lambda: finished.append("notifications") or "the app did not turn them back on"
+            return session
+        runner.Session = raising
+        with contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()):
+            code = runner.main(["--suite", "tools", "--suites-dir", str(self.root), "--parallel", "2", "--json"])
+        report = json.loads(printed.getvalue())
+        self.assertEqual(finished, ["notifications"])
+        self.assertEqual(report["provider_problem"], "TimeoutError: offstage-mcp did not exit")
+        self.assertEqual(report["notifications_problem"], "the app did not turn them back on")
+        self.assertFalse(report["ok"])
+        self.assertEqual(code, 1)
 
 
 class FixtureServer(unittest.TestCase):

@@ -332,6 +332,7 @@ final class DevGateProduct {
             case .fileChooserDismissed(let chooser, let reason): ["kind": "fileChooserDismissed", "id": chooser.id, "reason": reason.rawValue]
             case .download(let report): ["kind": "download", "id": report.id]
             case .pageReloaded: ["kind": "pageReloaded"]
+            case .wentLive(let live): ["kind": "wentLive", "trigger": live.trigger.rawValue]
             case .passkey(let step):
                 ["kind": "passkey", "action": step.action.rawValue, "site": step.relyingPartyID,
                  "phase": { if case .ended(let result) = step.phase { result.rawValue } else { "waiting" } }()]

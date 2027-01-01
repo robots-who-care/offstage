@@ -1,7 +1,7 @@
 """The persistence suite: what survives a quit and a relaunch, and how sessions share or keep apart their logins (M6).
 
-Implemented: cookie-quit (ofs-5mq.15), login-survives-relaunch (ofs-5mq.2), optout-leaves-no-trace (ofs-5mq.3), and
-stores-isolated, same-store-shared and reconnect-same-session (ofs-5mq.4).
+Implemented: cookie-quit (ofs-5mq.15), login-survives-relaunch (ofs-5mq.2), optout-leaves-no-trace (ofs-5mq.3),
+stores-isolated, same-store-shared and reconnect-same-session (ofs-5mq.4), and moved-folder-carry-over (ofs-bkw).
 
 stores-isolated, same-store-shared and reconnect-same-session put each session on a profile made for the run (`--profile
 e2e-...-<tag>`, with saved logins, so the sessions share what a person's sessions share) and give its browser a dev store
@@ -45,6 +45,18 @@ login-survives-relaunch does. It needs a dev-signed app and skips when the app i
 
     harness/e2e.zsh --suite persistence --only optout-leaves-no-trace
 
+moved-folder-carry-over signs in on the cookie login page in a session whose project folder was made for the run (with
+saved logins), ends it with `--dev-end-session`, renames the folder, and checks that the first session in the moved folder
+is offered the old folder's logins: `status --json` lists the offer by the folder's last component, the status menu's row
+shows it with Carry Over and Not Now (`app.menu_sessions[].login_offers`), the reply says only that an offer waits in the
+menu, and no run path appears in any of them. It answers Carry Over through `offstage-mcp --dev-login-offer carry <profile>`
+(the menu's handler, with no person span) and checks that the session's browser, closed by the answer, reopens signed in.
+A second moved folder declined with Not Now stays signed out and is not offered again; a folder whose same-named old folder
+still exists is offered nothing. Its cleanup forgets each run folder's store and deletes them after a quit. It needs a
+dev-signed app and skips when the app is not:
+
+    harness/e2e.zsh --suite persistence --only moved-folder-carry-over
+
 cookie-quit plays every default variant of `COOKIE_QUIT_VARIANTS` (scripts/e2e/mcp_relay_scenarios.py, the same list
 `scripts/test-mcp-relay.zsh cookie-quit` runs: all but the by-name-only ones): a persistent cookie is set on a fresh
 store moments before the app is quit, and after launchd starts the app again a reader on the same store must get it back
@@ -74,6 +86,7 @@ a misspelling cannot pass vacuously.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -920,9 +933,184 @@ def reconnect_same_session(ctx):
     ctx.expect(not failed, f"{len(failed)} reconnect-same-session check(s) failed: " + "; ".join(failed))
 
 
+# Offstage's line in a reply when an offer of a moved folder's saved logins waits in its menu (ofs-bkw), and the one after
+# the person's answer closed the session's browser; both say nothing of where a folder is.
+OFFER_NOTICE = "an offer about this profile's saved logins is waiting for the person using this Mac in Offstage's status menu"
+CARRIED_NOTICE = "changed which saved logins this session's profile uses, from Offstage's status menu"
+
+
+def moved_folder_carry_over(ctx):
+    """ofs-bkw: a project folder moved on disk gets, at its first session, the offer to carry the old folder's saved logins
+    over, in Offstage's menu only (status names the folder by its last component, the agent's reply says only that an
+    offer waits in the menu); Carry Over (the dev hook answering as the menu does) keeps the sign-in, reopening the session's
+    browser on the carried store; Not Now leaves the moved folder's profile signed out and is never offered again; a folder
+    whose old path still exists is offered nothing. Every folder is made for the run under the e2e scratch folder, with a
+    last component no other folder has, so none of the person's profiles can be a candidate. Fails listing every failed
+    check; forgets every store the run made and deletes them after a quit. A digest of one declined pair of run folders
+    stays in carry-over-declines.json (it names no path)."""
+    scenarios = ctx.scenarios
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from skeleton import ORIGIN, Reply, ensure_fixture_server
+
+    ensure_fixture_server()
+    tag = uuid.uuid4().hex[:10]
+    base = scenarios.SCRATCH / f"moved-{tag}"
+    carried_name, declined_name, kept_name = f"carry-{tag}", f"keep-{tag}", f"same-{tag}"
+    old_carry, new_carry = base / "old" / carried_name, base / "new" / carried_name
+    old_keep, new_keep = base / "a" / declined_name, base / "b" / declined_name
+    stays, elsewhere = base / "x" / kept_name, base / "y" / kept_name
+    page = login_page(ORIGIN)
+    helpers, failed, facts = [], [], {}
+    # The folders whose profiles may have a store by the end, for the cleanup, which makes a moved folder's old path again.
+    made = [old_carry, new_carry, old_keep, new_keep, stays]
+    check = checker(failed)
+
+    def start(folder):
+        helper = scenarios.Helper(persistent=True, project=folder)
+        helpers.append(helper)
+        ctx.expect(helper.handshake() is not None, "initialize was not answered")
+        return helper
+
+    def sign_in(folder, label):
+        writer = start(folder)
+        reply = Reply(writer.call("navigate", {"url": page}, timeout=60))
+        check(f"{label}: the cookie login page loaded", not reply.is_error, reply.text[:200])
+        signed = page_value(writer, SIGN_IN_SCRIPT, arguments={"tag": tag})
+        check(f"{label}: the writer signed in", signed.get("login") == 200 and signed.get("local"), signed)
+        time.sleep(STORAGE_SETTLE_SECONDS)
+        # A hard unload flushes the store, so its folder holds the sign-in before the folder moves.
+        ended = scenarios.dev_session_hook(writer.session, "--dev-end-session")
+        check(f"{label}: the writer's session ended", ended.get("ended") is True, ended)
+        writer.stop()
+        return signed
+
+    def offers_of(session):
+        return session_status(scenarios, session).get("saved_logins_offers") or []
+
+    def menu_row(session, folder_name):
+        # The row's label: the project folder's name, the session id's first six characters and the profile.
+        report = scenarios.status_report(windows=False) or {}
+        profile = next((entry.get("profile") for entry in report.get("sessions", []) if entry.get("claude_session_id") == session), None)
+        label = f"{folder_name} · {session[:6]} · {profile}"
+        rows = report.get("app", {}).get("menu_sessions") or []
+        return next((row for row in rows if label in (row.get("title"), row.get("tool_tip"))), {})
+
+    def no_path(text, label):
+        lowered = str(text).lower()
+        check(f"{label} names no run folder's path", str(base).lower() not in lowered and f"moved-{tag}" not in lowered,
+              str(text)[:300])
+
+    for folder in (old_carry, old_keep, stays, elsewhere, new_carry.parent, new_keep.parent):
+        folder.mkdir(parents=True, exist_ok=True)
+
+    # A dev-signed app, whose hook answers.
+    probe = start(elsewhere)
+    first = scenarios.dev_login_offer(probe.session, "list")
+    probe.stop()
+    if "dev hooks are disabled" in first.get("error", ""):
+        ctx.skip("the app is not signed for development, so the offer and store hooks are off")
+    ctx.expect(first.get("offers") == [], f"--dev-login-offer list failed or found an offer for a new folder: {first}")
+
+    try:
+        # Carry Over.
+        signed = sign_in(old_carry, "carry")
+        old_carry.rename(new_carry)
+        reader = start(new_carry)
+        offers = offers_of(reader.session)
+        check("status lists one offer for the moved folder, by its last component", len(offers) == 1
+              and offers[0].get("folder") == carried_name and "~" in (offers[0].get("profile") or ""), offers)
+        no_path(offers, "status's offer")
+        row = menu_row(reader.session, carried_name)
+        row_offers = row.get("login_offers") or []
+        check("the menu row shows the offer with Carry Over and Not Now",
+              len(row_offers) == 1 and row_offers[0].get("choices") == ["Carry Over", "Not Now"]
+              and row_offers[0].get("folder") == carried_name, row)
+        check("the offer leaves the row's badge alone (nothing waits on it)", row.get("badge") in ("idle", "driving"), row.get("badge"))
+        no_path(row, "the menu row in status")
+        opened = Reply(reader.call("navigate", {"url": page}, timeout=60))
+        check("the reader's first reply says an offer waits in the menu", OFFER_NOTICE in opened.text, opened.text[:400])
+        no_path(opened.text, "the reply")
+        fresh = page_value(reader, LOGIN_STATE_SCRIPT)
+        check("before the answer the moved folder's profile is signed out", fresh.get("signedIn") is False, fresh)
+        again = Reply(reader.call("navigate", {"url": page}, timeout=60))
+        check("the offer's line is said once", OFFER_NOTICE not in again.text, again.text[:400])
+
+        answer = scenarios.dev_login_offer(reader.session, "carry", offers[0].get("profile") if offers else None)
+        facts["carry_answer"] = {key: answer.get(key) for key in ("answered", "outcome", "closed_browsers", "reason")}
+        check("Carry Over carried the logins and closed the reader's browser on the empty store",
+              answer.get("answered") is True and answer.get("outcome") == "carried" and answer.get("closed_browsers") == 1, answer)
+        no_path(answer, "the hook's answer")
+        reopened = Reply(reader.call("navigate", {"url": page}, timeout=60))
+        check("the next reply says the browser was closed", CARRIED_NOTICE in reopened.text, reopened.text[:400])
+        after = page_value(reader, LOGIN_STATE_SCRIPT)
+        facts["carried_reader"] = {key: after.get(key) for key in ("signedIn", "valid", "scriptCookie")}
+        check("after Carry Over the moved folder's session is signed in through the 30-day cookie",
+              after.get("signedIn") is True and (after.get("valid") or {}).get("fx_persist") is True, after)
+        check("and has the page's localStorage", after.get("local") == signed.get("local") and after.get("tag") == tag, after)
+        entry = session_status(scenarios, reader.session)
+        check("status shows no offer any more and saved logins on", not entry.get("saved_logins_offers")
+              and entry.get("saved_logins") is True, {key: entry.get(key) for key in ("saved_logins_offers", "saved_logins")})
+        reader.stop()
+
+        # Not Now.
+        sign_in(old_keep, "decline")
+        old_keep.rename(new_keep)
+        second = start(new_keep)
+        offers = offers_of(second.session)
+        check("the second moved folder is offered its old logins", len(offers) == 1 and offers[0].get("folder") == declined_name, offers)
+        answer = scenarios.dev_login_offer(second.session, "decline")
+        check("Not Now declined the pair", answer.get("answered") is True and answer.get("outcome") == "declined"
+              and answer.get("offers") == [], answer)
+        # Before any browser in the folder makes a store of its own, so only the declined pair keeps the offer away.
+        third = start(new_keep)
+        check("a later session in that folder is not offered the pair again", offers_of(third.session) == [],
+              offers_of(third.session))
+        third.stop()
+        Reply(second.call("navigate", {"url": page}, timeout=60))
+        declined = page_value(second, LOGIN_STATE_SCRIPT)
+        check("after Not Now the moved folder's profile is signed out with none of the page's storage",
+              declined.get("signedIn") is False and not declined.get("local") and not declined.get("tag"), declined)
+        second.stop()
+
+        # The old path still exists: no offer.
+        sign_in(stays, "exists")
+        fourth = start(elsewhere)
+        check("no offer while the same-named folder's path still exists", offers_of(fourth.session) == [], offers_of(fourth.session))
+        fourth.stop()
+    finally:
+        for helper in helpers:
+            helper.stop()
+        stores = []
+        for folder in made:
+            # A moved folder's old path is made again, so its session is on that folder's own profile.
+            folder.mkdir(parents=True, exist_ok=True)
+            try:
+                cleaner = start(folder)
+            except AssertionError as error:  # the context's failure: the quit and the deletion must still run
+                failed.append(f"the cleanup could not start a session in a run folder ({str(error)[:200]})")
+                continue
+            store = scenarios.dev_forget_profile_store(cleaner.session)
+            cleaner.stop()
+            if isinstance(store, dict):
+                failed.append(f"the cleanup could not forget a run folder's store ({str(store.get('error', ''))[:200]})")
+            elif store:
+                stores.append(store)
+        ctx.app_will_quit()
+        _, exited = scenarios.dev_quit_and_wait()
+        if exited:
+            for store in stores:
+                scenarios.delete_store(store)
+        facts["stores_made"] = len(stores)
+        facts["stores_deleted"] = exited and not any(scenarios.store_folders(store) for store in stores)
+        ctx.record(**facts)
+        check("the run's stores were deleted after the cleanup's quit", facts["stores_deleted"], f"{len(stores)} store(s)")
+        shutil.rmtree(base, ignore_errors=True)
+    ctx.expect(not failed, f"{len(failed)} moved-folder-carry-over check(s) failed: " + "; ".join(failed))
+
+
 CASES = {"login-survives-relaunch": login_survives_relaunch, "optout-leaves-no-trace": optout_leaves_no_trace,
          "cookie-quit": cookie_quit, "stores-isolated": stores_isolated, "same-store-shared": same_store_shared,
-         "reconnect-same-session": reconnect_same_session}
+         "reconnect-same-session": reconnect_same_session, "moved-folder-carry-over": moved_folder_carry_over}
 
 # How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
 # the pages of the sessions it starts, "app-global: <why>" when it must run alone.
@@ -933,4 +1121,5 @@ SCOPES = {
     "stores-isolated": "app-global: quits the app to delete its dev stores, and reads every session's status",
     "same-store-shared": "app-global: quits the app to delete its dev stores, and reads every session's status",
     "reconnect-same-session": "app-global: quits the app to delete its dev store, and reads every session's listing",
+    "moved-folder-carry-over": "app-global: quits the app to delete the run's stores, and reads the status menu's rows",
 }

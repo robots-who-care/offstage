@@ -75,6 +75,17 @@ struct MainThreadStallTests {
         // An address in no image (JIT code, or a bad pc) is kept and says so.
         let nowhere = StallRecorder.symbolize(0x10, isReturnAddress: false)
         #expect(nowhere.image == "?" && !nowhere.isOurs && nowhere.symbol == "0x10 (in no image: JIT code, or not code)", "\(nowhere)")
+
+        // What a stall's line says held the main thread: the innermost of our frames in its most common stack, under
+        // system frames (usleep here, as a pc); none when that stack has no frame of ours.
+        let usleepAddress = UInt(bitPattern: unsafeBitCast(usleep as @convention(c) (UInt32) -> Int32, to: UnsafeRawPointer.self))
+        let ours = StallRecorder.Stall(start: 0, end: 1, samples: [[usleepAddress, 0, address + 1], [usleepAddress, 0, address + 1], [0x10, 0]],
+                                       stillGoing: false)
+        let held = StallRecorder.heldIn(ours)
+        #expect(held?.symbol.contains("MainThreadStallTests.symbolizes") == true && held?.count == 2, "\(String(describing: held))")
+        let systemOnly = StallRecorder.Stall(start: 0, end: 1, samples: [[usleepAddress, 0]], stillGoing: false)
+        #expect(StallRecorder.heldIn(systemOnly) == nil)
+        #expect(StallRecorder.heldIn(StallRecorder.Stall(start: 0, end: 1, samples: [], stillGoing: false)) == nil)
     }
 
     @Test("without OFFSTAGE_MAIN_STALLS the recorder starts nothing", .enabled(if: !MainStalls.isEnabled), .runLimit(.minutes(1)))
@@ -136,6 +147,9 @@ struct MainThreadStallTests {
         let test = stack.frames.firstIndex { $0.isOurs && $0.symbol.contains("catchesADeliberateBlock") }
         #expect(blocker != nil && test != nil && blocker! < test!, "\(stack.frames.map(\.line))")
         #expect(stack.frames.prefix(blocker ?? 0).contains { $0.symbol == "usleep" }, "\(stack.frames.map(\.line))")
+        // The line printed as the stall ended names the blocking function, from the most common stack.
+        let held = try #require(StallRecorder.heldIn(stall))
+        #expect(held.symbol.contains("blockMainThreadOnPurpose") && held.count == stack.count, "\(held)")
     }
 
     @inline(never)

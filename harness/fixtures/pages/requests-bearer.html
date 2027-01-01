@@ -1,0 +1,22 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><style>body{font:16px -apple-system,sans-serif;margin:12px}</style><title>Fixture requests bearer</title></head><body>
+<!-- The requests tool's header replay (ofs-5uz.35; the credentials suite's requests-bearer-replay). No shared script, so
+     the tab's request list is exactly the page's own, in order:
+     1. the page itself;
+     2. GET /api/token (its body holds the fixture token);
+     3. GET /api/whoami?step=bearer with Authorization: Bearer <that token>, X-Fx-Client and Accept: application/json
+        (200 only with the token: the test session has no sid cookie);
+     4. GET /api/bearer-echo?step=bearer with the same headers (200 with the token, and the body echoes it with no token
+        name or scheme word before it).
+     "fx-requests-bearer done" shows when both answered 200, "fx-requests-bearer failed" otherwise. The token is never put
+     in the page. No select, picker or clipboard. -->
+<p id="state">fx-requests-bearer running</p>
+<script>
+(async () => {
+  const token = (await (await fetch('/api/token')).json()).token;
+  const headers = { 'Authorization': 'Bearer ' + token, 'X-Fx-Client': 'fx-requests-bearer', 'Accept': 'application/json' };
+  const whoami = await fetch('/api/whoami?step=bearer', { headers });
+  const echo = await fetch('/api/bearer-echo?step=bearer', { headers });
+  document.getElementById('state').textContent = whoami.ok && echo.ok ? 'fx-requests-bearer done' : 'fx-requests-bearer failed';
+})();
+</script>
+</body></html>

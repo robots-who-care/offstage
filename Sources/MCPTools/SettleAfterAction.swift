@@ -18,9 +18,10 @@ import OffstageEngine
 ///   answer it, comes from the page notices.
 /// - **No page text.** The line is built from times, counts, signal names and WebKit's request kinds (`document`, `xhr`,
 ///   `fetch`, ...), never a URL or anything the page wrote, so it needs nothing in the untrusted block.
-/// - **Hosting is untouched.** Hidden while driven, live on demand. A settle
-///   that waits on an animation is one of that decision's on-demand triggers, but a later task: settling never makes a
-///   page live here.
+/// - **Hosting.** Hidden while driven, live on demand. A settle on a hidden tab whose page waits on rendering (animation
+///   frames, animation ends) takes the tab live in place and settles again, in the engine (ofs-57v.15,
+///   `BrowserEngine.waitForSettle`); the line then times both waits, and the session's notices say the tab went live. When
+///   the engine could not make it live, the rendering line follows the settle line, with why (`RenderingWaitReply`).
 /// - **Timing.** The wait runs at least one quiet window and at most the cap plus one last DOM read
 ///   (`longestWait`), so a tool's call takes its action's own timeout plus up to `longestWait`.
 public enum SettleAfterAction {
@@ -128,11 +129,15 @@ public enum SettleAfterAction {
 }
 
 extension ToolReply {
-    /// The reply with the settle line (`SettleAfterAction.line(for:)`) last among its details. It never makes the reply
-    /// an error: the action went through, settled or not.
+    /// The reply with the settle line (`SettleAfterAction.line(for:)`) last among its details, followed by the rendering
+    /// line when the settle ended on a hidden page that waits on rendering and stayed hidden (ofs-57v.15). It never makes
+    /// the reply an error: the action went through, settled or not.
     public func withSettle(_ result: Result<SettleOutcome, EngineError>) -> ToolReply {
         var reply = self
         reply.details.append(SettleAfterAction.line(for: result))
+        if case .success(let outcome) = result, let rendering = outcome.renderingWait {
+            reply.details.append(RenderingWaitReply.line(for: rendering))
+        }
         return reply
     }
 }

@@ -4,8 +4,8 @@ public enum HostingMode: String, Sendable, Equatable, Codable {
     /// input route works this way, and it costs about half of a live page.
     case hidden
     /// A borderless window far beyond every display with occlusion detection off, so the page
-    /// renders and reports itself visible. For screenshots, animation settling and sites that
-    /// stall while hidden. Never shown to the user.
+    /// renders and reports itself visible. For screenshots, pages that wait on rendering and sites that
+    /// stall while hidden (going live on demand). Never shown to the user.
     case live
 }
 
@@ -103,11 +103,12 @@ public struct HostingSwitchReport: Sendable, Equatable, Codable {
 }
 
 /// Per-session and per-tab hosting. Its own protocol, like `SessionAudioControl`, so engines that host nothing are
-/// unaffected. One product trigger takes a page live on its own so far: a screenshot whose hidden capture holds a video
-/// with no frame or a flat canvas (`BrowserEngine.screenshot`, ofs-5uz.11), which goes live and back inside the engine
-/// and keeps both reports in `SessionDiagnostics.automaticSwitches`. The other triggers (a settle on an animation, a site
-/// listed as stalling while hidden) are later tasks, and the dev hook `offstage-mcp --dev-hosting` is the only caller of
-/// this protocol in the app.
+/// unaffected. Two product triggers take a page live on their own, inside the engine, keeping their reports in
+/// `SessionDiagnostics.automaticSwitches`: a screenshot whose hidden capture holds a video with no frame or a flat canvas
+/// (`BrowserEngine.screenshot`, ofs-5uz.11), which goes live and back; and going live on demand (ofs-57v.15), where a
+/// hidden page that waits on rendering, found by a read, a wait, an action or a settle, or a page on a host listed as
+/// stalling while hidden goes live in place, and back to hidden in place when the tab loads a page on another host. The
+/// dev hook `offstage-mcp --dev-hosting` is the only caller of this protocol in the app.
 ///
 /// At most one page of a session is live after a switch to live: making a tab live takes every other live tab of the
 /// session out of the session window first, in place and with no navigation. The one exception: a popup a live page opens

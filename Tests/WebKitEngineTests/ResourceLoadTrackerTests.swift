@@ -366,6 +366,57 @@ struct ResourceLoadTrackerTests {
         #expect(tracker.currentDocumentNumber == nil && tracker.latestSequence == 10)
     }
 
+    @Test("the request log's headers (ofs-5uz.35): kept as sent, no cookie, secret ones marked and never printed; dropped at a change of site but the new document's own, and when the tab closes")
+    func requestHeaders() {
+        let tracker = ResourceLoadTracker()
+        let token = "fx-Tracker-Token-0123456789"
+        let a = UUID(), b = UUID()
+        func event(_ id: UInt64, _ address: String, _ kind: ResourceLoadKind, document: UUID, headers: [(String, String)]) -> ResourceLoadEvent {
+            ResourceLoadEvent(loadIdentifier: id, url: URL(string: address)!, method: "GET", isFromCache: false, kind: kind, documentID: document,
+                              isMainFrame: true, phase: .sent, requestHeaders: headers.map { ResourceLoadHeader(name: $0.0, value: $0.1) })
+        }
+        tracker.handle(event(1, "https://www.a.test/", .document, document: a, headers: [("Accept", "text/html")]))
+        tracker.mainFrameCommitted(url: URL(string: "https://www.a.test/"))
+        tracker.handle(event(2, "https://api.a.test/items", .fetch, document: a, headers: [
+            ("Authorization", "Bearer \(token)"), ("Cookie", "sid=fx-cookie"), ("cookie2", "x"), ("X-Client", "7"),
+        ]))
+        tracker.handle(completed(2))
+        let many = (1...60).map { ("X-H\($0)", "v") }
+        tracker.handle(event(3, "https://www.a.test/many", .fetch, document: a, headers: many))
+
+        var log = tracker.requestLog(at: .now)
+        #expect(log[0].headers == [RequestHeader(name: "Accept", value: "text/html")])
+        #expect(log[1].headers?.map(\.name) == ["Authorization", "X-Client"], "a cookie header was kept")
+        #expect(log[1].headers?.first?.isSecret == true && log[1].headers?.last?.isSecret == false)
+        #expect(!"\(log)".contains(token), "a description of the log printed a secret value")
+        #expect(log[2].headers?.count == RequestHeaders.maximumCount && log[2].headersCut && !log[1].headersCut)
+
+        // Another page of the same site (another host under a.test) keeps them.
+        tracker.handle(event(4, "https://shop.a.test/", .document, document: b, headers: [("Accept", "text/html")]))
+        tracker.mainFrameCommitted(url: URL(string: "https://shop.a.test/"))
+        #expect(tracker.requestLog(at: .now).allSatisfy { $0.headers != nil && !$0.headersDropped })
+
+        // Another site drops every record's but the new document's, whether its load is open or already finished.
+        let c = UUID()
+        tracker.handle(event(5, "https://b.test/", .document, document: c, headers: [("Accept", "text/html")]))
+        tracker.handle(completed(5))
+        tracker.handle(event(6, "https://b.test/early", .fetch, document: c, headers: [("X-Early", "1")]))
+        tracker.mainFrameCommitted(url: URL(string: "https://b.test/"))
+        log = tracker.requestLog(at: .now)
+        #expect(log.filter { $0.headers != nil }.map(\.id) == [5, 6], "\(log.map { ($0.id, $0.headers?.count as Any) })")
+        #expect(log.filter(\.headersDropped).map(\.id) == [1, 2, 3, 4])
+
+        // A scheme change is another site too; a commit with no address (about:blank) as well.
+        #expect(ResourceLoadTracker.site(of: URL(string: "http://b.test/")) != ResourceLoadTracker.site(of: URL(string: "https://b.test/")))
+        #expect(ResourceLoadTracker.site(of: URL(string: "https://x.y.b.test:8443/p")) == "https://b.test")
+        #expect(ResourceLoadTracker.site(of: URL(string: "http://127.0.0.1:9/")) == "http://127.0.0.1")
+        #expect(ResourceLoadTracker.site(of: URL(string: "about:blank")) == nil && ResourceLoadTracker.site(of: nil) == nil)
+
+        // Closing the tab drops the rest.
+        tracker.dropHeaders()
+        #expect(tracker.requestLog(at: .now).allSatisfy { $0.headers == nil })
+    }
+
     @Test("the request log's document numbers are never reused, and the ones no record holds are forgotten past the bound")
     func documentNumbersBounded() {
         let tracker = ResourceLoadTracker()

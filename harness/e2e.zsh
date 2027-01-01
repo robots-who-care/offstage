@@ -57,6 +57,14 @@
 # suite's pause-all-sessions case pauses every session of the app under test for a few seconds and turns the pause off
 # however it ends.
 #
+# The app posts a system notification for every wait on the person (ofs-ml8.5: a login's first fill, a passkey's
+# question, a handoff), and the first one asks the person for the permission. No run posts one or asks: at the start the
+# runner turns them off through the dev hook `offstage-mcp --dev-notifications off`, again before a case when the app
+# restarted (the opt-out lives in the app's memory), and on again at the end (harness/e2e/notifications.py). It fails
+# safe: unless the app answers "posting":"off_for_tests", the run stops before its first case (exit 2), and a case the
+# runner cannot confirm it for does not run and fails. So every run needs a dev-signed build. The sends and the app's
+# answers are in the report (notification_opt_out); failing to turn them back on fails the run.
+#
 # --record <dir> keeps, in <dir> (a new or empty folder), what the run could have leaked a secret into, for the leak gate
 # (harness/leaks.zsh, ofs-57v.10; harness/e2e/record.py): every line each helper sent (the replies, unredacted), each
 # helper's trace and event log, copies of the sessions' spill folders (taken as each case ends, before its helpers stop)

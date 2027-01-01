@@ -94,7 +94,9 @@ public enum TargetArgument {
             }
             // A match could be in what the read left out: the outcome says so first.
             let gap = miss.incompleteRead.map { " The read was incomplete (\($0)), so what it left out could not be matched." } ?? ""
-            return ToolReply(outcome: outcome + gap, isError: true, details: [hint(for: miss.reason)])
+            // A hidden page that waits on rendering may add the target once it renders; the tab stayed hidden (ofs-57v.15).
+            let rendering = miss.renderingWait.map { [RenderingWaitReply.line(for: $0)] } ?? []
+            return ToolReply(outcome: outcome + gap, isError: true, details: [hint(for: miss.reason)] + rendering)
         default:
             return nil
         }

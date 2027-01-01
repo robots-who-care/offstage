@@ -100,6 +100,7 @@ class SilentSoundHookTests(unittest.TestCase):
         session.plays_silent_sound = plays_silent_sound
         session.arguments = ARGUMENTS
         session.provider = argparse.Namespace(before_case=lambda: "")  # the provider switch has nothing to do here
+        session.notifications = argparse.Namespace(before_case=lambda: "")  # nor the notification opt-out
         return session
 
     def test_the_hook_fires_before_each_case_only_when_asked(self):

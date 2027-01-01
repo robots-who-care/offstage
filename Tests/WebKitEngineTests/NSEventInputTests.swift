@@ -603,15 +603,16 @@ struct NSEventInputTests {
         let refusal = InjectionScope.Refusal.sessionRevealed(count: 1).description
         let plan = rig.engine.inputRouter.plan(for: .click(.ref("1")), textExtractionEnabled: true, hostWindow: rig.view.window)
         #expect(plan.ruledOut.first { $0.route == .nsevent }?.reason == refusal)
-        // At send time (the reveal after the router chose the route), the scope's refusal is a route gap: nothing sent.
+        // At send time (the reveal after the router chose the route), the scope's refusal is a route failure with the reveal's
+        // own gap (ofs-i77): nothing sent.
         let sender = NSEventSender(webView: rig.view)
         let buttonPoint = try await rig.center("button")
         do throws(EngineError) {
             try await sender.click(at: buttonPoint, deadline: .now + .seconds(5))
             Issue.record("the send went through while a session was revealed")
         } catch {
-            guard case .capabilityUnavailable(let detail, .notOnRoute(.nsevent)) = error else {
-                Issue.record("not the route's gap: \(error)")
+            guard case .capabilityUnavailable(let detail, .sessionRevealed) = error else {
+                Issue.record("not the reveal's gap: \(error)")
                 await rig.stop()
                 return
             }
@@ -628,10 +629,10 @@ struct NSEventInputTests {
             try await NSEventSender(webView: rig.view).click(at: buttonPoint, deadline: .now + .seconds(5))
             Issue.record("the send went through to a revealed web view")
         } catch {
-            if case .capabilityUnavailable(let detail, .notOnRoute(.nsevent)) = error {
+            if case .capabilityUnavailable(let detail, .sessionRevealed) = error {
                 #expect(detail == refusal)
             } else {
-                Issue.record("not the route's gap: \(error)")
+                Issue.record("not the reveal's gap: \(error)")
             }
         }
         NativePopupSuppression.setRevealed(false, for: rig.view)

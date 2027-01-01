@@ -2,7 +2,8 @@
 
 Reads a run that harness/e2e.zsh recorded with `--record <dir>` (harness/e2e/record.py) and searches everything the run
 could have leaked into for the fixture credential provider's secrets (harness/fixtures/creds.json: every password, and
-the one-time codes of every item with a TOTP secret), the fixture server's session cookie, and the summary strings
+the one-time codes of every item with a TOTP secret), the fixture server's session cookie and bearer token (the token a
+page sends in an Authorization header, which the requests tool sends again, ofs-5uz.35), and the summary strings
 WebKit's interaction SPI gives for text input and for a key press of a text that is no key name, which quote what was
 typed. Offstage drops those summaries for every action that carries a secret, so none may appear anywhere.
 
@@ -50,6 +51,7 @@ LOG_MARGIN_BEFORE = 5  # seconds the log window opens before the run's start
 LOG_MARGIN_AFTER = 15  # seconds it stays open after the run's end, for lines the log writes late
 
 PASSWORD, CODE, COOKIE, SUMMARY = "fixture password", "fixture one-time code", "fixture session cookie", "SPI summary"
+BEARER = "fixture bearer token"
 
 
 # MARK: The values
@@ -75,6 +77,12 @@ def hotp(spec, counter):
 def session_cookie(server_source):
     """The fixture server's session cookie value (`SESSION = "..."` in harness/fixtures/server.py), or None."""
     match = re.search(r'^SESSION = "([^"]+)"', server_source, re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def bearer_token(server_source):
+    """The fixture server's bearer token (`TOKEN = "..."` in harness/fixtures/server.py), or None."""
+    match = re.search(r'^TOKEN = "([^"]+)"', server_source, re.MULTILINE)
     return match.group(1) if match else None
 
 
@@ -126,6 +134,11 @@ def build_needles(creds, server_source, started, ended):
     if not cookie:
         return [], "harness/fixtures/server.py names no SESSION cookie value"
     needles.append(literal_needle(COOKIE, COOKIE, cookie, True, True))
+    token = bearer_token(server_source)
+    if not token:
+        return [], "harness/fixtures/server.py names no TOKEN bearer token"
+    # Not exclusive: it counts in the app's and its WebKit processes' log lines, not another app's WebKit processes'.
+    needles.append(literal_needle(BEARER, BEARER, token, True, False))
     for item in items:
         spec = item.get("totp")
         if not spec:
@@ -452,11 +465,12 @@ def selftest(keep=False):
     passwords = [str(item["password"]) for item in creds["items"] if item.get("password")]
     totp_item = next(item for item in creds["items"] if item.get("totp"))
     cookie = session_cookie(FIXTURE_SERVER.read_text())
+    token = bearer_token(FIXTURE_SERVER.read_text())
     now = time.time()
     started, ended = now - 120, now - 30
     used = started + 45
     code = totp_code(totp_item["totp"], used)
-    planted = passwords + [code, cookie]
+    planted = passwords + [code, cookie, token]
     scratch = Path(tempfile.mkdtemp(prefix="offstage-leaks-selftest-"))
 
     def log_line(epoch, process, pid, message, category="mcp"):
@@ -522,6 +536,9 @@ def selftest(keep=False):
         ("the session cookie in a recorded downloads folder",
          make("cookie-downloads", files={"downloads/AB12-session/report.txt": f"sid={cookie}"}), 1,
          "downloads folder (recorded): downloads/AB12-session/report.txt:1", True),
+        ("the bearer token in a recorded spill file",
+         make("token-spill", files={"spill/e2e-selftest/requests-1-abcd.txt": f"seen credentials: {token}"}), 1,
+         "spill folder (recorded): spill/e2e-selftest/requests-1-abcd.txt:1", True),
         ("a fixture password in a live spill folder",
          make("password-live-spill", live={"spill/e2e-selftest/read-2-abcd.txt": passwords[-1]}), 1, "spill folder (live): ", True),
         ("a fixture password in the state folder's counters snapshot",

@@ -74,6 +74,17 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// its view is replaced (ofs-zrb), for sessions created after it is set: 10 s in the product; tests shorten it.
     var abandonedCallGrace: Duration = WebKitSession.defaultAbandonedCallGrace
 
+    /// Whether a hidden tab whose page needs rendering goes live on its own, in place, for sessions created after it is set
+    /// (ofs-57v.15, `LiveOnDemand.swift`): a page that waits on animation frames or animation ends, found by a read, a
+    /// condition wait, an action whose role or text target is missing or a settle, and a page on a listed host
+    /// (`stallingHosts`) as it loads. The app turns it on. It is off by default so the dev tools and the engine's own
+    /// measurements see hidden hosting alone; tests turn it on for one engine.
+    public var goesLiveOnDemand = false
+
+    /// The hosts whose pages take a tab live as they load when going live on demand is on, for sessions created after it is
+    /// set: the built-in list in the product; tests list their own loopback host.
+    var stallingHosts = StallingHosts.builtIn
+
     /// Every engine alive in this process, held weakly. They all share one network process, so a hard unload ends it
     /// only when none of them has a page loaded: the app runs a second engine during a dev gate run (ofs-vhe.21), and a
     /// test process runs many.
@@ -128,6 +139,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
                                      isCookieFlushUsable: { [weak self] in self?.isCookieFlushUsable() ?? false }, redactor: redactor,
                                      downloadsFolder: downloadsRoot.map { DownloadPolicy.sessionFolder(in: $0, for: id) },
                                      downloadByteLimit: downloadByteLimit, passkeys: passkeys?(id, options.storage))
+        if goesLiveOnDemand { sessions[id]?.liveOnDemand = stallingHosts }
         return id
     }
 
@@ -169,9 +181,35 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// secret fill that began meanwhile) drops what it read. A page script that copies a filled value into visible text in
     /// any encoding therefore gets nothing read between the fill and the commit of the document its submit loads, or the
     /// fields' clearing; the reader's scrubbing of filled fields (ofs-57v.5) still applies after the lock lifts.
+    ///
+    /// Going live on demand (ofs-57v.15): a read of a hidden tab whose page waits on rendering (`PageContent.renderingWait`)
+    /// makes the tab live in place, lets the page run what it waited on, and reads it again, the fill lock checked as for
+    /// the first read; the session's next reply says so (`PageNotice.wentLive`). When the switch cannot be made the read is
+    /// returned with the wait and the reason (`RenderingWait.stayedHiddenBecause`).
     public func read(_ tab: TabID, as mode: ReadMode, timeout: Duration) async throws(EngineError) -> PageContent {
         let (session, target) = try lookup(tab)
-        if let lock = await session.fillLock(blocking: target, liftingSpentWithin: min(timeout, Self.filledFieldCheckLimit)) {
+        let started = ContinuousClock.now
+        var content = try await readOnce(target, in: session, as: mode, timeout: timeout)
+        guard let wait = content.renderingWait, session.liveOnDemand != nil else { return content }
+        if let stayed = await session.goLiveOnDemand(target, because: .renderingWait(wait), trigger: .read) {
+            content.renderingWait?.stayedHiddenBecause = stayed
+            return content
+        }
+        await session.letPageRender(target)
+        let left = timeout - started.duration(to: .now)
+        return try await readOnce(target, in: session, as: mode, timeout: max(left, Self.callAfterGoingLive))
+    }
+
+    /// The least time a read, or an action, tried again after its tab went live on demand gets, whatever its own timeout
+    /// left (ofs-57v.15).
+    static let callAfterGoingLive: Duration = .seconds(5)
+
+    /// One read, with the fill-lock checks around it. A lock that lets reads through after a one-time code that did not take
+    /// (ofs-fwl, `allowReadsAfterRejectedCode`) does not refuse it; the read then comes back with every run of the code's
+    /// characters scrubbed (`OneTimeCodeScrub`), as well as the filled field's value left out, as every read leaves it.
+    private func readOnce(_ target: WebKitTab, in session: WebKitSession, as mode: ReadMode,
+                          timeout: Duration) async throws(EngineError) -> PageContent {
+        if let lock = await session.fillLock(blocking: target, liftingSpentWithin: min(timeout, Self.filledFieldCheckLimit), reading: true) {
             throw .fillLocked(lock)
         }
         let mark = session.fillLockMark(for: target)
@@ -183,8 +221,9 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         } catch {
             outcome = .failure(error)
         }
-        if let lock = session.fillLock(blocking: target, engagedSince: mark) { throw .fillLocked(lock) }
-        return try outcome.get()
+        if let lock = session.fillLock(blocking: target, engagedSince: mark, reading: true) { throw .fillLocked(lock) }
+        let content = try outcome.get()
+        return session.rejectedCodeScrub(for: target)?.scrub(content) ?? content
     }
 
     public func perform(_ action: PageAction, in tab: TabID, timeout: Duration) async throws(EngineError) -> ActionOutcome {
@@ -206,9 +245,36 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// `ActionOutcome.clipboardWrites`, its text through the redactor (ofs-vhe.32): the capture redacts the whole text
     /// before cutting it, and this passes the kept text through again, for a secret registered since. A failed action's
     /// writes, and any the engine cannot tie to this session alone, wait for the next `takePageNotices`.
+    ///
+    /// Going live on demand (ofs-57v.15): an ordinary action whose role or text target is not in a hidden tab's page, when
+    /// the page waits on rendering, makes the tab live in place, lets the page run what it waited on and tries the action
+    /// once more, with what is left of its timeout (at least `callAfterGoingLive`); the session's next reply says so. When
+    /// the switch cannot be made the not-found error carries the wait and the reason (`TargetNotFound.renderingWait`).
     public func perform(_ action: PageAction, sensitivity: ActionSensitivity, in tab: TabID,
                         timeout: Duration) async throws(EngineError) -> ActionOutcome {
         let (session, target) = try lookup(tab)
+        let started = ContinuousClock.now
+        do {
+            return try await performOnce(action, sensitivity: sensitivity, on: target, in: session, timeout: timeout)
+        } catch .targetNotFound(var miss) {
+            guard session.liveOnDemand != nil, sensitivity == .ordinary, let wait = await session.renderingWaitAsCall(of: target) else {
+                throw .targetNotFound(miss)
+            }
+            if let stayed = await session.goLiveOnDemand(target, because: .renderingWait(wait), trigger: .action) {
+                var reported = wait
+                reported.stayedHiddenBecause = stayed
+                miss.renderingWait = reported
+                throw .targetNotFound(miss)
+            }
+            await session.letPageRender(target)
+            let left = timeout - started.duration(to: .now)
+            return try await performOnce(action, sensitivity: sensitivity, on: target, in: session, timeout: max(left, Self.callAfterGoingLive))
+        }
+    }
+
+    /// One try of `perform(_:sensitivity:in:timeout:)`.
+    private func performOnce(_ action: PageAction, sensitivity: ActionSensitivity, on target: WebKitTab, in session: WebKitSession,
+                             timeout: Duration) async throws(EngineError) -> ActionOutcome {
         let redactor = redactor
         let attempt = InputAttempt(firstRoute: target.firstInputRoute(for: action))
         let started = ContinuousClock.now
@@ -421,11 +487,31 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
 
     // MARK: Fill lock (the seam, ofs-5uz.7; engaged and released since ofs-57v.7)
 
-    /// The lock a read would meet now: the locks of `tab`'s opener family that guard nothing any more are lifted first, as
-    /// a read lifts them (`WebKitSession.fillLock(blocking:liftingSpentWithin:)`).
+    /// The lock a script or a screenshot would meet now: the locks of `tab`'s opener family that guard nothing any more are
+    /// lifted first, as a read lifts them (`WebKitSession.fillLock(blocking:liftingSpentWithin:)`). A lock that lets reads
+    /// through (ofs-fwl) is answered with `FillLock.Reason.rejectedCode`: it still holds.
     public func fillLock(blocking tab: TabID) async throws(EngineError) -> FillLock? {
         let (session, target) = try lookup(tab)
         return await session.fillLock(blocking: target, liftingSpentWithin: Self.filledFieldCheckLimit)
+    }
+
+    /// Lets reads of the tab's page through its fill lock after a one-time code that did not take (ofs-fwl): see
+    /// `BrowserEngine.allowReadsAfterRejectedCode` and `WebKitTab.allowReadsAfterRejectedCode`.
+    public func allowReadsAfterRejectedCode(in tab: TabID) async throws(EngineError) -> Bool {
+        try lookup(tab).tab.allowReadsAfterRejectedCode()
+    }
+
+    /// What became of the fields secret fills went into on the tab's page (ofs-m0j): see `BrowserEngine.filledFieldsState`
+    /// and `WebKitTab.filledFieldsState`. A page a held dialog pauses is not asked (`unknown`).
+    public func filledFieldsState(in tab: TabID) async throws(EngineError) -> FilledFieldsState {
+        let (session, page) = try lookup(tab)
+        do {
+            return try await session.whileUnblocked(page, kind: .read) { () async throws(EngineError) -> FilledFieldsState in
+                await page.filledFieldsState(timeout: Self.filledFieldCheckLimit)
+            }
+        } catch .blockedByDialog {
+            return .unknown
+        }
     }
 
     /// Engages the fill lock on `tab`, as an action carrying a secret does (`WebKitTab.perform`). For tests.
@@ -536,8 +622,41 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// Runs inside `whileUnblocked`, like every call that needs the page: a dialog held when the wait starts, or
     /// opened during it, ends it at once with `.heldDialog`, describing the signals as they were. A tab that closes
     /// during the wait ends it with `.tabClosed` (`WebKitTab.close` closes its signals).
+    ///
+    /// Going live on demand (ofs-57v.15): a wait that settled or reached its cap on a hidden tab reads what the page waits on
+    /// at its end; when the page waits on rendering the tab goes live in place and the page is settled again with the same
+    /// request, capped at what is left of the cap (at least `settleAfterGoingLive`). The outcome is the second wait's, timed
+    /// from the first's start; the session's next reply says the tab went live. When the switch cannot be made the outcome
+    /// carries the wait and the reason (`SettleOutcome.renderingWait`). A zero cap (a snapshot of the signals) reads nothing.
     public func waitForSettle(in tab: TabID, _ request: SettleRequest) async throws(EngineError) -> SettleOutcome {
         let (session, page) = try lookup(tab)
+        let started = ContinuousClock.now
+        let readsRendering = session.liveOnDemand != nil && request.cap > .zero
+        var outcome = try await settleOnce(page, in: session, request, readingRendering: readsRendering)
+        guard readsRendering, let wait = outcome.renderingWait else { return outcome }
+        outcome.renderingWait = nil
+        if let stayed = await session.goLiveOnDemand(page, because: .renderingWait(wait), trigger: .settle) {
+            var reported = wait
+            reported.stayedHiddenBecause = stayed
+            outcome.renderingWait = reported
+            return outcome
+        }
+        var again = request
+        again.cap = max(request.cap - started.duration(to: .now), Self.settleAfterGoingLive)
+        var settled = try await settleOnce(page, in: session, again, readingRendering: false)
+        settled.request = request
+        settled.startedAt = outcome.startedAt
+        settled.elapsed = started.duration(to: .now)
+        return settled
+    }
+
+    /// The least cap the settle after a tab went live on demand gets (ofs-57v.15).
+    static let settleAfterGoingLive: Duration = .seconds(2)
+
+    /// One settle wait; with `readingRendering`, a wait that settled or reached its cap on a hidden tab also reads what the
+    /// page waits on (`SettleOutcome.renderingWait`).
+    private func settleOnce(_ page: WebKitTab, in session: WebKitSession, _ request: SettleRequest,
+                            readingRendering: Bool) async throws(EngineError) -> SettleOutcome {
         let wait = page.settle.makeWait(request)
         if let dialog = session.blockingDialog(for: page) { return wait.outcome(endingWith: .heldDialog(dialog)) }
         return try await session.whileUnblocked(page, observesOnly: true, ifDialogOpens: { dialog in
@@ -545,7 +664,9 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
             return .success(wait.outcome(endingWith: .heldDialog(dialog)))
         }) {
             () async throws(EngineError) in
-            await wait.run()
+            var outcome = await wait.run()
+            if readingRendering, outcome.reason == nil || outcome.reason == .cap { outcome.renderingWait = await page.renderingWait() }
+            return outcome
         }
     }
 
@@ -553,26 +674,57 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
 
     /// The wait tool's engine half (`ConditionWait`): inside a page call like the settle, so a dialog that pauses the page
     /// ends it at once (the wait's observations and lease released there and then) and a canceled task ends it too.
+    ///
+    /// Going live on demand (ofs-57v.15): a condition still unmet on a hidden tab reads what the page waits on 300 ms in, then
+    /// once a second and at the timeout (`ConditionWait.renderingCheck`); when the page waits on rendering the wait stops,
+    /// the tab goes live in place and the wait goes on for what is left of the timeout (at least `waitAfterGoingLive`), its
+    /// outcome timed from the start; the session's next reply says the tab went live. When the switch cannot be made the
+    /// wait goes on hidden, and a timeout carries the wait and the reason (`RenderingWait.stayedHiddenBecause`).
     public func waitForCondition(_ condition: PageCondition, in tab: TabID, timeout: Duration) async throws(EngineError) -> ConditionOutcome {
         let (session, page) = try lookup(tab)
+        let started = ContinuousClock.now
+        let goesLive = session.liveOnDemand != nil && !condition.isEmpty
+        let (outcome, waitingOn) = try await conditionWait(condition, on: page, in: session, timeout: timeout, checkingRendering: goesLive)
+        guard let waitingOn else { return outcome }
+        let stayed = await session.goLiveOnDemand(page, because: .renderingWait(waitingOn), trigger: .wait)
+        let left = max(timeout - started.duration(to: .now), Self.waitAfterGoingLive)
+        var (rest, _) = try await conditionWait(condition, on: page, in: session, timeout: left, checkingRendering: false)
+        rest.elapsed = started.duration(to: .now)
+        if let stayed, rest.end == .timedOut {
+            var reported = rest.renderingWait ?? waitingOn
+            reported.stayedHiddenBecause = stayed
+            rest.renderingWait = reported
+        }
+        return rest
+    }
+
+    /// The least time a condition wait goes on for after its tab went live on demand, whatever its timeout left (ofs-57v.15).
+    static let waitAfterGoingLive: Duration = .seconds(2)
+
+    /// One condition wait; with `checkingRendering`, one that stops early when the hidden page waits on rendering, returning
+    /// the wait it found.
+    private func conditionWait(_ condition: PageCondition, on page: WebKitTab, in session: WebKitSession, timeout: Duration,
+                               checkingRendering: Bool) async throws(EngineError) -> (ConditionOutcome, RenderingWait?) {
         let wait = ConditionWait(tab: page, condition: condition, timeout: timeout)
-        if let dialog = session.blockingDialog(for: page) { return wait.outcome(endingWith: .heldDialog(dialog)) }
+        if checkingRendering { wait.renderingCheck = { [weak page] in await page?.renderingWait() } }
+        if let dialog = session.blockingDialog(for: page) { return (wait.outcome(endingWith: .heldDialog(dialog)), nil) }
         do {
             return try await session.whileUnblocked(page, observesOnly: true, ifDialogOpens: { dialog in
                 wait.end(abortingSlices: false)
-                return .success(wait.outcome(endingWith: .heldDialog(dialog)))
+                return .success((wait.outcome(endingWith: .heldDialog(dialog)), nil))
             }) { () async throws(EngineError) in
                 var outcome = await wait.run()
+                if let stopped = wait.stoppedForRendering { return (outcome, stopped) }
                 // A condition still unmet on a hidden page: say whether the page waits on rendering that will not come while
                 // the tab stays hidden (ofs-od0).
                 if outcome.end == .timedOut, !condition.isEmpty { outcome.renderingWait = await page.renderingWait() }
-                return outcome
+                return (outcome, nil)
             }
         } catch .blockedByDialog(let dialog) {
-            return wait.outcome(endingWith: .heldDialog(dialog))
+            return (wait.outcome(endingWith: .heldDialog(dialog)), nil)
         } catch .unknownTab {
             // The tab closed while a hosting switch it waited for ran.
-            return wait.outcome(endingWith: .tabClosed)
+            return (wait.outcome(endingWith: .tabClosed), nil)
         }
     }
 

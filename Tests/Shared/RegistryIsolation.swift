@@ -567,16 +567,18 @@ extension Trait where Self == RunLimitTrait {
 @Suite("SPI registry isolation rule", .registryIsolated, .timeLimit(.hangBackstop))
 struct RegistryIsolationRuleTests {
     /// This target's source directory: the directory of the symlink to this file, not of the file it points at.
-    private static var targetDirectory: URL { URL(fileURLWithPath: #filePath).deletingLastPathComponent() }
+    private nonisolated static var targetDirectory: URL { URL(fileURLWithPath: #filePath).deletingLastPathComponent() }
 
-    private struct Source {
+    private struct Source: Sendable {
         let name: String
         let lines: [String]
     }
 
-    /// Read on a GCD thread: this suite is on the main actor, which every test in the process shares, and the three
-    /// checks below each read every source file of the target.
-    private static func sources() async throws -> [Source] {
+    /// Read on a GCD thread: this suite is on the main actor, which every test in the process shares, and the four checks
+    /// below each read every source file of the target. The checks themselves are `@concurrent`, so their searches of the
+    /// files run off the main actor too: at the start of a full run they held it for up to 0.7 s together with the other
+    /// first tests (the opt-in stall recorder, `MainThreadStalls.swift`).
+    private nonisolated static func sources() async throws -> [Source] {
         let directory = targetDirectory
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -592,12 +594,12 @@ struct RegistryIsolationRuleTests {
     }
 
     /// The text of an attribute that starts at `lines[index]`, through its closing parenthesis (a `@Suite` may span lines).
-    private static func attribute(at index: Int, in lines: [String]) -> String {
+    private nonisolated static func attribute(at index: Int, in lines: [String]) -> String {
         attributeLines(at: index, in: lines).map { lines[$0].components(separatedBy: "//")[0] + "\n" }.joined()
     }
 
     /// The indices of the lines an attribute that starts at `lines[index]` spans.
-    private static func attributeLines(at index: Int, in lines: [String]) -> ClosedRange<Int> {
+    private nonisolated static func attributeLines(at index: Int, in lines: [String]) -> ClosedRange<Int> {
         var depth = 0
         var seenParen = false
         var i = index
@@ -612,10 +614,10 @@ struct RegistryIsolationRuleTests {
         return index...min(i, lines.count - 1)
     }
 
-    private static func isTopLevel(_ line: String) -> Bool { line.first.map { !$0.isWhitespace && $0 != "}" && $0 != "/" } ?? false }
+    private nonisolated static func isTopLevel(_ line: String) -> Bool { line.first.map { !$0.isWhitespace && $0 != "}" && $0 != "/" } ?? false }
 
     @Test("every @Suite in this target carries .registryIsolated, and every @Test sits in one")
-    func everySuiteIsIsolated() async throws {
+    @concurrent nonisolated func everySuiteIsIsolated() async throws {
         let files = try await Self.sources()
         // Types declared with a @Suite, by name, and whether the attribute carries the trait.
         var suites: [String: Bool] = [:]
@@ -660,7 +662,7 @@ struct RegistryIsolationRuleTests {
     }
 
     @Test("reevaluate, of SPIRegistry or of an SPIFeatures view, is called only from RegistrySwap, so every stub is checked against the lock or the view's owner")
-    func swapsGoThroughRegistrySwap() async throws {
+    @concurrent nonisolated func swapsGoThroughRegistrySwap() async throws {
         var problems: [String] = []
         for file in try await Self.sources() where file.name != "RegistryIsolation.swift" {
             for (index, line) in file.lines.enumerated() where line.contains("reevaluate(") && !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
@@ -675,7 +677,7 @@ struct RegistryIsolationRuleTests {
     }
 
     @Test("tests make SPIFeatures views only through RegistrySwap.ownFeatures(), so every stubbed view belongs to the case that made it")
-    func viewsComeFromOwnFeatures() async throws {
+    @concurrent nonisolated func viewsComeFromOwnFeatures() async throws {
         var problems: [String] = []
         for file in try await Self.sources() where file.name != "RegistryIsolation.swift" {
             for (index, line) in file.lines.enumerated() {
@@ -720,7 +722,7 @@ struct RegistryIsolationRuleTests {
     }
 
     @Test("Swift Testing's .timeLimit is only the hang backstop on each @Suite; a test's budget is .runLimit, counted inside the lock")
-    func budgetsAreRunLimits() async throws {
+    @concurrent nonisolated func budgetsAreRunLimits() async throws {
         let backstop = ".timeLimit(.hangBackstop)"
         var problems: [String] = []
         for file in try await Self.sources() {

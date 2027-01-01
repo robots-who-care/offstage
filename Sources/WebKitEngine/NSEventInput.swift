@@ -114,8 +114,9 @@ enum NSEventInput {
 
     /// The scope's refusal as the route gap it is (nothing of this send left).
     static func refused(_ refusal: InjectionScope.Refusal) -> EngineError {
-        InputAttempt.routeCannot(.notOnRoute(refusal.description),
-                                 .capabilityUnavailable(refusal.description, gap: .notOnRoute(.nsevent)))
+        // A reveal ends when the person closes the window, so its refusal has a gap of its own (ofs-i77).
+        let gap: CapabilityGap = if case .sessionRevealed = refusal { .sessionRevealed } else { .notOnRoute(.nsevent) }
+        return InputAttempt.routeCannot(.notOnRoute(refusal.description), .capabilityUnavailable(refusal.description, gap: gap))
     }
 
     /// A route gap found before anything was sent.

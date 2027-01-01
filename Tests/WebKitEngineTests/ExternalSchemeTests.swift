@@ -95,36 +95,48 @@ struct ExternalSchemeTests {
     }
 
     @Test("every product navigation delegate answers the navigation policy, so WebKit's default never runs")
-    func delegatesAnswer() throws {
+    func delegatesAnswer() async throws {
         #expect(NavigationTracker.instancesRespond(to: Self.policySelector))
         #expect(ClosedTabNavigationDelegate.shared.responds(to: Self.policySelector))
-        // Every WKNavigationDelegate in the product's sources, by declaration: directly, through the SPI protocol that
-        // extends it (OffstageNavigationDelegate), or as a subclass of the read-only switch's reporting base class. The base
-        // class itself only adds a private report and is never a web view's delegate on its own; its subclasses answer the
-        // policy. The launch probe's page is a fixed string with no link, form or navigating script, loaded once with nothing
-        // reaching it but the probe's own click and key.
+        let scan = try await Self.navigationDelegates()
+        #expect(scan.files > 200, "found \(scan.files) files")
+        for (name, file) in scan.leavingPolicy {
+            Issue.record("\(name) in \(file) leaves the navigation policy to WebKit's default")
+        }
+        #expect(scan.conformers == ["NavigationTracker": "NavigationTracker.swift", "ClosedTabNavigationDelegate": "NavigationTracker.swift",
+                                    "ProbeSession": "LaunchProbe.swift", "ContentRuleListReportingDelegate": "WriteBlocking.swift"],
+                "\(scan.conformers)")
+    }
+
+    /// Every WKNavigationDelegate in the product's sources, by declaration: directly, through the SPI protocol that extends it
+    /// (OffstageNavigationDelegate), or as a subclass of the read-only switch's reporting base class; with the ones that do
+    /// not answer the policy. The base class itself only adds a private report and is never a web view's delegate on its own;
+    /// its subclasses answer the policy. The launch probe's page is a fixed string with no link, form or navigating script,
+    /// loaded once with nothing reaching it but the probe's own click and key.
+    ///
+    /// Off the main actor (`@concurrent`): it reads and searches every source file, which held the main thread for 1.67 s
+    /// in a full run (the opt-in stall recorder, `MainThreadStalls.swift`), and every page test in the process needs it.
+    @concurrent nonisolated static func navigationDelegates() async throws
+        -> (files: Int, conformers: [String: String], leavingPolicy: [(name: String, file: String)]) {
         let markers = ["WKNavigationDelegate", "OffstageNavigationDelegate", ": ContentRuleListReportingDelegate"]
         let exempt: Set<String> = ["ProbeSession", "ContentRuleListReportingDelegate"]
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appending(path: "Sources")
         let files = (FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
             .filter { $0.pathExtension == "swift" }
-        #expect(files.count > 200, "found \(files.count) files")
         var conformers: [String: String] = [:]
+        var leavingPolicy: [(name: String, file: String)] = []
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             for line in text.split(separator: "\n") where line.contains("class ") && markers.contains(where: { line.contains($0) }) {
                 let name = line.split(separator: "class ").last?.split(separator: ":").first.map(String.init) ?? "?"
                 conformers[name] = file.lastPathComponent
-                if !exempt.contains(name) {
-                    #expect(text.contains("@objc(webView:decidePolicyForNavigationAction:decisionHandler:)"),
-                            "\(name) in \(file.lastPathComponent) leaves the navigation policy to WebKit's default")
+                if !exempt.contains(name), !text.contains("@objc(webView:decidePolicyForNavigationAction:decisionHandler:)") {
+                    leavingPolicy.append((name, file.lastPathComponent))
                 }
             }
         }
-        #expect(conformers == ["NavigationTracker": "NavigationTracker.swift", "ClosedTabNavigationDelegate": "NavigationTracker.swift",
-                               "ProbeSession": "LaunchProbe.swift", "ContentRuleListReportingDelegate": "WriteBlocking.swift"],
-                "\(conformers)")
+        return (files.count, conformers, leavingPolicy)
     }
 
     @Test("control: a web view left to WebKit's default policy hands an address it cannot load to NSWorkspace",

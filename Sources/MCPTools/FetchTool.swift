@@ -174,9 +174,16 @@ public struct FetchTool: ToolRunning {
                 details.append("redirects: the page followed the server's redirect; the final address is in the page block.")
             }
         }
-        if response.stoppedRedirect != nil {
+        switch response.stoppedRedirect?.reason {
+        case .anotherHost:
             details.append("not followed: the server redirected to another host, so Offstage stopped there and the session's cookies "
                 + "went nowhere else. The location is in the page block; fetch it to follow, with that host's cookies.")
+        case .anotherOrigin:
+            details.append("not followed: the server redirected to another scheme or port on the target's host, and the request carried "
+                + "the page's Authorization header, which goes only to the origin the page sent it to, so Offstage stopped there. The "
+                + "location is in the page block; fetch it to follow, with the session's cookies and without that header.")
+        case nil:
+            break
         }
         if response.isBodyCut {
             details.append("cut: the body is longer than the \(request.maximumBodyBytes)-byte limit, so the file holds only its first "

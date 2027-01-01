@@ -268,6 +268,66 @@ def dev_approval(session, action, binary=HELPER):
         return {"error": f"not JSON: {result.stdout[:200]!r}"}
 
 
+def dev_login_offer(session, action, candidate=None, binary=HELPER):
+    """Lists or answers the offer of a moved folder's saved logins for the profile of `session` (ofs-bkw), in a dev-signed
+    app, through `offstage-mcp --dev-login-offer`: `carry` answers as the status menu's Carry Over, `decline` as Not Now,
+    about the candidate named by its folder profile (`candidate`, needed when the offer lists several), and `list` only
+    reads the offer. The helper names the session by its CLAUDE_CODE_SESSION_ID.
+    Returns the app's JSON answer (`offers`, each candidate's `folder` and `profile`; for carry and decline `answered`,
+    `outcome` and, for a carry, `closed_browsers`), or {"error": ...}."""
+    arguments = [str(binary), "--dev-login-offer", action] + ([candidate] if candidate else [])
+    result = subprocess.run(arguments, capture_output=True, text=True, timeout=60, env=clean_environment(session, SCRATCH))
+    if result.returncode != 0 or not result.stdout.strip():
+        return {"error": f"exit {result.returncode}: {result.stderr.strip()}"}
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return {"error": f"not JSON: {result.stdout[:200]!r}"}
+
+
+def dev_notifications(state, binary=HELPER):
+    """Turns the system notifications of the waits on the person off for a test run (off), back on (on), or only reads them
+    (status), in a dev-signed app, through `offstage-mcp --dev-notifications` (ofs-ml8.5). In the app's memory only, so a
+    new app process posts again. Returns the app's JSON answer (`posting`: on, off_for_tests or unavailable;
+    `authorization`, `authorization_requested`, `waits`, the counts, `last_click`, and `changed` for off and on), the
+    app's {"error": ...} refusal, or {"error": ..., "no_answer": true} when no answer came back (the helper failed or timed
+    out, so the app may have applied the change). Never raises."""
+    try:
+        result = subprocess.run([str(binary), "--dev-notifications", state], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        return {"error": f"{type(error).__name__}: {error}", "no_answer": True}
+    if result.returncode != 0 or not result.stdout.strip():
+        return {"error": f"exit {result.returncode}: {result.stderr.strip()}", "no_answer": True}
+    try:
+        answer = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return {"error": f"not JSON: {result.stdout[:200]!r}", "no_answer": True}
+    return answer if isinstance(answer, dict) else {"error": f"not a JSON object: {result.stdout[:200]!r}", "no_answer": True}
+
+
+def dev_notification_click(notification_id, action=None, answer=False, binary=HELPER):
+    """Rehearses a click on the notification of a wait on the person (ofs-ml8.5), in a dev-signed app, through
+    `offstage-mcp --dev-notification-click`: the session's rows come first as for a click and the menu-or-fallback decision
+    is made, but nothing is opened and no person span is held (`person_span` says a real click holds one). Returns the app's JSON answer (`clicked`, and `click` with
+    `id`, `session`, `response`, `rehearsal`, `person_span`, `first_row_session`, `highlight` and `highlight_route`, but no
+    `highlight_result`, since a rehearsal tries no highlight; or `reason`), or {"error": ...}.
+
+    With `action` (ofs-ab4), one of the notification's Options instead: "show-in-menu" is rehearsed as a click (`click`
+    with `action` "show_in_menu"); "allow" (Allow for This Session), "allow-once" or "deny" is decided as the person's
+    answer would be and answers nothing, unless `answer` asks the app to answer the question through the dev approval path
+    (`answer` with `choice`, `approval`, `offered`, `rehearsal`, `person_span`, `answered` and `reason`)."""
+    arguments = ["--dev-notification-click", notification_id]
+    if action is not None:
+        arguments += ["--action", action] + (["--answer"] if answer else [])
+    result = subprocess.run([str(binary), *arguments], capture_output=True, text=True, timeout=60)
+    if result.returncode != 0 or not result.stdout.strip():
+        return {"error": f"exit {result.returncode}: {result.stderr.strip()}"}
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return {"error": f"not JSON: {result.stdout[:200]!r}"}
+
+
 def status_report(windows=True, binary=HELPER):
     """`offstage-mcp status --json [--windows]` as a dict, or None when the app did not answer."""
     arguments = ["status", "--json"] + (["--windows"] if windows else [])

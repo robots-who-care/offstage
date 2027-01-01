@@ -9,7 +9,8 @@ import Foundation
 /// - **Signing in** asks at the first use per site (relying party ID) in each Claude session: Allow Once, Allow for This
 ///   Session (later sign-ins to that site in that session go on without asking, until the session ends) or Deny.
 /// - The question names the site and the action, and for a frame embedded in another site, the frame's origin and the
-///   top-level origin; never an account, a credential ID or any key material.
+///   top-level origin; never an account, a credential ID or any key material. Such a frame's system notification names
+///   the top-level site too and offers no answer, only Show in Menu: the person answers where that line shows.
 /// - Anything but an allow refuses: a denial, the time limit, a pause, the session's end, or a request that names no
 ///   Claude session (a browser the registry no longer knows). The page then gets `NotAllowedError`.
 /// - **A pause refuses every request** before anything else, even a sign-in that Allow for This Session covers. The
@@ -92,6 +93,9 @@ public struct PasskeyPersonApproval: PasskeyApproving {
             let top = ApprovalText.shown(PasskeyCaller.serialized(request.caller.topOrigin), limit: siteLimit)
             detail += " It comes from a frame of \(frame) inside \(top)."
         }
-        return ApprovalRequest(session: session, subject: subject(for: request), prompt: prompt, detail: detail, choices: choices)
+        // A cross-origin frame's question carries the top page's host to its notification, which names it and offers no
+        // answer: the person answers in the menu, where the line above says where the request comes from.
+        return ApprovalRequest(session: session, subject: subject(for: request), prompt: prompt, detail: detail, choices: choices,
+                               site: request.relyingPartyID, topSite: request.caller.isCrossOrigin ? request.caller.topOrigin.host : nil)
     }
 }

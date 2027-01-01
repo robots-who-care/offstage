@@ -269,6 +269,9 @@ public enum PageNotice: Sendable, Equatable {
     /// A page's passkey request waits for the person's approval, or ended (ofs-5uz.34). A request that ends before the
     /// reply replaces its own waiting notice, so each request and each outcome is said once.
     case passkey(PasskeyNotice)
+    /// Offstage made a hidden tab live on its own, in place, because its page needs rendering a hidden tab never does
+    /// (ofs-57v.15).
+    case wentLive(LiveOnDemand)
 }
 
 /// One step of a page's passkey request, for the agent's next reply (ofs-5uz.34). Names the site (the relying party ID) and

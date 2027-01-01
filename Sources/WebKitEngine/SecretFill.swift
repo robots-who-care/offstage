@@ -103,7 +103,7 @@ extension WebKitTab {
         let redactValue: @Sendable (String) -> String = { redact($0.replacingOccurrences(of: text, with: SecretFillBinding.replacement)) }
         do {
             let outcome = try await perform(.fill(.ref(ref), text: text, replacing: true, entry: request.entry), sensitivity: .carriesSecret,
-                                            redact: redactValue, timeout: try left(), attempt: attempt)
+                                            redact: redactValue, timeout: try left(), attempt: attempt, oneTimeCode: request.oneTimeCode)
             return (outcome.resolved(to: resolved), redactValue)
         } catch {
             // A ref that went stale, or a paste WebKit refused, because the frame loaded another document is the binding's

@@ -8,9 +8,14 @@ loopback origin reaches the fixture server; SignInTests (WebKitEngineTests) cove
 fill_totp's cases (ofs-57v.9) run on harness/fixtures/pages/totp-single.html, totp-six-box.html and totp-frame.html on
 localhost, where the fixture provider has the `totp` login: tool-fill-totp (the tool end to end on a single field, the
 login chosen without an id, no code where the provider has none, a code field in a frame), totp-single (one trusted
-keydown and keyup per digit and no paste, and a page that rejects the code) and totp-six-box (a split code typed from the
-first box, reached from another). A submit asks the fixture server (/api/totp-check) whether the code is the `totp` item's
-for this period or a neighbor; the page then goes to <page>?verified=1. With the fixture provider a case checks that, and
+keydown and keyup per digit and no paste, and a page that rejects the code), totp-six-box (a split code typed from the
+first box, reached from another) and totp-stuck (a page that keeps part of the code in a field it will not let be cleared:
+reads go through scrubbed while evaluate stays refused, ofs-fwl). totp-split and totp-split-rejected (ofs-m0j) run on
+totp-split.html, split code entries that submit themselves at the sixth digit: six boxes of a controlled component with
+and without maxlength, keydown-driven boxes, one input under six display boxes and a one-time-code field; accepted with
+no Enter of Offstage's own, rejected (the page empties the boxes: code_rejected, the page's error readable), and a wrong
+code kept in boxes that take a removal only from Backspace (emptied by Backspace keys). A submit asks the fixture server (/api/totp-check)
+whether the code is the `totp` item's for this period or a neighbor; the page then goes to <page>?verified=1. With the fixture provider a case checks that, and
 that no code (this period's or a neighbor's) is in any reply, the helper's trace or log, or the session's spill folder.
 
 The leak gate's forcing cases (ofs-57v.10) drive secrets down the paths a leak could hide in, for harness/leaks.zsh to
@@ -34,6 +39,13 @@ the /api/token GET fetches it again into a file whose token field is redacted, a
 in its query fetches that address again with the token whole and shows it hidden. The token's value is in no reply,
 the helper's trace or log, or the spill folder.
 
+requests-bearer-replay (ofs-5uz.35) loads harness/fixtures/pages/requests-bearer.html, whose script calls /api/whoami
+and /api/bearer-echo with the fixture token in an Authorization header (the test session has no sid cookie, so only the
+header gets a 200). Each GET's detail is fetched again with the page's headers: 200, the block lists Authorization as
+redacted and names it among the replayed headers with X-Fx-Client, never Cookie; the echo's copy of the token in the
+fetched body is redacted. The token's value is in no reply, the helper's trace or log, or the spill folder, for
+harness/leaks.zsh as well.
+
 Each call answers its own question: before a login's first fill in a Claude session the app asks the person (ofs-ml8.8),
 so `sign_in` and `fill_totp` here answer through the dev hook (`offstage-mcp --dev-approval`) while the call runs, as
 the menu's Allow for This Session does. sign-in-first-fill-approval and first-fill-approval-ends check the question
@@ -46,6 +58,24 @@ asks the person (Allow Once, Deny) and is answered Allow Once through the dev ho
 Allow for This Session, Deny) and is answered Allow for This Session, which covers the second; a later Register is denied.
 The test session keeps no logins, so its passkey lives in memory only and never reaches the Keychain: `status --json`
 lists no localhost passkey.
+
+notification-first-fill and notification-passkeys (ofs-ml8.5, ofs-ab4) check the system notification each question makes
+the app post, through the runner's notification opt-out (harness/e2e/notifications.py): while the run holds it, a wait is
+withheld, never posted, and `status --json` lists it (app.notifications.waits) with the text it would have posted, the
+session's menu row title and a body naming what the question approves (the login's title and the site's host, or the
+passkey's site), never the origin's scheme or port, a path, the item id, a username or a password, and the Options its
+kind offers (the menu's answers, then Show in Menu). The wait ends with its question. A click on its notification, and its
+Show in Menu, are rehearsed through `offstage-mcp --dev-notification-click [--action show-in-menu]`: the session's row
+comes first in the menu, the question's Allow item is the one highlighted (ofs-4hx), and the menu-or-fallback choice is
+made, but nothing is shown and no person span is held, so the rehearsal cannot file an activation near the question as
+the person's (`person_span` says a real click holds one). Nothing is posted and the permission is never asked during
+either case.
+
+notification-allow and notification-deny (ofs-ab4) answer a login's first fill from its notification's Options through
+`offstage-mcp --dev-notification-click <id> --action allow|deny`: rehearsed, the question stays; with `--answer`, the
+app answers it through the dev approval path (the one `--dev-approval` uses), and the call fills or is denied as the
+menu's answer would have it. A login offers no Allow Once, the wait ends with the answer, and an answer on the ended wait
+lands nowhere.
 
 The page is harness/fixtures/pages/sign-in.html on both fixture origins: 127.0.0.1, where the fixture provider has two
 logins (login-a, login-b), and localhost, where it has one (totp). A submit posts the two values to the fixture server,
@@ -435,7 +465,8 @@ def tool_fill_totp(ctx):
 
 def totp_single(ctx):
     """A single code field: one trusted keydown and keyup per digit, no paste, then (with submit false) the page is left
-    fill-locked, and a page that rejects the code at the last digit fails as value not accepted with no code anywhere."""
+    fill-locked, and a page that rejects the code at the last digit (emptying the field) fails as value not accepted, says
+    the page rejected the code, and shows its error to a read, with no code anywhere."""
     ensure_fixture_server()
     helper = ctx.helper()
     navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-single.html")
@@ -445,7 +476,7 @@ def totp_single(ctx):
 
     navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-single.html?reject=1")
     rejected = fill_totp(ctx, helper, ref=snapshot_ref(ctx, helper, "Verification code"))
-    ctx.expect(rejected.is_error and rejected.outcome == "fill failed: value not accepted.", f"{rejected.text}")
+    ctx.expect(rejected.is_error and rejected.outcome == f"fill failed: value not accepted. {CODE_REJECTED_SENTENCE}", f"{rejected.text}")
     read = Reply(helper.call("read", {"mode": "text"}, timeout=60))
     ctx.expect(not read.is_error and "fx-rejected" in read.text, f"the page does not show its rejection: {read.text[:300]!r}")
     expect_codes_nowhere(ctx, helper, [typed, rejected, read])
@@ -453,7 +484,7 @@ def totp_single(ctx):
 
 def totp_six_box(ctx):
     """A split code reached from its fourth box: typed from the first, one trusted keydown and keyup per digit, in boxes 0 to
-    5; and a page that rejects it and clears the boxes fails as value not accepted."""
+    5; and a page that rejects it and clears the boxes fails as value not accepted and says the page rejected the code."""
     ensure_fixture_server()
     helper = ctx.helper()
     navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-six-box.html")
@@ -464,8 +495,112 @@ def totp_six_box(ctx):
 
     navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-six-box.html?reject=1")
     rejected = fill_totp(ctx, helper, ref=snapshot_ref(ctx, helper, "Digit 1"))
-    ctx.expect(rejected.is_error and rejected.outcome == "fill failed: value not accepted.", f"{rejected.text}")
+    ctx.expect(rejected.is_error and rejected.outcome == f"fill failed: value not accepted. {CODE_REJECTED_SENTENCE}", f"{rejected.text}")
     expect_codes_nowhere(ctx, helper, [typed, rejected])
+
+
+# fill_totp on split code entries (ofs-m0j): harness/fixtures/pages/totp-split.html.
+
+SPLIT_PAGE = "totp-split.html"
+ACTED_SENTENCE = "The page acted on the code by itself after its last digit, so Offstage sent no submit of its own."
+CODE_REJECTED = "code_rejected: the page did not take the code."
+CODE_REJECTED_SENTENCE = ("The page then emptied the code field by itself and loaded no new page, so it rejected the code (a wrong "
+                          "or expired code, or one already used); the page is left as it is: read it to see what it says, and "
+                          "call fill_totp again for a new code if the page asks for one.")
+# What the page saw, counted in the page (never the keys themselves): the digit keydowns' boxes, the Enter and Backspace
+# keydowns, whether every key was trusted, pastes, submits and the checks' results.
+SPLIT_SEEN = """
+const r = JSON.parse(sessionStorage.getItem('totp-record') || 'null') || { keys: [], pastes: -1, submits: -1, results: [] };
+return { digitBoxes: r.keys.filter(k => /^[0-9]$/.test(k.key)).map(k => k.box),
+         enters: r.keys.filter(k => k.key === 'Enter').length, backspaces: r.keys.filter(k => k.key === 'Backspace').length,
+         trusted: r.keys.every(k => k.isTrusted), pastes: r.pastes, submits: r.submits, results: r.results };
+"""
+
+
+def textbox_refs(ctx, helper):
+    """The refs of the snapshot's text boxes, in order (the split page's boxes have no names of their own but the first)."""
+    reply = Reply(helper.call("read", {"mode": "snapshot"}, timeout=90))
+    refs = re.findall(r'^\s*- textbox(?: "[^"]*")? \[ref=([^\]]+)\]', reply.text, re.MULTILINE)
+    ctx.expect(bool(refs), f"the snapshot lists no textbox with a ref: {reply.text[:600]}")
+    return refs or ["1"]
+
+
+def split_seen(helper):
+    return page_value(helper, SPLIT_SEEN) or {}
+
+
+def totp_split(ctx):
+    """Split code entries that submit themselves at the sixth digit (ofs-m0j), each reached from a box other than the first
+    where it has one: six boxes of a controlled component with maxlength 1, the same with no maxlength (the page keeping one
+    digit per box itself: the pattern fill_totp failed on before, typing one digit and reporting value not accepted), keydown
+    driven boxes, one real input under six display boxes, and a one-time-code field as the control. Each: the code typed
+    from the first box with one trusted key per digit and no paste, the page's own submit answered by the fixture server,
+    no Enter of Offstage's own (the reply says the page acted by itself), the next page loaded, and no code anywhere."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    replies = []
+    for query, box, group in (("kind=react", 3, True), ("kind=react&nomax", 3, True), ("kind=keydown&nomax", 5, True),
+                              ("kind=covered", 0, False), ("kind=single", 0, False)):
+        navigate(ctx, helper, f"{LOCAL_ORIGIN}/{SPLIT_PAGE}?{query}")
+        refs = textbox_refs(ctx, helper)
+        ctx.expect(len(refs) == (6 if group else 1), f"{query}: {len(refs)} text boxes")
+        typed = fill_totp(ctx, helper, ref=refs[min(box, len(refs) - 1)])
+        replies.append(typed)
+        ctx.expect(not typed.is_error and ACTED_SENTENCE in typed.outcome and "The page then loaded a new page." in typed.outcome,
+                   f"{query}: {typed.text}")
+        target = "a one-time-code group of 6 boxes, typed per key from the first box" if group else "a one-time-code field, typed per key"
+        ctx.expect(f"entry: per-key ({target})" in outside(typed), f"{query}: {outside(typed)}")
+        seen = split_seen(helper)
+        ctx.expect(seen.get("digitBoxes") == (list(range(6)) if group else [0] * 6), f"{query}: digit boxes {seen.get('digitBoxes')}")
+        ctx.expect(seen.get("trusted") is True and seen.get("pastes") == 0, f"{query}: {seen}")
+        ctx.expect(seen.get("enters") == 0 and seen.get("submits") == 1, f"{query}: one submit, the page's own: {seen}")
+        if ctx.provider == "fixture":
+            ctx.expect(seen.get("results") == [True], f"{query}: the server did not take the code: {seen.get('results')}")
+            read = Reply(helper.call("read", {"mode": "text"}, timeout=60))
+            replies.append(read)
+            ctx.expect(not read.is_error and "fx-verified" in read.text, f"{query}: {read.text[:300]!r}")
+    expect_codes_nowhere(ctx, helper, replies)
+
+
+def totp_split_rejected(ctx):
+    """Split code entries that reject the code at their own submit (&refuse: wrong after a server round trip, whatever the
+    code) and empty every box: fill_totp types the code once, sends no Enter, and answers code_rejected as an error with
+    the page left as it is, every box empty, the fill lock lifted and the page's error readable. Then a wrong code the page
+    keeps in boxes that take a removal only from Backspace (&keep&strict): the code did not take, and the call empties every
+    box with Backspace keys and lifts the lock. No code anywhere."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    replies = []
+    for query in ("kind=react&nomax&strict&refuse", "kind=keydown&refuse", "kind=covered&refuse", "kind=single&refuse&latency=0"):
+        navigate(ctx, helper, f"{LOCAL_ORIGIN}/{SPLIT_PAGE}?{query}")
+        refs = textbox_refs(ctx, helper)
+        rejected = fill_totp(ctx, helper, ref=refs[-1])
+        replies.append(rejected)
+        ctx.expect(rejected.is_error and CODE_REJECTED_SENTENCE in rejected.outcome, f"{query}: {rejected.text}")
+        ctx.expect(rejected.outcome.startswith(CODE_REJECTED) or rejected.outcome.startswith("fill failed: value not accepted."),
+                   f"{query}: {rejected.outcome}")
+        lifted, held = evaluated(helper, "return [...document.querySelectorAll('#entry input')].map(f => f.value).join('').length")
+        ctx.expect(not lifted.is_error and held == 0, f"{query}: the boxes were not emptied or the lock holds: {lifted.text[:300]}")
+        seen = split_seen(helper)
+        ctx.expect(seen.get("enters") == 0 and seen.get("submits") == 1 and seen.get("results") == [False],
+                   f"{query}: the code went once, by the page's own submit: {seen}")
+        read = Reply(helper.call("read", {"mode": "text"}, timeout=60))
+        replies.append(read)
+        ctx.expect(not read.is_error and "fx-bad-code" in read.text, f"{query}: the page's error does not read: {read.text[:300]!r}")
+        ctx.expect(page_value(helper, "return location.search") == f"?{query}", f"{query}: the page was reloaded")
+
+    query = "kind=react&nomax&strict&keep&refuse"
+    navigate(ctx, helper, f"{LOCAL_ORIGIN}/{SPLIT_PAGE}?{query}")
+    refs = textbox_refs(ctx, helper)
+    kept = fill_totp(ctx, helper, ref=refs[3])
+    replies.append(kept)
+    ctx.expect(not kept.is_error and "The code did not take within the settle time" in kept.outcome, f"{query}: {kept.text}")
+    ctx.expect(f"cleared: the code field (ref {refs[3]}), so the fill lock lifted" in outside(kept), f"{query}: {outside(kept)}")
+    lifted, held = evaluated(helper, "return [...document.querySelectorAll('#entry input')].map(f => f.value).join('').length")
+    ctx.expect(not lifted.is_error and held == 0, f"{query}: the boxes were not emptied or the lock holds: {lifted.text[:300]}")
+    seen = split_seen(helper)
+    ctx.expect(seen.get("backspaces", 0) >= 6 and seen.get("trusted") is True, f"{query}: not emptied with Backspace keys: {seen}")
+    expect_codes_nowhere(ctx, helper, replies)
 
 
 # The leak gate's forcing cases (ofs-57v.10). Each drives a secret down a path a leak could hide in and checks the replies,
@@ -717,6 +852,48 @@ def requests_token_nowhere(ctx):
     ctx.record(token_scan="done", spill_files_checked=spilled)
 
 
+def requests_bearer_replay(ctx):
+    """The requests tool's header replay (ofs-5uz.35): requests-bearer.html calls /api/whoami and /api/bearer-echo with
+    the fixture token in an Authorization header set by its script. Each detail sends the GET again with the page's
+    headers and gets 200 (without the header, whoami answers this cookie-less session 401); the block shows Authorization
+    redacted, the replayed line names it and X-Fx-Client, and no Cookie; the echo's copy of the token is redacted. The token
+    is in no reply, the helper's trace or log, or the spill folder."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    token = fixture_server().TOKEN
+    replies = [navigate(ctx, helper, f"{ORIGIN}/requests-bearer.html")]
+    deadline = time.monotonic() + 20
+    while True:
+        listed = Reply(helper.call("requests", {"since": "all"}, timeout=60))
+        lines = [line for line in listed.text.splitlines() if re.match(r"#\d+ ", line)]
+        called = [line for line in lines if re.match(r"#\d+ GET 200 fetch .*/api/(whoami|bearer-echo)\?step=bearer$", line)]
+        if len(called) == 2 or listed.is_error or time.monotonic() > deadline:
+            break
+        time.sleep(0.25)
+    replies.append(listed)
+    ctx.expect(len(called) == 2 and not listed.is_error, f"the page's two bearer calls did not both answer 200: {listed.text[:1200]!r}")
+
+    for line in called:
+        number = int(line[1:].split(" ", 1)[0])
+        detail = Reply(helper.call("requests", {"detail": number}, timeout=60))
+        replies.append(detail)
+        ctx.expect(not detail.is_error and " fetched again with GET: status 200" in detail.outcome,
+                   f"detail #{number} was not answered 200 with the page's headers: {detail.text[:800]!r}")
+        lower = detail.text.lower()
+        replayed = next((row for row in lower.splitlines() if row.startswith("replayed: ")), "")
+        ctx.expect("authorization (redacted)" in replayed and "x-fx-client" in replayed and "cookie" not in replayed,
+                   f"detail #{number}'s replayed line: {replayed!r}")
+        ctx.expect("\n  authorization: [redacted]\n" in lower and "\n  x-fx-client: fx-requests-bearer\n" in lower,
+                   f"detail #{number}'s request headers: {detail.text[:1200]!r}")
+    ctx.expect("seen credentials: [redacted]; client: fx-requests-bearer" in replies[-1].text,
+               f"want the echoed token redacted: {replies[-1].text[:1200]!r}")
+    replies.append(Reply(helper.call("requests", {"since": "all"}, timeout=60)))
+
+    spilled = expect_nowhere(ctx, helper, replies, re.compile(re.escape(token)), "the fixture token")
+    ctx.expect(spilled >= 2, f"want both details' bodies in the spill folder, found {spilled} files")
+    ctx.record(token_scan="done", spill_files_checked=spilled)
+
+
 # The person's approval of a login's first fill in each Claude session (ofs-ml8.8).
 
 SIGN_IN_DETAIL = "An agent wants to sign in with it. It never sees the password."
@@ -935,6 +1112,272 @@ def first_fill_approval_ends(ctx):
     expect_passwords_nowhere(ctx, helper, [listed, allowed, ended, gone, forgotten])
 
 
+# The system notifications of the waits on the person (ofs-ml8.5), through the runner's opt-out.
+
+# The Options each question's notification offers (ofs-ab4): the menu's answers, then Show in Menu.
+NOTIFICATION_ACTIONS = {
+    "login_approval": ["Allow for This Session", "Deny", "Show in Menu"],
+    "passkey_creation": ["Allow Once", "Deny", "Show in Menu"],
+    "passkey_sign_in": ["Allow Once", "Allow for This Session", "Deny", "Show in Menu"],
+}
+# The answer whose menu item a click highlights (ofs-4hx): Allow for This Session, or Allow Once without it.
+NOTIFICATION_HIGHLIGHTS = {"login_approval": "allow_for_session", "passkey_creation": "allow_once", "passkey_sign_in": "allow_for_session"}
+CLICK_RESPONSES = ("status_menu", "fallback_window", "bring_forward", "menu_already_open")
+HIGHLIGHT_ROUTES = ("menu_highlight", "rows_first")
+
+
+def login_body(title):
+    """A login's first-fill notification body (ofs-ab4): the login's title and the fixture origin's host, no scheme or port."""
+    return f"Use \u201c{title}\u201d on {ORIGIN.split('//')[-1].rsplit(':', 1)[0]}?"
+
+
+def notifications_status(ctx):
+    """`status --json`'s app.notifications; fails the case when the app reports none."""
+    report = ctx.scenarios.status_report(windows=False) or {}
+    notifications = (report.get("app") or {}).get("notifications")
+    ctx.expect(isinstance(notifications, dict), f"status --json has no notifications object: {notifications}")
+    return notifications
+
+
+def notification_wait(ctx, notification_id, present=True, timeout=5):
+    """Polls `status --json` until the wait `notification_id` is listed (or, with present False, gone); returns (wait or
+    None, the notifications object)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        notifications = notifications_status(ctx)
+        wait = next((w for w in notifications.get("waits") or [] if w.get("id") == notification_id), None)
+        if (wait is not None) == present or time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
+    ctx.expect((wait is not None) == present,
+               f"the notification {notification_id} is {'not listed' if present else 'still listed'}: {notifications}")
+    return wait, notifications
+
+
+def expect_withheld_wait(ctx, wait, session, kind, title, body, hidden):
+    """A wait of `session` withheld by the opt-out: its kind, its text (`title`, the row's, and `body`, which names what the
+    question approves), the Options its kind offers, and none of `hidden` in the text."""
+    ctx.expect(wait.get("session") == session, f"the wait names session {wait.get('session')!r}, not {session!r}")
+    ctx.expect(wait.get("kind") == kind, f"the wait's kind is {wait.get('kind')!r}, wanted {kind!r}")
+    ctx.expect(wait.get("state") == "withheld_for_tests", f"the wait is {wait.get('state')!r} during a test run, not withheld")
+    ctx.expect(wait.get("title") == title, f"the notification's title is {wait.get('title')!r}, wanted the row's {title!r}")
+    ctx.expect(wait.get("body") == body, f"the notification's body is {wait.get('body')!r}, wanted {body!r}")
+    ctx.expect(wait.get("actions") == NOTIFICATION_ACTIONS[kind], f"the notification's Options are {wait.get('actions')!r}")
+    shown = f"{wait.get('title')}\n{wait.get('body')}"
+    leaked = [value for value in hidden if value and value in shown]
+    ctx.expect(not leaked and "http" not in shown, f"the notification names {leaked or 'an address'}: {shown!r}")
+
+
+def expect_rehearsed_click(ctx, notification_id, session, kind, action=None):
+    """Rehearses a click on `notification_id` (or, with `action` "show-in-menu", its Show in Menu): `session`'s row comes
+    first, the question's Allow item is the one to highlight, nothing is shown and no span is held; the answer says a real
+    click holds the person's span."""
+    answer = ctx.scenarios.dev_notification_click(notification_id, action=action)
+    click = answer.get("click") or {}
+    ctx.record(**{"notification_click" if action is None else "notification_show_in_menu": click})
+    ctx.expect(click.get("action") == (None if action is None else "show_in_menu"), f"the click's action is {click.get('action')!r}")
+    ctx.expect(click.get("highlight") == NOTIFICATION_HIGHLIGHTS[kind], f"the click highlights {click.get('highlight')!r}")
+    route = click.get("highlight_route")
+    ctx.expect(route in HIGHLIGHT_ROUTES and (route == "rows_first" or click.get("response") == "status_menu"),
+               f"the highlight's route is {route!r} for a {click.get('response')!r} response")
+    ctx.expect(click.get("highlight_result") is None, f"a rehearsal tried the highlight: {click}")
+    ctx.expect(answer.get("clicked") is True, f"the simulated click did not land: {answer}")
+    ctx.expect(click.get("id") == notification_id and click.get("session") == session, f"the click names {click}")
+    ctx.expect(click.get("rehearsal") is True, f"the dev hook's click was not a rehearsal: {click}")
+    ctx.expect(click.get("person_span") is True, f"a real click would not hold the person's span: {click}")
+    ctx.expect(click.get("response") in CLICK_RESPONSES, f"the click's response is {click.get('response')!r}")
+    ctx.expect(click.get("first_row_session") == session, f"the menu's first row is {click.get('first_row_session')!r}, not the session's")
+
+
+def expect_rehearsed_answer(ctx, notification_id, session, approval_id, action, choice, answering, offered=True):
+    """Chooses `action` in `notification_id`'s Options through the dev hook: rehearsed (the question stays) or, with
+    `answering`, answered through the dev approval path. Returns the answer object."""
+    reply = ctx.scenarios.dev_notification_click(notification_id, action=action, answer=answering)
+    answer = reply.get("answer") or {}
+    ctx.record(**{f"notification_answer_{action}{'_answered' if answering else ''}": answer})
+    ctx.expect(reply.get("clicked") is True, f"the simulated answer did not land: {reply}")
+    ctx.expect(answer.get("id") == notification_id and answer.get("session") == session and answer.get("approval") == approval_id,
+               f"the answer names {answer}")
+    ctx.expect(answer.get("choice") == choice and answer.get("rehearsal") is True, f"{answer}")
+    ctx.expect(answer.get("offered") is offered, f"the notification {'does not offer' if offered else 'offers'} {choice}: {answer}")
+    if offered:
+        ctx.expect(answer.get("reason") is None and answer.get("person_span") is True, f"a real answer would not run in the person's span: {answer}")
+        ctx.expect(answer.get("answered") is answering, f"answered is {answer.get('answered')!r}, wanted {answering}: {answer}")
+    else:
+        ctx.expect(answer.get("answered") is False and answer.get("reason") == "the notification does not offer that answer", f"{answer}")
+    return answer
+
+
+def expect_nothing_posted(ctx, before, after):
+    """Across the case: nothing posted, the permission not asked, the opt-out still on."""
+    for key in ("posted", "authorization_requested", "authorization"):
+        ctx.expect(after.get(key) == before.get(key), f"notifications' {key} changed during the case: {before.get(key)} -> {after.get(key)}")
+    ctx.expect(after.get("posting") == "off_for_tests", f"notifications are {after.get('posting')!r} during a test run")
+
+
+def notification_first_fill(ctx):
+    """ofs-ml8.5, ofs-ab4, ofs-4hx: a login's first fill waits on the person, and the wait is one notification: while the
+    runner's opt-out holds it is withheld, and `status --json` lists it with the session's row title and a body naming the
+    login's title and the site's host ("Use “<title>” on 127.0.0.1?"), never the origin's scheme or port, the item id, a
+    username or a password, with the Options Allow for This Session, Deny and Show in Menu. A rehearsed click and a
+    rehearsed Show in Menu bring the session's row first with its Allow for This Session item the one to highlight, show
+    nothing and hold no span. Deny ends the question and the wait, and a click on the ended wait lands nowhere. Nothing is
+    posted, the permission is never asked, and the app is never activated."""
+    ensure_fixture_server()
+    before = ctx.scenarios.status_report(windows=False)["app"]["counters"]
+    notified = notifications_status(ctx)
+    ctx.expect(notified.get("posting") == "off_for_tests", f"the runner's opt-out is not in place: {notified}")
+    helper = first_fill_helper(ctx)
+    navigate(ctx, helper, f"{ORIGIN}/{PAGE}")
+    listed, _ = answered_call(ctx, helper, "sign_in", {}, SIGN_IN_TIMEOUT, answer="deny")
+    titles = candidate_titles(listed)
+    ctx.expect(len(titles) == 2, f"{listed.text}")
+    item, title = next(iter(titles.items()))
+
+    thread, box = call_in_thread(helper, "sign_in", {"item": item}, SIGN_IN_TIMEOUT)
+    try:
+        pending = wait_for_question(ctx, helper.session)
+        notification_id = f"offstage.approval.{pending[0]['id']}"
+        row, _, _ = menu_row(ctx, helper.session, lambda row: bool(row.get("approvals")))
+        wait, during = notification_wait(ctx, notification_id)
+        ctx.record(notification_wait=wait)
+        hidden = [ORIGIN, ORIGIN.split("//")[-1], item] + fixture_passwords(ctx) + fixture_usernames(ctx)
+        body = login_body(title) if len(title) <= 60 else wait.get("body")
+        expect_withheld_wait(ctx, wait, helper.session, "login_approval", row.get("title"), body, hidden)
+        ctx.expect(during.get("withheld_for_tests", 0) > notified.get("withheld_for_tests", 0), f"the wait was not counted: {during}")
+        expect_rehearsed_click(ctx, notification_id, helper.session, "login_approval")
+        expect_rehearsed_click(ctx, notification_id, helper.session, "login_approval", action="show-in-menu")
+    finally:
+        answered = ctx.scenarios.dev_approval(helper.session, "deny")
+    ctx.expect(answered.get("answered") is True, f"{answered}")
+    denied = joined_reply(ctx, thread, box)
+    ctx.expect(denied.is_error and denied.outcome.startswith("denied: "), f"{denied.text}")
+
+    _, after = notification_wait(ctx, notification_id, present=False)
+    missed = ctx.scenarios.dev_notification_click(notification_id)
+    ctx.expect(missed.get("clicked") is False, f"a click on an ended wait landed: {missed}")
+    expect_nothing_posted(ctx, notified, after)
+    ctx.expect(after.get("clicks", 0) == notified.get("clicks", 0) + 2, f"clicks went {notified.get('clicks')} -> {after.get('clicks')}")
+    counters = ctx.scenarios.status_report(windows=False)["app"]["counters"]
+    for key in ("activations", "frontmost_changes"):
+        ctx.expect(counters.get(key) == before.get(key), f"{key} changed during the case: {before.get(key)} -> {counters.get(key)}")
+    expect_passwords_nowhere(ctx, helper, [listed, denied])
+
+
+def notification_passkeys(ctx):
+    """ofs-ml8.5, ofs-ab4: a passkey's creation and its sign-in each wait on the person, and each wait is one notification,
+    withheld while the runner's opt-out holds, whose body is the menu's question naming the site ("Create a passkey for
+    localhost?", "Sign in to localhost with the agent's passkey?"), never the origin's scheme or port, with the Options its
+    menu question offers. Each ends with its answer; a rehearsed click on each brings the session's row first with its
+    Allow item the one to highlight. Nothing is posted and the permission is never asked."""
+    ensure_fixture_server()
+    notified = notifications_status(ctx)
+    ctx.expect(notified.get("posting") == "off_for_tests", f"the runner's opt-out is not in place: {notified}")
+    helper = first_fill_helper(ctx)
+    navigate(ctx, helper, f"{LOCAL_ORIGIN}/{PASSKEY_PAGE}")
+    hidden = [LOCAL_ORIGIN, LOCAL_ORIGIN.split("//")[-1]]
+
+    for button, kind, answer, wanted, body in (("Register", "passkey_creation", "allow-once", "fx-registered", CREATE_PROMPT),
+                                               ("Sign in", "passkey_sign_in", "deny", "fx-error NotAllowedError", SIGN_IN_PROMPT)):
+        thread, box = call_in_thread(helper, "click", {"role": "button", "name": button}, 60)
+        try:
+            pending = wait_for_question(ctx, helper.session)
+            notification_id = f"offstage.approval.{pending[0]['id']}"
+            row, _, _ = menu_row(ctx, helper.session, lambda row: bool(row.get("approvals")))
+            wait, _ = notification_wait(ctx, notification_id)
+            ctx.record(**{f"notification_wait_{kind}": wait})
+            expect_withheld_wait(ctx, wait, helper.session, kind, row.get("title"), body, hidden)
+            expect_rehearsed_click(ctx, notification_id, helper.session, kind)
+        finally:
+            answered = ctx.scenarios.dev_approval(helper.session, answer)
+        ctx.expect(answered.get("answered") is True, f"{button}: the dev hook did not answer {answer}: {answered}")
+        clicked = joined_reply(ctx, thread, box)
+        ctx.expect(not clicked.is_error, f"{button}: {clicked.text}")
+        reply = Reply(helper.call("wait", {"text": wanted, "timeoutMs": 15000}, timeout=60))
+        ctx.expect(not reply.is_error, f"{button}: the page never said {wanted!r}: {reply.text}")
+        notification_wait(ctx, notification_id, present=False)
+
+    expect_nothing_posted(ctx, notified, notifications_status(ctx))
+
+
+def notification_answer_case(ctx, action, choice):
+    """A login's first fill answered from its notification's Options (ofs-ab4): the answer rehearsed first leaves the
+    question waiting, an answer the login does not offer (Allow Once) is refused, and the answer given through the dev hook
+    ends the question and the wait as the menu's answer does. Returns (helper, item, title, the call's reply, the listing's
+    reply)."""
+    ensure_fixture_server()
+    before = ctx.scenarios.status_report(windows=False)["app"]["counters"]
+    notified = notifications_status(ctx)
+    ctx.expect(notified.get("posting") == "off_for_tests", f"the runner's opt-out is not in place: {notified}")
+    helper = first_fill_helper(ctx)
+    navigate(ctx, helper, f"{ORIGIN}/{PAGE}")
+    listed, _ = answered_call(ctx, helper, "sign_in", {}, SIGN_IN_TIMEOUT, answer="deny")
+    titles = candidate_titles(listed)
+    ctx.expect(len(titles) == 2, f"{listed.text}")
+    item, title = next(iter(titles.items()))
+
+    thread, box = call_in_thread(helper, "sign_in", {"item": item}, SIGN_IN_TIMEOUT)
+    answered = {}
+    try:
+        pending = wait_for_question(ctx, helper.session)
+        approval_id = pending[0]["id"]
+        notification_id = f"offstage.approval.{approval_id}"
+        wait, _ = notification_wait(ctx, notification_id)
+        ctx.expect(wait.get("actions") == NOTIFICATION_ACTIONS["login_approval"], f"the notification's Options are {wait.get('actions')!r}")
+        expect_rehearsed_answer(ctx, notification_id, helper.session, approval_id, action, choice, answering=False)
+        still = ctx.scenarios.dev_approval(helper.session, "list")
+        ctx.expect([q.get("id") for q in still.get("pending") or []] == [approval_id], f"a rehearsal answered the question: {still}")
+        expect_rehearsed_answer(ctx, notification_id, helper.session, approval_id, "allow-once", "allow_once", answering=False,
+                                offered=False)
+        answered = expect_rehearsed_answer(ctx, notification_id, helper.session, approval_id, action, choice, answering=True)
+    finally:
+        if not answered.get("answered"):
+            ctx.scenarios.dev_approval(helper.session, "deny")
+    reply = joined_reply(ctx, thread, box)
+
+    _, after = notification_wait(ctx, notification_id, present=False)
+    last = after.get("last_answer") or {}
+    ctx.expect(last.get("id") == notification_id and last.get("answered") is True,
+               f"status's last answer disagrees with the hook's answered reply: {last}")
+    late = ctx.scenarios.dev_notification_click(notification_id, action=action, answer=True)
+    ctx.expect(late.get("clicked") is False, f"an answer on an ended wait landed: {late}")
+    expect_nothing_posted(ctx, notified, after)
+    ctx.expect(after.get("answers", 0) == notified.get("answers", 0) + 3, f"answers went {notified.get('answers')} -> {after.get('answers')}")
+    counters = ctx.scenarios.status_report(windows=False)["app"]["counters"]
+    for key in ("activations", "frontmost_changes"):
+        ctx.expect(counters.get(key) == before.get(key), f"{key} changed during the case: {before.get(key)} -> {counters.get(key)}")
+    return helper, item, title, reply, listed
+
+
+def notification_allow(ctx):
+    """ofs-ab4: a login's first fill allowed from its notification's Allow for This Session (the dev hook's simulated
+    action, answering through the dev approval path): rehearsed, the question stays; answered, sign_in fills the login and
+    the allow covers the session's next fill without asking, as the menu's Allow for This Session does. Allow Once is not
+    offered for a login. The wait ends with the answer, a late answer lands nowhere, nothing is posted, and the app is never
+    activated."""
+    helper, item, _, signed, listed = notification_answer_case(ctx, "allow", "allow_for_session")
+    ctx.expect(not signed.is_error and "The page then loaded a new page." in signed.outcome, f"{signed.text}")
+    ctx.expect("approval: the person allowed this login for this Claude session" in outside(signed), f"{outside(signed)}")
+    expect_item(ctx, signed, item)
+    navigate(ctx, helper, f"{ORIGIN}/{PAGE}")
+    again, asked = answered_call(ctx, helper, "sign_in", {"item": item}, SIGN_IN_TIMEOUT, answer="deny")
+    ctx.expect(not again.is_error and not asked, f"the login allowed from the notification asked again: {asked}: {again.text}")
+    expect_passwords_nowhere(ctx, helper, [listed, signed, again])
+
+
+def notification_deny(ctx):
+    """ofs-ab4: a login's first fill denied from its notification's Deny (the dev hook's simulated action, answering
+    through the dev approval path): rehearsed, the question stays; answered, sign_in fails as denied with nothing typed,
+    as the menu's Deny does. The wait ends with the answer, a late answer lands nowhere, nothing is posted, and the app is
+    never activated."""
+    helper, _, title, denied, listed = notification_answer_case(ctx, "deny", "deny")
+    ctx.expect(denied.is_error and denied.outcome.startswith(f'denied: the person denied the use of the saved login "{quoted(title)}"'),
+               f"{denied.text}")
+    events, submits = field_events(helper)
+    ctx.expect(events == 0 and submits == 0, f"a denied sign-in typed into the page: {events} field events, {submits} submits")
+    expect_passwords_nowhere(ctx, helper, [listed, denied])
+
+
 PASSKEY_PAGE = "passkey.html"
 CREATE_PROMPT = "Create a passkey for localhost?"
 SIGN_IN_PROMPT = "Sign in to localhost with the agent's passkey?"
@@ -1010,6 +1453,41 @@ def passkey_register_sign_in(ctx):
         ctx.expect(after.get(key) == before.get(key), f"{key} changed during the case: {before.get(key)} -> {after.get(key)}")
 
 
+def totp_stuck(ctx):
+    """A page that rejects the code at the last digit, keeps its first three digits in the field, echoes them in its error and
+    will not let the field be cleared (ofs-fwl): fill_totp fails as value not accepted and cannot clear the field, so the fill
+    lock holds, but reads go through: the text and snapshot reads show the error with the echoed digits scrubbed and no run
+    of any code, while evaluate stays refused with the lock's own words. Loading the page again lifts the lock."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-single.html?stuck=1")
+    typed = fill_totp(ctx, helper, ref=snapshot_ref(ctx, helper, "Verification code"))
+    ctx.expect(typed.is_error and typed.outcome == "fill failed: value not accepted.", f"{typed.text}")
+    ctx.expect(any("read goes through, with the field and the code left out" in line for line in outside(typed)), f"{outside(typed)}")
+    text = Reply(helper.call("read", {"mode": "text"}, timeout=60))
+    ctx.expect(not text.is_error and "fx-code-stuck: [redacted] is not a whole code" in text.text,
+               f"the read does not show the page's error, scrubbed: {text.text[:400]!r}")
+    snapshot = Reply(helper.call("read", {"mode": "snapshot"}, timeout=90))
+    ctx.expect(not snapshot.is_error and '"Verification code"' in snapshot.text, f"{snapshot.text[:400]!r}")
+    refused = Reply(helper.call("evaluate", {"script": "return document.getElementById('code').value", "world": "page"}, timeout=60))
+    ctx.expect(refused.is_error and refused.text.startswith("fill-locked: a field on tab ")
+               and "still holds part of a one-time code" in refused.text, f"{refused.text}")
+    replies = [typed, text, snapshot, refused]
+    expect_codes_nowhere(ctx, helper, replies)
+    # No run of three digits of any code in the page text the reads returned (the address line holds the port, refs hold
+    # node ids, so both are left out).
+    for code in fixture_codes(ctx):
+        runs = {code[start:start + 3] for start in range(len(code) - 2)}
+        for index, reply in enumerate(replies[1:3]):
+            lines = reply.text.splitlines()
+            inside = lines[lines.index(MARKER_OPEN) + 1:] if MARKER_OPEN in lines else []
+            page = "\n".join(re.sub(r"\[[^\]]*\]", "", line) for line in inside if not line.startswith("url:"))
+            ctx.expect(not any(run in page for run in runs), f"read {index + 1} holds a run of a one-time code's digits")
+    navigate(ctx, helper, f"{LOCAL_ORIGIN}/totp-single.html")
+    lifted, value = evaluated(helper, "return window.__totp.submits")
+    ctx.expect(not lifted.is_error and value == 0, f"the page loaded again is still fill-locked: {lifted.text[:300]}")
+
+
 CASES = {
     "tool-sign-in": tool_sign_in,
     "sign-in-match": sign_in_match,
@@ -1021,6 +1499,10 @@ CASES = {
     "tool-fill-totp": tool_fill_totp,
     "totp-single": totp_single,
     "totp-six-box": totp_six_box,
+    "totp-stuck": totp_stuck,
+    # fill_totp on split code entries (ofs-m0j).
+    "totp-split": totp_split,
+    "totp-split-rejected": totp_split_rejected,
     # The leak gate's forcing cases (ofs-57v.10).
     "sign-in-password-retry": sign_in_password_retry,
     "totp-invalid-key-press": totp_invalid_key_press,
@@ -1029,11 +1511,19 @@ CASES = {
     "fetch-session-cookie-nowhere": fetch_session_cookie_nowhere,
     # The requests tool on the fixture token (ofs-xqd.3).
     "requests-token-nowhere": requests_token_nowhere,
+    # The requests tool's header replay, Authorization included (ofs-5uz.35).
+    "requests-bearer-replay": requests_bearer_replay,
     # The person's approval of a login's first fill (ofs-ml8.8).
     "sign-in-first-fill-approval": sign_in_first_fill_approval,
     "first-fill-approval-ends": first_fill_approval_ends,
     # Agent-owned passkeys with the person's approval (ofs-0y0.19).
     "passkey-register-sign-in": passkey_register_sign_in,
+    # The system notification of each wait on the person (ofs-ml8.5).
+    "notification-first-fill": notification_first_fill,
+    "notification-passkeys": notification_passkeys,
+    # Allow and Deny from a notification's Options (ofs-ab4).
+    "notification-allow": notification_allow,
+    "notification-deny": notification_deny,
 }
 
 # How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
@@ -1048,13 +1538,26 @@ SCOPES = {
     "tool-fill-totp": "session-local",
     "totp-single": "session-local",
     "totp-six-box": "session-local",
+    "totp-stuck": "session-local",
+    "totp-split": "session-local",
+    "totp-split-rejected": "session-local",
     "sign-in-password-retry": "app-global: looks in the app's log for the dev fault's line, which names no session",
     "totp-invalid-key-press": "app-global: looks in the app's log for the dev fault's line, which names no session",
     "session-cookie-nowhere": "session-local",
     "fetch-session-cookie-nowhere": "session-local",
     "requests-token-nowhere": "session-local",
+    "requests-bearer-replay": "session-local",
     "sign-in-first-fill-approval": ("app-global: reads the menu bar icon and compares the app's activation and frontmost "
                                     "counters before and after"),
     "first-fill-approval-ends": "app-global: pauses every session of the app and ends a session",
     "passkey-register-sign-in": "app-global: compares the app's counters before and after and reads the app's passkey listing",
+    "notification-first-fill": ("app-global: reads the app's notification counts before and after, rehearses a click that puts "
+                                "the session's rows first in the app's menu, and compares the app's activation and frontmost "
+                                "counters"),
+    "notification-passkeys": ("app-global: reads the app's notification counts before and after and rehearses a click that "
+                              "puts the session's rows first in the app's menu"),
+    "notification-allow": ("app-global: reads the app's notification and answer counts before and after and compares the "
+                           "app's activation and frontmost counters"),
+    "notification-deny": ("app-global: reads the app's notification and answer counts before and after and compares the "
+                          "app's activation and frontmost counters"),
 }

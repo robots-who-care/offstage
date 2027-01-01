@@ -21,8 +21,13 @@ final class StandInPresenter: PersonWindowPresenting {
     var isMenuOpen: Bool { menuClose != nil }
     var scheduledCount: Int { scheduled.count }
 
-    func openStatusMenu(deadline: Duration, opened: @escaping @MainActor (Bool) -> Void, closed: @escaping @MainActor () -> Void) {
+    /// The item each menu opening was asked to highlight, in order (ofs-4hx).
+    private(set) var highlights: [NSUserInterfaceItemIdentifier?] = []
+
+    func openStatusMenu(deadline: Duration, highlighting: NSUserInterfaceItemIdentifier?, opened: @escaping @MainActor (Bool) -> Void,
+                        closed: @escaping @MainActor () -> Void) {
         menuOpenings += 1
+        highlights.append(highlighting)
         switch menuBehavior {
         case .opens:
             menuClose = closed

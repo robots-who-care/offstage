@@ -1,12 +1,13 @@
+import Credentials
 import Foundation
 import OffstageEngine
 import SPIGuard
 import WebKit
 
 /// One request as a tab saw it, from the guarded resource-load observer: what settle counts, and what the
-/// requests tool (ofs-xqd.3) lists. No bodies, and no header but `Accept`. The full URL is kept in memory for that tool,
-/// whose replies pass the response contract's redaction; anything written to a log uses `loggableURL`, which drops the
-/// query, fragment and credentials.
+/// requests tool (ofs-xqd.3) lists. No bodies. The full URL and the request's headers (no cookie; ofs-5uz.35) are kept in
+/// memory for that tool, whose replies pass the response contract's redaction and never show a secret header's value;
+/// anything written to a log uses `loggableURL`, which drops the query, fragment and credentials, and never a header.
 struct RequestRecord: Sendable, Equatable {
     /// How a request stopped being open.
     enum End: String, Sendable, Equatable {
@@ -49,6 +50,13 @@ struct RequestRecord: Sendable, Equatable {
     var documentNumber: Int? = nil
     /// The `Accept` header it was sent with.
     var accept: String? = nil
+    /// The headers it was sent with (`RequestHeaders.kept`): memory only, never logged. Nil when none are held: a record made
+    /// from a completion with no start, or one whose headers the tracker dropped (`headersDropped`).
+    var headers: [RequestHeader]? = nil
+    /// More headers came than `RequestHeaders`' limits keep.
+    var headersCut = false
+    /// Dropped by `ResourceLoadTracker.dropHeaders`: the main frame went to another site, or the tab closed.
+    var headersDropped = false
     /// Server redirects followed (`network.resource-load-redirects`), and the last one's status and target.
     var redirectCount = 0
     var lastRedirectStatus: Int? = nil
@@ -109,6 +117,11 @@ struct RequestRecord: Sendable, Equatable {
 /// number too, and the tool's mark is a number (`mark`); `requestLog(at:)` gives every record held. The tracker also
 /// notes which requests Offstage's own page-route fetch sent (`expectOwnFetch`) and which went out while a fill lock
 /// blocked the page (`fillLockHeld`).
+///
+/// Each record keeps the headers its request was sent with (ofs-5uz.35), in memory only, for the tool's GET re-fetch. They
+/// go with the record (the bounds above), and sooner: when the main frame commits a document of another site (scheme and
+/// registrable domain, `site(of:)`) every record but the new document's drops them, and when the tab closes every record
+/// does (`dropHeaders`). A session's end closes its tabs.
 @MainActor
 final class ResourceLoadTracker {
     static let maximumOpenRecords = 2048
@@ -169,6 +182,10 @@ final class ResourceLoadTracker {
     private var lastDocumentNumber = 0
     /// Offstage's own page-route fetches in flight, by token: `"<METHOD> <address>"`.
     private var ownFetches: [UUID: String] = [:]
+    /// The site of the document the main frame committed last (`site(of:)`), once one committed: a commit of another site
+    /// drops the older records' headers.
+    private var committedSite: String?
+    private var hasCommitted = false
     /// Whether a frame's document load (any frame but the main one, or one whose frame the observer does not name) was a
     /// POST since the tracker was attached to its current view. A history item keeps its frames' form data, and a restored
     /// `interactionState` sent a frame's form again (measured in `HostingSwitchTests`), so the hosting switch never
@@ -232,6 +249,9 @@ final class ResourceLoadTracker {
                                        isFromCache: event.isFromCache, isEventStream: event.isEventStream,
                                        documentID: event.documentID, isMainFrame: event.isMainFrame)
             record.accept = event.accept
+            let kept = RequestHeaders.kept(event.requestHeaders.map { ($0.name, $0.value) })
+            record.headers = kept.headers
+            record.headersCut = kept.cut
             if event.kind == .document, event.isMainFrame == true {
                 pendingMainDocument = (event.loadIdentifier, event.documentID, event.method)
             } else if event.kind == .document, event.method.uppercased() == "POST" {
@@ -286,9 +306,10 @@ final class ResourceLoadTracker {
         onChange?()
     }
 
-    /// The main frame committed a new document: the old page's open requests end; the committed document's own
-    /// load and its early loads stay open (see the type's notes).
-    func mainFrameCommitted() {
+    /// The main frame committed a new document, at `url` when known: the old page's open requests end; the committed
+    /// document's own load and its early loads stay open (see the type's notes). A document of another site than the last
+    /// one drops the headers of every record but those.
+    func mainFrameCommitted(url: URL? = nil) {
         var spared: Set<UInt64> = []
         documentBegan = now()
         committedDocumentLoad = nil
@@ -303,8 +324,38 @@ final class ResourceLoadTracker {
                 for record in open.values where record.documentID == document { spared.insert(record.id) }
             }
         }
+        let site = Self.site(of: url)
+        if hasCommitted, site != committedSite {
+            // The committed document's own records keep theirs, open or already finished (a small page's load can end
+            // before its commit reaches the app): its document load, and its loads when the observer names documents.
+            let load = pendingMainDocument?.id, document = pendingMainDocument?.document
+            dropHeaders { record in record.id == load || (document != nil && record.documentID == document) }
+        }
+        hasCommitted = true
+        committedSite = site
         pendingMainDocument = nil
         closeAll(as: .mainFrameCommitted, sparing: spared)
+    }
+
+    /// Drops the headers every record holds, but those `spared` keeps (ofs-5uz.35): the main frame went to another site, or
+    /// the tab is closing.
+    func dropHeaders(sparing spared: (RequestRecord) -> Bool = { _ in false }) {
+        func drop(_ record: inout RequestRecord) {
+            guard record.headers != nil, !spared(record) else { return }
+            record.headers = nil
+            record.headersDropped = true
+        }
+        for index in finished.indices { drop(&finished[index]) }
+        for id in open.keys { drop(&open[id]!) }
+    }
+
+    /// A document's site, for dropping headers: its scheme and registrable domain (its host when it has none, such as an IP
+    /// address or `localhost`), lowercased; nil for an address with no host (`about:blank`, `data:`).
+    static func site(of url: URL?) -> String? {
+        guard let url, let scheme = url.scheme?.lowercased(), let host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty else {
+            return nil
+        }
+        return scheme + "://" + (PublicSuffixList.bundled.registrableDomain(of: host) ?? host)
     }
 
     /// The main frame stopped loading: the committed document's own load has ended, whether or not WebKit said so.
@@ -340,7 +391,9 @@ final class ResourceLoadTracker {
                           fromCache: record.isFromCache, document: record.documentNumber, isMainFrame: record.isMainFrame,
                           redirects: record.redirectCount == 0 ? nil
                               : RequestRedirects(count: record.redirectCount, lastStatus: record.lastRedirectStatus, location: record.redirectedTo),
-                          accept: record.accept, sentByOffstage: record.sentByOffstage, sentWhileFillLocked: record.sentWhileFillLocked)
+                          accept: record.accept, headers: record.headers, headersCut: record.headersCut,
+                          headersDropped: record.headersDropped, sentByOffstage: record.sentByOffstage,
+                          sentWhileFillLocked: record.sentWhileFillLocked)
         }
     }
 

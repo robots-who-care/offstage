@@ -212,13 +212,17 @@ public struct SettleOutcome: Sendable, Equatable {
     /// Whether hidden-page timer throttling was off for the wait (`SettleRequest.unthrottlesTimers`, when
     /// the engine can change it).
     public var timersUnthrottled: Bool
+    /// The rendering a hidden page waited on at the end of the wait, when the engine could not make the tab live for it
+    /// (`RenderingWait.stayedHiddenBecause`, ofs-57v.15); nil otherwise, and always when going live on demand is off.
+    public var renderingWait: RenderingWait?
 
     public init(reason: Reason?, request: SettleRequest, met: Set<SettleSignal> = [], skipped: [SettleSignal: String] = [:],
                 startedAt: Date = Date(), elapsed: Duration = .zero, isLoading: Bool = false, inFlight: Int? = nil,
                 openRequests: [SettleOpenRequest] = [], sinceLastMutation: Duration? = nil, framesRead: Int = 0,
                 framesOmitted: Int = 0, domReads: Int = 0, domReadFailures: Int = 0, lastDOMReadFailure: DOMReadFailure? = nil,
                 metAt: [SettleSignal: Duration] = [:], networkChanges: [NetworkCountChange] = [], droppedNetworkChanges: Int = 0,
-                timersUnthrottled: Bool = false, polling: SettlePolling? = nil, requestChurn: RequestChurn? = nil) {
+                timersUnthrottled: Bool = false, polling: SettlePolling? = nil, requestChurn: RequestChurn? = nil,
+                renderingWait: RenderingWait? = nil) {
         self.reason = reason
         self.request = request
         self.met = met
@@ -240,6 +244,7 @@ public struct SettleOutcome: Sendable, Equatable {
         self.timersUnthrottled = timersUnthrottled
         self.polling = polling
         self.requestChurn = requestChurn
+        self.renderingWait = renderingWait
     }
 }
 

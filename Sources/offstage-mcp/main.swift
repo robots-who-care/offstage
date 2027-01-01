@@ -21,6 +21,15 @@
 //        offstage-mcp --dev-status-item hidden|auto|status  test hook: a reopen counts the menubar icon as hidden and shows
 //                                              the fallback window, or follows the real reading again, or read it; in memory
 //                                              only (dev-signed apps only; ofs-wfs)
+//        offstage-mcp --dev-notifications off|on|status  test hook: turn the notifications of the waits on the person off
+//                                              for a test run, back on, or read them; in memory only (dev-signed apps only;
+//                                              ofs-ml8.5)
+//        offstage-mcp --dev-notification-click <id>  test hook: rehearse a click on a wait's notification, the menu at its
+//                                              session decided without opening anything (dev-signed apps only; ofs-ml8.5)
+//        offstage-mcp --dev-notification-click <id> --action show-in-menu|allow|allow-once|deny [--answer]
+//                                              test hook: rehearse an action in the notification's Options; an answer
+//                                              answers nothing unless --answer asks for it through --dev-approval's path
+//                                              (dev-signed apps only; ofs-ab4)
 //        offstage-mcp --dev-force-activation   test hook: count one activation (dev-signed apps only)
 //        offstage-mcp --dev-silent-sound       test hook: one inaudible sound-server request from the app (dev-signed apps only)
 //        offstage-mcp --dev-hosting live|hidden  test hook: host this CLAUDE_CODE_SESSION_ID's tabs live or hidden (dev-signed apps only)
@@ -31,6 +40,9 @@
 //        offstage-mcp --dev-end-session        test hook: end this CLAUDE_CODE_SESSION_ID with a hard unload (dev-signed apps only)
 //        offstage-mcp --dev-forget-profile-store  test hook: end this CLAUDE_CODE_SESSION_ID and remove its profile's saved-logins
 //                                              entry, printing the store to delete after a quit (dev-signed apps only; ofs-5mq.2)
+//        offstage-mcp --dev-login-offer list|carry|decline [<profile>]  test hook: answer the offer of a moved folder's
+//                                              saved logins for this CLAUDE_CODE_SESSION_ID's profile as the menu's Carry Over
+//                                              or Not Now would, or list it (dev-signed apps only; ofs-bkw)
 //        offstage-mcp --dev-input-route <auto|spi|nsevent|script> [--missing sym,...] [--fault name,...]  test hook: pin
 //                                              this CLAUDE_CODE_SESSION_ID's input route, with dev input faults
 //                                              (dev-signed apps only; ofs-5uz.3, ofs-57v.10)
@@ -89,6 +101,17 @@ func printUsage() -> Never {
                                                 make a reopen count the menubar icon as hidden, so it shows the fallback
                                                 window, or follow the app's own reading again (auto), or only read it; in
                                                 memory only, until the app quits (dev builds only)
+           offstage-mcp --dev-notifications <off|on|status>
+                                                turn the notifications of the waits on the person off for a test run (none
+                                                posted, the permission never asked), back on, or only read them; in memory
+                                                only, until the app quits (dev builds only)
+           offstage-mcp --dev-notification-click <id>
+                                                rehearse a click on the notification with that id (status --json lists
+                                                them): the menu at its session is decided, nothing is opened (dev builds only)
+           offstage-mcp --dev-notification-click <id> --action <show-in-menu|allow|allow-once|deny> [--answer]
+                                                rehearse an action in that notification's Options: Show in Menu as a
+                                                click; an answer is decided and answers nothing, unless --answer has the
+                                                app answer the question as --dev-approval would (dev builds only)
            offstage-mcp --dev-force-activation  count one activation without activating (dev builds only)
            offstage-mcp --dev-silent-sound      the app asks the sound server for a sound of all-zero samples, which
                                                 nobody hears (dev builds only)
@@ -104,6 +127,10 @@ func printUsage() -> Never {
            offstage-mcp --dev-forget-profile-store
                                                 end $CLAUDE_CODE_SESSION_ID and remove its profile's saved-logins entry;
                                                 prints the store to delete after a quit (dev builds only)
+           offstage-mcp --dev-login-offer <list|carry|decline> [<folder profile>]
+                                                answer the offer of a moved folder's saved logins for the profile of
+                                                $CLAUDE_CODE_SESSION_ID as the menu's Carry Over or Not Now would, about the
+                                                folder profile named (needed when it lists several), or only list it (dev builds only)
            offstage-mcp --dev-input-route <auto|spi|nsevent|script> [--missing <symbol>[,<symbol>...]]
                                                 [--fault whole-text-key-press]
                                                 pin the input route of $CLAUDE_CODE_SESSION_ID, with those private symbols
@@ -155,6 +182,13 @@ case _ where arguments.count == 2 && arguments[0] == "--dev-approval":
     exit(HelperCommands.approvalForTests(arguments[1]))
 case _ where arguments.count == 2 && arguments[0] == "--dev-status-item":
     exit(HelperCommands.statusItemForTests(arguments[1]))
+case _ where arguments.count == 2 && arguments[0] == "--dev-notifications":
+    exit(HelperCommands.notificationsForTests(arguments[1]))
+case _ where arguments.count == 2 && arguments[0] == "--dev-notification-click":
+    exit(HelperCommands.notificationClickForTests(arguments[1]))
+case _ where (arguments.count == 4 || (arguments.count == 5 && arguments[4] == "--answer")) && arguments[0] == "--dev-notification-click"
+    && arguments[2] == "--action":
+    exit(HelperCommands.notificationActionForTests(arguments[1], action: arguments[3], answer: arguments.count == 5))
 case ["--dev-force-activation"]:
     exit(HelperCommands.forceActivationForTests())
 case ["--dev-silent-sound"]:
@@ -173,6 +207,8 @@ case ["--dev-end-session"]:
     exit(HelperCommands.endSessionForTests())
 case ["--dev-forget-profile-store"]:
     exit(HelperCommands.forgetProfileStoreForTests())
+case _ where arguments.first == "--dev-login-offer" && [2, 3].contains(arguments.count):
+    exit(HelperCommands.loginOfferForTests(arguments[1], candidate: arguments.count == 3 ? arguments[2] : nil))
 case ["--dev-opbridge-self-test"]:
     exit(HelperCommands.opbridgeSelfTestForTests())
 case _ where arguments.count == 2 && arguments[0] == "--dev-credential-provider":

@@ -14,7 +14,11 @@ import Synchronization
 ///   and are not written back to the session's store.
 /// - **Redirects** are followed on the target's host only (http or https), at most `maximumRedirects`. A redirect to
 ///   another host is not followed: the reply is the redirect itself, with its location, so the copied cookies never reach
-///   a host they were not copied for.
+///   a host they were not copied for. A request that carries a page's Authorization header again (the requests tool's
+///   re-fetch) follows one only on the target's origin (scheme, host and port), with that header set on each hop, as a
+///   browser's fetch keeps it within one origin: one to http after https, or to another port, is not followed either
+///   (`FetchRules.redirectStop`), so the header never goes in cleartext or to another service on the host, whatever
+///   `URLSession` does with the headers of a redirected request (measured on macOS 27.3: it drops Authorization).
 /// - **Challenges** get the navigation delegate's answers (`HTTPAuthenticationPolicy`): server trust WebKit's own
 ///   evaluation (default handling), a client certificate refused, an HTTP sign-in canceled. No stored credential is used:
 ///   the configuration has no credential storage, cache or cookie storage shared with anything.
@@ -38,11 +42,16 @@ final class CopiedCookieFetch: NSObject, URLSessionDataDelegate, Sendable {
     private let original: URL
     private let limit: Int
     private let copiedCookieCount: Int
+    /// The replayed Authorization header the request carries (`FetchRequest.replayedAuthorization`): a redirect is then
+    /// followed on its origin only, with the header set again. Memory only, for the call.
+    private let authorization: String?
 
-    private init(original: URL, limit: Int, copiedCookieCount: Int) {
+    /// Internal, not private, so a test can drive the delegate with no network; `run` is the one product caller.
+    init(original: URL, limit: Int, copiedCookieCount: Int, authorization: String?) {
         self.original = original
         self.limit = limit
         self.copiedCookieCount = copiedCookieCount
+        self.authorization = authorization
     }
 
     /// Sends `request` with `cookies` (already filtered for its host) and waits for the response, at most `timeout`.
@@ -58,7 +67,8 @@ final class CopiedCookieFetch: NSObject, URLSessionDataDelegate, Sendable {
         configuration.timeoutIntervalForRequest = seconds
         configuration.timeoutIntervalForResource = seconds
         configuration.waitsForConnectivity = false
-        let delegate = CopiedCookieFetch(original: request.url, limit: request.maximumBodyBytes, copiedCookieCount: cookies.count)
+        let delegate = CopiedCookieFetch(original: request.url, limit: request.maximumBodyBytes, copiedCookieCount: cookies.count,
+                                         authorization: request.replayedAuthorization)
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         // Invalidating releases the delegate, which the session holds strongly, and drops the copied cookies with it.
         defer { session.invalidateAndCancel() }
@@ -71,6 +81,9 @@ final class CopiedCookieFetch: NSObject, URLSessionDataDelegate, Sendable {
         urlRequest.httpMethod = request.method
         urlRequest.httpShouldHandleCookies = true
         for header in request.headers { urlRequest.addValue(header.value, forHTTPHeaderField: header.name) }
+        // The page's own Authorization header, sent again by the requests tool's re-fetch (ofs-5uz.35): only a GET carries
+        // one, to the address the page sent it to, and no redirect leaves that address's origin (the delegate stops it).
+        if let authorization = request.replayedAuthorization { urlRequest.setValue(authorization, forHTTPHeaderField: "Authorization") }
         if urlRequest.value(forHTTPHeaderField: "User-Agent") == nil { urlRequest.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
         urlRequest.httpBody = request.body
         let task = session.dataTask(with: urlRequest)
@@ -85,7 +98,8 @@ final class CopiedCookieFetch: NSObject, URLSessionDataDelegate, Sendable {
         return try result.get()
     }
 
-    private func arm(_ continuation: CheckedContinuation<Result<FetchResponse, EngineError>, Never>) {
+    /// Hands over the result once the task finishes, or at once when it has.
+    func arm(_ continuation: CheckedContinuation<Result<FetchResponse, EngineError>, Never>) {
         let ready: Result<FetchResponse, EngineError>? = state.withLock { state in
             if let finished = state.finished { return finished }
             state.continuation = continuation
@@ -108,9 +122,10 @@ final class CopiedCookieFetch: NSObject, URLSessionDataDelegate, Sendable {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        let stop = FetchRules.redirectStop(from: original, to: request.url, carryingAuthorization: authorization != nil)
         let follow = state.withLock { state -> Bool in
-            guard let next = request.url, FetchRules.isSameHost(original, next) else {
-                state.stoppedRedirect = FetchStoppedRedirect(location: request.url)
+            if let stop {
+                state.stoppedRedirect = FetchStoppedRedirect(location: request.url, reason: stop)
                 return false
             }
             guard state.redirects < Self.maximumRedirects else {
@@ -120,7 +135,11 @@ final class CopiedCookieFetch: NSObject, URLSessionDataDelegate, Sendable {
             state.redirects += 1
             return true
         }
-        completionHandler(follow ? request : nil)
+        guard follow else { return completionHandler(nil) }
+        // The hop is on the original's origin (`redirectStop`), where the page's header may go, as a browser keeps it.
+        var next = request
+        if let authorization { next.setValue(authorization, forHTTPHeaderField: "Authorization") }
+        completionHandler(next)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,

@@ -52,6 +52,16 @@ final class WebKitTab {
     private(set) var currentViewWasLive = false
     /// Set by `close`: a hosting switch that was waiting on the page stops before it touches the tab again.
     private(set) var isClosed = false
+    /// Why the tab is live, when Offstage made it live on demand (ofs-57v.15, `LiveOnDemand.swift`); nil for a hidden tab
+    /// and for one made live otherwise (the dev hook, a reveal). Cleared whenever the tab goes hidden.
+    var liveOnDemand: LiveOnDemandMark?
+    /// A hosting change a main-frame commit asked for, made once no call into the page runs (ofs-57v.15).
+    var pendingHostingChange: PendingHostingChange?
+    /// True while the hosting switch restores a replaced view's history: that load's commit is the switch's own, not the
+    /// page going somewhere, so going live on demand ignores it.
+    var isRestoringView = false
+    /// Told of each main-frame commit once the tab has noted it: the session's going live on demand (ofs-57v.15).
+    var onDocumentCommit: (@MainActor (WebKitTab) -> Void)?
     /// The session's read-only switch (ofs-5uz.32): the navigation policy, the popup backstop, the rule list's reports and
     /// the observer backstop reach it through the tab's delegates and request tracker.
     var readOnly: ReadOnlyMode? {
@@ -103,7 +113,7 @@ final class WebKitTab {
             // The input a held chooser belonged to is gone with the old document (ofs-xqd.6).
             fileChoosers?.dismissAll(because: .navigated)
             reader?.mainFrameCommitted()
-            settle?.mainFrameCommitted()
+            settle?.mainFrameCommitted(url: self?.webView.url)
             self?.noteMainFrameCommit()
         }
         navigationTracker.onSubframeResponse = { [weak self] in self?.subframeResponses += 1 }
@@ -153,6 +163,7 @@ final class WebKitTab {
     /// network has none), or at the next commit.
     private func noteMainFrameCommit() {
         mainFrameCommits += 1
+        defer { onDocumentCommit?(self) }
         // After the reader's commit counter moved on (`onMainFrameCommit` calls the reader first).
         let broughtBackSecretDocument = noteDocumentChange()
         if secretFills.inFlight == 0 { releaseFillLock() }
@@ -219,6 +230,8 @@ final class WebKitTab {
             host.apply(hosting, to: replacement)
         }
         currentViewWasLive = hosting == .live
+        if hosting == .hidden { liveOnDemand = nil }
+        pendingHostingChange = nil
         replacedViews += 1
         return old
     }
@@ -259,6 +272,9 @@ final class WebKitTab {
     /// open would hold this tab, and so its page and process, until its timeout (ofs-vhe.28).
     func close(because reason: DialogDismissal = .tabClosed) {
         isClosed = true
+        liveOnDemand = nil
+        pendingHostingChange = nil
+        onDocumentCommit = nil
         dialogs.dismissAll(because: reason)
         fileChoosers.dismissAll(because: reason == .sessionUnloaded ? .sessionUnloaded : .tabClosed)
         downloads.cancelAll()
@@ -309,7 +325,7 @@ final class WebKitTab {
         // A closed tab is never hosted again (a switch that waited on its page can come back after the close).
         guard !isClosed else { return }
         host.apply(mode, to: webView)
-        if mode == .live { currentViewWasLive = true }
+        if mode == .live { currentViewWasLive = true } else { liveOnDemand = nil }
     }
 
     /// Whether the session window shows this tab: it is live and its view is the window's frontmost (ofs-ml8.2).
@@ -632,14 +648,18 @@ final class WebKitTab {
     /// (ofs-57v.7): reads, scripts and screenshots of this page and the pages that can reach it are refused until the
     /// fields it filled are cleared or the page loads another document (as a submit does). The document is remembered by
     /// its history items, so the lock engages again if a history navigation brings it back (`noteDocumentChange`, ofs-fph).
+    /// `oneTimeCode` marks a fill whose text is a one-time code (`fillSecret`), which the document's record of its secrets
+    /// keeps apart from every other secret (`DocumentSecrets`, ofs-fwl); any other action carrying a secret counts as other.
     func perform(_ action: PageAction, sensitivity: ActionSensitivity, redact: @escaping @Sendable (String) -> String,
-                 timeout: Duration, attempt: InputAttempt? = nil) async throws(EngineError) -> ActionOutcome {
+                 timeout: Duration, attempt: InputAttempt? = nil, oneTimeCode: Bool = false) async throws(EngineError) -> ActionOutcome {
         let attempt = attempt ?? InputAttempt()
+        attempt.oneTimeCode = oneTimeCode && sensitivity == .carriesSecret
         if sensitivity == .carriesSecret {
             secretFills.started += 1
             secretFills.inFlight += 1
             documentHadSecretFill = true
             engageFillLock()
+            noteSecretAction(action, oneTimeCode: oneTimeCode)
         }
         defer { if sensitivity == .carriesSecret { secretFills.inFlight -= 1 } }
         if sensitivity == .carriesSecret, let hook = secretActionHook { await hook() }
@@ -856,9 +876,54 @@ final class WebKitTab {
     struct FillLockState: Equatable {
         var isHeld = false
         var engagements = 0
+        /// While held: reads go through it, scrubbed, after a one-time code that did not take (ofs-fwl,
+        /// `allowReadsAfterRejectedCode`). Cleared whenever the lock engages or releases and at every action carrying a secret.
+        var letsReadsThrough = false
     }
 
     private(set) var fillLockState = FillLockState()
+
+    /// What went into the current main-frame document by actions carrying a secret (ofs-fwl): the one-time codes typed
+    /// (`fillSecret` with a one-time code), and whether any other secret went in (a password, the fill tool's secret field,
+    /// an action still running at the commit that brought this document, or a document a history navigation brought back,
+    /// whose secrets are not known). Only a document with codes alone can have its lock eased for reads, and the codes are
+    /// what those reads are scrubbed of. The codes are dropped when the lock releases and at the next main-frame commit.
+    struct DocumentSecrets: Equatable {
+        var codes: [String] = []
+        var other = false
+    }
+
+    private(set) var documentSecrets = DocumentSecrets()
+
+    /// Records an action carrying a secret in `documentSecrets` and takes back reads let through the lock: a new secret is
+    /// going in, so the page waits for its submit again.
+    private func noteSecretAction(_ action: PageAction, oneTimeCode: Bool) {
+        fillLockState.letsReadsThrough = false
+        if oneTimeCode, case .fill(_, let text, _, _) = action, !text.isEmpty {
+            documentSecrets.codes.append(text)
+        } else {
+            documentSecrets.other = true
+        }
+    }
+
+    /// Lets reads go through the held lock after a one-time code that did not take (ofs-fwl; see
+    /// `BrowserEngine.allowReadsAfterRejectedCode`): only while the lock is held, no action carrying a secret runs, the
+    /// document had one-time codes typed into it and no other secret, and every one of them went where the private world
+    /// registered it (so reads leave the field's value out). Returns whether reads now go through.
+    func allowReadsAfterRejectedCode() -> Bool {
+        let record = reader.secretFillRecord
+        guard fillLockState.isHeld, secretFills.inFlight == 0, !documentSecrets.codes.isEmpty, !documentSecrets.other,
+              record.unregisteredGeneration != reader.commitGeneration else { return false }
+        fillLockState.letsReadsThrough = true
+        return true
+    }
+
+    /// The scrub for reads the held lock lets through (ofs-fwl): the codes of the current document, or nil when the lock does
+    /// not let reads through.
+    var rejectedCodeScrub: OneTimeCodeScrub? {
+        guard fillLockState.isHeld, fillLockState.letsReadsThrough else { return nil }
+        return OneTimeCodeScrub(codes: documentSecrets.codes)
+    }
 
     /// Tests only (nil in the product): awaited in `perform` once an action carrying a secret has engaged the lock and before
     /// it sends anything, so a test can let a main-frame commit land while the action runs.
@@ -869,12 +934,16 @@ final class WebKitTab {
         guard !fillLockState.isHeld else { return }
         fillLockState.isHeld = true
         fillLockState.engagements += 1
+        fillLockState.letsReadsThrough = false
     }
 
     /// Releases it: when the main frame commits another document with no action carrying a secret running
-    /// (`noteMainFrameCommit`), or once nothing it guards is left (`releaseFillLockIfSpent`).
+    /// (`noteMainFrameCommit`), or once nothing it guards is left (`releaseFillLockIfSpent`). The codes kept for scrubbing
+    /// go with it (the document's other secrets stay on record until the next commit).
     func releaseFillLock() {
         fillLockState.isHeld = false
+        fillLockState.letsReadsThrough = false
+        documentSecrets.codes = []
     }
 
     /// Releases the fill lock when no field this page holds a filled secret any more (`holdsFilledSecret`): every field a
@@ -952,6 +1021,7 @@ final class WebKitTab {
         itemAtCommit = committed
         itemsAtCommit = Self.weakTable(items)
         documentHadSecretFill = secretFills.inFlight > 0 || broughtBack
+        documentSecrets = DocumentSecrets(other: documentHadSecretFill)
         return broughtBack
     }
 
@@ -960,6 +1030,7 @@ final class WebKitTab {
         secretDocumentItems = NSHashTable<WKBackForwardListItem>.weakObjects()
         unregisteredSecretItems = NSHashTable<WKBackForwardListItem>.weakObjects()
         documentHadSecretFill = false
+        documentSecrets = DocumentSecrets()
         itemAtCommit = nil
         itemsAtCommit = NSHashTable<WKBackForwardListItem>.weakObjects()
     }
@@ -1017,6 +1088,22 @@ final class WebKitTab {
 
     /// How many fields of a frame's document still hold a filled secret (the reader script's registry).
     static let heldCountExpression = "offstageSecretFields.heldCount()"
+
+    /// What became of the fields secret fills went into in the main frame's current document (ofs-m0j,
+    /// `BrowserEngine.filledFieldsState`): the registry's counts of fields holding a value, in the page and empty, and gone.
+    /// `unknown` when no secret fill ran on the tab, the registry has none of these fields, or the page did not answer.
+    func filledFieldsState(timeout: Duration) async -> FilledFieldsState {
+        guard secretFills.started > 0, documentHadSecretFill else { return .unknown }
+        guard let reply = try? await ReaderScript.call(Self.filledSummaryExpression, in: webView, timeout: timeout),
+              let counts = reply as? [String: Any] else { return .unknown }
+        func count(_ key: String) -> Int { (counts[key] as? NSNumber)?.intValue ?? 0 }
+        if count("holding") > 0 { return .holding }
+        if count("empty") > 0 { return .emptied }
+        if count("gone") > 0 { return .gone }
+        return .unknown
+    }
+
+    static let filledSummaryExpression = "typeof offstageSecretFields.summary === 'function' ? offstageSecretFields.summary() : null"
 
     // MARK: Events
 

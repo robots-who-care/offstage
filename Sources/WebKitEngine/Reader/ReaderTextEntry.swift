@@ -9,7 +9,7 @@ import WebKit
 @MainActor
 enum TextEntryScript {
     /// The script's `VERSION`. A test checks that the two agree.
-    static let version = 4
+    static let version = 5
     static let globalName = "offstageTextEntry"
     static var source: String { TextEntrySource.text }
 
@@ -135,6 +135,7 @@ extension ReaderBridge {
         let secret = carriesSecret || judgment.held
         let plan = try Self.plan(judgment, text: text, replacing: replacing, mode: mode, keyPress: SPIFeatures.of(webView).isUsable(.interactionKeyPress),
                                  route: .spi, inFrame: !frame.isMainFrame)
+        let erase = Self.erasesByKey(judgment, plan: plan, secret: secret)
         // A group's boxes take one character each: the plan has already held the text to the group's size.
         if plan.groupRefs == nil { try Self.refuseSecretTooLong(judgment, text: text, replacing: replacing, secret: secret) }
         let lease = TimerThrottlingLeases.acquire(webView.configuration.preferences)
@@ -162,14 +163,14 @@ extension ReaderBridge {
             guard !check.match else { break }
             // Automatic mode: clear and type it per key once.
             attempts = 2
-            let typed = try await typePerKey(place, refs: [scriptRef], text: text, replacing: true, deadline: deadline)
+            let typed = try await typePerKey(place, refs: [scriptRef], text: text, replacing: true, deadline: deadline, eraseByKey: erase)
             entry = .pasteStyleThenPerKey
             summary = (summary.map { $0 + " " } ?? "") + Self.retrySentence(typed)
             check = try await afterPerKey(typed, place: place, refs: [scriptRef], judgment: judgment, text: text, replacing: replacing,
                                           secret: secret, deadline: deadline)
         case .perKey:
             let refs = plan.groupRefs ?? [scriptRef]
-            let typed = try await typePerKey(place, refs: refs, text: text, replacing: replacing, deadline: deadline)
+            let typed = try await typePerKey(place, refs: refs, text: text, replacing: replacing, deadline: deadline, eraseByKey: erase)
             entry = .perKey
             summary = Self.perKeySentence(typed, target: plan.target)
             check = try await afterPerKey(typed, place: place, refs: refs, judgment: judgment, text: text, replacing: replacing,
@@ -178,7 +179,8 @@ extension ReaderBridge {
             // nothing left to type into, and a one-time code that auto-submitted must not be tried twice.
             if !check.match, check.unreadable == nil, plan.retriesPerKey, typed.focusLeftAfter == nil, !typed.notCleared {
                 attempts = 2
-                let again = try await typePerKey(place, refs: refs, text: text, replacing: true, deadline: deadline, keyGap: Self.againKeyGap)
+                let again = try await typePerKey(place, refs: refs, text: text, replacing: true, deadline: deadline, keyGap: Self.againKeyGap,
+                                                 eraseByKey: erase)
                 summary = (summary.map { $0 + " " } ?? "") + Self.againSentence(again)
                 check = try await afterPerKey(again, place: place, refs: refs, judgment: judgment, text: text, replacing: replacing,
                                               secret: secret, deadline: deadline)
@@ -264,7 +266,9 @@ extension ReaderBridge {
         defer { if lease { TimerThrottlingLeases.release(webView.configuration.preferences) } }
 
         let refs = plan.groupRefs ?? [scriptRef]
-        let typed = try await typePerKey(place, refs: refs, text: text, replacing: replacing, deadline: deadline, sender: sender)
+        let erase = Self.erasesByKey(judgment, plan: plan, secret: secret)
+        let typed = try await typePerKey(place, refs: refs, text: text, replacing: replacing, deadline: deadline, sender: sender,
+                                         eraseByKey: erase)
         var summary = Self.perKeySentence(typed, target: plan.target, route: .nsevent)
         var attempts = 1
         var check = try await afterPerKey(typed, place: place, refs: refs, judgment: judgment, text: text, replacing: replacing,
@@ -272,7 +276,7 @@ extension ReaderBridge {
         if !check.match, check.unreadable == nil, plan.retriesPerKey, typed.focusLeftAfter == nil, !typed.notCleared {
             attempts = 2
             let again = try await typePerKey(place, refs: refs, text: text, replacing: true, deadline: deadline, sender: sender,
-                                             keyGap: Self.againKeyGap)
+                                             keyGap: Self.againKeyGap, eraseByKey: erase)
             summary += " " + Self.againSentence(again)
             check = try await afterPerKey(again, place: place, refs: refs, judgment: judgment, text: text, replacing: replacing,
                                           secret: secret, deadline: deadline)
@@ -304,7 +308,8 @@ extension ReaderBridge {
         let groupRefs: [String]?
         /// Why a paste-style mismatch will not be typed again per key (nil: it will, in automatic mode).
         let noRetry: TextEntryReport.NoRetry?
-        /// An explicit per-key fill: typed once more on a mismatch.
+        /// An explicit per-key fill (or any fill on the NSEvent route): typed once more on a mismatch, unless the text is a
+        /// one-time code.
         let retriesPerKey: Bool
     }
 
@@ -331,6 +336,9 @@ extension ReaderBridge {
         let oneTimeCodeField = group == nil && judgment.oneTimeCode && judgment.kind == .value && replacing
             && (1...TextEntryRules.oneTimeCodeFieldLimit).contains(length)
         let target: TextEntryReport.Target = group.map { .oneTimeCodeGroup(boxes: $0.count) } ?? (oneTimeCodeField ? .oneTimeCodeField : .field)
+        // A one-time code is never typed a second time after a mismatch (ofs-m0j): a page that submits the code at its last
+        // character and empties the field when it is wrong has spent it, and a second entry is a second attempt it counts.
+        let spendsCode = target != .field || judgment.oneTimeCode || InputAttempt.current?.oneTimeCode == true
 
         switch mode {
         case .perKey:
@@ -341,7 +349,7 @@ extension ReaderBridge {
             guard !inFrame else {
                 throw .capabilityUnavailable(route == .nsevent ? NSEventInput.frameDetail : perKeyFrameDetail, gap: .noInputRoute)
             }
-            return EntryPlan(first: .perKey, target: target, groupRefs: group, noRetry: nil, retriesPerKey: replacing)
+            return EntryPlan(first: .perKey, target: target, groupRefs: group, noRetry: nil, retriesPerKey: replacing && !spendsCode)
         case .pasteStyle:
             if route == .nsevent { throw NSEventInput.gap(NSEventInput.pasteDetail) }
             return EntryPlan(first: .pasteStyle, target: target, groupRefs: nil, noRetry: .pasteStyleAsked, retriesPerKey: false)
@@ -360,7 +368,8 @@ extension ReaderBridge {
                 if inFrame { throw NSEventInput.gap(NSEventInput.frameReason) }
                 guard typeable else { throw NSEventInput.gap(NSEventInput.untypeableDetail) }
                 let maxLengthExplains = judgment.maxLength.map { length > $0 } ?? false
-                return EntryPlan(first: .perKey, target: target, groupRefs: nil, noRetry: nil, retriesPerKey: replacing && !maxLengthExplains)
+                return EntryPlan(first: .perKey, target: target, groupRefs: nil, noRetry: nil,
+                                 retriesPerKey: replacing && !maxLengthExplains && !spendsCode)
             }
             let noRetry: TextEntryReport.NoRetry? =
                 if route != .spi { .notOnRoute }
@@ -391,8 +400,11 @@ extension ReaderBridge {
     /// the value: appending would need the old value, which never leaves the private world. Sets `place.mark` for `verify`.
     private func judge(_ place: inout EntryPlace, text: String, replacing: Bool, carriesSecret: Bool,
                        deadline: ScriptDeadline) async throws(EngineError) -> TextEntryJudgment {
-        let reply = try await callInFrame(TextEntryScript.expression("judge(ref, length, replacing, secret)"),
-                                          ["ref": place.scriptRef, "length": text.count, "replacing": replacing, "secret": carriesSecret],
+        // A one-time code's fill also finds a split code whose boxes carry no maxlength (ofs-m0j).
+        let code = carriesSecret && InputAttempt.current?.oneTimeCode == true
+        let reply = try await callInFrame(TextEntryScript.expression("judge(ref, length, replacing, secret, code)"),
+                                          ["ref": place.scriptRef, "length": text.count, "replacing": replacing, "secret": carriesSecret,
+                                           "code": code],
                                           frame: place.frame, ref: place.ref, timeout: try deadline.remaining())
         guard let object = reply as? [String: Any] else { throw .scriptFailed("the text entry script returned nothing") }
         try Self.throwIfStale(object, ref: place.ref)
@@ -442,6 +454,15 @@ extension ReaderBridge {
         var focusLeftAfter: Int?
         /// The field could not be emptied first, so nothing was typed.
         var notCleared = false
+        /// Backspace keys pressed to empty the field first, where the page undid WebKit's editing command's deletion (ofs-m0j).
+        var erasedByKey = 0
+    }
+
+    /// Whether a per-key entry's emptying may fall back to Backspace keys (ofs-m0j): for a one-time-code group or field and a
+    /// field that holds or takes a secret, whose page may take a removal only from a Backspace key. Other fields keep the
+    /// editing command alone.
+    static func erasesByKey(_ judgment: TextEntryJudgment, plan: EntryPlan, secret: Bool) -> Bool {
+        plan.groupRefs != nil || judgment.oneTimeCode || secret
     }
 
     /// Empties `refs` when `replacing` (or when they hold anything), focuses the first and turns the key guard on, then types
@@ -451,10 +472,11 @@ extension ReaderBridge {
     /// emptied field must stay empty for `againSettle` before the first key, and each key after the first waits `keyGap`
     /// first, so the page's handlers for the last key are done before the next goes in (a typing that lost characters to a
     /// page that writes back the value it saw a moment before). The keys go by the SPI route's key press, or with `sender`
-    /// as NSEvents (ofs-5uz.3).
+    /// as NSEvents (ofs-5uz.3). With `eraseByKey`, a field the editing command could not empty is emptied with Backspace keys
+    /// (`eraseByKey(_:refs:deadline:sender:)`, ofs-m0j).
     private func typePerKey(_ place: EntryPlace, refs: [String], text: String, replacing: Bool,
                             deadline: ScriptDeadline, sender: NSEventSender? = nil,
-                            keyGap: Duration? = nil) async throws(EngineError) -> PerKeyTyping {
+                            keyGap: Duration? = nil, eraseByKey: Bool = false) async throws(EngineError) -> PerKeyTyping {
         var typing = PerKeyTyping()
         let group = refs.count > 1
         InputAttempt.willSend()
@@ -462,6 +484,11 @@ extension ReaderBridge {
             var cleared = try await call(place, "clear(refs)", ["refs": refs], deadline: deadline)
             // Once more: a page that moved the focus as a box emptied (some groups step back on a deletion) has settled.
             if cleared["empty"] as? Bool != true { cleared = try await call(place, "clear(refs)", ["refs": refs], deadline: deadline) }
+            // A page that undid the deletion (a controlled component that takes a removal only from a Backspace key, as many
+            // one-time-code widgets do): Backspace in each field that still holds anything, as a person would.
+            if cleared["empty"] as? Bool != true, eraseByKey {
+                (cleared, typing.erasedByKey) = try await self.eraseByKey(place, refs: refs, deadline: deadline, sender: sender)
+            }
             guard cleared["empty"] as? Bool == true else {
                 typing.notCleared = true
                 return typing
@@ -542,6 +569,37 @@ extension ReaderBridge {
         return typing
     }
 
+    /// Empties `refs` with Backspace keys (ofs-m0j), for a page that undid WebKit's editing command `delete`: each round the
+    /// private world focuses the last field that still holds anything, with the caret after its contents and the key guard on
+    /// for the fields (`offstageTextEntry.eraseStep`), and one Backspace goes by the entry's key route, at most
+    /// `eraseKeyLimit` keys in all; then the key guard goes off and the fields are checked (`clear`, which also tries the
+    /// editing command once more). Returns that check and the keys pressed. A field the page keeps filling back is left
+    /// as it is, and the entry then fails as not cleared.
+    private func eraseByKey(_ place: EntryPlace, refs: [String], deadline: ScriptDeadline,
+                            sender: NSEventSender?) async throws(EngineError) -> ([String: Any], Int) {
+        var keys = 0
+        do {
+            while keys < Self.eraseKeyLimit {
+                let step = try await call(place, "eraseStep(refs, first)", ["refs": refs, "first": keys == 0], deadline: deadline)
+                guard ((step["index"] as? NSNumber)?.intValue ?? -1) >= 0, step["focused"] as? Bool == true else { break }
+                if let sender, let backspace = NSEventKeys.named["Backspace"] {
+                    try await sender.press([backspace], deadline: deadline.instant)
+                } else {
+                    try await input.typeKey("Backspace", deadline: deadline.instant)
+                }
+                keys += 1
+            }
+        } catch {
+            _ = await endKeyGuard(place)
+            throw error
+        }
+        _ = await endKeyGuard(place)
+        return (try await call(place, "clear(refs)", ["refs": refs], deadline: deadline), keys)
+    }
+
+    /// The most Backspace keys one emptying presses (ofs-m0j): a six-digit code takes six, a 31-character value 31.
+    static let eraseKeyLimit = 40
+
     /// Turns the key guard off: the keys it canceled. Never throws and never waits on the action's deadline (the guard
     /// lapses by itself in the page soon after anyway); a frame whose document has gone took its guard with it (0).
     private func endKeyGuard(_ place: EntryPlace) async -> Int {
@@ -561,18 +619,24 @@ extension ReaderBridge {
     /// `groupFocusWait`, the private world moves it to the next box. A focus that has left the field or group may come back
     /// within `focusReturnWait` (a page that blurs the field and focuses it again as it renders, measured on the typing
     /// fixture's focus blip field, ofs-03s); after that, never ready.
+    ///
+    /// Both waits are judged by when each look was asked for, not by when its answer was read: the answer is a main-actor
+    /// job, and an app whose main actor is held for a moment (seen in test processes under load: a 10 ms blur's refocus
+    /// reported as the focus having left, ofs-w0s) would otherwise end the wait on a look the page answered within it, the
+    /// focus back since. The wait ends only on a look asked for after it ran out that still finds the focus away.
     private func focusReady(_ place: EntryPlace, refs: [String], group: Bool, deadline: ScriptDeadline) async throws(EngineError) -> FocusCheck {
         let start = ContinuousClock.now
         while true {
+            let asked = ContinuousClock.now
             let state = try await call(place, "focusState(refs, group)", ["refs": refs, "group": group], deadline: deadline)
             let index = (state["index"] as? NSNumber)?.intValue ?? -1
             let canceled = (state["canceled"] as? NSNumber)?.intValue ?? 0
             if index < 0 {
-                guard ContinuousClock.now - start < Self.focusReturnWait else { return FocusCheck(ready: false, canceled: canceled) }
+                guard asked - start < Self.focusReturnWait else { return FocusCheck(ready: false, canceled: canceled) }
             } else {
                 guard group else { return FocusCheck(ready: true, canceled: canceled) }
                 if state["full"] as? Bool != true { return FocusCheck(ready: true, canceled: canceled) }
-                if ContinuousClock.now - start >= Self.groupFocusWait {
+                if asked - start >= Self.groupFocusWait {
                     guard index + 1 < refs.count else { return FocusCheck(ready: false, canceled: canceled) }
                     let moved = try await call(place, "moveTo(ref)", ["ref": refs[index + 1]], deadline: deadline)
                     return FocusCheck(ready: moved["focused"] as? Bool == true, canceled: canceled)
@@ -729,7 +793,15 @@ extension ReaderBridge {
         }
         if typing.notCleared { return "Could not empty the field, so nothing was typed per key." }
         let keys = "\(typing.keys) key\(typing.keys == 1 ? "" : "s")"
-        return "Typed \(keys) into \(into), one trusted key event sequence each, with \(route.summary)." + guardSentence(typing)
+        return eraseSentence(typing) + "Typed \(keys) into \(into), one trusted key event sequence each, with \(route.summary)."
+            + guardSentence(typing)
+    }
+
+    /// The Backspace keys that emptied the field first, when the page undid the editing command's deletion (ofs-m0j).
+    static func eraseSentence(_ typing: PerKeyTyping) -> String {
+        guard typing.erasedByKey > 0 else { return "" }
+        return "The page undid the deletion of the field's old value, so Offstage emptied it with \(typing.erasedByKey) Backspace "
+            + "key\(typing.erasedByKey == 1 ? "" : "s") first. "
     }
 
     /// What the key guard did, when it canceled anything, and the canceled keys typed again.
@@ -745,13 +817,13 @@ extension ReaderBridge {
     static func retrySentence(_ typing: PerKeyTyping) -> String {
         if typing.notCleared { return "The value did not match, and the field could not be emptied, so nothing was typed per key." }
         return "The value did not match, so Offstage emptied the field and typed the text again per key (\(typing.keys) key\(typing.keys == 1 ? "" : "s"))."
-            + guardSentence(typing)
+            + (typing.erasedByKey > 0 ? " " + eraseSentence(typing).trimmingCharacters(in: .whitespaces) : "") + guardSentence(typing)
     }
 
     static func againSentence(_ typing: PerKeyTyping) -> String {
         if typing.notCleared { return "The value did not match, and the field could not be emptied, so it was not typed again." }
         return "The value did not match, so Offstage emptied the field and typed it again per key, more slowly (\(typing.keys) key\(typing.keys == 1 ? "" : "s"))."
-            + guardSentence(typing)
+            + (typing.erasedByKey > 0 ? " " + eraseSentence(typing).trimmingCharacters(in: .whitespaces) : "") + guardSentence(typing)
     }
 
     static let perKeyDetail = "the script route (untrusted script events) cannot type per key: synthetic key events type nothing; "

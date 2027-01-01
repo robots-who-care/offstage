@@ -231,6 +231,13 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorized():
                 return self.send_json(401, {"error": "unauthorized"})
             return self.send_json(200, {"user": "fixture-user", "host": self.headers.get("Host")})
+        if route == "/api/bearer-echo":
+            # The requests tool's header replay (ofs-5uz.35): answers only the fixture bearer token, and echoes it with no
+            # token name or scheme word before it, so only the reply's own redaction of the replayed value can hide it.
+            if self.headers.get("Authorization", "") != f"Bearer {TOKEN}":
+                return self.send_json(401, {"error": "unauthorized"})
+            echo = f"fx-bearer-echo seen credentials: {TOKEN}; client: {self.headers.get('X-Fx-Client', 'none')}"
+            return self.send_body(200, echo.encode(), "text/plain; charset=utf-8")
         if route == "/api/mark":
             return self.record_mark(query)
         if route == "/api/marks-clear":
@@ -332,10 +339,10 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {"ok": True, "item": f"fixture/{match}" if match else None})
 
     def check_totp(self, body):
-        """/api/totp-check, POST JSON {code}, for totp-single.html and totp-six-box.html (ofs-57v.9): {"ok": true} when the
-        code is the creds.json item `totp`'s code for this period or a neighboring one (the fixture provider's clock and
-        this one agree to the second; a neighbor covers a code that rolled over while it was typed), else {"ok": false}. 400
-        for no code. The code is compared, never echoed or logged."""
+        """/api/totp-check, POST JSON {code}, for totp-single.html, totp-six-box.html (ofs-57v.9) and totp-split.html
+        (ofs-m0j): {"ok": true} when the code is the creds.json item `totp`'s code for this period or a neighboring one (the
+        fixture provider's clock and this one agree to the second; a neighbor covers a code that rolled over while it was
+        typed), else {"ok": false}. 400 for no code. The code is compared, never echoed or logged."""
         try:
             code = str(json.loads(body or b"{}").get("code") or "")
             items = json.loads(CREDS.read_text()).get("items", [])

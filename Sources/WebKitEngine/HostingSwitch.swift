@@ -167,7 +167,11 @@ extension WebKitSession {
     /// While the session is revealed to the person (ofs-ml8.3), a switch that would move a page in or out of their window
     /// is refused (`invalidRequest`): every switch to live, and a switch to hidden that changes a live page. A hidden page
     /// waiting for its replacement may still be replaced: it is not in the window.
-    func switchHosting(_ mode: HostingMode, of tab: WebKitTab) async throws(EngineError) -> [HostingSwitchReport] {
+    ///
+    /// `replacingIfNotRendering` false keeps a page that does not render in place in place, with the probe's reading in the
+    /// report, instead of replacing its view (which loads it again): going live on demand (ofs-57v.15) never reloads a page.
+    func switchHosting(_ mode: HostingMode, of tab: WebKitTab,
+                       replacingIfNotRendering: Bool = true) async throws(EngineError) -> [HostingSwitchReport] {
         try await hostingSwitches.serialized { () async throws(EngineError) -> [HostingSwitchReport] in
             guard self.tab(tab.id) === tab else { throw .unknownTab(tab.id) }
             let others = switch mode {
@@ -190,7 +194,7 @@ extension WebKitSession {
                 // The window stays open while the old live tab leaves and this one enters (ofs-ml8.2).
                 try await sessionWindow.keepingOpen { () async throws(EngineError) in
                     for other in others { reports.append(leaveSessionWindow(other)) }
-                    reports.append(await makeLive(tab))
+                    reports.append(await makeLive(tab, replacingIfNotRendering: replacingIfNotRendering))
                 }
             case .hidden:
                 for other in others { reports.append(await returnToHidden(other)) }
@@ -310,7 +314,7 @@ extension WebKitSession {
     }
 
     /// The live tabs `tab`'s page opened, and the ones those opened in turn, in the session's order.
-    private func livePopups(openedFrom tab: WebKitTab) -> [WebKitTab] {
+    func livePopups(openedFrom tab: WebKitTab) -> [WebKitTab] {
         var openers: Set<TabID> = [tab.id]
         var grew = true
         while grew {
@@ -348,7 +352,7 @@ extension WebKitSession {
 
     // MARK: Hidden to live
 
-    func makeLive(_ tab: WebKitTab) async -> HostingSwitchReport {
+    func makeLive(_ tab: WebKitTab, replacingIfNotRendering: Bool = true) async -> HostingSwitchReport {
         let started = ContinuousClock.now
         guard !tab.isClosed else {
             return HostingSwitchReport(tab: tab.id, from: .hidden, to: .hidden, method: .unchanged, reason: "the tab closed",
@@ -415,6 +419,13 @@ extension WebKitSession {
         // In place did not render: a view made for live hosting, by the same restore as a return to hidden.
         let measured = inPlace.map { "in place the page reported \($0.visibility) at \(Self.rate($0.framesPerSecond)) fps" }
             ?? "in place the page did not answer the rendering probe"
+        guard replacingIfNotRendering else {
+            return HostingSwitchReport(tab: tab.id, from: .hidden, to: .live, method: .inPlace,
+                                       reason: "\(measured); kept in place, since this switch never loads the page again",
+                                       visibility: inPlace?.visibility, framesPerSecond: inPlace?.framesPerSecond,
+                                       scrollX: keptX, scrollY: keptY, scrollRestored: kept, willSuspend: false,
+                                       elapsedMilliseconds: Self.milliseconds(since: started))
+        }
         let baseline = ReplacementBaseline(tab)
         var refusal = await replacementRefusal(for: tab)
         var replacement: ViewReplacement?
@@ -611,9 +622,13 @@ extension WebKitSession {
         var outcome = ViewReplacement(restoreNavigations: 0, scroll: state == nil ? nil : scroll)
         guard let state else { return .replaced(outcome) }
         let load = tab.watchRestoreLoad()
+        // The restore's commit is the switch's own: going live on demand ignores it (ofs-57v.15).
+        tab.isRestoringView = true
+        defer { tab.isRestoringView = false }
         replacement.interactionState = state
         if let probe = hostingSwitches.replacementProbe { await probe(.restoring, tab) }
         let next = await raceAgainstDialogs(on: tab) { await tab.followLoad(load, wait: Self.restoreLoadWait) }
+        tab.isRestoringView = false
         switch next {
         case .loaded: break
         case .noLoad: outcome.problem = "the restored history started no load"

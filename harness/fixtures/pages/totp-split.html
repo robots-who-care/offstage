@@ -1,0 +1,349 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>
+body{font:16px -apple-system,sans-serif;margin:12px}
+.otp{display:flex;gap:6px;align-items:center;margin:8px 0}
+.otp .cell{display:inline-block}
+.otp input{font:22px -apple-system,sans-serif;width:38px;height:44px;text-align:center;border:1px solid #888;border-radius:6px}
+.covered{position:relative;display:inline-flex;gap:6px;margin:8px 0;cursor:text}
+.covered input{position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0;padding:0;font-size:40px;letter-spacing:-.5em;color:transparent;caret-color:transparent;background:transparent}
+.covered .slot{position:relative;z-index:1;pointer-events:none;width:38px;height:44px;border:1px solid #888;border-radius:6px;font:22px -apple-system,sans-serif;display:flex;align-items:center;justify-content:center}
+.single input{font:20px -apple-system,sans-serif;width:180px;height:40px;letter-spacing:.3em}
+button{margin:6px 0;height:34px;font-size:16px}
+</style><title>Fixture split one-time code</title></head><body>
+<!-- fill_totp's split-code fixture (ofs-m0j): the code entry patterns sign-in pages use, each a controlled component in the
+     way React renders one: the page keeps the digits in its own state, writes every field's value from that state through
+     the native value setter after each event (so a change the component did not take is undone, as React does), and
+     submits itself once the state holds six digits. No Verify button and no form: the code goes at the sixth digit, as on
+     many real pages, and a Cancel button follows. Nothing here reads or writes the clipboard.
+       ?kind=react    six unnamed single-digit boxes (maxlength 1), each in its own wrapper; the input handler takes the
+                      digit and moves the focus to the next box; Backspace empties the box or steps back; a paste of six
+                      digits spreads across the boxes; typing six digits into one box (an autofill) spreads them too
+       ?kind=keydown  the same boxes driven from keydown: a digit key is canceled and its value set by script, the focus
+                      moved on in the same handler; any input event is undone from the state
+       ?kind=covered  one real input (autocomplete one-time-code, maxlength 6) hidden under six display boxes (opacity 0,
+                      the boxes drawn above it); a click on the boxes focuses it
+       ?kind=single   one visible code field (autocomplete one-time-code, maxlength 6): the control
+     Options:
+       &nomax         the boxes carry no maxlength (the component keeps one digit per box itself)
+       &strict        the component ignores an input that empties a box (only Backspace clears a digit), so a deletion by
+                      editing command is undone
+       &raf           the focus moves to the next box in an animation frame (a hidden page renders none)
+       &spa           success shows the next step in place (history.pushState, the code entry removed) instead of loading
+       &latency=<ms>  how long the check takes (default 120)
+       &manual        no submit at the sixth digit: a Verify button, or Enter in a box, submits
+       &refuse        every code is wrong (the check answers no after its delay; the server is not asked)
+       &keep          a wrong code stays in the boxes (the status still reads fx-bad-code), so the page is left holding it
+       &stuck         a wrong code leaves its first three digits in the first three boxes, which the page puts back after
+                      any change (an editing command, a Backspace), so the boxes cannot be emptied; the status reads
+                      fx-code-stuck without echoing them
+     The check: the page's own window.__totpExpect (a test sets it to the code, or to a list of codes it takes, after a delay
+     through /api/delay) when it exists, else the fixture server's /api/totp-check (the creds.json `totp` item's code at the
+     server's clock). Right: the page goes to <page>?kind=<kind>&verified=1 (or, with &spa, shows fx-verified in place).
+     Wrong: every box is emptied, the focus goes back to the first, and the status reads fx-bad-code.
+     window.__totp records every keydown (key, box, isTrusted), pastes, inputs by type, submits and the checks' results; it
+     is kept in sessionStorage as totp-record for the page that follows, and each code entry page starts a new one. -->
+<h1>Two-step verification</h1>
+<p>Enter the code from your authenticator app.</p>
+<div id="entry"></div>
+<button id="cancel" type="button">Cancel</button>
+<p id="msg" role="status"></p>
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const kind = ['react', 'keydown', 'covered', 'single'].includes(params.get('kind')) ? params.get('kind') : 'react';
+  const size = 6;
+  const latency = Math.max(0, Number(params.get('latency') || 120));
+  const message = document.getElementById('msg');
+  const entry = document.getElementById('entry');
+  const record = window.__totp = { kind, keys: [], pastes: 0, inputs: {}, submits: 0, results: [] };
+  const keep = () => sessionStorage.setItem('totp-record', JSON.stringify(record));
+  const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  const setValue = (el, value) => { if (native.get.call(el) !== value) native.set.call(el, value); };
+  const digitsOf = text => String(text || '').replace(/\D/g, '');
+
+  if (params.has('verified')) {
+    document.title = 'Fixture verified';
+    entry.remove();
+    message.textContent = 'fx-verified';
+    return;
+  }
+  keep();
+
+  let digits = Array(size).fill('');
+  let busy = false;
+  /** With &stuck, after a wrong code: the digits the page keeps and puts back after any change. */
+  let stuck = null;
+  let fields = [];
+  let render = () => {};
+
+  const later = action => (params.has('raf') ? requestAnimationFrame(action) : action());
+  const focusBox = index => later(() => { const box = fields[Math.max(0, Math.min(size - 1, index))]; if (box) box.focus(); });
+
+  async function isRight(code) {
+    if (params.has('refuse')) {
+      await fetch('/api/delay?ms=' + latency + '&tag=totp-check');
+      return false;
+    }
+    if (window.__totpExpect !== undefined) {
+      await fetch('/api/delay?ms=' + latency + '&tag=totp-check');
+      return [].concat(window.__totpExpect).includes(code);
+    }
+    if (latency) await new Promise(resolve => setTimeout(resolve, latency));
+    const answer = await fetch('/api/totp-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+    return answer.ok && (await answer.json()).ok === true;
+  }
+
+  /** Submits once the state holds six digits: at once, or with &manual only when asked (`asked`). */
+  async function submit(asked) {
+    if (busy || stuck || digits.join('').length < size || (params.has('manual') && !asked)) return;
+    busy = true;
+    record.submits += 1;
+    keep();
+    message.textContent = 'Verifying...';
+    const right = await isRight(digits.join(''));
+    record.results.push(right);
+    keep();
+    if (right) {
+      if (params.has('spa')) {
+        history.pushState({}, '', location.pathname + '?kind=' + kind + '&spa=1&step=done');
+        entry.remove();
+        document.getElementById('cancel').remove();
+        document.title = 'Fixture verified';
+        message.textContent = 'fx-verified';
+        return;
+      }
+      location.href = location.pathname + '?kind=' + kind + '&verified=1';
+      return;
+    }
+    busy = false;
+    if (params.has('stuck')) {
+      stuck = digits.slice(0, 3).concat(Array(size - 3).fill(''));
+      digits = stuck.slice();
+      render();
+      message.textContent = 'fx-code-stuck: that code is not valid';
+      return;
+    }
+    message.textContent = 'fx-bad-code: that code is not valid, try again';
+    if (params.has('keep')) return;
+    digits = Array(size).fill('');
+    render();
+    focusBox(0);
+  }
+
+  /** With &stuck after a wrong code, whatever changed goes back to the kept digits. Whether it did. */
+  const restoreStuck = () => {
+    if (!stuck) return false;
+    digits = stuck.slice();
+    render();
+    return true;
+  };
+
+  /** Puts `text`'s digits into the state from box `from`; the index after the last one placed. */
+  const spread = (text, from) => {
+    const found = digitsOf(text).slice(0, size - from);
+    for (let index = 0; index < found.length; index++) digits[from + index] = found[index];
+    return from + found.length;
+  };
+
+  const notePaste = event => {
+    record.pastes += 1;
+    keep();
+    event.preventDefault();
+  };
+
+  if (kind === 'react' || kind === 'keydown') {
+    const group = document.createElement('div');
+    group.className = 'otp';
+    for (let index = 0; index < size; index++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      const box = document.createElement('input');
+      box.type = 'text';
+      box.inputMode = 'numeric';
+      box.autocomplete = index === 0 ? 'one-time-code' : 'off';
+      if (!params.has('nomax')) box.maxLength = 1;
+      cell.appendChild(box);
+      group.appendChild(cell);
+      if (index === 2) {
+        const dash = document.createElement('span');
+        dash.textContent = '-';
+        group.appendChild(dash);
+      }
+      fields.push(box);
+    }
+    entry.appendChild(group);
+    render = () => fields.forEach((box, index) => setValue(box, digits[index]));
+
+    fields.forEach((box, index) => {
+      box.addEventListener('focus', () => box.select());
+      box.addEventListener('keydown', event => {
+        record.keys.push({ key: event.key, box: index, isTrusted: event.isTrusted });
+        keep();
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          submit(true);
+          return;
+        }
+        if (event.key === 'Backspace') {
+          event.preventDefault();
+          if (busy || restoreStuck()) return;
+          if (digits[index]) {
+            digits[index] = '';
+          } else if (index > 0) {
+            digits[index - 1] = '';
+            focusBox(index - 1);
+          }
+          render();
+          return;
+        }
+        if (event.key === 'ArrowLeft') { event.preventDefault(); focusBox(index - 1); return; }
+        if (event.key === 'ArrowRight') { event.preventDefault(); focusBox(index + 1); return; }
+        if (kind !== 'keydown' || event.metaKey || event.ctrlKey || event.key.length !== 1) return;
+        // The keydown kind: the digit is taken here, and nothing is left for the browser to insert.
+        event.preventDefault();
+        if (busy || stuck || !/^\d$/.test(event.key)) return;
+        digits[index] = event.key;
+        render();
+        if (index < size - 1) focusBox(index + 1);
+        submit();
+      });
+      box.addEventListener('paste', event => {
+        notePaste(event);
+        if (busy || stuck) return;
+        const next = spread(event.clipboardData ? event.clipboardData.getData('text') : '', 0);
+        render();
+        focusBox(next);
+        submit();
+      });
+      box.addEventListener('input', event => {
+        record.inputs[event.inputType] = (record.inputs[event.inputType] || 0) + 1;
+        keep();
+        if (event.inputType && event.inputType.startsWith('insertFromPaste')) { record.pastes += 1; keep(); }
+        if (restoreStuck()) return;
+        if (kind === 'react' && !busy) {
+          const typed = digitsOf(native.get.call(box));
+          if (typed.length > 2) {
+            // Six digits in one box: an autofill or a paste the page did not see as one. Spread them.
+            const next = spread(typed, 0);
+            render();
+            focusBox(next);
+          } else if (typed.length >= 1) {
+            // With no maxlength a box that held a digit holds two after a key: keep the new one.
+            digits[index] = typed[typed.length - 1];
+            render();
+            if (index < size - 1) focusBox(index + 1);
+          } else if (!params.has('strict')) {
+            digits[index] = '';
+          }
+        }
+        // The controlled value: whatever the component did not take is undone.
+        render();
+        submit();
+      });
+    });
+  } else if (kind === 'covered') {
+    const wrap = document.createElement('div');
+    wrap.className = 'covered';
+    const field = document.createElement('input');
+    field.type = 'text';
+    field.inputMode = 'numeric';
+    field.autocomplete = 'one-time-code';
+    field.maxLength = size;
+    field.setAttribute('pattern', '\\d{6}');
+    wrap.appendChild(field);
+    const slots = [];
+    for (let index = 0; index < size; index++) {
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      wrap.appendChild(slot);
+      slots.push(slot);
+    }
+    entry.appendChild(wrap);
+    fields = [field];
+    wrap.addEventListener('click', () => field.focus());
+    render = () => {
+      setValue(field, digits.join(''));
+      slots.forEach((slot, index) => { slot.textContent = digits[index]; });
+    };
+    field.addEventListener('keydown', event => {
+      record.keys.push({ key: event.key, box: 0, isTrusted: event.isTrusted });
+      keep();
+      if (event.key === 'Enter') { event.preventDefault(); submit(true); }
+    });
+    field.addEventListener('paste', event => {
+      notePaste(event);
+      if (busy || stuck) return;
+      digits = Array(size).fill('');
+      spread(event.clipboardData ? event.clipboardData.getData('text') : '', 0);
+      render();
+      submit();
+    });
+    field.addEventListener('input', event => {
+      record.inputs[event.inputType] = (record.inputs[event.inputType] || 0) + 1;
+      keep();
+      if (restoreStuck()) return;
+      if (!busy) {
+        const typed = digitsOf(native.get.call(field)).slice(0, size);
+        if (typed.length || !params.has('strict')) {
+          digits = Array(size).fill('');
+          spread(typed, 0);
+        }
+      }
+      render();
+      submit();
+    });
+  } else {
+    const wrap = document.createElement('div');
+    wrap.className = 'single';
+    const label = document.createElement('label');
+    label.textContent = 'Verification code';
+    label.htmlFor = 'code';
+    const field = document.createElement('input');
+    field.id = 'code';
+    field.type = 'text';
+    field.inputMode = 'numeric';
+    field.autocomplete = 'one-time-code';
+    field.maxLength = size;
+    wrap.append(label, field);
+    entry.appendChild(wrap);
+    fields = [field];
+    render = () => setValue(field, digits.join(''));
+    field.addEventListener('keydown', event => {
+      record.keys.push({ key: event.key, box: 0, isTrusted: event.isTrusted });
+      keep();
+      if (event.key === 'Enter') { event.preventDefault(); submit(true); }
+    });
+    field.addEventListener('paste', event => { record.pastes += 1; keep(); });
+    field.addEventListener('input', event => {
+      record.inputs[event.inputType] = (record.inputs[event.inputType] || 0) + 1;
+      keep();
+      if (event.inputType && event.inputType.startsWith('insertFromPaste')) { record.pastes += 1; keep(); }
+      if (restoreStuck()) return;
+      if (!busy) {
+        const typed = digitsOf(native.get.call(field)).slice(0, size);
+        if (typed.length || !params.has('strict')) {
+          digits = Array(size).fill('');
+          spread(typed, 0);
+        }
+      }
+      render();
+      submit();
+    });
+  }
+
+  if (params.has('manual')) {
+    const verify = document.createElement('button');
+    verify.type = 'button';
+    verify.textContent = 'Verify';
+    verify.addEventListener('click', () => submit(true));
+    entry.after(verify);
+  }
+
+  document.getElementById('cancel').addEventListener('click', () => {
+    stuck = null;
+    digits = Array(size).fill('');
+    render();
+    message.textContent = 'fx-canceled';
+  });
+})();
+</script>
+</body></html>

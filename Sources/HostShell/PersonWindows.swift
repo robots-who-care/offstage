@@ -18,14 +18,28 @@ public enum ReopenResponse: Equatable, Sendable {
     }
 }
 
+/// What a click on a notification did (ofs-ml8.5), as `status --json` reports it.
+public enum NotificationMenuResponse: String, Sendable, Equatable {
+    /// The status menu opened (or was asked to).
+    case statusMenu = "status_menu"
+    /// The icon is not in the menu bar: the fallback window showed the menu's items.
+    case fallbackWindow = "fallback_window"
+    /// The fallback window was open already and came forward.
+    case bringForward = "bring_forward"
+    /// A menu the coordinator opened was opening or open already.
+    case menuAlreadyOpen = "menu_already_open"
+}
+
 /// Everything `PersonWindowCoordinator` does to the screen goes through here. The app's presenter
 /// (`AppKitPersonPresenter`) opens the real menu and orders the real windows in; tests use a stand-in that records the
 /// calls and shows nothing.
 @MainActor
 public protocol PersonWindowPresenting: AnyObject {
     /// Opens the status item's menu. Calls `opened(true)` when it begins tracking and later `closed()` when it ends,
-    /// or `opened(false)`, and nothing after, when it has not begun within `deadline`.
-    func openStatusMenu(deadline: Duration, opened: @escaping @MainActor (Bool) -> Void, closed: @escaping @MainActor () -> Void)
+    /// or `opened(false)`, and nothing after, when it has not begun within `deadline`. With `highlighting`, the item with
+    /// that identifier is highlighted once the menu tracks, when the private highlighting is there (ofs-4hx).
+    func openStatusMenu(deadline: Duration, highlighting: NSUserInterfaceItemIdentifier?, opened: @escaping @MainActor (Bool) -> Void,
+                        closed: @escaping @MainActor () -> Void)
     /// Activates the app and puts `window` in front of the person, centered.
     func present(_ window: NSWindow)
     /// Activates the app and puts `window` in front of the person where its frame already says (a reveal window, placed
@@ -206,29 +220,78 @@ public final class PersonWindowCoordinator {
             release()
         case .statusMenu:
             log("reopen: opening the status menu")
-            isMenuInProgress = true
-            menuAttempt += 1
-            let attempt = menuAttempt
-            presenter.openStatusMenu(deadline: Self.menuDeadline, opened: { [weak self] didOpen in
-                guard let self else { return }
-                guard !didOpen else {
-                    self.presenter.schedule(after: Self.menuHoldLimit) { [weak self] in
-                        guard let self, self.endMenuAttempt(attempt) else { return }
-                        self.log("reopen: the menu did not report closing within \(Self.menuHoldLimit); letting it go")
-                    }
-                    return
-                }
-                guard self.isMenuInProgress, attempt == self.menuAttempt else { return }
-                self.log("reopen: the menu did not open within \(Self.menuDeadline); showing the fallback window")
-                self.showFallbackWindow()
-                self.endMenuAttempt(attempt)
-            }, closed: { [weak self] in
-                self?.endMenuAttempt(attempt)
-            })
+            beginMenuAttempt(for: "reopen", highlighting: nil)
         case .fallbackWindow(let reasons):
             log("reopen: the icon is not in the menu bar (\(reasons.joined(separator: "; "))); showing the fallback window")
             showFallbackWindow()
             release()
+        }
+    }
+
+    /// Opens the status menu for the person, under a hold the caller took: the attempt releases it when the menu closes,
+    /// outlasts `menuHoldLimit`, or does not open within `menuDeadline` (then the fallback window shows instead).
+    private func beginMenuAttempt(for what: String, highlighting: NSUserInterfaceItemIdentifier?) {
+        isMenuInProgress = true
+        menuAttempt += 1
+        let attempt = menuAttempt
+        presenter.openStatusMenu(deadline: Self.menuDeadline, highlighting: highlighting, opened: { [weak self] didOpen in
+            guard let self else { return }
+            guard !didOpen else {
+                self.presenter.schedule(after: Self.menuHoldLimit) { [weak self] in
+                    guard let self, self.endMenuAttempt(attempt) else { return }
+                    self.log("\(what): the menu did not report closing within \(Self.menuHoldLimit); letting it go")
+                }
+                return
+            }
+            guard self.isMenuInProgress, attempt == self.menuAttempt else { return }
+            self.log("\(what): the menu did not open within \(Self.menuDeadline); showing the fallback window")
+            self.showFallbackWindow()
+            self.endMenuAttempt(attempt)
+        }, closed: { [weak self] in
+            self?.endMenuAttempt(attempt)
+        })
+    }
+
+    // MARK: A click on a notification (ofs-ml8.5)
+
+    /// Answers a click on a notification of a wait on the person: the status menu, inside the person's span, or the
+    /// fallback window when the icon is not in the menu bar (or the menu does not open in time), or the open fallback
+    /// window brought forward. The shell has already brought the session's row to the top; `highlighting` names the
+    /// question's Allow item, which the menu highlights once it tracks (ofs-4hx; the fallback window highlights nothing).
+    /// Returns the decision and whether the person's span was open for it.
+    ///
+    /// With `rehearsal` (the dev hook's simulated click) the same decision is made, but nothing is opened or brought
+    /// forward, so nothing reaches the screen, and no span is held: opening one would file as the person's the last
+    /// activation of the second before it (`HostCounters.enterPersonSpan`) and any in the second after, so a test's steal
+    /// around its question would hide behind the rehearsal. It reports the span a real click holds on every path.
+    public func openMenuForNotification(rehearsal: Bool = false, highlighting: NSUserInterfaceItemIdentifier? = nil)
+        -> (response: NotificationMenuResponse, personSpan: Bool) {
+        if !rehearsal { hold() }
+        let personSpan = rehearsal || (isSpanOpen && counters.scopes.isOpen(.humanReveal))
+        let letGo = { if !rehearsal { self.release() } }
+        guard !isMenuInProgress else {
+            log("notification click: the menu is already opening or open")
+            letGo()
+            return (.menuAlreadyOpen, personSpan)
+        }
+        let real = statusMenu.presence()
+        let presence = statusItemDevSwitch.map { $0.applied(to: real) } ?? real
+        let rehearsed = rehearsal ? " (rehearsed: nothing shown, no span held)" : ""
+        switch ReopenResponse.decide(presence: presence, hasOpenPersonWindow: fallback != nil) {
+        case .bringForward:
+            log("notification click: bringing the fallback window forward\(rehearsed)")
+            if !rehearsal, let fallback { presenter.bringForward(fallback.window) }
+            letGo()
+            return (.bringForward, personSpan)
+        case .fallbackWindow(let reasons):
+            log("notification click: the icon is not in the menu bar (\(reasons.joined(separator: "; "))); showing the fallback window\(rehearsed)")
+            if !rehearsal { showFallbackWindow() }
+            letGo()
+            return (.fallbackWindow, personSpan)
+        case .statusMenu:
+            log("notification click: opening the status menu\(rehearsed)")
+            if !rehearsal { beginMenuAttempt(for: "notification click", highlighting: highlighting) }
+            return (.statusMenu, personSpan)
         }
     }
 
@@ -661,12 +724,13 @@ final class AppKitPersonPresenter: PersonWindowPresenting {
         self.handBack = handBack
     }
 
-    func openStatusMenu(deadline: Duration, opened: @escaping @MainActor (Bool) -> Void, closed: @escaping @MainActor () -> Void) {
+    func openStatusMenu(deadline: Duration, highlighting: NSUserInterfaceItemIdentifier?, opened: @escaping @MainActor (Bool) -> Void,
+                        closed: @escaping @MainActor () -> Void) {
         guard let statusItem = statusItem() else {
             opened(false)
             return
         }
-        statusItem.openMenu(deadline: deadline, opened: opened, closed: closed)
+        statusItem.openMenu(deadline: deadline, highlighting: highlighting, opened: opened, closed: closed)
     }
 
     func present(_ window: NSWindow) {

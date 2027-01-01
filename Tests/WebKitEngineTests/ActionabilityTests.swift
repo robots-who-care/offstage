@@ -342,14 +342,23 @@ struct ActionabilityTests {
 
         // Real pauses: a 300 ms cap that keeps failing passes at about 0, 0, 20, 120 and 220 ms, then once more at the cap,
         // its last pause cut to what is left. A busy main actor stretches the pauses, so the passes are counted loosely:
-        // every pause is the schedule's or shorter, the last is cut, and the failure comes just after the cap.
+        // every pause is the schedule's or shorter, the last is cut, and the failure comes just after the cap. "Just after"
+        // is the wait less the main actor's lag over it (`MainActorLag`): every pass and every wake from a pause is a
+        // main-actor job, and in full runs other tests held the main actor for seconds (2.8 and 2.9 s waited, with 2 and
+        // 3 passes, ofs-nox), which no loop of its own can make up. Alone the lag is about 0 and the wait ends 300 to 320 ms
+        // in, so a loop that went on past its cap by itself (a pass started late, a pause not cut) still fails the 2 s bound.
+        let lag = MainActorLag()
         let (capped, pauses, count) = await runLoop([.refuse(.disabled)], cap: .milliseconds(300), realSleep: true)
+        let mainActor = lag.stop()
         guard case .failure(.notActionable(let late)) = capped else { Issue.record("\(capped)"); return }
         #expect(late.attempts == count && count >= 2 && pauses.count == count - 1, "\(pauses)")
         for (index, pause) in pauses.enumerated() {
             #expect(pause <= ActionabilityLoop.pause(after: index + 1), "pause \(index + 1): \(pause) in \(pauses)")
         }
-        #expect(late.waited >= .milliseconds(300) && late.waited < .seconds(2) && late.check == .enabled, "\(late)")
+        print("ACTIONABILITY-RECORD loop cap: waited \(MainActorLag.milliseconds(late.waited)) ms over \(count) passes, main-actor lag "
+            + "\(MainActorLag.milliseconds(mainActor.total)) ms (worst beat \(MainActorLag.milliseconds(mainActor.worst)) ms)")
+        #expect(late.waited >= .milliseconds(300) && late.waited - mainActor.total < .seconds(2) && late.check == .enabled,
+                "\(late), main-actor lag \(mainActor.total)")
 
         // The action's deadline shorter than the cap: the cap ends with it; and with too little left for another pass
         // (`passRoom`), the loop stops instead of starting one.

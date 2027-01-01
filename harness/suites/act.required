@@ -28,5 +28,8 @@ settle-fetch-after-load
 settle-never-quiet
 settle-polling-page
 pause-all-sessions
-read-rendering-wait
+live-on-demand-settle
+live-on-demand-read
+live-on-demand-click
+live-on-demand-plain
 fill-short-no-submit

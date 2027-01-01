@@ -70,6 +70,9 @@ public final class StatusMenu {
     private var setProfileKeepsSavedLogins: (@MainActor (SessionProfileLogins, Bool) -> Void)?
     private var endSession: (@MainActor (String) -> Void)?
     private var answerApproval: (@MainActor (Int, SessionApprovalRow.Choice) -> Void)?
+    private var answerLoginOffer: (@MainActor (SessionLoginOfferRow, SessionLoginOfferRow.Choice) -> Void)?
+    /// How a person's choice of an offer's answer opens the person span (ofs-bkw); the same as the icon row's.
+    private var personAction: PersonActionBegin?
 
     public init(voiceOver: any VoiceOverMonitoring = ManualVoiceOverMonitor()) {
         self.voiceOver = voiceOver
@@ -209,15 +212,32 @@ public final class StatusMenu {
         }
     }
 
+    /// What choosing Carry Over or Not Now under an offer of a moved folder's saved logins does (ofs-bkw): `HostShell` points
+    /// it at the app's answer, with the offer and the choice. Unset, the answers are dimmed. Setting it rebuilds the rows
+    /// showing now.
+    public var onAnswerLoginOffer: (@MainActor (SessionLoginOfferRow, SessionLoginOfferRow.Choice) -> Void)? {
+        get { answerLoginOffer }
+        set {
+            answerLoginOffer = newValue
+            let rows = sessionRows ?? []
+            sessionRows = nil
+            showSessions(rows)
+        }
+    }
+
     /// How a person's press on Settings… or Quit Offstage opens the person-initiated span (ofs-87b): `HostShell` points it
     /// at `PersonWindowCoordinator.beginPersonAction()`. It covers the icon row's buttons (a click and VoiceOver's
-    /// press) and the plain items.
+    /// press), the plain items, and the answers to an offer of a moved folder's saved logins (ofs-bkw).
     var beginPersonAction: PersonActionBegin? {
         get { actionRow.beginPersonAction }
         set {
             actionRow.beginPersonAction = newValue
             settingsAction.beginPersonAction = newValue
             quitAction.beginPersonAction = newValue
+            personAction = newValue
+            let rows = sessionRows ?? []
+            sessionRows = nil
+            showSessions(rows)
         }
     }
 
@@ -243,7 +263,8 @@ public final class StatusMenu {
     public func showSessions(_ rows: [SessionMenuRow]) {
         guard rows != sessionRows else { return }
         sessionRows = rows
-        for item in menu.items where item.tag == Self.sessionItemTag || item.tag == SessionMenuItems.approvalItemTag {
+        for item in menu.items where item.tag == Self.sessionItemTag || item.tag == SessionMenuItems.approvalItemTag
+            || item.tag == SessionMenuItems.loginOfferItemTag {
             menu.removeItem(item)
         }
         // The rows call through the menu, so a handler set later reaches rows built before it.
@@ -267,16 +288,45 @@ public final class StatusMenu {
         if answerApproval != nil {
             answer = { [weak self] id, choice in self?.answerApproval?(id, choice) }
         }
-        for (offset, item) in SessionMenuItems.items(for: rows, choose: choose, answer: answer, turnOffReadOnly: turnOff,
-                                                       setProfileKeepsSavedLogins: setLogins, endSession: end).enumerated() {
-            // A question's items keep their own tag; every other item is the session list's.
-            if item.tag != SessionMenuItems.approvalItemTag { item.tag = Self.sessionItemTag }
+        var answerOffer: (@MainActor (SessionLoginOfferRow, SessionLoginOfferRow.Choice) -> Void)?
+        if answerLoginOffer != nil {
+            answerOffer = { [weak self] offer, choice in self?.answerLoginOffer?(offer, choice) }
+        }
+        var person: PersonActionBegin?
+        if personAction != nil {
+            person = { [weak self] in self?.personAction?() ?? {} }
+        }
+        let items = SessionMenuItems.items(for: rows, choose: choose, answer: answer, turnOffReadOnly: turnOff,
+                                           setProfileKeepsSavedLogins: setLogins, endSession: end,
+                                           answerLoginOffer: answerOffer, beginPersonAction: person)
+        for (offset, item) in items.enumerated() {
+            // A question's and an offer's items keep their own tags; every other item is the session list's.
+            if item.tag != SessionMenuItems.approvalItemTag && item.tag != SessionMenuItems.loginOfferItemTag {
+                item.tag = Self.sessionItemTag
+            }
             menu.insertItem(item, at: Self.firstSessionIndex + offset)
         }
     }
 
+    /// Highlights the item with `identifier` in the open menu through `highlighter` (ofs-4hx: a question's Allow item when a
+    /// click on its notification opened the menu). False, highlighting nothing, when the menu has no such item or it is
+    /// hidden or dimmed, or when `highlighter` could not (the private highlighting is missing): the session's rows, which
+    /// the shell put first, are then all the menu does for the click.
+    @discardableResult
+    func highlightItem(_ identifier: NSUserInterfaceItemIdentifier, using highlighter: (NSMenuItem, NSMenu) -> Bool) -> Bool {
+        guard let item = menu.items.first(where: { $0.identifier == identifier }), !item.isHidden, item.isEnabled else { return false }
+        return highlighter(item, menu)
+    }
+
+    /// The identifier of the item the open menu highlights now (`NSMenu.highlightedItem`), nil when none is: whether a
+    /// highlight took (ofs-4hx).
+    var highlightedIdentifier: NSUserInterfaceItemIdentifier? { menu.highlightedItem?.identifier }
+
     /// Titles of the items of the sessions' questions and their answers (ofs-ml8.8), in order.
     var approvalTitles: [String] { menu.items.filter { $0.tag == SessionMenuItems.approvalItemTag }.map(\.title) }
+
+    /// The items of the offers of a moved folder's saved logins and their answers (ofs-bkw), in order.
+    var loginOfferItems: [NSMenuItem] { menu.items.filter { $0.tag == SessionMenuItems.loginOfferItemTag } }
 
     /// Titles of the top-level items; separators appear as "-", the icon row as `StatusMenuActionRow.itemTitle`, and
     /// the hidden items by their titles.

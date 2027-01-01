@@ -22,6 +22,10 @@
 # gate red, naming its time, pid, name and actionID (harness/lib/python/sound_requests.py). The app is started by
 # launchd, so no sound interposer can guard it; the server's log is the evidence.
 #
+# With --target app the app's system notifications of the waits on the person (ofs-ml8.5) are turned off for the run
+# through `offstage-mcp --dev-notifications off` before the first pass and again before any pass in a new app process;
+# a run that cannot confirm it stops (exit 2). See gate/bundle-host.zsh.
+#
 # Exit codes: 0 green, 1 red (failing/flaky cells, steals, visible windows, sound requests), 2 usage or unimplemented.
 zmodload zsh/datetime
 set -uo pipefail

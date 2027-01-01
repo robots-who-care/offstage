@@ -127,7 +127,8 @@ extension ScriptValue {
 /// document), which the engine learns by asking the page before each of those calls. A submit event alone does not
 /// release it, so a sign-in that fails without clearing its fields keeps it until they are cleared. A history navigation
 /// that brings back a document a secret was filled into (a page restored from the back-forward cache) engages it again,
-/// and it is released the same ways (ofs-fph).
+/// and it is released the same ways (ofs-fph). After a one-time code that did not take and that a field kept part of,
+/// reads may be let through it, scrubbed, while the rest stays refused (`Reason.rejectedCode`, ofs-fwl).
 ///
 /// A field that still holds a secret Offstage filled refuses `evaluate` the same way (ofs-57v.5, `Reason.filledField`):
 /// after the lock was released while a field still holds its value, a script could still read the field's value.
@@ -140,6 +141,11 @@ public struct FillLock: Sendable, Equatable {
         /// A field on the tab still holds a secret Offstage filled into it, in the document it was filled in (ofs-57v.5),
         /// or a secret fill on the tab is under way.
         case filledField
+        /// A one-time code typed on the tab did not take, and a field kept part of it that Offstage could not clear
+        /// (ofs-fwl, `BrowserEngine.allowReadsAfterRejectedCode`): reads of the page go through with the field and the code
+        /// left out, and everything else this lock refuses (scripts, screenshots, PDFs, the console, fetch and requests)
+        /// stays refused until the field is cleared or the page loads another document.
+        case rejectedCode
     }
 
     /// The tab whose page holds the filled secret.
@@ -150,4 +156,16 @@ public struct FillLock: Sendable, Equatable {
         self.tab = tab
         self.reason = reason
     }
+}
+
+/// What became of the fields secret fills went into in a tab's current document (ofs-m0j, `BrowserEngine.filledFieldsState`).
+public enum FilledFieldsState: String, Sendable, Equatable {
+    /// At least one of them still holds a value.
+    case holding
+    /// None holds a value, and at least one is still in the page: the page emptied them (after a rejected code, say).
+    case emptied
+    /// None is in the page any more: the page took them away (it moved on in place, say).
+    case gone
+    /// Not known: no secret went into this document, or the page did not answer.
+    case unknown
 }

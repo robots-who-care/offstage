@@ -405,5 +405,15 @@ struct TargetingSeamTests {
 
         #expect(EngineToolCall.message(for: miss).hasSuffix("cannot be matched: read the page (snapshot) to see what it shows."))
         #expect(EngineToolCall.message(for: noRef).contains("target a nearby element by its ref"))
+
+        // A hidden page that waits on rendering, whose tab the engine could not make live (ofs-57v.15): the rendering line,
+        // with why, after the hint.
+        let waiting = EngineError.targetNotFound(TargetNotFound(
+            locator: .role("textbox", name: "Enter code", exact: false), reason: .noMatch,
+            renderingWait: RenderingWait(framesAsked: 1, heldAnimations: 0, stayedHiddenBecause: "the tab closed")))
+        let (waitingOutside, waitingInside, _) = try Self.render(try #require(TargetArgument.failureReply(for: waiting)))
+        #expect(waitingInside.isEmpty)
+        #expect(waitingOutside.contains { $0.hasPrefix("rendering: this tab is hidden") && $0.hasSuffix("Offstage could not make the tab live for it: the tab closed") },
+                "\(waitingOutside)")
     }
 }

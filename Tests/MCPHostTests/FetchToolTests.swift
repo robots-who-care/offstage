@@ -277,7 +277,7 @@ struct FetchToolTests {
         #expect(rig.bodies.files.last == Bodies.File(text: #"{"token":"[redacted]"}"#, label: "fetch", fileExtension: "txt"))
     }
 
-    @Test("no body: no file; a cut body says so; the copied-cookie route, its redirects and one not followed")
+    @Test("no body: no file; a cut body says so; the copied-cookie route, its redirects and one not followed, to another host or another origin")
     func shapes() async throws {
         let rig = Rig()
         try await rig.open()
@@ -322,6 +322,27 @@ struct FetchToolTests {
         ], "\(stopped)")
         #expect(lines.contains("redirect not followed, location: https://login.c.test/?next=1"), "\(stopped)")
         #expect(lines.contains("url: https://b.test/step"))
+
+        // A redirect to another scheme or port on the host, not followed because the request carried a page's Authorization
+        // header (the requests tool's re-fetch), says so in its own words.
+        await rig.engine.answerFetch(with: .success(Self.response {
+            $0.route = .copiedCookies
+            $0.status = 302
+            $0.statusText = nil
+            $0.finalURL = URL(string: "https://b.test/start")
+            $0.stoppedRedirect = FetchStoppedRedirect(location: URL(string: "http://b.test/start"), reason: .anotherOrigin)
+            $0.headers = [FetchHeader(name: "location", value: "http://b.test/start")]
+            $0.body = Data()
+        }))
+        let (origin, originFailed) = try await rig.call(["url": "https://b.test/start"])
+        #expect(!originFailed)
+        let originLines = origin.components(separatedBy: "\n")
+        #expect(originLines.contains("not followed: the server redirected to another scheme or port on the target's host, and the "
+            + "request carried the page's Authorization header, which goes only to the origin the page sent it to, so Offstage "
+            + "stopped there. The location is in the page block; fetch it to follow, with the session's cookies and without that "
+            + "header."), "\(origin)")
+        #expect(!origin.contains("redirected to another host"), "\(origin)")
+        #expect(originLines.contains("redirect not followed, location: http://b.test/start"), "\(origin)")
     }
 
     @Test("401 and 403 add what to do; failures are errors in the tool's words")
