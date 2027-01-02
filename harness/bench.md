@@ -220,7 +220,9 @@ process lives on unless the unload ends it.
 An ephemeral store is no use here: releasing the last non-persistent store ends the network process
 on its own (see "Floor after close"). Rows are `scenario: "unload_floor"` with `variant`, plus
 `floorMB8s`, `webContentAt8s`, `networkingAt8s`, `networkingBefore`, `unloadCallMs` and, for the kept
-variant, `spiUnusable`. No threshold reads them yet (ofs-3jg.14 sets the floor metric).
+variant, `spiUnusable`. `floor_total_footprint_mb` judges the median `floorMB8s` of the `network-ended`
+variant (2027-01-02: 66.3 MB over 3 reps, ceiling 134.77 MB); `floor_kept_network_mb` tracks the
+`network-kept` variant without a ceiling (78.1 MB).
 
 ### The hosting and persistent-store rows
 
@@ -392,9 +394,10 @@ process macOS holds responsible to Offstage (the responsibility attribution of
 it, stays alive after all sessions close, and its 10-12 MB therefore counts in the floor; it is not
 subtracted. A Networking process that macOS attributes to another app is not in the ledger and is not
 counted, even if it serves Offstage's stores. If the follow-up above lands, Networking exits and the
-floor drops by its footprint; the ceiling stays at cold + 100 MB. The `floor_total_footprint_mb`
-reading is the median of the +5 min sample over at least 3 reps, from `results/idle/*.json` files
-that carry `total_footprint_mb` (the metric's `where` keeps the wake and restore files out of it).
+floor drops by its footprint; the ceiling stays at cold + 100 MB. Since ofs-3jg.14 the
+`floor_total_footprint_mb` reading comes from the bench's `unload_floor` rows (the product's hard
+unload, judged 8 s after it, see "unload_floor" above), not from this probe's +5 min sample, so a
+change to the product or the bench marks it stale through the bench source's paths.
 
 Cold launch, no sessions (`20261218-124403-floor/cold-launch-fates.jsonl`, one run): the app plus its
 helper attached, status read at 3, 30, 61, 90 and 120 s: 35.0, 34.7, 23.5, 22.3, 22.3 MB. The GPU

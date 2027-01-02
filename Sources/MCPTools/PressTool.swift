@@ -254,13 +254,19 @@ public struct PressTool: ToolRunning {
         return reply.withClipboardWrites(from: pressed.outcome)
     }
 
-    /// `focus: textbox "Search" (input)`, `focus: iframe (iframe), in a frame`, or `focus: the page itself`. Page text.
+    /// `focus: textbox "Search" (input)`, `focus: textbox "Password" (input), inside a frame`, a frame element with what its
+    /// own document's focus is, or `focus: the page itself`. Page text.
     static func focusLine(_ focus: FocusedElement?) -> String {
         guard let focus else { return "focus: the page itself (no element has the focus)" }
         var line = "focus: " + focus.role
         if !focus.name.isEmpty { line += " " + SnapshotReply.quote(focus.name) }
         line += " (\(focus.tag))"
-        if focus.isFrame { line += ", in a frame (its own focus is not followed)" }
+        switch focus.frame {
+        case .mainFrame: break
+        case .inside: line += ", inside a frame"
+        case .framePage: line += ", a frame whose own page has the focus (no element in it)"
+        case .notFollowed: line += ", a frame whose own focus could not be read"
+        }
         return line
     }
 

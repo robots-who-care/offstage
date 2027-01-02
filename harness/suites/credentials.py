@@ -2,7 +2,10 @@
 credential provider (harness/e2e/provider.py: the fixture provider unless --provider 1password).
 
 Implemented: tool-sign-in, sign-in-match, sign-in-candidates, sign-in-origin-mismatch, sign-in-http-refused and
-sign-in-no-form-cleared (ofs-57v.8). No case reaches no_matching_item: both fixture origins have logins, and no other
+sign-in-no-form-cleared (ofs-57v.8), and sign-in-cross-origin-frame (ofs-285.1: sign-in.html from localhost in a frame of
+harness/fixtures/pages/sign-in-frame.html on 127.0.0.1, read with refs into the frame, a 127.0.0.1 login refused as
+origin_mismatch naming the frame's origin, then the frame's own login filled and submitted in the frame, every event
+trusted). No case reaches no_matching_item: both fixture origins have logins, and no other
 loopback origin reaches the fixture server; SignInTests (WebKitEngineTests) covers it with a fixture file of its own.
 
 On --route nsevent (ofs-781) each page is made live after it loads (`navigate`: the hosting dev hook, the window parked at
@@ -103,7 +106,7 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from skeleton import ORIGIN, Reply, ensure_fixture_server, spill_folder  # noqa: E402
+from skeleton import ORIGIN, ReadReply, Reply, ensure_fixture_server, spill_folder  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 PORT2 = os.environ.get("FIXTURE_PORT2", "18462")
@@ -369,6 +372,78 @@ def sign_in_no_form_cleared(ctx):
 # fill_totp (ofs-57v.9).
 
 TOTP_TIMEOUT = 150  # the provider's approval window, the rollover wait (under 5 s), the typing and the settle
+
+
+FRAME_PAGE = "sign-in-frame.html"
+
+
+def frame_events(helper):
+    """What the sign-in frame of sign-in-frame.html sent up to the top page (common.js files a frame's events under its
+    name): {type: {count, untrusted, isTrusted, ...}}. evaluate runs in the main frame only."""
+    report = page_value(helper, "return __fixture.report()") or {}
+    return (report.get("frames") or {}).get("login", {})
+
+
+def sign_in_cross_origin_frame(ctx):
+    """A sign-in form in a cross-origin frame (ofs-285.1): sign-in-frame.html on 127.0.0.1 holds sign-in.html from localhost.
+    A snapshot read lists the frame's fields with refs marked [frame=1] and names the frame cross-origin in its file; a login
+    for the top page's origin (its id learned from the listing on 127.0.0.1's own sign-in page), given by id, is
+    origin_mismatch naming the frame's origin (refused by the first-fill approval check), with not one event in the frame;
+    sign_in with no item fills from the frame's one login (localhost's), Enter submits in the frame, every event there is
+    trusted, a text read shows the frame signed in while the top page stays, and no password is anywhere. On --route
+    nsevent the session is pinned to the SPI route first: that route types per key only into the main frame."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    if ctx.route == "nsevent":
+        answer = ctx.scenarios.dev_input_route(helper.session, "spi", [])
+        ctx.route_pins.append({"route": "spi", "missing": [], "faults": [], "answer": answer})
+        ctx.expect("error" not in answer and answer.get("route") == "spi", f"the app refused the SPI route pin: {answer.get('error', answer)}")
+        helper.pinned_to_spi = True
+    # A login for the top page's origin, learned from sign_in's listing on 127.0.0.1's own sign-in page (it types nothing).
+    navigate(ctx, helper, f"{ORIGIN}/{PAGE}")
+    listed = sign_in(ctx, helper)
+    ids = candidate_ids(listed)
+    ctx.expect(not listed.is_error and ids, f"127.0.0.1's logins were not listed: {listed.text}")
+    top_item = ids[0] if ids else "fixture/login-a"
+    navigate(ctx, helper, f"{ORIGIN}/{FRAME_PAGE}")
+
+    snapshot = ReadReply(helper.call("read", {"mode": "snapshot"}, timeout=90))
+    ctx.expect(not snapshot.is_error, f"{snapshot.text[:600]}")
+    for name in ("Username", "Password"):
+        line = re.search(r'^\s*- textbox "%s" \[ref=(\d+_\d+_\d+)\][^\n]*\[frame=1\]' % name, snapshot.text, re.MULTILINE)
+        ctx.expect(line is not None, f"the snapshot lists no {name} field with a ref in frame 1: {snapshot.text[:900]}")
+    ctx.expect(snapshot.facts.get("omitted inline", "").endswith("0 frames the read could not reach"), f"{snapshot.facts}")
+    ctx.expect("incomplete read" not in snapshot.facts, f"{snapshot.facts}")
+    snapshot_file = Path(snapshot.facts.get("file", ""))
+    full = snapshot_file.read_text(encoding="utf-8") if snapshot_file.is_file() else ""
+    ctx.expect(f"#   frame=1 cross-origin: {LOCAL_ORIGIN}/sign-in.html" in full, f"the snapshot file {snapshot_file} lists no cross-origin frame")
+
+    refused = sign_in(ctx, helper, item=top_item)
+    # The first-fill approval check runs before any fill, so an item not saved for the frame's origin is refused there,
+    # in its words (LoginApproval), before the fill's own origin check could refuse it.
+    ctx.expect(refused.is_error and refused.outcome == (f'origin_mismatch: the login "{top_item}" is not one of the saved logins '
+                                                        f"for {LOCAL_ORIGIN}, the sign-in form's frame; nothing was filled. "
+                                                        "Call sign_in without item to list the logins for this page."),
+               f"{refused.text}")
+    ctx.expect(f"frame_origin: {LOCAL_ORIGIN}" in outside(refused), f"{outside(refused)}")
+    quiet = frame_events(helper)
+    typed = {kind: quiet.get(kind, {}).get("count", 0) for kind in ("keydown", "beforeinput", "input", "paste")}
+    ctx.expect(not any(typed.values()), f"the refused sign-in reached the frame: {typed}")
+
+    signed = sign_in(ctx, helper)
+    ctx.expect(not signed.is_error and signed.outcome.startswith("Filled the username and the password of the saved login"), f"{signed.text}")
+    ctx.expect(any(line.startswith(f"frame origin: {LOCAL_ORIGIN} (a frame inside the page") for line in outside(signed)), f"{outside(signed)}")
+    ctx.expect(any(line.startswith("submit: pressed Enter in the password field") for line in outside(signed)), f"{outside(signed)}")
+    if ctx.provider == "fixture":
+        ctx.expect('login: item "fixture/totp"' in signed.text, f"{outside(signed)}")
+    events = frame_events(helper)
+    untrusted = {kind: seen.get("untrusted") for kind, seen in events.items() if seen.get("untrusted")}
+    ctx.expect(events.get("input", {}).get("count", 0) >= 2 and not untrusted, f"the frame's events: {events}")
+    read = Reply(helper.call("read", {"mode": "text"}, timeout=60))
+    wanted = "fx-signed-in fixture/totp" if ctx.provider == "fixture" else "fx-signed-in "
+    ctx.expect(not read.is_error and wanted in read.text, f"the frame did not sign in: {read.text[:600]!r}")
+    ctx.expect(f"url: {ORIGIN}/{FRAME_PAGE}" in read.text, "the top page did not stay")
+    expect_passwords_nowhere(ctx, helper, [listed, snapshot, refused, signed, read])
 
 
 def fill_totp(ctx, helper, answer="allow", **arguments):
@@ -1537,6 +1612,8 @@ CASES = {
     "sign-in-origin-mismatch": sign_in_origin_mismatch,
     "sign-in-http-refused": sign_in_http_refused,
     "sign-in-no-form-cleared": sign_in_no_form_cleared,
+    # A sign-in form in a cross-origin frame (ofs-285.1).
+    "sign-in-cross-origin-frame": sign_in_cross_origin_frame,
     # fill_totp (ofs-57v.9).
     "tool-fill-totp": tool_fill_totp,
     "totp-single": totp_single,
@@ -1577,6 +1654,7 @@ SCOPES = {
     "sign-in-origin-mismatch": "session-local",
     "sign-in-http-refused": "session-local",
     "sign-in-no-form-cleared": "session-local",
+    "sign-in-cross-origin-frame": "session-local",
     "tool-fill-totp": "session-local",
     "totp-single": "session-local",
     "totp-six-box": "session-local",

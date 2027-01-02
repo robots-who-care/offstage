@@ -383,7 +383,7 @@ final class ReaderBridge {
         var omitted = list.omitted
         var additional = list.frames.filter(\.isCrossOrigin).compactMap(\.info)
         if !additional.isEmpty && !spiFeatures.isUsable(.frameExtraction) {
-            degraded.append("\(additional.count) cross-origin frames left out: \(SPIFeature.frameExtraction.rawValue) is unavailable")
+            degraded.append(Self.crossOriginFramesLeftOut(additional.count))
             omitted += additional.count
             additional = []
         }

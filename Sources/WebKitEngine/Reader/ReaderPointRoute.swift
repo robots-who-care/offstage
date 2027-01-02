@@ -88,7 +88,8 @@ extension ReaderBridge {
     /// Runs `action`, whose target is a ref (`ElementTarget.ref`), resolved against the held read: a click or hover by
     /// the point route; a fill by text entry (`enterText`, ofs-vhe.11: paste-style by the uid or per key into the focus the
     /// private world gives, then the value read back); select by the uid (`select`); a key press or scroll at the uid when the ref has
-    /// one, else at the checked point (a key press then clicks the point first, as the plan does for points). A secret
+    /// one (for a key press, the menu gate judged in the element's own frame), else at the checked point (a key press then
+    /// clicks the point first, as the plan does for points, and follows the focus the click left, into a frame too). A secret
     /// action's errors are reduced to `SecretActionFailure`, as the input actor reduces them.
     func perform(_ action: PageAction, sensitivity: ActionSensitivity, redact: @escaping @Sendable (String) -> String,
                  timeout: Duration) async throws(EngineError) -> ActionOutcome {
@@ -122,11 +123,13 @@ extension ReaderBridge {
         case .press(let keys, .ref(let ref)?):
             let target = try await resolve(ref, timeout: try remaining())
             if let uid = target.line.uid {
+                let menuChecked = try await checkMenuForPress(target, timeout: try remaining())
                 return try await input.perform(.press(keys: keys, target: .node(uid)), sensitivity: sensitivity, redact: redact,
-                                               timeout: try remaining())
+                                               timeout: try remaining(), menuChecked: menuChecked)
             }
             _ = try await pointer(.click, at: ref, sensitivity: sensitivity, redact: redact, timeout: try remaining())
-            return try await input.perform(.press(keys: keys, target: nil), sensitivity: sensitivity, redact: redact, timeout: try remaining())
+            // The click put the focus on the element, which may be inside a frame (ofs-285.1).
+            return try await pressAtFocus(keys, sensitivity: sensitivity, redact: redact, timeout: try remaining(), afterClicking: ref)
         case .scroll(.ref(let ref), let direction):
             let target = try await resolve(ref, timeout: try remaining())
             if let uid = target.line.uid {
@@ -184,6 +187,22 @@ extension ReaderBridge {
             throw .targetRefused(ref, reason: .intercepted(by: stopped.cover ?? CoveringElement(role: "none", name: "", tag: "nothing")))
         }
         return outcome
+    }
+
+    /// The menu gate for a key press at a ref's node (Space or an arrow key on a focused `<select>` can open its menu),
+    /// judged in the element's own frame, as the point route judges a click: the input actor's own probe marks the node
+    /// through the main frame and cannot look into a cross-origin frame, so while `popups.menu-gate` is missing it would
+    /// refuse every press there as if the field were a select. Throws the menu gate's refusal for an element in a menu-style
+    /// select. Returns whether the menu was judged here (the input actor's probe is then skipped); false when the join left
+    /// the line no script ref or the element did not answer, so that probe decides as before.
+    private func checkMenuForPress(_ target: Target, timeout: Duration) async throws(EngineError) -> Bool {
+        guard let detail = NativePopupSuppression.menuRefusalDetail(for: webView) else { return true }
+        guard let scriptRef = target.scriptRef, let frame = target.frame else { return false }
+        let reply = try await callInFrame("(() => { const el = offstageReader.element({ ref }); return el ? offstageReader.inMenuList(el) : null; })()",
+                                          ["ref": scriptRef], frame: frame, ref: target.ref, timeout: timeout)
+        guard let opensMenu = reply as? Bool else { return false }
+        if opensMenu { throw .capabilityUnavailable(detail, gap: .menuGate) }
+        return true
     }
 
     // MARK: The point
@@ -262,7 +281,7 @@ extension ReaderBridge {
         // 4. Every frame above the element's.
         var mainPoint = framePoint
         if !frame.isMainFrame {
-            guard let offset = await liveOffset(of: frame.info) else { throw EngineError.targetRefused(ref, reason: .frameUnmapped) }
+            let offset = try await requiredOffset(of: frame, in: held, ref: ref)
             mainPoint = CGPoint(x: framePoint.x + offset.x, y: framePoint.y + offset.y)
             var child = frame
             var depth = 0
@@ -271,7 +290,7 @@ extension ReaderBridge {
                 guard depth <= ReaderFrames.maximumDepth + 1, let parent = held.frame(key: parentKey) else {
                     throw EngineError.targetRefused(ref, reason: .frameUnmapped)
                 }
-                guard let parentOffset = await liveOffset(of: parent.info) else { throw EngineError.targetRefused(ref, reason: .frameUnmapped) }
+                let parentOffset = try await requiredOffset(of: parent, in: held, ref: ref)
                 let local = CGPoint(x: mainPoint.x - parentOffset.x, y: mainPoint.y - parentOffset.y)
                 let frameRef = try await checkFrameAbove(child, in: parent, at: local, ref: ref, timeout: try remaining())
                 guards.append(ReaderPointTarget.GuardTarget(frameKey: parent.key, scriptRef: frameRef))

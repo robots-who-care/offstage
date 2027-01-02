@@ -162,7 +162,8 @@ extension ReaderBridge {
 
     /// The frame that holds the point (x, y) of the web view, and the point in that frame's viewport: the main frame's
     /// hit test at the point, and while it lands on a frame element, that frame's (WebKit names the frame from the
-    /// element's window, `frames.convert-rect` places it), at most `ReaderFrames.maximumDepth` levels down.
+    /// element's window, `frames.convert-rect` places it), at most `ReaderFrames.maximumDepth` levels down. Without the mapping, a
+    /// point inside a frame is the capability error `frameUnreachableError`.
     private func framePoint(x: Double, y: Double, label: String, deadline: ScriptDeadline) async throws(EngineError) -> (WKFrameInfo?, CGPoint) {
         let scale = webView.pageZoom * webView.magnification
         let main = CGPoint(x: x / scale, y: y / scale)
@@ -173,9 +174,11 @@ extension ReaderBridge {
                                                     frame: frame, world: world, timeout: try deadline.remaining())
             guard let object = reply as? [String: Any], object["status"] as? String == "ok", object["isFrame"] as? Bool == true,
                   let handle = object["window"] as? WKJSHandle else { return (frame, local) }
-            guard let child = await ReaderFrames.frameInfo(for: handle), let offset = await liveOffset(of: child) else {
-                throw .targetRefused(label, reason: .frameUnmapped)
+            guard let child = await ReaderFrames.frameInfo(for: handle) else { throw .targetRefused(label, reason: .frameUnmapped) }
+            guard SPIFeatures.of(webView).isUsable(.frameRectConversion) else {
+                throw Self.frameUnreachableError(label, crossOrigin: isCrossOrigin(child))
             }
+            guard let offset = await liveOffset(of: child) else { throw .targetRefused(label, reason: .frameUnmapped) }
             frame = child
             local = CGPoint(x: main.x - offset.x, y: main.y - offset.y)
         }

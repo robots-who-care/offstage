@@ -208,6 +208,8 @@ final class FixtureServer: Sendable {
                 (status, type, body) = (200, "application/json", Data("{\"delayed_ms\": \(delayMilliseconds), \"tag\": \(tag)}".utf8))
             }
             var extraHeaders = ""
+            // `?link=<value>` on any request adds a `Link: <value>` header (a preconnect hint, the local network fence's tests).
+            if let link = query["link"], !link.contains("\r"), !link.contains("\n") { extraHeaders += "Link: \(link)\r\n" }
             if path == "/auth/challenge" {
                 let scheme = query["scheme"] ?? "Basic"
                 let realm = query["realm"] ?? "fx-realm"

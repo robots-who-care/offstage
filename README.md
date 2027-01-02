@@ -53,6 +53,22 @@ Turning it on loads each open page again, so connections the page opened earlier
 
 Pages that need a worker or an event stream to show their content may not work while a session is read-only.
 
+## Local network
+
+A website open in an agent session can't reach devices on your local network: its requests to a private address (10.x, 172.16-31.x, 192.168.x, 100.64-127.x, 169.254.x, IPv6 unique-local and link-local addresses, `.local` and `home.arpa` names, and single-word host names such as `router`) are refused, including those it makes from its workers, and so are its links, forms and pop-ups that lead there. This keeps a page's script from probing your network or sending commands to your router. Requests to your own Mac (`localhost`, 127.0.0.1) work as usual.
+
+Video calls and other WebRTC connections on websites go through the site's relay server only: a website can't use WebRTC to reach a device on your network directly, and a connection that needs a direct path, with no relay, doesn't work.
+
+An agent can still open a local address itself with navigate. The first time it does, macOS asks whether Offstage may find and connect to devices on your local network. That is what the prompt usually means, but a website can still raise it in the ways below. Once a local page is open, it works as it would in a browser.
+
+What it can't catch:
+
+- Any name a website requests that leads to a private address, such as a device maker's name for your device or a site whose own name points at your network. The check reads addresses as written, not where they lead.
+- WebTransport connections a website opens from a worker.
+- While a website sets up a WebRTC connection, macOS may still show the prompt.
+
+macOS's Local Network permission still applies to all of these: nothing reaches your network unless you allow it.
+
 ## Sessions without saved logins
 
 Each profile keeps its own saved logins: its sessions share one WebKit store, so a sign-in lasts across sessions and restarts. A session can keep none instead: its browser starts signed out, and its cookies and site data are gone when the session ends. An agent asks for this with `saved_logins: false` on its first `navigate`, before the session's browser opens; once the browser is open on the profile's saved logins, the call is refused and loads no page. A profile can keep none for all its sessions: for now, set `"savedLogins": false` in that profile's entry in Offstage's `settings.json`. While `settings.json` can't be read, every new browser keeps none. `offstage-mcp status` shows why a session keeps none.
@@ -98,6 +114,10 @@ Links and commands aren't a lock: any app or script on your Mac can open a link 
 ## Private WebKit API
 
 Offstage is distributed outside the Mac App Store, so it uses private WebKit API (SPI) where the public API has no route, such as text extraction, trusted input and process control. The SPI is declared in one module (`Sources/OffstageSPI`), every call goes through guards in `Sources/SPIGuard`, and each has a public fallback or reports a missing capability. A WebKit update can still change or remove any of it.
+
+### Frames
+
+Reads include the content of frames from other sites, and their elements get refs: clicks, fills, key presses, waits and `sign_in` work inside them, with input that pages see as trusted. `sign_in` matches a saved login to the frame's own site, not the top page's, and refuses a login for another site. Text that must be typed key by key (a one-time code split over several boxes, or a per-key fill) goes only into the top page, not into a frame, and a field in a frame that refuses pastes gets no key-by-key retry; a one-time code for a single field in a frame goes in like any other fill. When a macOS update removes the private WebKit piece a frame needs, the tools say "cross-origin frame not reachable" and `Offstage --capabilities` lists what is missing.
 
 ## What this repository leaves out
 

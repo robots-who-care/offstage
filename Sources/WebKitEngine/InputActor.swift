@@ -27,7 +27,8 @@ final class InputActor {
     }
 
     /// `menuChecked`: the caller has already judged whether the target opens a `<select>` menu, in the target's own
-    /// frame (the point route, `ReaderBridge.pointer`), so `PickerRefusal`'s main-frame probe is skipped.
+    /// frame (the point route, `ReaderBridge.pointer`; a key press at a ref or at a focus inside a frame), so
+    /// `PickerRefusal`'s main-frame probe is skipped.
     func perform(_ action: PageAction, sensitivity: ActionSensitivity, redact: @Sendable (String) -> String,
                  timeout: Duration, menuChecked: Bool = false) async throws(EngineError) -> ActionOutcome {
         do {

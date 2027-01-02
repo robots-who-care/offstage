@@ -77,6 +77,24 @@ final class WebKitTab {
         }
     }
 
+    /// What the local network fence treats as local in this tab (ofs-1r4): the product's lists, which the factory's rule list
+    /// and page guard enforce; a test's lists (`LocalNetworkRules.Targets.testing`) also put that list, compiled beforehand by
+    /// the engine, and that page guard on the view, and apply from the next load.
+    var localNetwork: LocalNetworkRules.Targets {
+        get { navigationTracker.localNetwork }
+        set {
+            navigationTracker.localNetwork = newValue
+            guard newValue != .product else { return }
+            if let list = LocalNetworkRules.compiledList(for: newValue) { webView.configuration.userContentController.add(list) }
+            webView.configuration.userContentController.addUserScript(LocalNetworkPageGuard.userScript(for: newValue))
+        }
+    }
+
+    /// The routes of the navigations the local network fence refused in this tab, and the loads WebKit reported its rule list
+    /// blocked, for tests and diagnostics.
+    var localNetworkRefusals: [LocalNetworkPolicy.Route] { navigationTracker.localNetworkRefusals }
+    var localNetworkBlockedLoads: Int { navigationTracker.localNetworkBlockedLoads }
+
     /// A tab around a web view the factory built, either fresh or for a popup. `openedBy` is the tab
     /// whose page opened this one; a popup shares its opener's web content process.
     /// `sessionWindow` is the session's host window, which every live view of the session shares (ofs-ml8.2).
@@ -112,6 +130,7 @@ final class WebKitTab {
         navigationTracker.surfaces = surfaces
         uiDelegate = TabUIDelegate(tab: id, features: SPIFeatures.of(webView), lifecycle: lifecycle, dialogs: dialogs,
                                    fileChoosers: fileChoosers, surfaces: surfaces, emit: emit)
+        uiDelegate.navigationTracker = navigationTracker
         // A commit ends every request the old document had open: WebKit reports no end for loads a page drops.
         navigationTracker.onMainFrameCommit = { [weak self, weak reader, weak settle, weak fileChoosers] in
             // The input a held chooser belonged to is gone with the old document (ofs-xqd.6).
@@ -540,7 +559,7 @@ final class WebKitTab {
     }
 
     private func moveWithinDocument(to url: URL, timeout: Duration) async throws(EngineError) -> NavigationOutcome {
-        webView.load(URLRequest(url: url))
+        loadOwnAddress(url)
         do {
             try await awaitCallback("navigation", timeout: timeout) { done in
                 pageStateObserver?.whenURL(is: url, currentURL: webView.url) { done(()) }
@@ -568,12 +587,23 @@ final class WebKitTab {
     }
 
     private func startNavigation(_ target: NavigationTarget) -> WKNavigation? {
-        switch target {
+        let navigation = switch target {
         case .url(let url): webView.load(URLRequest(url: url))
         case .back: webView.goBack()
         case .forward: webView.goForward()
         case .reload: webView.reload()
         }
+        navigationTracker.noteOwnNavigation(navigation)
+        return navigation
+    }
+
+    /// Loads `url` as Offstage's own navigation: the local network fence lets it through (ofs-1r4), as it does the navigate
+    /// tool's. For the restores' loads of a tab's recorded address.
+    @discardableResult
+    func loadOwnAddress(_ url: URL) -> WKNavigation? {
+        let navigation = webView.load(URLRequest(url: url))
+        navigationTracker.noteOwnNavigation(navigation)
+        return navigation
     }
 
     // MARK: Reading

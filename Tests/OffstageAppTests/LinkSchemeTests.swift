@@ -336,7 +336,11 @@ struct InfoPlistTemplateTests {
         #expect(plist["LSUIElement"] as? Bool == true)
         #expect(plist["CFBundleShortVersionString"] as? String == "1.2.3" && plist["CFBundleVersion"] as? String == "45")
         #expect((plist["NSAppTransportSecurity"] as? [String: Bool])?["NSAllowsArbitraryLoadsInWebContent"] == true)
-        #expect(plist["NSLocalNetworkUsageDescription"] is String)
+        // The Local Network prompt names what raises it, whoever started the page: a page in an agent session connecting to the
+        // local network, usually after the agent opened a local address (ofs-1r4).
+        #expect(plist["NSLocalNetworkUsageDescription"] as? String == "Offstage asks for this when a page in an agent's browser session "
+            + "connects to a device on your local network, such as a router or printer. Agent sessions block websites' own requests to "
+            + "the local addresses Offstage can recognize, so this usually follows an agent opening a local address.")
         #expect(plist["LSMinimumSystemVersion"] as? String == "27.0")
         #expect(plist["CFBundleDocumentTypes"] == nil, "no documents: a file never reaches the app by Launch Services")
     }

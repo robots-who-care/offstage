@@ -557,11 +557,11 @@ struct SnapshotReadToolTests {
         #expect(nothingInView.page?.body == "")
 
         let bare = PageSnapshot(lines: [.text("Just text.", depth: 0)], frames: Self.mixed.frames, viewport: Self.viewport,
-                                omittedFrames: 2, degraded: ["2 cross-origin frames left out: frames.additional-frames is unavailable"])
+                                omittedFrames: 2, degraded: ["cross-origin frame not reachable: 2 cross-origin frames left out, because frames.additional-frames is unavailable"])
         let none = try await Rig(bare).read()
         #expect(none.outcome == "Read the page as a snapshot. The page has no element with a ref; the full snapshot is in the file.")
         #expect(none.details == ["omitted inline: 0 interactive elements outside the viewport, 1 other line (text, headings, structure), 2 frames the read could not reach",
-                                 "incomplete read: 2 cross-origin frames left out: frames.additional-frames is unavailable"])
+                                 "incomplete read: cross-origin frame not reachable: 2 cross-origin frames left out, because frames.additional-frames is unavailable"])
     }
 
     @Test("an engine that returns no snapshot is an error, not a guess")

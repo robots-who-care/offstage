@@ -202,12 +202,13 @@
       "unit": "MB", "rule": "median_plus_spread", "baseline": 573.7, "baseline_reps": 5, "spread_rel": 0.0024, "ceiling": 602.4, "measured_run": "20261218-025315"
     },
     {
-      "id": "live_page_ratio", "enforce_from": "M8", "status": "provisional", "source": "bench", "min_reps": 3,
-      "describe": "native-active 1page footprint over native-suspend 1page footprint (spike 2: 336 / 175 MB); needs both engines in one run",
-      "where": "all_rusage",
-      "reps": "[.[]|select(.engine==\"native-active\" and .scenario==\"one\")]|length",
+      "id": "live_page_ratio", "enforce_from": "M8", "status": "measured", "source": "bench", "min_reps": 3,
+      "describe": "native-active 1page footprint over native-suspend 1page footprint (spike 2: 336 / 175 MB); needs both engines in one run, measured the same way (the spike target reads footprint(1), so all_rusage does not apply); ceiling: one live page at most 2x a hidden one",
+      "where": "any(.[]; .engine==\"native-active\" and .scenario==\"one\") and any(.[]; .engine==\"native-suspend\" and .scenario==\"one\") and ([.[]|select(.scenario==\"one\")|.steps[]?|.fpSource]|unique|length) == 1",
+      "reps": "[([.[]|select(.engine==\"native-active\" and .scenario==\"one\")]|length), ([native(\"one\")]|length)]|min",
+      "hint": "run harness/bench.zsh --engines native-active,native-suspend --scenario one --reps 3 --corpus local",
       "value": "([.[]|select(.engine==\"native-active\" and .scenario==\"one\")|step(\"1page\")|.fpMB]|median) / ([native(\"one\")|step(\"1page\")|.fpMB]|median)",
-      "unit": "ratio", "rule": "spike", "baseline": 1.92, "ceiling": 2.02
+      "unit": "ratio", "rule": "absolute", "baseline": 1.90, "ceiling": 2.0, "measured_run": "20270102-040329"
     },
     {
       "id": "wake_p95_ms", "enforce_from": "M8", "status": "provisional", "source": "idle", "min_reps": 20,
@@ -217,17 +218,28 @@
       "value": ".wake_p95_ms", "unit": "ms", "rule": "absolute", "baseline": null, "ceiling": 1000, "tighten_only": true
     },
     {
-      "id": "restore_p95_ms", "enforce_from": "M8", "status": "provisional", "source": "idle", "min_reps": 20,
+      "id": "restore_p95_ms", "enforce_from": "M8", "status": "measured", "source": "idle", "min_reps": 20,
       "describe": "restore latency p95 (contract: results/idle/<ts>.json with git_sha, reps and restore_p95_ms; harness/bench-app/summarize_latency.py writes <run>-restore.json: the worst per-page p95 of load plus first action on a new view on the same persistent store, reps the fewest valid trials of any page)",
       "where": "has(\"restore_p95_ms\")",
       "hint": "run harness/bench.zsh --target app --scenario wake,restore,unload_floor --trials 20",
       "value": ".restore_p95_ms", "unit": "ms", "rule": "absolute", "baseline": null, "ceiling": 3000, "tighten_only": true
     },
     {
-      "id": "floor_total_footprint_mb", "enforce_from": "M8", "status": "measured", "source": "idle", "min_reps": 3,
-      "describe": "footprint of the app and every process macOS holds responsible to it, 5 min after every tab is closed and every helper has ended (harness/idle-probes/floor_probe.py, median over reps); ceiling is the M1 host cold footprint + 100 MB. Networking rule: the figure counts whatever the status ledger lists, so a Networking process Offstage started counts (about 11 MB, it stays) and one that macOS holds responsible to another app does not",
-      "where": "has(\"total_footprint_mb\")",
-      "value": ".total_footprint_mb", "unit": "MB", "rule": "host_cold_plus_100", "baseline": 34.77, "ceiling": 134.77, "measured_run": "20261218-025315 (cold) and the -floor run in results/idle"
+      "id": "floor_total_footprint_mb", "enforce_from": "M8", "status": "measured", "source": "bench", "min_reps": 3,
+      "describe": "real host: footprint of the app and every process macOS holds responsible to it 8 s after the product's hard unload of a five-page session on a persistent store (unload_floor, variant network-ended: no WebContent and no network process left; the GPU process ends about 60 s after the last page), proc_pid_rusage, median over reps; ceiling is the M1 host cold footprint + 100 MB. harness/idle-probes/floor_probe.py measured the after-close floor once (37.1 MB, results/idle/20261218-124403-floor.json) and is not read here",
+      "where": "all_rusage and any(.[]; .engine==\"app\" and .scenario==\"unload_floor\" and .variant==\"network-ended\")",
+      "reps": "[host(\"unload_floor\")|select(.variant==\"network-ended\")]|length",
+      "hint": "run harness/bench.zsh --target app --scenario wake,restore,unload_floor --trials 20",
+      "samples": "[host(\"unload_floor\")|select(.variant==\"network-ended\")|.floorMB8s]",
+      "value": "[host(\"unload_floor\")|select(.variant==\"network-ended\")|.floorMB8s]|median", "unit": "MB", "rule": "host_cold_plus_100", "baseline": 34.77, "ceiling": 134.77, "measured_run": "20261218-025315 (cold) and 20270102-015024 (unload_floor)"
+    },
+    {
+      "id": "floor_kept_network_mb", "enforce_from": "M8", "status": "measured", "source": "bench", "min_reps": 3,
+      "describe": "real host: as floor_total_footprint_mb for unload_floor's network-kept variant (a host without the network-ending SPI, so the network process stays); tracked, not judged",
+      "where": "all_rusage and any(.[]; .engine==\"app\" and .scenario==\"unload_floor\" and .variant==\"network-kept\")",
+      "reps": "[host(\"unload_floor\")|select(.variant==\"network-kept\")]|length",
+      "samples": "[host(\"unload_floor\")|select(.variant==\"network-kept\")|.floorMB8s]",
+      "value": "[host(\"unload_floor\")|select(.variant==\"network-kept\")|.floorMB8s]|median", "unit": "MB", "rule": "absolute", "baseline": null, "ceiling": null, "measured_run": "20270102-015024"
     }
   ]
 }

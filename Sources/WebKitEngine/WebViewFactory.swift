@@ -3,8 +3,8 @@ import WebKit
 import OffstageEngine
 
 /// Builds the per-tab WKWebView: the session's data store, `.suspend` scheduling, its own user
-/// content controller with the reader and DOM-quiet scripts in the agent's private content world, Safari's user
-/// agent, muted audio, no camera or microphone API, beep attribution, the native popup
+/// content controller with the reader and DOM-quiet scripts in the agent's private content world and the local network rule
+/// list and page guard, Safari's user agent, muted audio, no camera or microphone API, beep attribution, the native popup
 /// suppression, the clipboard gate and the DOM paste gate. Hosting (hidden or live) is `TabHost`'s job.
 @MainActor
 enum WebViewFactory {
@@ -89,6 +89,10 @@ enum WebViewFactory {
         // The console capture (ofs-5uz.30), in the page's own world and the main frame only, because a page's `console` is
         // not reachable from any other world.
         configuration.userContentController.addUserScript(ConsoleCapture.userScript())
+        // The local network fence (ofs-1r4): no public page's load reaches an address on the person's local network, and its
+        // WebRTC and WebTransport connections, which skip the rule list, are held off it in the page's own world.
+        LocalNetworkRules.install(on: configuration.userContentController)
+        configuration.userContentController.addUserScript(LocalNetworkPageGuard.userScript())
         configuration.preferences.inactiveSchedulingPolicy = .suspend
         // Like a real browser, refuse window.open without a user gesture (ofs-deg). A trusted click
         // from the input actor is a gesture, so the popups a person would see still open.

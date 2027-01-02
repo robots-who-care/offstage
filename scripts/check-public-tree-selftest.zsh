@@ -25,6 +25,7 @@ $holder" > $patterns
 home="/Use"; home+="rs/someone/project"
 email="alice@corp-mail"; email+=".io"
 ips=("10.1.2""3.4" "172.20"".5.1" "192.168"".1.20" "100.100"".1.1" "169.254"".10.10")
+allowed_ip="192.168"".77.7" other_ip="10.9"".8.7"
 
 clean=$work/clean
 mkdir -p $clean/docs $clean/assets $clean/Sources $clean/harness/corpus
@@ -89,6 +90,17 @@ for ip in $ips; do
   variant ip; print -r -- "host $ip:443" > $REPLY/Sources/net.swift
   expect "private ipv4 $ip" 1 private-ipv4 $REPLY $ip
 done
+
+# `!allow-ipv4 <path> <address>` allows that exact address in that exact file only.
+print -r -- "!allow-ipv4 Sources/net.swift $allowed_ip" >> $patterns
+variant ip-allowed; print -r -- "let sample = \"http://$allowed_ip/\"" > $REPLY/Sources/net.swift
+expect "allowed ipv4 in its file" 0 "" $REPLY
+variant ip-allowed-elsewhere; print -r -- "host $allowed_ip" > $REPLY/assets/a.md
+expect "allowed ipv4 in another file" 1 private-ipv4 $REPLY $allowed_ip
+variant ip-other-in-allowed-file; print -r -- "host $other_ip" > $REPLY/Sources/net.swift
+expect "another ipv4 in the allowed file" 1 private-ipv4 $REPLY $other_ip
+variant ip-mixed-line; print -r -- "hosts $allowed_ip and $other_ip" > $REPLY/Sources/net.swift
+expect "allowed and other ipv4 on one line" 1 private-ipv4 $REPLY $other_ip
 
 variant literal; print -r -- "built by ${(U)canary} here" > $REPLY/assets/a.md
 expect "literal in text, other case" 1 private-literal $REPLY $canary

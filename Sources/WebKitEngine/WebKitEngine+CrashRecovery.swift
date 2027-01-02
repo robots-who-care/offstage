@@ -55,7 +55,7 @@ extension WebKitSession {
                 } else if let url = crash.url {
                     let load = tab.watchRestoreLoad()
                     tab.isRestoringView = true
-                    tab.webView.load(URLRequest(url: url))
+                    tab.loadOwnAddress(url)
                     loads.append((tab, load, false, record))
                 } else {
                     results[tab.id] = RecoveredTab(tab: tab.id, outcome: .blank, url: nil)

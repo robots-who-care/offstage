@@ -160,14 +160,32 @@ public struct FocusedElement: Sendable, Equatable {
     public let role: String
     public let name: String
     public let tag: String
-    /// The focus is in a frame: `role` and `tag` are the frame element's, since the frame's own focus is not followed.
-    public let isFrame: Bool
+    /// Where the element is when the focus went into a frame.
+    public let frame: Frame
 
-    public init(role: String, name: String, tag: String, isFrame: Bool = false) {
+    /// Where a focused element is, as far as the reading followed the focus into frames (ofs-285.1).
+    public enum Frame: Sendable, Equatable {
+        /// In the main frame's own document.
+        case mainFrame
+        /// Inside a frame: the reading followed the focus through each focused frame element down to it.
+        case inside
+        /// A frame element whose own document has the focus on its page itself (its body), on no element.
+        case framePage
+        /// A frame element whose own document's focus could not be read (WebKit gave no handle to the frame, or the frame
+        /// did not answer).
+        case notFollowed
+    }
+
+    public init(role: String, name: String, tag: String, frame: Frame = .mainFrame) {
         self.role = Self.token(role, allowing: "-")
         self.name = Self.oneLine(name, limit: 80)
         self.tag = Self.token(tag, allowing: "-")
-        self.isFrame = isFrame
+        self.frame = frame
+    }
+
+    /// The same element, placed `frame`.
+    public func placed(_ frame: Frame) -> FocusedElement {
+        FocusedElement(role: role, name: name, tag: tag, frame: frame)
     }
 
     private static func token(_ text: String, allowing extra: Character) -> String {

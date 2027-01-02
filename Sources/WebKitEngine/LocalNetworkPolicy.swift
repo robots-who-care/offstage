@@ -1,0 +1,55 @@
+import Foundation
+import WebKit
+
+/// The navigation half of the local network fence (ofs-1r4, `LocalNetworkRules`): the loads the rule list cannot judge.
+///
+/// WebKit judges a main-frame navigation's own load with its destination as the top-level address, so a rule list lets
+/// every main-frame navigation through, a public page's `location = 'http://192.168.1.1/...'`, link or form included.
+/// The tab's navigation delegate therefore refuses, in the navigation policy, a navigation to a local target that
+///
+/// - is not one Offstage started (`NavigationTracker.noteOwnNavigation`: the navigate tool's load and its redirects,
+///   back, forward, reload, the restores' loads), which WebKit names through `WKNavigationAction.mainFrameNavigation`
+///   (public, macOS 27);
+/// - is not a back or forward move (a page's `history.back()` and the restores through `interactionState`, which WebKit
+///   types back-forward): a history entry was allowed when it was made;
+/// - and comes while neither the tab's top-level page (its last committed address) nor the frame that started it is itself
+///   local or loopback.
+///
+/// Subframe navigations and new windows are judged the same way, so each has two layers: a subframe's document load meets
+/// this check before the rule list, and a `window.open` address meets the list first (WebKit checks it against the rule
+/// lists before it asks the UI delegate, measured on macOS 27.3), with the UI delegate's check (`TabUIDelegate`) behind it,
+/// so no tab is made. The agent's own navigate to a local address is unchanged: it still goes out, and macOS still asks the
+/// person for Local Network access the first time.
+enum LocalNetworkPolicy {
+    /// What a page tried to open.
+    enum Route: String, Sendable, Equatable {
+        case navigation
+        case frame
+        case newWindow = "new window"
+    }
+
+    /// Whether to refuse a navigation to `destination`. `isOwn`: Offstage started it. `topPage`: the tab's last committed
+    /// main-frame address (nil before the first commit). `sourcePage`: the address of the frame that started it.
+    static func refuses(destination: URL?, route: Route, navigationType: WKNavigationType, isOwn: Bool, topPage: URL?,
+                        sourcePage: URL?, targets: LocalNetworkRules.Targets = .product) -> Bool {
+        guard LocalNetworkRules.isLocalTarget(destination, in: targets), !isOwn, navigationType != .backForward else { return false }
+        if LocalNetworkRules.isExemptPage(topPage, in: targets) { return false }
+        // A subframe is judged by its top-level page alone, as the rule list judges its loads.
+        if route != .frame, LocalNetworkRules.isExemptPage(sourcePage, in: targets) { return false }
+        return true
+    }
+
+    /// The route of one of WebKit's navigation actions.
+    @MainActor
+    static func route(of action: WKNavigationAction) -> Route {
+        guard let target = action.targetFrame else { return .newWindow }
+        return target.isMainFrame ? .navigation : .frame
+    }
+
+    /// The address of the frame that started `action`. Read through key-value coding: the SDK declares `sourceFrame`
+    /// non-null, but older WebKit releases returned nil for some loads, which Swift cannot test for on a non-optional.
+    @MainActor
+    static func sourcePage(of action: WKNavigationAction) -> URL? {
+        (action.value(forKey: "sourceFrame") as? WKFrameInfo)?.request.url
+    }
+}

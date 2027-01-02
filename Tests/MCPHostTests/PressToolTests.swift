@@ -233,6 +233,18 @@ struct PressToolTests {
         #expect(reply.page?.body == nil)
     }
 
+    @Test("a focus inside a frame names the element the reading followed it to; a frame element says what its own focus is (ofs-285.1)")
+    func focusInFrames() {
+        #expect(PressTool.focusLine(FocusedElement(role: "textbox", name: "Password", tag: "input", frame: .inside))
+                == "focus: textbox \"Password\" (input), inside a frame")
+        #expect(PressTool.focusLine(FocusedElement(role: "iframe", name: "Sign-in frame", tag: "iframe", frame: .framePage))
+                == "focus: iframe \"Sign-in frame\" (iframe), a frame whose own page has the focus (no element in it)")
+        #expect(PressTool.focusLine(FocusedElement(role: "iframe", name: "", tag: "iframe", frame: .notFollowed))
+                == "focus: iframe (iframe), a frame whose own focus could not be read")
+        #expect(PressTool.focusLine(FocusedElement(role: "textbox", name: "Search", tag: "input").placed(.inside))
+                == "focus: textbox \"Search\" (input), inside a frame")
+    }
+
     // MARK: Refusals after the tab is resolved
 
     @Test("a chord on a hidden tab is refused with nothing sent, saying it needs the tab hosted live and what to use instead; the tab is not made live")

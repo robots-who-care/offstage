@@ -19,7 +19,11 @@
   CFBundleVersion: $build,
   LSMinimumSystemVersion: "27.0",
   LSUIElement: true,
-  NSLocalNetworkUsageDescription: "Offstage reaches devices on your local network when an agent opens a local address in a browser session.",
+  # What raises the Local Network prompt: a page in an agent session reaching the local network, which is usually the agent
+  # opening a local address itself. Websites' own requests to local addresses that can be recognized as such are blocked
+  # (Sources/WebKitEngine/LocalNetworkRules.swift), but not a name that resolves to a local address, so the string names the
+  # page, not the agent, and stays true when a website raises it.
+  NSLocalNetworkUsageDescription: "Offstage asks for this when a page in an agent's browser session connects to a device on your local network, such as a router or printer. Agent sessions block websites' own requests to the local addresses Offstage can recognize, so this usually follows an agent opening a local address.",
   NSAppTransportSecurity: {NSAllowsArbitraryLoadsInWebContent: true},
   # offstage:// links (Shortcuts' Open URL action): Launch Services hands them to the running app, or starts it.
   CFBundleURLTypes: [

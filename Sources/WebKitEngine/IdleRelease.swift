@@ -151,7 +151,7 @@ extension WebKitSession {
                 } else if let url = record.url {
                     let load = tab.watchRestoreLoad()
                     tab.isRestoringView = true
-                    tab.webView.load(URLRequest(url: url))
+                    tab.loadOwnAddress(url)
                     loads.append((tab, load, false, record))
                 } else {
                     results[record.tab] = RestoredTab(tab: record.tab, outcome: .blank, url: nil)
@@ -184,7 +184,7 @@ extension WebKitSession {
             fromHistory = false
             problem = "WebKit did not take its history state, so it opened at its address, with no back or forward"
             let retry = tab.watchRestoreLoad()
-            tab.webView.load(URLRequest(url: url))
+            tab.loadOwnAddress(url)
             next = await raceAgainstDialogs(on: tab) { await tab.followLoad(retry, wait: Self.idleRestoreLoadWait) }
         }
         tab.isRestoringView = false

@@ -442,7 +442,9 @@ public struct SignInTool: ToolRunning {
             if submitted, !passwordFilled, loaded { sentences.append(nextStep) }
         case .lifted:
             if submitted {
-                sentences.append("The page did not load a new page, and no field holds the filled values any more (it moved on in place); "
+                // A form inside a frame (ofs-285.1): the frame's own load is not the page's, and takes the fields with it.
+                let how = form.isMainFrame ? "it moved on in place" : "its sign-in frame moved on or loaded another page"
+                sentences.append("The page did not load a new page, and no field holds the filled values any more (\(how)); "
                     + (passwordFilled ? "read it to see where it is." : "read it to see where it is. " + nextStep))
             }
         case .held:

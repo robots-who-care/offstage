@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}input{display:block;margin:6px 0;height:34px;font-size:16px;min-width:300px}</style><title>Fixture sign-in in a frame</title></head><body>
+<!-- A sign-in form inside a cross-origin frame (ofs-285.1): a site search box, then sign-in.html from the other fixture origin
+     (`__fixture.otherOrigin()`: localhost:<port + 1> from 127.0.0.1) in a frame named "login", with this page's query passed
+     on. The frame's events reach this page through common.js and are filed under frames.login in __fixture.report(); a
+     submit in the frame goes to sign-in.html?signed-in=<item> inside the frame, and this page stays. -->
+<h1>Embedded sign-in</h1>
+<input id="search" type="search" aria-label="Search the site">
+<script>
+const frame = document.createElement('iframe');
+frame.name = 'login';
+frame.title = 'Sign-in frame';
+frame.width = 560;
+frame.height = 420;
+frame.src = __fixture.otherOrigin() + '/sign-in.html' + location.search;
+document.body.append(frame);
+</script>
+</body></html>

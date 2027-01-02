@@ -90,6 +90,10 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// set: the built-in list in the product; tests list their own loopback host.
     var stallingHosts = StallingHosts.builtIn
 
+    /// What the local network fence treats as local (ofs-1r4), for sessions created after it is set: the product's lists. Tests
+    /// set `LocalNetworkRules.Targets.testing` to stand a loopback name in for a local address.
+    var localNetwork = LocalNetworkRules.Targets.product
+
     /// Every engine alive in this process, held weakly. They all share one network process, so a hard unload ends it
     /// only when none of them has a page loaded: the app runs a second engine during a dev gate run (ofs-vhe.21), and a
     /// test process runs many.
@@ -183,6 +187,8 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     static var networkProcessInUse: Bool { anyEngineHasLoadedPages }
 
     public func createSession(_ options: SessionOptions) async throws(EngineError) -> SessionID {
+        // The local network rule list goes on every view the factory makes, so it is compiled before the first (ofs-1r4).
+        try await LocalNetworkRules.prepare(localNetwork)
         let id = SessionID(UUID().uuidString.lowercased())
         sessions[id] = WebKitSession(id: id, dataStore: dataStore(for: options.storage), spiFeatures: spiFeatures,
                                      dialogHoldLimit: dialogHoldLimit, inputRouter: inputRouter,
@@ -193,6 +199,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
                                      downloadByteLimit: downloadByteLimit, passkeys: passkeys?(id, options.storage))
         if goesLiveOnDemand { sessions[id]?.liveOnDemand = stallingHosts }
         sessions[id]?.humanLeaseWait = humanLeaseWait
+        sessions[id]?.localNetwork = localNetwork
         return id
     }
 

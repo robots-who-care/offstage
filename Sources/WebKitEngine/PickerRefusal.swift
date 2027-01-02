@@ -92,8 +92,9 @@ enum PickerRefusal {
     /// Each script walks up from the element (through shadow roots, closed ones included in the agent
     /// world, and slots) to a select. A point or focus inside a frame is followed into the frame when this
     /// world can read its document (same origin); a frame it cannot read (cross-origin) counts as a select,
-    /// as an unresolved node does. A click at a ref is judged in the element's own frame instead
-    /// (`ReaderBridge.pointer`), so this only decides raw points and key presses.
+    /// as an unresolved node does. A click or a key press at a ref is judged in the element's own frame instead
+    /// (`ReaderBridge.pointer`, `ReaderBridge.checkMenuForPress`), as is a targetless press whose focus is inside a frame
+    /// (`ReaderBridge.pressAtFocus`), so this decides raw points, node ids and the rest of the key presses.
     private enum Script {
         private static let helpers = """
             const isMenuList = el => el.tagName === 'SELECT' && !el.multiple && el.size <= 1;

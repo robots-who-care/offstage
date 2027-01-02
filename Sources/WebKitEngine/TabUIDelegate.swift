@@ -35,6 +35,8 @@ final class TabUIDelegate: HiddenUIDelegate {
     private weak var lifecycle: (any TabLifecycleHandling)?
     /// The session's read-only switch (ofs-5uz.32).
     weak var readOnly: ReadOnlyMode?
+    /// The tab's navigation delegate, whose local network fence (ofs-1r4) judges a new window's request here too.
+    weak var navigationTracker: NavigationTracker?
     let dialogs: TabDialogs
     /// The file chooser held for the agent (ofs-xqd.6).
     let fileChoosers: TabFileChoosers
@@ -84,6 +86,8 @@ final class TabUIDelegate: HiddenUIDelegate {
         // Read-only (ofs-5uz.32): WebKit asks the opener's navigation policy first, which refuses a window opened with a
         // write; this is the backstop.
         guard readOnly?.refusesWrite(navigationAction, in: tab) != true else { return nil }
+        // The local network fence (ofs-1r4): a public page's new window to a local address opens nothing.
+        guard navigationTracker?.refusesLocalNetwork(navigationAction) != true else { return nil }
         return lifecycle?.tab(tab, wantsPopupWith: configuration)
     }
 

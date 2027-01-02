@@ -477,6 +477,17 @@ struct SignInToolTests {
         #expect(await rig.engine.fillLockQueries == 1)
     }
 
+    @Test("a form inside a frame that leaves its fields after the submit, with no load of the page: the reply says its frame moved on (ofs-285.1)")
+    func frameMovedOn() async throws {
+        let (rig, _) = try await rig([Self.item("stand-in/a", title: "Login A")],
+                                     form: .found(SignInForm(username: "5_1_14", password: "5_1_15", origin: Self.frameOrigin, isMainFrame: false)))
+        await rig.engine.script([PageEngine.ScriptedAction(result: .success(Self.pressed()))])
+        let reply = try await rig.call()
+        #expect(!reply.isError && reply.outcome.hasSuffix("The page did not load a new page, and no field holds the filled values any more "
+            + "(its sign-in frame moved on or loaded another page); read it to see where it is."), "\(reply)")
+        #expect(reply.details.contains { $0.hasPrefix("frame origin: ") && $0.contains("a frame inside the page") }, "\(reply.details)")
+    }
+
     @Test("a first step with a username field alone: the username goes in and is submitted, and with no load it is left for the next step")
     func usernameStep() async throws {
         let (rig, tab) = try await rig([Self.item("stand-in/a", title: "Login A")],

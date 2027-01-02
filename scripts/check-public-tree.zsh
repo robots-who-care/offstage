@@ -19,7 +19,9 @@
 #   home-path        a macOS home-folder path (one under the Users folder), in a file or a file path
 #   email            an email address other than a placeholder at example.com, example.org or example.net (or a
 #                    subdomain of one) or at a reserved name: .test, .example, .invalid, .localhost
-#   private-ipv4     an IPv4 address in 10/8, 172.16/12, 192.168/16, 100.64/10 or 169.254/16 (loopback is fine)
+#   private-ipv4     an IPv4 address in 10/8, 172.16/12, 192.168/16, 100.64/10 or 169.254/16 (loopback is fine),
+#                    unless the private patterns file allows that exact address in that exact file
+#                    (`!allow-ipv4 <path> <address>`: generic samples in code that handles local addresses)
 #   private-literal  a literal from the private patterns file, case-insensitive, in a file or a file path
 #   planning-citation  a text file that cites the decision log (the file name decisions.md), any other docs/*.md that the
 #                    export does not select (by path, or by bare file name when the checkout has that file in docs/;
@@ -73,10 +75,16 @@ trap 'rm -rf $work' EXIT
 
 # The private literals and the lines allowed in spite of them.
 literals=()
-typeset -A allowed_lines allowed_files
+typeset -A allowed_lines allowed_files allowed_ipv4 allowed_ipv4_files
 if [[ -n $patterns_file ]]; then
   while IFS= read -r line || [[ -n $line ]]; do
     [[ -z ${line//[[:space:]]/} || $line == \#* ]] && continue
+    if [[ $line == '!allow-ipv4 '* ]]; then
+      rest=${line#'!allow-ipv4 '}
+      allowed_ipv4[${rest%% *}$'\0'${rest#* }]=1
+      allowed_ipv4_files[${rest%% *}]=1
+      continue
+    fi
     if [[ $line == '!allow-line '* ]]; then
       rest=${line#'!allow-line '}
       allowed_lines[${rest%% *}$'\0'${rest#* }]=1
@@ -189,6 +197,17 @@ home_regex='/User[s]/'
 email_regex='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
 ipv4_regex='\b(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3}|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}|169\.254\.[0-9]{1,3}\.[0-9]{1,3})\b'
 
+# Whether every private address on a line of `file` is allowed there (`!allow-ipv4 <path> <address>`, one address per
+# directive, exact). A line holding any other private address is reported.
+ipv4_all_allowed() {
+  local file=$1 text=$2 address
+  for address in "${(@f)$(print -r -- $text | rg --no-config --only-matching -e $ipv4_regex)}"; do
+    [[ -n $address ]] || continue
+    [[ -n ${allowed_ipv4[$file$'\0'$address]:-} ]] || return 1
+  done
+  return 0
+}
+
 # Whether a matched address is an allowed placeholder.
 allowed_email() {
   local domain=${(L)1##*@}
@@ -214,6 +233,7 @@ scan() {
       line_text=$(sed -n "${number}p" ./$file)
       [[ -n ${allowed_lines[$file$'\0'$line_text]:-} ]] && continue
     fi
+    if [[ $rule == private-ipv4 && -n ${allowed_ipv4_files[$file]:-} ]] && ipv4_all_allowed $file $text; then continue; fi
     report "$(masked $file):$number" $rule
   done
   # Paths, one per line, each with a leading slash so a top-level folder is seen whole, then link targets.

@@ -70,7 +70,7 @@ extension ReaderBridge {
         var box = rect
         var visible = rect.intersection(CGRect(origin: .zero, size: frameViewport))
         if !frame.isMainFrame {
-            guard let offset = await liveOffset(of: frame.info) else { throw .targetRefused(ref, reason: .frameUnmapped) }
+            let offset = try await requiredOffset(of: frame, in: held, ref: ref)
             box = box.offsetBy(dx: offset.x, dy: offset.y)
             visible = visible.offsetBy(dx: offset.x, dy: offset.y)
             var child = frame
@@ -82,7 +82,7 @@ extension ReaderBridge {
                 }
                 // The main frame's viewport is the web view's, applied below.
                 if !parent.isMainFrame {
-                    guard let parentOffset = await liveOffset(of: parent.info) else { throw .targetRefused(ref, reason: .frameUnmapped) }
+                    let parentOffset = try await requiredOffset(of: parent, in: held, ref: ref)
                     let size = try await callInFrame("offstageReader.viewportSize()", [:], frame: parent, ref: ref, timeout: timeout)
                     guard let parentViewport = Self.size(size) else { throw .scriptFailed("the reader script gave no viewport size") }
                     visible = visible.intersection(CGRect(origin: parentOffset, size: parentViewport))

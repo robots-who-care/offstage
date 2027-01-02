@@ -75,6 +75,10 @@ struct SPIInputDriver: InputDriver {
         if action.targetsRef {
             return try await tab.reader.perform(action, sensitivity: sensitivity, redact: redact, timeout: timeout)
         }
+        // WebKit's key press with no node id reaches only the main frame's document: follow a focus inside a frame (ofs-285.1).
+        if case .press(let keys, nil) = action {
+            return try await tab.reader.pressAtFocus(keys, sensitivity: sensitivity, redact: redact, timeout: timeout)
+        }
         return try await tab.input.perform(action, sensitivity: sensitivity, redact: redact, timeout: timeout)
     }
 }

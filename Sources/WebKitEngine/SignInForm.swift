@@ -46,6 +46,12 @@ extension WebKitTab {
         }
         let username: String?, password: String?
         switch choice {
+        case .missing(.noFields):
+            // A form inside a cross-origin frame the read had to leave out (ofs-285.1): say why, not that there is none.
+            if let leftOut = read.degraded.first(where: { $0.hasPrefix(ReaderBridge.crossOriginFrameUnreachable) }) {
+                throw .capabilityUnavailable("\(leftOut), so a sign-in form inside one cannot be found; nothing was filled")
+            }
+            return .missing(.noFields)
         case .missing(let miss): return .missing(miss)
         case .fields(let user, let pass):
             username = user

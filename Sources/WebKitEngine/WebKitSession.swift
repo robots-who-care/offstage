@@ -69,6 +69,9 @@ final class WebKitSession: TabLifecycleHandling {
     /// pages are in their window (the human lease, ofs-ml8.4): `defaultHumanLeaseWait` in the product; the engine sets it as
     /// it makes the session (`WebKitEngine.humanLeaseWait`), and tests shorten it.
     var humanLeaseWait = WebKitSession.defaultHumanLeaseWait
+    /// What the local network fence treats as local in the session's tabs (ofs-1r4): the product's lists; set by the engine
+    /// as it makes the session (`WebKitEngine.localNetwork`), for tests.
+    var localNetwork = LocalNetworkRules.Targets.product
 
     /// `dataStore` is the engine's (`WebKitEngine.dataStore(for:)`): a fresh non-persistent store, or the one object the
     /// engine keeps for a persistent identifier and shares with every session on it. `redactor` is the engine's: the
@@ -191,6 +194,7 @@ final class WebKitSession: TabLifecycleHandling {
             if let self { self.scriptCallAbandoned(call, on: tab) } else { tab.sendEnd(for: call) }
         }
         tab.readOnly = readOnly
+        if localNetwork != .product { tab.localNetwork = localNetwork }
         // A commit may take the tab live on demand, or back to hidden (ofs-57v.15).
         tab.onDocumentCommit = { [weak self] tab in self?.mainFrameCommitted(in: tab) }
         // The request log notes the requests sent while a fill lock blocks the page (the requests tool, ofs-xqd.3).

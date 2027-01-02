@@ -244,6 +244,11 @@ final class NavigationTracker: ContentRuleListReportingDelegate {
         if decision == .refuse, refusedSchemes.count < Self.refusedSchemeLimit {
             refusedSchemes.append(navigationAction.request.url?.scheme?.lowercased() ?? "")
         }
+        // The local network fence (ofs-1r4): a public page's navigation to a local address, in any frame or for a new window.
+        if decision != .refuse, refusesLocalNetwork(navigationAction) {
+            decisionHandler(.cancel)
+            return
+        }
         // Read-only (ofs-5uz.32): any method but GET or HEAD, in any frame or for a new window, a redirect's re-ask included.
         if decision != .refuse, readOnly?.refusesWrite(navigationAction, in: tab) == true {
             decisionHandler(.cancel)
@@ -252,9 +257,40 @@ final class NavigationTracker: ContentRuleListReportingDelegate {
         decisionHandler(NavigationSchemePolicy.policy(decision))
     }
 
-    /// A content rule list blocked a load (`network.content-rule-list-reports`): the read-only switch reports its own.
+    /// A content rule list blocked a load (`network.content-rule-list-reports`): the read-only switch reports its own, and the
+    /// local network list's are counted.
     override func contentRuleList(_ identifier: String, blockedLoadOf url: URL, in webView: WKWebView) {
+        if identifier.hasPrefix(LocalNetworkRules.identifier) { localNetworkBlockedLoads += 1 }
         readOnly?.ruleListBlocked(url, list: identifier, in: tab)
+    }
+
+    // MARK: The local network fence (ofs-1r4, `LocalNetworkPolicy`)
+
+    /// What counts as the local network for this tab's checks: the product's lists; a test sets its own.
+    var localNetwork = LocalNetworkRules.Targets.product
+    /// The navigations Offstage started itself, held weakly: one of them, or a redirect of one, goes ahead.
+    private let ownNavigations = NSHashTable<WKNavigation>.weakObjects()
+    /// The main frame's address at its last commit: the top-level page the fence judges.
+    private(set) var committedPageURL: URL?
+    /// The routes of the navigations the fence refused, oldest first, at most `refusedSchemeLimit`; never an address.
+    private(set) var localNetworkRefusals: [LocalNetworkPolicy.Route] = []
+    /// Loads the local network rule list blocked, as WebKit reported them (only while `hearsRuleListReports`).
+    private(set) var localNetworkBlockedLoads = 0
+
+    /// Marks a navigation Offstage started (a load, a history move, a reload), so the fence lets it and its redirects through.
+    func noteOwnNavigation(_ navigation: WKNavigation?) {
+        if let navigation { ownNavigations.add(navigation) }
+    }
+
+    /// Whether the fence refuses `action` (`LocalNetworkPolicy`); a refusal is counted.
+    func refusesLocalNetwork(_ action: WKNavigationAction) -> Bool {
+        let route = LocalNetworkPolicy.route(of: action)
+        let isOwn = action.mainFrameNavigation.map { ownNavigations.contains($0) } ?? false
+        guard LocalNetworkPolicy.refuses(destination: action.request.url, route: route, navigationType: action.navigationType,
+                                         isOwn: isOwn, topPage: committedPageURL, sourcePage: LocalNetworkPolicy.sourcePage(of: action),
+                                         targets: localNetwork) else { return false }
+        if localNetworkRefusals.count < Self.refusedSchemeLimit { localNetworkRefusals.append(route) }
+        return true
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -331,6 +367,7 @@ final class NavigationTracker: ContentRuleListReportingDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        committedPageURL = webView.url
         if let navigation {
             let record = record(for: navigation)
             record.didCommit = true
@@ -515,7 +552,8 @@ enum HTTPAuthenticationPolicy {
 /// page's loads first, but a challenge already on its way would otherwise meet no delegate and get WebKit's default
 /// handling, the path that may consult stored credentials. This one answers as `HTTPAuthenticationPolicy` does and reports
 /// nothing, since the tab is gone. It answers the navigation policy too, so a script still running in the closed page
-/// cannot hand an address to another app through WebKit's default (`NavigationSchemePolicy`, ofs-ml8.28). One shared
+/// cannot hand an address to another app through WebKit's default (`NavigationSchemePolicy`, ofs-ml8.28) or open a local
+/// address (`LocalNetworkPolicy`, ofs-1r4). One shared
 /// instance: WebKit holds its navigation delegate weakly.
 @MainActor
 final class ClosedTabNavigationDelegate: NSObject, WKNavigationDelegate {
@@ -524,6 +562,14 @@ final class ClosedTabNavigationDelegate: NSObject, WKNavigationDelegate {
     @objc(webView:decidePolicyForNavigationAction:decisionHandler:)
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        // Nor can it reach the local network (ofs-1r4): nothing here is Offstage's own and nothing needs to work, so no page is
+        // exempt, a local one included. (`webView.url` would not do anyway: during a load it is the pending address, so an
+        // agent's navigation to a local address that had not committed would exempt the public page still running.)
+        if LocalNetworkPolicy.refuses(destination: navigationAction.request.url, route: LocalNetworkPolicy.route(of: navigationAction),
+                                      navigationType: navigationAction.navigationType, isOwn: false, topPage: nil, sourcePage: nil) {
+            decisionHandler(.cancel)
+            return
+        }
         decisionHandler(NavigationSchemePolicy.policy(NavigationSchemePolicy.decide(navigationAction, in: webView)))
     }
 
