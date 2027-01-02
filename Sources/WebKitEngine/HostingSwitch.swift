@@ -90,6 +90,9 @@ final class HostingSwitchState {
     }
 
     func isMoving(_ tab: TabID) -> Bool { moving.contains(tab) }
+
+    /// How many switches wait for their turn behind the running one: for tests.
+    var waitingSwitches: Int { queued.count }
 }
 
 /// What the rendering probe saw on a page that just went live: `document.visibilityState` and the animation-frame rate
@@ -217,7 +220,7 @@ extension WebKitSession {
     /// was live (so it can be suspended), and tabs opened later open hidden. `.live` makes `liveTab` (nil: the newest tab)
     /// live, the others leaving the session window in place, and each tab opened later becomes the live one
     /// (`openTabFollowingHosting`). Refused while the session is revealed to the person (ofs-ml8.3), except a switch to live
-    /// with no tab to move.
+    /// with no tab to move. Idle tier 1 runs the switch to hidden through `returnToHiddenWhenIdle`.
     func switchSessionHosting(_ mode: HostingMode, liveTab: TabID? = nil) async throws(EngineError) -> [HostingSwitchReport] {
         switch mode {
         case .live:
@@ -231,24 +234,72 @@ extension WebKitSession {
             noteHostingState()
             return reports
         case .hidden:
-            return try await hostingSwitches.serialized { () async throws(EngineError) -> [HostingSwitchReport] in
-                if isRevealed { throw .invalidRequest(Self.revealedRefusal) }
-                // Live tabs, and hidden tabs whose view was live (they left the session window in place, ofs-ml8.2). Only a
-                // live tab's running call refuses the switch; a hidden one with a call running keeps its view, and its
-                // report says why.
-                let moving = tabs.filter { $0.hostingMode == .live || $0.currentViewWasLive }
-                try refuseWhileCallsRun(moving.filter { $0.hostingMode == .live })
-                opensTabsLive = false
-                hostingSwitches.startMoving(moving.map(\.id))
-                defer {
-                    hostingSwitches.finishMoving(moving.map(\.id))
-                    noteHostingState()
-                }
-                var reports: [HostingSwitchReport] = []
-                for tab in moving { reports.append(await returnToHidden(tab)) }
-                for report in reports { Self.log(report) }
-                return reports
+            return try await returnSessionToHidden(trigger: nil, onlyIf: nil) ?? []
+        }
+    }
+
+    /// The session-level switch to hidden (`switchSessionHosting(.hidden)`). `trigger` names what asked for it in the hosting
+    /// log (idle tier 1); nil for the dev hook. `proceed`, asked once the switch's turn comes (after any switch already
+    /// running) and before any tab is touched, skips the switch when false, and the answer is nil: idle tier 1's check that
+    /// the session is still idle, since a call can begin while the tier makes its way here.
+    private func returnSessionToHidden(trigger: String?,
+                                       onlyIf proceed: (@Sendable () -> Bool)?) async throws(EngineError) -> [HostingSwitchReport]? {
+        try await hostingSwitches.serialized { () async throws(EngineError) -> [HostingSwitchReport]? in
+            if let proceed, !proceed() { return nil }
+            if isRevealed { throw .invalidRequest(Self.revealedRefusal) }
+            // Live tabs, and hidden tabs whose view was live (they left the session window in place, ofs-ml8.2). Only a live
+            // tab's running call refuses the switch; a hidden one with a call running keeps its view, and its report says why.
+            let moving = tabs.filter { $0.hostingMode == .live || $0.currentViewWasLive }
+            try refuseWhileCallsRun(moving.filter { $0.hostingMode == .live })
+            opensTabsLive = false
+            hostingSwitches.startMoving(moving.map(\.id))
+            defer {
+                hostingSwitches.finishMoving(moving.map(\.id))
+                noteHostingState()
             }
+            var reports: [HostingSwitchReport] = []
+            for tab in moving { reports.append(await returnToHidden(tab)) }
+            for report in reports { Self.logSwitch(report, trigger: trigger) }
+            return reports
+        }
+    }
+
+    // MARK: Idle tier 1 (ofs-3jg.5)
+
+    /// What every switch of idle tier 1 says first, before the switch's own reason.
+    static func idleTierOneCause(idleFor: Duration) -> String {
+        "idle tier 1: the session had no call and nothing from the person for \(idleSeconds(idleFor)) s, so its pages went back "
+            + "to hidden hosting"
+    }
+
+    /// `idleFor` in whole seconds, rounded.
+    static func idleSeconds(_ idleFor: Duration) -> Int {
+        Int((Double(idleFor.components.seconds) + Double(idleFor.components.attoseconds) / 1e18).rounded())
+    }
+
+    /// Idle tier 1: the session-level switch to hidden, because the session was idle for `idleFor`. Every live page, and every
+    /// hidden page whose view was live (it left the session window in place: a page that went live on demand and came back on
+    /// another host, one a reveal left live, the session's previous live tab), is replaced by a hidden view when that is safe,
+    /// so its process suspends; otherwise it goes hidden in place, or keeps its view, and its report says why. A page hidden in
+    /// a view that was never live is not touched, so a suspended page stays suspended. Later tabs open hidden. Every report
+    /// goes back to the caller, its reason starting with the idle cause; each that changed something is kept for `status` as
+    /// an automatic switch (an `unchanged` one, a page that still cannot be replaced, would be kept again at every idle period
+    /// and push out the other automatic switches), and the hosting log names `idle tier 1`. A replaced page was loaded again,
+    /// so the tab's next reply says so and that refs from before are stale (`PageNotice.pageReloaded`, `.idleTierOne`).
+    ///
+    /// `stillIdle` is asked once the switch's turn comes and before any tab is touched: false skips the switch, and the answer
+    /// is nil. Refused like the session-level switch: while the session is revealed, or a live page has a call running.
+    func returnToHiddenWhenIdle(idleFor: Duration,
+                                stillIdle: @escaping @Sendable () -> Bool) async throws(EngineError) -> [HostingSwitchReport]? {
+        guard let reports = try await returnSessionToHidden(trigger: "idle tier 1", onlyIf: stillIdle) else { return nil }
+        let cause = Self.idleTierOneCause(idleFor: idleFor)
+        let seconds = Self.idleSeconds(idleFor)
+        return reports.map { report in
+            var kept = report
+            kept.reason = cause + (report.reason.map { "; \($0)" } ?? "")
+            if report.method != .unchanged { keepAutomaticSwitch(kept) }
+            if report.method == .replaced { record(.pageReloaded(tab: report.tab, cause: .idleTierOne(idleSeconds: seconds))) }
+            return kept
         }
     }
 

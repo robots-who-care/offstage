@@ -75,7 +75,7 @@ struct TotpSplitTests {
         let safetyNet = NativePopupSuppression.safetyNetCancellationCount
         let popovers = NativePopupSuppression.suppressedPopoverCount
         let suppressedMenus = NativePopupSuppression.suppressedMenuCount
-        let clipboard = TextEntryTests.SystemClipboardWatch()
+        let clipboard = SystemClipboardWatch()
 
         var view: WKWebView { get throws { try engine.webView(of: tab) } }
         var origin: CredentialOrigin { CredentialOrigin(scheme: "http", host: "localhost", port: Int(other.port))! }
@@ -195,7 +195,7 @@ struct TotpSplitTests {
             if let view = try? view {
                 #expect(BeepAttribution.suppressedBeepCount(for: view) == 0, "\(step): the page beeped", sourceLocation: sourceLocation)
             }
-            #expect(clipboard.unchanged, "\(step): the system clipboard changed", sourceLocation: sourceLocation)
+            clipboard.check("\(step): ", sourceLocation: sourceLocation)
         }
 
         func stop(sourceLocation: SourceLocation = #_sourceLocation) async {

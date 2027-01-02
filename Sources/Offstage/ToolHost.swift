@@ -71,12 +71,16 @@ struct ToolHost {
         let storeRecord = DataStoreRecord(stateDirectory: stateDirectory)
         let spillPruner = StateSpillPruner(state: stateDirectory, log: { HostLog.host.info("\($0, privacy: .public)") })
         let carryOver = Self.carryOver(in: stateDirectory, stores: stores, home: home, bundleIdentifier: bundleIdentifier)
+        // Each session's idle clock (ofs-3jg.4): a reveal holds it, and so does an open handoff. Nothing is armed until the
+        // app's launch starts it (`SessionRegistry.startIdleClock`).
+        let idle = SessionIdleClock(reveals: reveals, handoffOpen: { handoffs?.pending(in: $0) != nil },
+                                    log: { HostLog.host.notice("\($0, privacy: .public)") })
         let registry = Self.makeRegistry(engine: engine, profiles: profiles, settings: settings, stores: stores,
                                          storeRecord: storeRecord, spill: spillPruner, carryOver: carryOver,
                                          sessionNamed: sessionNamed, sessionEnded: { session in
                                              approvals.endSession(session)
                                              handoffs?.endSession(session)
-                                         })
+                                         }, idle: idle)
         let contract = ResponseContract(spillStore: StateSpillStore(state: stateDirectory))
         self.registry = registry
         self.profiles = profiles
@@ -102,13 +106,14 @@ struct ToolHost {
     static func makeRegistry(
         engine: any BrowserEngine, profiles: ProfileSelector, settings: SettingsStore, stores: ProfileStoreMap? = nil,
         storeRecord: DataStoreRecord? = nil, spill: (any SpillPruning)? = nil, carryOver: SavedLoginsCarryOver? = nil,
-        sessionNamed: @escaping @Sendable () -> Void, sessionEnded: @escaping @Sendable (String) -> Void = { _ in }
+        sessionNamed: @escaping @Sendable () -> Void, sessionEnded: @escaping @Sendable (String) -> Void = { _ in },
+        idle: SessionIdleClock? = nil
     ) -> SessionRegistry {
         SessionRegistry(
             engine: engine, policies: StoredProfilePolicies(settings: settings), profiles: profiles,
             storage: ProfileStorage(stores: stores, record: storeRecord.map(RecordedDataStores.init)),
             detachedRetention: { settings.detachedKeepSeconds }, spill: spill, carryOver: carryOver,
-            sessionNamed: sessionNamed, sessionEnded: sessionEnded)
+            sessionNamed: sessionNamed, sessionEnded: sessionEnded, idle: idle)
     }
 
     /// The offers of a moved folder's saved logins (ofs-bkw) over the state folder's store map, with the declined pairs in

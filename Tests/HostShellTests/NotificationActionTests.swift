@@ -103,13 +103,13 @@ struct ApprovalNotificationContentTests {
         #expect(long.hasSuffix("\u{2026}?") && long.count < 200, "\(long.count)")
     }
 
-    @Test("each question's category offers the menu's answers in its order, then Show in Menu; a handoff has none")
+    @Test("each question's category offers the menu's answers in its order, then Show in Menu; a wait on the password manager Show in Menu only; a handoff has none")
     func categories() throws {
         let categories = Dictionary(uniqueKeysWithValues: PersonNotificationCategory.all.map { ($0.identifier, $0) })
         #expect(Set(categories.keys) == ["offstage.wait.login_approval", "offstage.wait.passkey_creation", "offstage.wait.passkey_sign_in",
                                          "offstage.wait.approval", "offstage.wait.login_approval.framed",
                                          "offstage.wait.passkey_creation.framed", "offstage.wait.passkey_sign_in.framed",
-                                         "offstage.wait.login_offer"])
+                                         "offstage.wait.login_offer", "offstage.wait.password_manager_approval"])
         #expect(PersonNotificationCategory.all.count == categories.count, "a category is registered twice")
         for framed in categories.values where framed.identifier.hasSuffix(".framed") {
             #expect(framed.actions.map(\.title) == ["Show in Menu"], "\(framed.identifier) offers an answer")
@@ -121,6 +121,8 @@ struct ApprovalNotificationContentTests {
         #expect(categories["offstage.wait.passkey_creation"]?.actions.map(\.title) == ["Allow Once", "Deny", "Show in Menu"])
         #expect(categories["offstage.wait.passkey_sign_in"]?.actions.map(\.title) == ["Allow Once", "Allow for This Session", "Deny", "Show in Menu"])
         #expect(categories["offstage.wait.approval"]?.actions.map(\.title) == ["Show in Menu"], "a question it cannot name offers no answer")
+        #expect(categories["offstage.wait.password_manager_approval"]?.actions.map(\.title) == ["Show in Menu"],
+                "the person answers in the password manager (ofs-ml8.30)")
         // An offer of a moved folder's saved logins has answers of its own (its suite checks them, ofs-507).
         for category in categories.values where category.identifier != "offstage.wait.login_offer" {
             for action in category.actions {
@@ -129,7 +131,10 @@ struct ApprovalNotificationContentTests {
                 let allows = if case .answer(let choice) = action.response { choice != .deny } else { false }
                 #expect(action.needsUnlock == allows, "\(category.identifier) \(action.title)")
             }
-            #expect(category.hiddenPreviewBody.hasPrefix("Waiting for your approval"), "a hidden preview shows no site")
+            // A hidden preview shows no site: a question's generic reason, or the password manager's own words.
+            #expect(category.hiddenPreviewBody.hasPrefix("Waiting for your approval")
+                    || (category.identifier == "offstage.wait.password_manager_approval"
+                        && category.hiddenPreviewBody == "Approve Offstage in 1Password to continue"), "\(category.identifier)")
         }
         #expect(question(1).notification.categoryIdentifier == "offstage.wait.login_approval")
     }

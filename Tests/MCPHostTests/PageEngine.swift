@@ -403,6 +403,14 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
     private(set) var focusReads = 0
 
     func host(_ tab: TabID, _ mode: HostingMode) { tabHosting[tab] = mode }
+
+    /// What `goLive(forKey:in:)` answers for a hidden tab (ofs-cmq): nil makes it live, with the went-live notice, as the
+    /// engine does; a reason keeps it hidden; an error is thrown.
+    private var liveKeyAnswer: Result<String?, EngineError> = .success(nil)
+    /// Every `goLive(forKey:in:)` call, in order.
+    private(set) var liveKeyCalls: [KeyPress] = []
+    func answerLiveKeys(_ answer: Result<String?, EngineError>) { liveKeyAnswer = answer }
+
     func queueConditions(_ results: [Result<ConditionOutcome, EngineError>]) { queuedConditions += results }
     func focus(on element: FocusedElement?, failing error: EngineError? = nil) {
         focus = element
@@ -764,5 +772,19 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         let index = position[tab, default: -1]
         guard let pages = history[tab], pages.indices.contains(index) else { return nil }
         return pages[index]
+    }
+}
+
+extension PageEngine: LiveKeyHostingControl {
+    /// As the engine does (ofs-cmq): a live tab takes the key as it is; a hidden one answers `liveKeyAnswer`, going live
+    /// with the notice on nil.
+    func goLive(forKey key: KeyPress, in tab: TabID) async throws(EngineError) -> String? {
+        liveKeyCalls.append(key)
+        guard sessionTabs.values.contains(where: { $0.contains(tab) }) else { throw .unknownTab(tab) }
+        guard tabHosting[tab] != .live else { return nil }
+        if let stayed = try liveKeyAnswer.get() { return stayed }
+        tabHosting[tab] = .live
+        queuedNotices.events.append(.wentLive(LiveOnDemand(tab: tab, cause: .key(key.keys), trigger: .press, elapsedMilliseconds: 610)))
+        return nil
     }
 }

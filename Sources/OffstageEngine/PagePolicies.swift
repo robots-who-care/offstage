@@ -340,6 +340,9 @@ public enum PageReloadCause: Sendable, Equatable {
     /// new one), and its call was still open in the old document, in a hidden page, this many seconds after the evaluate
     /// ended, keeping the page's process awake (ofs-fm3). A navigation left it open; no time limit was involved.
     case scriptCallLeftByNavigation(secondsAfterEnd: Int)
+    /// Idle tier 1 (ofs-3jg.5): the session had no call and nothing from the person for this many seconds, so its pages went
+    /// back to hidden hosting, and this page's view, which had been live, was replaced so its process can suspend.
+    case idleTierOne(idleSeconds: Int)
 }
 
 /// A session's dialogs still open and its notices since the last `takePageNotices`.

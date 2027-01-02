@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import Foundation
 import OffstageEngine
 import SPIGuard
@@ -14,10 +13,11 @@ import WebKit
 /// so each test sees what was typed and how. No test clicks a `<select>`, date or color control.
 ///
 /// Every page test ends by checking that no window or panel of this process appeared, that the app never became active,
-/// that the page never beeped, that no menu or popover had to be stopped, and that the system clipboard did not change:
-/// the general pasteboard's own change flag, read through HIServices' `PasteboardSynchronize` (metadata only, never the
-/// contents), because `NSPasteboard.general` is redirected to a private board in this process once `PasteboardGate` is in
-/// (ofs-vhe.32), so its `changeCount` would say nothing about the real one.
+/// that the page never beeped, that no menu or popover had to be stopped, and that no write from this process reached the
+/// system clipboard (`SystemClipboardWatch`, ofs-kww: the clipboard gate's backstop counted none, and a change of the
+/// general or Find pasteboard's own flag, read through HIServices' `PasteboardSynchronize` because `NSPasteboard.general`
+/// is redirected to a private board in this process once `PasteboardGate` is in, is another process's, such as the
+/// person's copy, and does not fail the run). Nothing reads a pasteboard's contents.
 @MainActor
 @Suite("Text entry", .serialized, .registryIsolated, .timeLimit(.hangBackstop))
 struct TextEntryTests {
@@ -108,27 +108,7 @@ struct TextEntryTests {
             #expect(NativePopupSuppression.safetyNetCancellationCount == safetyNet, sourceLocation: sourceLocation)
             #expect(NativePopupSuppression.suppressedPopoverCount == popovers, "a popover had to be swallowed", sourceLocation: sourceLocation)
             #expect(NativePopupSuppression.suppressedMenuCount == suppressedMenus, "a menu had to be swallowed", sourceLocation: sourceLocation)
-            #expect(clipboard.unchanged, "the system clipboard changed during the test", sourceLocation: sourceLocation)
-        }
-    }
-
-    /// Whether the system's general (and find) pasteboard changed since the watch began, from HIServices' change flag
-    /// (`kPasteboardModified`): metadata only, the contents never read.
-    final class SystemClipboardWatch {
-        private var boards: [Pasteboard] = []
-
-        init() {
-            for name in [kPasteboardClipboard, kPasteboardFind] {
-                var board: Pasteboard?
-                guard PasteboardCreate(name as CFString, &board) == noErr, let board else { continue }
-                _ = PasteboardSynchronize(board)
-                boards.append(board)
-            }
-        }
-
-        var unchanged: Bool {
-            // kPasteboardModified is 1 << 0 (HIServices/Pasteboard.h).
-            !boards.isEmpty && boards.allSatisfy { PasteboardSynchronize($0).rawValue & 1 == 0 }
+            clipboard.check(sourceLocation: sourceLocation)
         }
     }
 

@@ -10,6 +10,8 @@
 "notification.reason.approval" = "Waiting for your approval";
 /* Notification body: the AI agent waits for the person to take over its web page. */
 "notification.reason.handoff" = "Waiting for you to take over";
+/* Notification body: the AI agent waits for the person to approve Offstage in the password manager (1Password). */
+"notification.reason.passwordManagerApproval" = "Approve Offstage in 1Password to continue";
 /* Body shown when previews are hidden for the offer of a moved project folder's saved logins. */
 "notification.reason.loginOffer" = "A moved folder's saved logins can be used in its new place";
 

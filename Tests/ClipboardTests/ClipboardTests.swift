@@ -13,11 +13,13 @@ import WebKit
 ///
 /// Its own test target, so its own process: `ClipboardSafetyNet` goes in before the product's gate and before any web
 /// view, and `MenuSafetyNet` before the product's DOM paste gate (ofs-vhe.34, `DOMPasteTests.swift`), and the suite runs
-/// alone, so which session made a write is never in doubt. Every test checks that the real general and Find pasteboards'
-/// change counts did not move, that neither the net nor the gate's backstop caught a write, that no menu reached the menu
-/// net and the DOM paste gate's backstop refused none it was not expected to, and the page policies: no visible window, no
-/// panel or modal window, the app never active, no beep. The pages load from loopback only, behind a content-rule fence.
-/// Nothing here reads or writes a real pasteboard's contents, or pastes.
+/// alone, so which session made a write is never in doubt. Every test checks that neither the net nor the gate's backstop
+/// caught a write (every write from this process through a public `NSPasteboard` write method that reached a system
+/// pasteboard), records the real general and Find pasteboards' change counts (a change neither saw is another process's,
+/// such as the person's copy, ofs-kww), checks that no menu reached the menu net and the DOM paste gate's backstop refused
+/// none it was not expected to, and the page policies: no visible window, no panel or modal window, the app never active,
+/// no beep. The pages load from loopback only, behind a content-rule fence. Nothing here reads or writes a real
+/// pasteboard's contents, or pastes.
 @MainActor
 @Suite("Clipboard writes from hidden pages", .serialized, .registryIsolated, .timeLimit(.hangBackstop))
 struct ClipboardTests {
@@ -30,9 +32,11 @@ struct ClipboardTests {
 
     // MARK: Rig
 
-    /// What must not change during a test. The change counts are the check independent of the product: the net only
-    /// sees what gets past the gate's backstop, which drops a write on a system instance first (`ClipboardSafetyNet`).
-    /// Likewise for menus: the menu net sees only what the DOM paste gate's backstop let through (`MenuSafetyNet`).
+    /// What must not change during a test. A write from this process on a system pasteboard instance is caught by the
+    /// gate's backstop or, for whatever gets past it, by the net below it (`ClipboardSafetyNet`); either fails the test.
+    /// The change counts, from the pasteboard server, move for any writer, the person included, so they are recorded,
+    /// and a change neither caught is marked as another process's. Likewise for menus: the menu net sees only what the
+    /// DOM paste gate's backstop let through (`MenuSafetyNet`).
     struct Untouched {
         let counts = ClipboardSafetyNet.changeCounts
         let blocked = PasteboardGate.blockedWriteCount
@@ -45,10 +49,13 @@ struct ClipboardTests {
             let now = ClipboardSafetyNet.changeCounts
             // A menu a test made on purpose is marked so in the record, so a nonzero count there is not mistaken for a leak.
             let intended = { (count: Int) in count > 0 ? " (\(count) intended by the test)" : "" }
-            print("CLIPBOARD-RECORD change counts before \(counts), after \(now); net caught \(ClipboardSafetyNet.caught.count); backstop \(PasteboardGate.blockedWriteCount); "
+            // A change count also rises when the person copies during the run (ofs-kww), and its contents are never read,
+            // so a change fails only through the net or the backstop below: one neither caught is another process's.
+            let caughtHere = !ClipboardSafetyNet.caught.isEmpty || PasteboardGate.blockedWriteCount != blocked
+            let elsewhere = now != counts && !caughtHere ? " (no write from this process: another process's, such as the person's copy)" : ""
+            print("CLIPBOARD-RECORD change counts before \(counts), after \(now)\(elsewhere); net caught \(ClipboardSafetyNet.caught.count); backstop \(PasteboardGate.blockedWriteCount); "
                 + "menu net \(MenuSafetyNet.total - menus)\(intended(netMenus)); "
                 + "DOM paste backstop refused \(DOMPasteGate.refusedMenuCount - refusedMenus)\(intended(backstopRefusals))")
-            #expect(now == counts, "a real pasteboard changed: before \(counts), after \(now)", sourceLocation: sourceLocation)
             #expect(ClipboardSafetyNet.caught.isEmpty, "the safety net caught \(ClipboardSafetyNet.caught)", sourceLocation: sourceLocation)
             #expect(PasteboardGate.blockedWriteCount == blocked, "the gate's backstop dropped \(PasteboardGate.recentBlockedWrites)",
                     sourceLocation: sourceLocation)

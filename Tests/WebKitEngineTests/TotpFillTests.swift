@@ -44,7 +44,7 @@ struct TotpFillTests {
         let safetyNet = NativePopupSuppression.safetyNetCancellationCount
         let popovers = NativePopupSuppression.suppressedPopoverCount
         let suppressedMenus = NativePopupSuppression.suppressedMenuCount
-        let clipboard = TextEntryTests.SystemClipboardWatch()
+        let clipboard = SystemClipboardWatch()
 
         var origin: CredentialOrigin { CredentialOrigin(scheme: "http", host: "localhost", port: Int(other.port))! }
 
@@ -125,7 +125,7 @@ struct TotpFillTests {
             #expect(NativePopupSuppression.safetyNetCancellationCount == safetyNet, sourceLocation: sourceLocation)
             #expect(NativePopupSuppression.suppressedPopoverCount == popovers, "a popover had to be swallowed", sourceLocation: sourceLocation)
             #expect(NativePopupSuppression.suppressedMenuCount == suppressedMenus, "a menu had to be swallowed", sourceLocation: sourceLocation)
-            #expect(clipboard.unchanged, "the system clipboard changed during the test", sourceLocation: sourceLocation)
+            clipboard.check(sourceLocation: sourceLocation)
         }
     }
 

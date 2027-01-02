@@ -142,6 +142,7 @@ public enum StatusRenderer {
             .sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
         if !modes.isEmpty { lines.append("  by hosting mode: \(modes)") }
         for tab in session.tabs { lines.append("  tab \(tab.id) \(tab.url ?? "blank")") }
+        if let idle = session.idle { lines += idleLines(of: idle) }
         if let problem = session.browserProblem { lines.append("  browser unreadable: \(problem)") }
         guard let browser = session.browser else { return lines }
         let times = browser.timeInState
@@ -152,6 +153,38 @@ public enum StatusRenderer {
             lines.append("  automatic switch: tab \(change.tab) \(change.method)" + (change.reason.map { " (\($0))" } ?? ""))
         }
         return lines
+    }
+
+    /// The session's idle clock and its last tier 1 (ofs-3jg.4, ofs-3jg.5).
+    static func idleLines(of idle: SessionIdleStatus) -> [String] {
+        let timestamp = { (date: Date?) in date.map { ISO8601DateFormatter().string(from: $0) } ?? "?" }
+        var line = switch idle.state {
+        case .notStarted: "  idle: not started (no call has ended yet)"
+        case .running: "  idle: since \(timestamp(idle.idleSince)), tier \(idle.nextTier.map(String.init) ?? "?") due \(timestamp(idle.dueAt))"
+        case .paused: "  idle: paused (" + (idle.pausedBecause ?? []).map(idlePauseWords).joined(separator: ", ") + ")"
+        case .done: "  idle: since \(timestamp(idle.idleSince)), every tier reached"
+        }
+        if idle.timeouts.source == "dev" {
+            line += "; dev timeouts \(seconds(idle.timeouts.tier1Seconds)), \(seconds(idle.timeouts.tier2Seconds)), \(seconds(idle.timeouts.tier3Seconds))"
+        }
+        var lines = [line]
+        if let last = idle.lastTier1 {
+            lines.append("  last idle tier 1: \(timestamp(last.at)) after \(seconds(last.idleSeconds)) idle, \(last.tabs.count) page(s) switched"
+                + (last.problem.map { "; did not run: \($0)" } ?? ""))
+            for tab in last.tabs {
+                lines.append("    tab \(tab.tab) \(tab.from) -> \(tab.to) \(tab.method), " + (tab.willSuspend ? "will suspend" : "will not suspend"))
+            }
+        }
+        return lines
+    }
+
+    static func idlePauseWords(_ pause: SessionIdleStatus.Pause) -> String {
+        switch pause {
+        case .call: "a call in flight"
+        case .revealed: "the person has its window open"
+        case .handoff: "a request_human handoff is open"
+        case .question: "a question waits for the person"
+        }
     }
 
     // MARK: Formatting

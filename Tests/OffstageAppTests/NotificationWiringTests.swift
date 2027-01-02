@@ -16,10 +16,12 @@ private func pendingApproval(_ id: Int, session: String, subject: String, itemTi
                     askedAt: Date(timeIntervalSince1970: 0), deadline: Date(timeIntervalSince1970: 120))
 }
 
-private func summary(_ id: String, name: String? = nil, detached: Bool = false, handoffs: Int = 0) -> HostSessionSummary {
+private func summary(_ id: String, name: String? = nil, detached: Bool = false, handoffs: Int = 0,
+                     passwordManager: Int = 0) -> HostSessionSummary {
     HostSessionSummary(claudeSessionID: id, sessionName: name, projectFolder: "router-site", profile: "home",
-                       tabTitle: "Router Network - Secret Page Title", isDetached: detached, callsWaitingForHuman: handoffs,
-                       callsWaitingForHandoff: handoffs)
+                       tabTitle: "Router Network - Secret Page Title", isDetached: detached,
+                       callsWaitingForHuman: handoffs + passwordManager, callsWaitingForHandoff: handoffs,
+                       callsWaitingForPasswordManager: passwordManager)
 }
 
 private func rowTitle(_ summary: HostSessionSummary) -> String {
@@ -58,6 +60,24 @@ struct NotificationWiringTests {
         let waits = NotificationWiring.waits(sessions: sessions, pending: [], title: rowTitle, isRevealed: { _ in false })
         #expect(waits == [PersonWait(id: "offstage.handoff.aaaaaa-1", claudeSessionID: "aaaaaa-1", sessionTitle: "Captcha", kind: .handoff)])
         #expect(waits.first?.notification.body == "Waiting for you to take over")
+    }
+
+    @Test("a session with calls waiting on the password manager's approval is one wait with no answers; a detached one is not (ofs-ml8.30)")
+    func passwordManagerWaits() {
+        let sessions = [summary("aaaaaa-1", name: "Sign in", passwordManager: 2), summary("bbbbbb-2", detached: true, passwordManager: 1),
+                        summary("cccccc-3"), summary("dddddd-4", name: "Captcha", handoffs: 1)]
+        let waits = NotificationWiring.waits(sessions: sessions, pending: [], title: rowTitle, isRevealed: { $0 == "aaaaaa-1" })
+        #expect(waits.map(\.id) == ["offstage.handoff.dddddd-4", "offstage.password-manager.aaaaaa-1"])
+        let wait = waits[1]
+        #expect(wait.kind == .passwordManagerApproval && wait.sessionTitle == "Sign in" && wait.isSessionRevealed)
+        #expect(wait.answers.isEmpty && wait.approvalID == nil)
+        #expect(wait.notification.body == "Approve Offstage in 1Password to continue" && wait.notification.title == "Sign in")
+        #expect(wait.notification.categoryIdentifier == "offstage.wait.password_manager_approval", "Show in Menu only")
+        // A question of the same session is its own wait, beside it.
+        let both = NotificationWiring.waits(sessions: [summary("aaaaaa-1", name: "Sign in", passwordManager: 1)],
+                                            pending: [pendingApproval(7, session: "aaaaaa-1", subject: "login:fixture/a")],
+                                            title: rowTitle, isRevealed: { _ in false })
+        #expect(both.map(\.id) == ["offstage.approval.7", "offstage.password-manager.aaaaaa-1"])
     }
 
     @Test("once the person has taken the handoff over, its session is no wait, so a posted notification is withdrawn")

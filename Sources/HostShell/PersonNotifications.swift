@@ -17,6 +17,10 @@ public struct PersonWait: Sendable, Equatable {
         case approval
         /// A call waits for the person to take the page over and hand it back (request_human).
         case handoff
+        /// A call waits for the person to approve Offstage in the password manager (1Password's approval panel: sign_in,
+        /// fill_totp). The person answers there, not in Offstage, so the notification offers no answer: its Options hold
+        /// Show in Menu only, as any other kind of question's do.
+        case passwordManagerApproval = "password_manager_approval"
         /// An offer to carry a moved folder's saved logins over to the new folder's profile (ofs-507). Nothing waits on the
         /// answer; the notification is posted once per offer (`PersonWait.loginOffer(_:)`), never again after a relaunch,
         /// and offers Carry Over, Not Now and Open Settings.
@@ -63,13 +67,13 @@ public struct PersonWait: Sendable, Equatable {
         /// The answers the notification offers in its Options (ofs-ab4), as the menu offers them under the session's row
         /// and in its order: a login's first fill Allow for This Session and Deny, a passkey's creation Allow Once and
         /// Deny, a passkey's sign-in all three. Another kind of question offers none (its body cannot say what it
-        /// approves), nor does a handoff.
+        /// approves), nor does a handoff or a wait on the password manager's own approval.
         public var answers: [SessionApprovalRow.Choice] {
             switch self {
             case .loginApproval: [.allowForSession, .deny]
             case .passkeyCreation: [.allowOnce, .deny]
             case .passkeySignIn: [.allowOnce, .allowForSession, .deny]
-            case .approval, .handoff, .loginOffer: []
+            case .approval, .handoff, .passwordManagerApproval, .loginOffer: []
             }
         }
 
@@ -78,8 +82,9 @@ public struct PersonWait: Sendable, Equatable {
         public var categoryIdentifier: String? { categoryIdentifier(framed: false) }
 
         /// The category of a question's notification; `framed` for a question asked by a frame embedded in another site,
-        /// whose category (`offstage.wait.<kind>.framed`) offers Show in Menu only. A kind that offers no answer has one
-        /// category either way; a handoff has none.
+        /// whose category (`offstage.wait.<kind>.framed`) offers Show in Menu only. A kind that offers no answer (another
+        /// kind of question, a wait on the password manager's approval) has one category either way, so a person who hides
+        /// previews still sees its reason; a handoff has none.
         public func categoryIdentifier(framed: Bool) -> String? {
             guard self != .handoff else { return nil }
             return framed && !answers.isEmpty ? "offstage.wait.\(rawValue).framed" : "offstage.wait.\(rawValue)"
@@ -920,6 +925,7 @@ struct NotificationStrings {
         case .passkeySignIn: string("notification.reason.passkeySignIn", "Notification body when it cannot name the site, and the body shown when previews are hidden: a web page asks to sign in with a passkey.")
         case .approval: string("notification.reason.approval", "Notification body of any other question an AI agent's call waits on, and the body shown when previews are hidden.")
         case .handoff: string("notification.reason.handoff", "Notification body: the AI agent waits for the person to take over its web page.")
+        case .passwordManagerApproval: string("notification.reason.passwordManagerApproval", "Notification body: the AI agent waits for the person to approve Offstage in the password manager (1Password).")
         case .loginOffer: string("notification.reason.loginOffer", "Body shown when previews are hidden for the offer of a moved project folder's saved logins.")
         }
     }

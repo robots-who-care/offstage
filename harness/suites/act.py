@@ -50,15 +50,22 @@ chosen by the select action only: no case clicks or keys into a select, and no p
 The press and wait tools (ofs-vhe.20): press-chord (press-keys.html: on hidden hosting Enter, Escape, Tab, the four
 arrows, Return (as Enter), Backspace, Delete and Space each reach the focused field as one trusted keydown with the right
 key and code and no modifier, with no window focus or blur, Backspace and Delete deleting one character and Space typing
-one space (ofs-pn5); Home, which WebKit's key press would type as its letters, gives the documented refusal with nothing
-sent or typed; a chord on the hidden tab gives the documented refusal and Meta+q is refused, nothing sent; then the
-session made live with the dev hook, as the idle suite does, Meta+ArrowRight moves the caret to the end by one trusted
-keydown with metaKey, Home goes by the NSEvent route as one trusted keydown that types nothing, and back to hidden) and
-wait-4-conditions (wait-conditions.html: text appears, text disappears and the address by pushState, each about 1.5 s
-after a click, then a real navigation; timeMs 500; a text that never appears with timeoutMs 1000; the status's wait_fixed
-count). press-chord on --route js expects the script route's refusal for every press, Home included; on --route nsevent
-the tab is live from its load, so press-chord sends every press, the chord and Home included, by the NSEvent route; on
---route spi the live tab's chord and Home are the no-route refusal. The click cases run on --route nsevent too, and tabs-several-require-tab's two callers take turns
+one space (ofs-pn5); a chord on the hidden tab gives the documented refusal and Meta+q is refused, nothing sent; Home,
+which WebKit's key press would type as its letters, takes the tab live on demand in place and goes by the NSEvent route
+as one trusted keydown that types nothing, the reply and status saying why (ofs-cmq); then the session made live with
+the dev hook, as the idle suite does, Meta+ArrowRight moves the caret to the end by one trusted keydown with metaKey, Home
+goes by the NSEvent route as one trusted keydown that types nothing, and back to hidden), press-live-keys
+(press-named-keys.html, one session per key, ofs-cmq: Home, End, PageUp, PageDown and Shift+End on a hidden tab each take
+the tab live on demand in place, with no reload, and reach the field as one trusted keydown by the NSEvent route, the
+plain keys scrolling the page; the reply says the tab went live and why and status lists one `live on demand (press)`
+switch; a second key on the live tab goes straight by NSEvent) and wait-4-conditions (wait-conditions.html: text
+appears, text disappears and the address by pushState, each about 1.5 s after a click, then a real navigation; timeMs
+500; a text that never appears with timeoutMs 1000; the status's wait_fixed count). press-chord and press-live-keys on
+--route js expect the script route's refusal for every press, Home included; on --route nsevent the tab is live from its
+load, so every press, the chord and Home included, goes by the NSEvent route with no switch; on --route spi the hidden
+tab's Home (and press-live-keys' keys) cannot go live, the pinned route's refusal with nothing sent, and the live tab's
+chord and Home are the no-route refusal. Written with ofs-cmq; press-live-keys and press-chord's new Home step not yet
+run against the app. The click cases run on --route nsevent too, and tabs-several-require-tab's two callers take turns
 there, each tab made live before its clicks (a session hosts one tab live at a time). No case keys into a select, date, color or datalist control, and no page here
 writes the clipboard.
 
@@ -1363,13 +1370,14 @@ PRESS_KEYS = {
 }
 PRESS_FOCUS = 'focus: textbox "Press field" (input)'
 CHORD_ON_HIDDEN = ("Nothing was sent: Meta+ArrowRight is a chord, and this tab cannot take one: a hidden tab takes keys through WebKit's key press, which "
-                   "takes no modifier keys, and no tool changes how a tab is hosted. Press a single key instead (Tab, the arrows, "
+                   "takes no modifier keys, and a chord alone never takes a tab live. Press a single key instead (Tab, the arrows, "
                    "Backspace, Delete), use fill to replace a field's text, or click or fill a field by ref to move focus there (in "
                    "place of Shift+Tab).")
-HOME_ON_HIDDEN = ("Nothing was sent: Home is a key this tab cannot press: a hidden tab takes keys through WebKit's key press, which has no "
-                  "Home key, and no tool changes how a tab is hosted (on a tab Offstage hosts live, Home goes by NSEvent and scrolls "
-                  "the page, as on a Mac). To move the caret to the start of a one-line field press ArrowUp, or use fill to replace a "
-                  "field's text; a read covers the whole page without scrolling.")
+# Home on a hidden tab of a session pinned to the SPI route (--route spi): the tab cannot go live for it (ofs-cmq).
+HOME_ON_HIDDEN_SPI = ("Nothing was sent: Home is a key this tab cannot press: a hidden tab takes keys through WebKit's key press, which "
+                      "has no Home key, and Offstage could not make the tab live to press it by NSEvent (this session's input is "
+                      "pinned to the SPI route, whose key press has no such key). To move the caret to the start of a one-line field "
+                      "press ArrowUp, or use fill to replace a field's text; a read covers the whole page without scrolling.")
 NO_PRESS_ROUTE = ("Nothing was sent: no input route here can press keys, and the script route cannot press keys at all (its "
                   "synthetic key events type nothing, move no focus and submit no form). Use fill for text, or click for "
                   "buttons and links.")
@@ -1418,14 +1426,15 @@ def press_chord(ctx):
     """ofs-vhe.20's press acceptance on press-keys.html. Hidden hosting: Enter, Escape, Tab, the four arrows, Return,
     Backspace, Delete and Space each reach the focused field as one trusted keydown with the right key and code and no
     modifier (the SPI route; Return as Enter, Space as a space, ofs-pn5), with no window focus or blur; Backspace and Delete
-    delete one character, Space types one. Home, which WebKit's key press would type as its letters, is refused with the
-    documented line, nothing reaching the page and nothing typed. A chord on the hidden tab is refused with the documented
-    line and nothing sent; Meta+q is refused with nothing sent. Then the session is made live (the dev hook, as the idle
-    suite does: the window parked at alpha 0, off every display) and Meta+ArrowRight moves the caret to the end, by one
-    trusted keydown with metaKey on the NSEvent route, and Home goes by the NSEvent route as one trusted keydown that types
-    nothing; then back to hidden. On --route js every press is the script route's refusal; on --route nsevent the tab is
-    live from its load, so the keys, the chord and Home all go by the NSEvent route and the hidden tab's refusals are not
-    tried."""
+    delete one character, Space types one. A chord on the hidden tab is refused with the documented line and nothing sent;
+    Meta+q is refused with nothing sent. Home, which WebKit's key press would type as its letters, takes the tab live on
+    demand in place and goes by the NSEvent route as one trusted keydown that types nothing, the reply and status saying
+    why (ofs-cmq; on --route spi the pinned route's refusal, nothing sent). Then the session is made live (the dev hook, as
+    the idle suite does: the window parked at alpha 0, off every display) and Meta+ArrowRight moves the caret to the end,
+    by one trusted keydown with metaKey on the NSEvent route, and Home goes by the NSEvent route as one trusted keydown
+    that types nothing; then back to hidden. On --route js every press is the script route's refusal; on --route nsevent
+    the tab is live from its load, so the keys, the chord and Home all go by the NSEvent route and the hidden tab's steps
+    are not tried."""
     ensure_fixture_server()
     helper = ctx.helper()
     load(ctx, helper, "press-keys.html")
@@ -1467,11 +1476,7 @@ def press_chord(ctx):
     if ctx.route == "nsevent":
         # The tab is live from load(), so the hidden tab's refusals do not apply; the live part follows.
         return press_live_chord(ctx, helper)
-    reset_fixture(helper)
-    before = press_state(helper)
-    home = press(helper, "Home")
-    ctx.expect(home.is_error and home.text == HOME_ON_HIDDEN, f"Home on the hidden tab: {home.text}")
-    expect_nothing_typed(ctx, helper, "Home on the hidden tab", before)
+    # The chord and Meta+q first, while the tab is hidden: Home below takes it live (ofs-cmq).
     reset_fixture(helper)
     refused = press(helper, "Meta+ArrowRight")
     ctx.expect(refused.is_error and refused.text == CHORD_ON_HIDDEN, f"the chord on the hidden tab: {refused.text}")
@@ -1479,12 +1484,44 @@ def press_chord(ctx):
     quit_hidden = press(helper, "Meta+q")
     ctx.expect(quit_hidden.is_error and quit_hidden.text == META_Q, f"Meta+q: {quit_hidden.text}")
     expect_nothing_pressed(ctx, helper, "Meta+q")
+    press_hidden_home(ctx, helper)
 
+    # On the default route the tab is live already (Home took it there): the hook keeps it live in place.
     dev_hosting(ctx, helper, "live")
     try:
         press_live_chord(ctx, helper)
     finally:
         dev_hosting(ctx, helper, "hidden")
+
+
+def press_hidden_home(ctx, helper):
+    """Home on press-chord's hidden tab (ofs-cmq). WebKit's key press has no Home, so the tab goes live on demand in place
+    (the window parked at alpha 0 off every display) and Home goes by the NSEvent route as one trusted keydown that types
+    nothing; the reply says the tab went live and why, and status lists the one switch, `live on demand (press)`. Pinned to
+    the SPI route (--route spi) the tab cannot go live for it: the documented refusal, nothing sent or typed."""
+    reset_fixture(helper)
+    before = press_state(helper)
+    home = press(helper, "Home")
+    if ctx.route == "spi":
+        ctx.expect(home.is_error and home.text == HOME_ON_HIDDEN_SPI, f"Home on the hidden tab on --route spi: {home.text}")
+        expect_nothing_typed(ctx, helper, "Home on the hidden tab on --route spi", before)
+        browser = session_browser(ctx, helper)
+        ctx.expect(browser.get("hosting") == "hidden" and not browser.get("automatic_switches"),
+                   f"Home on --route spi changed the hosting: {browser}")
+        return
+    outside, inside = split(home.text)
+    ctx.expect(not home.is_error and outside[0] == "Pressed Home.", f"Home on the hidden tab: {home.text}")
+    ctx.expect("input: nsevent" in outside, f"Home on the hidden tab: input line: {outside}")
+    ctx.expect(went_live_for_key("Home") in home.text, f"Home on the hidden tab: the reply does not say the tab went live: {home.text}")
+    ctx.expect(PRESS_FOCUS in inside, f"Home on the hidden tab: the focus is not in the page block: {inside}")
+    after = press_state(helper)
+    downs = keydowns(after)
+    ctx.expect(len(downs) == 1 and downs[0].get("key") == "Home" and downs[0].get("code") == "Home"
+               and downs[0].get("isTrusted") is True and not any(downs[0].get(flag) for flag in ("meta", "ctrl", "alt", "shift")),
+               f"Home on the hidden tab: the page did not see one trusted Home: {downs}")
+    ctx.expect((after.get("length"), after.get("caret")) == (before.get("length"), before.get("caret")),
+               f"Home on the hidden tab changed the field: {before} -> {after}")
+    expect_key_switch(ctx, helper, "Home")
 
 
 def press_live_chord(ctx, helper):
@@ -1536,6 +1573,114 @@ def press_live_home(ctx, helper):
                f"Home on the live tab: the page did not see one trusted Home: {downs}")
     ctx.expect((after.get("length"), after.get("caret")) == (before.get("length"), before.get("caret")),
                f"Home on the live tab changed the field: {before} -> {after}")
+
+
+# Home, End, PageUp and PageDown on a hidden tab, by going live on demand (ofs-cmq).
+
+def went_live_for_key(keys):
+    """The reply's line for a hidden tab Offstage made live to press `keys`, as far as the key."""
+    return f"This tab went live: it was hidden, and {keys} is a key hidden pages cannot receive"
+
+
+def expect_key_switch(ctx, helper, keys):
+    """Status: the session is live with one switch, in place, hidden to live, for the key hidden pages cannot receive."""
+    browser = session_browser(ctx, helper)
+    switches = browser.get("automatic_switches") or []
+    reason = (switches[0].get("reason") or "") if switches else ""
+    ctx.expect(browser.get("hosting") == "live", f"{keys}: status says {browser.get('hosting')}")
+    ctx.expect(len(switches) == 1 and switches[0].get("from") == "hidden" and switches[0].get("to") == "live"
+               and switches[0].get("method") == "in-place"
+               and reason.startswith(f"live on demand (press): {keys} is a key hidden pages cannot receive"),
+               f"{keys}: status does not list the switch: {switches}")
+    return switches
+
+
+# press-named-keys.html (scrollY 1200, the field holding fx-abcdef with the caret at 3): each key, the key the page sees,
+# the modifier flags down, and how the page's scroll moves (None: a chord, which the Mac's key bindings give to the field).
+PRESS_LIVE_KEYS = (
+    ("Home", "Home", (), lambda y: y < 100), ("End", "End", (), lambda y: y > 4000),
+    ("PageUp", "PageUp", (), lambda y: 0 < y < 1200), ("PageDown", "PageDown", (), lambda y: 1200 < y < 4000),
+    ("Shift+End", "End", ("shift",), None),
+)
+# A marker the page keeps while its document lives: still there after the press, the page was not loaded again.
+SAME_DOCUMENT_MARK = "window.__offstageSameDocument = 'fx-same-document'; return true"
+
+
+def named_key_state(helper):
+    """press-named-keys.html's state: `log` (every keydown, keypress, keyup, beforeinput and input), value, caret, caretEnd,
+    scrollY and the focused element's id."""
+    return page_value(helper, "return __fixture.report().state") or {}
+
+
+def named_keydowns(state):
+    return [entry for entry in state.get("log", []) if entry.get("type") == "keydown"]
+
+
+def press_live_keys(ctx):
+    """ofs-cmq on press-named-keys.html, one session per key: Home, End, PageUp, PageDown and Shift+End on a hidden tab.
+    WebKit's key press, a hidden tab's only key route, has no spelling for these keys, so the tab goes live on demand in
+    place (the window parked at alpha 0 off every display: the runner's window probe holds the case to that) and the key
+    goes by the NSEvent route: one trusted keydown with its own key and code and the chord's modifier, at the field, that
+    scrolls the page (the plain keys) and types nothing. The reply says the tab went live and why, the page was not loaded
+    again (a marker set before the press is still there), and status lists one switch, `live on demand (press)`. In the
+    Home session End follows on the now-live tab: no second notice or switch. On --route nsevent the tab is live from its
+    load, so each key goes straight by NSEvent with no switch; on --route spi the tab cannot go live for it (the pinned
+    route's refusal, nothing sent, the tab hidden); on --route js every press is the script route's refusal."""
+    ensure_fixture_server()
+    seen = {}
+    for keys, key, modifiers, scrolled in PRESS_LIVE_KEYS:
+        helper = ctx.helper()
+        load(ctx, helper, "press-named-keys.html")
+        page_value(helper, SAME_DOCUMENT_MARK)
+        reset_fixture(helper)
+        reply = press(helper, keys)
+        outside, _ = split(reply.text)
+        state = named_key_state(helper)
+        if on_script_route(ctx):
+            ctx.expect(reply.is_error and outside[0] == NO_PRESS_ROUTE, f"{keys}: not the script route's refusal: {reply.text}")
+            ctx.expect(not state.get("log"), f"{keys}: the page saw {state.get('log')}")
+            continue
+        if ctx.route == "spi":
+            ctx.expect(reply.is_error and reply.outcome.startswith(f"Nothing was sent: {keys} is a key this tab cannot press: ")
+                       and "(this session's input is pinned to the SPI route, whose key press has no such key)" in reply.outcome,
+                       f"{keys} on --route spi: {reply.text}")
+            ctx.expect(not state.get("log") and state.get("scrollY") == 1200, f"{keys} on --route spi reached the page: {state}")
+            browser = session_browser(ctx, helper)
+            ctx.expect(browser.get("hosting") == "hidden" and not browser.get("automatic_switches"),
+                       f"{keys} on --route spi changed the hosting: {browser}")
+            continue
+        ctx.expect(not reply.is_error and outside[0] == f"Pressed {keys}.", f"{keys}: {reply.text}")
+        ctx.expect("input: nsevent" in outside, f"{keys}: input line: {outside}")
+        downs = named_keydowns(state)
+        down = downs[0] if downs else {}
+        ctx.expect(len(downs) == 1 and down.get("key") == key and down.get("code") == key and down.get("isTrusted") is True
+                   and down.get("target") == "field",
+                   f"{keys}: the page did not see one trusted {key} at the field: {downs}")
+        ctx.expect({flag for flag in ("meta", "ctrl", "alt", "shift") if down.get(flag)} == set(modifiers),
+                   f"{keys}: the modifiers down were not {modifiers}: {down}")
+        ctx.expect(state.get("value") == "fx-abcdef" and state.get("focused") == "field", f"{keys}: the field changed: {state}")
+        if scrolled is not None:
+            ctx.expect(scrolled(state.get("scrollY", -1)) and state.get("caret") == 3,
+                       f"{keys}: scrollY 1200 -> {state.get('scrollY')}, caret {state.get('caret')}")
+        ctx.expect(page_value(helper, "return window.__offstageSameDocument || null") == "fx-same-document",
+                   f"{keys}: the page was loaded again")
+        seen[keys] = {"scrollY": state.get("scrollY"), "caret": state.get("caret"), "caretEnd": state.get("caretEnd")}
+        if ctx.route == "nsevent":
+            ctx.expect("This tab went live" not in reply.text, f"{keys}: a live tab went live again: {reply.text}")
+            ctx.expect(not session_browser(ctx, helper).get("automatic_switches"), f"{keys}: an automatic switch on a live tab")
+            continue
+        ctx.expect(went_live_for_key(keys) in reply.text, f"{keys}: the reply does not say the tab went live: {reply.text}")
+        seen[keys]["switches"] = expect_key_switch(ctx, helper, keys)
+        if keys == "Home":
+            # The tab is live now: End goes straight by NSEvent, with no second notice or switch.
+            reset_fixture(helper)
+            end = press(helper, "End")
+            end_outside, _ = split(end.text)
+            ctx.expect(not end.is_error and end_outside[0] == "Pressed End." and "input: nsevent" in end_outside
+                       and "This tab went live" not in end.text, f"End after Home: {end.text}")
+            ctx.expect(len(named_keydowns(named_key_state(helper))) == 1, "End after Home: not one keydown")
+            expect_key_switch(ctx, helper, "Home")
+    ctx.record(press_live_keys=seen)
 
 
 def wait(helper, **arguments):
@@ -1874,6 +2019,7 @@ CASES = {
     "fill-no-paste": fill_no_paste,
     "fill-secret-nowhere": fill_secret_nowhere,
     "press-chord": press_chord,
+    "press-live-keys": press_live_keys,
     "wait-4-conditions": wait_4_conditions,
     "live-on-demand-settle": live_on_demand_settle,
     "live-on-demand-read": live_on_demand_read,
@@ -1915,6 +2061,9 @@ SCOPES = {
     "fill-no-paste": "session-local",
     "fill-secret-nowhere": "session-local",
     "press-chord": "session-local",
+    # Going live on demand for a key moves only the case's own tabs into their own sessions' windows (parked at alpha 0 off
+    # every display, the app never activated), and the case reads status for its own sessions alone.
+    "press-live-keys": "session-local",
     "wait-4-conditions": "session-local",
     # Going live on demand moves only the case's own tab into its own session's window (parked at alpha 0 off every
     # display, the app never activated), and the case reads status for its own session alone.

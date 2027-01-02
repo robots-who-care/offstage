@@ -139,6 +139,10 @@ public enum PageNoticeText {
             return ReplyNotice(line: "The page \(place) was loaded again: the page's navigation had cut off the first run of your "
                 + "repeatable script, and that run's call was still open in the old document \(seconds) s after the navigation "
                 + "and " + reloadedTail)
+        case .pageReloaded(let reloaded, .idleTierOne(let seconds)):
+            let place = reloaded == tab ? "on this tab" : "on tab \(reloaded)"
+            return ReplyNotice(line: "The page \(place) was loaded again: the session had no call and nothing from the person for "
+                + "\(seconds) s, so to let the page's process suspend in hidden hosting, " + replacedTail)
         case .wentLive(let live):
             return wentLive(live, actingOn: tab)
         }
@@ -146,8 +150,8 @@ public enum PageNoticeText {
 
     // MARK: Going live on demand (ofs-57v.15)
 
-    /// A hidden tab Offstage made live on its own, in place. Offstage's words only: the counts, and a listed host by its
-    /// entry in Offstage's own list, never page text.
+    /// A hidden tab Offstage made live on its own, in place. Offstage's words only: the counts, a listed host by its entry
+    /// in Offstage's own list, and a key the agent pressed as Offstage spells it (ofs-cmq), never page text.
     static func wentLive(_ live: LiveOnDemand, actingOn tab: TabID?) -> ReplyNotice {
         let subject = live.tab == tab ? "This tab" : "Tab \(live.tab)"
         let inPlace = "in place (the same page, nothing loaded again; its window stays off every display and is never shown)"
@@ -158,6 +162,7 @@ public enum PageNoticeText {
             case .wait: "went on waiting"
             case .action: "tried the action again"
             case .settle, .load: "let it settle again"
+            case .press: "pressed the key"
             }
             return ReplyNotice(line: "\(subject) went live: it was hidden, and its page \(wait.waitedOn), which a hidden tab never "
                 + "runs, so Offstage made it live \(inPlace) and \(then). It stays live while its pages are on this host, and goes "
@@ -166,6 +171,12 @@ public enum PageNoticeText {
             return ReplyNotice(line: "\(subject) went live as it loaded a page on \(host), which Offstage lists as a site whose "
                 + "pages stall in a hidden tab: \(inPlace). It stays live while its pages are on a listed host, and goes back "
                 + "to hidden when it loads a page on another.")
+        case .key(let key):
+            // ofs-cmq: the key is the agent's press as Offstage spells it (`KeyPress.keys`), never page text.
+            return ReplyNotice(line: "\(subject) went live: it was hidden, and \(key) is a key hidden pages cannot receive "
+                + "(WebKit's key press, a hidden tab's only key route, has no Home, End, PageUp or PageDown), so Offstage made it "
+                + "live \(inPlace) to press it by NSEvent. It stays live while its pages are on this host, and goes back to "
+                + "hidden when it loads a page on another.")
         }
     }
 
@@ -211,9 +222,11 @@ public enum PageNoticeText {
     }
 
     /// The end of a reload notice, the same for every cause.
-    private static let reloadedTail = "kept its process awake, so Offstage replaced the tab's view and restored its "
-        + "history (the same address; the session's logins are kept). What the page held only in memory is gone, the "
-        + "globals your scripts set included, and refs from before are stale: read the page again."
+    private static let replacedTail = "Offstage replaced the tab's view and restored its history (the same address; the "
+        + "session's logins are kept). What the page held only in memory is gone, the globals your scripts set included, and "
+        + "refs from before are stale: read the page again."
+    /// The end of a reload notice for a call that held the page's process awake.
+    private static let reloadedTail = "kept its process awake, so " + replacedTail
 
     // MARK: File choosers (ofs-xqd.6)
 

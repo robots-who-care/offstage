@@ -51,12 +51,29 @@ final class ApprovalWait: Sendable {
     private let progress: (@Sendable (_ progress: Double, _ total: Double?, _ message: String?) async -> Void)?
     private let grace: Duration
 
-    init(onChange: (@Sendable (Bool) -> Void)? = HumanWait.mark,
+    init(onChange: (@Sendable (Bool) -> Void)? = ApprovalWait.boundMarks(),
          progress: (@Sendable (_ progress: Double, _ total: Double?, _ message: String?) async -> Void)? = ToolProgress.report,
          grace: Duration = ApprovalWait.grace) {
         self.onChange = onChange
         self.progress = progress
         self.grace = grace
+    }
+
+    /// The call's marks as one: the password-manager flag goes up before the human wait begins and down after it ends, so a
+    /// reader that sees the wait always sees its kind (ofs-ml8.30). Nil when the call binds neither.
+    static func boundMarks() -> (@Sendable (Bool) -> Void)? {
+        let mark = HumanWait.mark
+        let passwordManager = HumanWait.markPasswordManager
+        guard mark != nil || passwordManager != nil else { return nil }
+        return { waiting in
+            if waiting {
+                passwordManager?(true)
+                mark?(true)
+            } else {
+                mark?(false)
+                passwordManager?(false)
+            }
+        }
     }
 
     /// Runs `body` (the call's work) with this record as the task's approval observer and current record, and ends any

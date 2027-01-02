@@ -11,10 +11,16 @@ import Synchronization
 /// **What it can see.** It is independent of the gate in code, not in coverage. It wraps the same selectors, and the
 /// gate's backstop, wrapped around it, drops a write on a system instance without calling through, so for those
 /// selectors the net fires only if the gate's replacement is missing (a selector the gate could not find, or no gate).
-/// A write the backstop drops fails the test through `PasteboardGate.blockedWriteCount` instead (`Untouched`). The
-/// independent guarantee is the change counts: they come from the pasteboard server, so they move for a write by any
-/// path, public or private, in any process, and every test checks them. (A person copying during the run also moves
-/// them; that fails the test, which is the safe side.)
+/// A write the backstop drops fails the test through `PasteboardGate.blockedWriteCount` instead (`Untouched`). So every
+/// write from this process through a public write method that reaches a system pasteboard instance fails the test, by
+/// the backstop or by the net.
+///
+/// The change counts come from the pasteboard server, so they move for a write by any path, public or private, in any
+/// process, and the person's copying during a run moves them too. Their contents are never read (that would bring the
+/// person's copied text into the test process, and a program's read of the general pasteboard can make the system ask the
+/// person to allow it), so nothing tells those writers apart: a change neither the net nor the backstop caught is
+/// recorded as another process's and does not fail the test (ofs-kww). The one write that can hide there is one from this
+/// process below the public write methods (AppKit's private primitives); WebKit writes through the public methods.
 ///
 /// It keeps the system pasteboard instances it found before the gate went in, to read their change counts (metadata
 /// only: nothing here reads a pasteboard's contents).

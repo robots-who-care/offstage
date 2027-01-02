@@ -25,7 +25,7 @@ enum ToolText {
         case .fill:
             "Fill fields in one call, each by ref, role and name, or text; a select takes an option's label or value. Returns once the page has settled."
         case .press:
-            "Press one key or chord at the focused element. A chord, Home, End, PageUp or PageDown works only on the rare tab Offstage hosts live. To type text, use fill. Returns once the page has settled."
+            "Press one key or chord at the focused element. A chord needs the rare live tab, unless its key is Home, End, PageUp or PageDown. To type text, use fill. Returns once the page has settled."
         case .wait:
             "Wait until the page's data has loaded (loaded), text appears or disappears, or the URL matches; given together, all must hold at once. timeMs alone waits a fixed time: a last resort. Sends no input."
         case .evaluate:

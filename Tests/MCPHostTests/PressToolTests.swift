@@ -6,9 +6,10 @@ import Testing
 @testable import MCPHost
 
 /// The press tool (ofs-vhe.20) through the router and the response contract, over a scripted engine: one key or one chord,
-/// the refusals before anything is sent (text, an unknown chord, a refused Meta chord, a chord or Home, End, PageUp or
-/// PageDown on a hidden tab, the script route), the load watch and settle around the key, and the reply's lines with page
-/// text only in the untrusted block.
+/// the refusals before anything is sent (text, an unknown chord, a refused Meta chord, a chord on a hidden tab, Home, End,
+/// PageUp or PageDown on a hidden tab that cannot go live, the script route), a hidden tab made live for Home, End, PageUp
+/// or PageDown (ofs-cmq), the load watch and settle around the key, and the reply's lines with page text only in the
+/// untrusted block.
 @Suite("the press tool")
 struct PressToolTests {
     private static let origin = "http://127.0.0.1:18461"
@@ -109,6 +110,12 @@ struct PressToolTests {
             #expect(KeyPress.parse(keys)?.needsLiveTab == false, "\(keys)")
         }
         #expect(KeyPress.parse("Meta+ArrowRight")?.needsLiveTab == true && KeyPress.parse("Shift+Home")?.needsLiveTab == true)
+        // The keys that take a hidden tab live (ofs-cmq): the four, alone or with modifiers; never another chord.
+        #expect(KeyPress.liveOnlyKeys.allSatisfy { KeyPress.named($0).liveOnDemandKey == $0 })
+        #expect(KeyPress.parse("shift+end")?.liveOnDemandKey == "End" && KeyPress.parse("Meta+Alt+PageUp")?.liveOnDemandKey == "PageUp")
+        for keys in ["Meta+ArrowRight", "Shift+Tab", "Enter", "a", "Meta+a", "space"] {
+            #expect(KeyPress.parse(keys)?.liveOnDemandKey == nil, "\(keys)")
+        }
     }
 
     @Test("a named key, a character and a live tab's chord each become one press at the focus, with the tool's timeout")
@@ -234,19 +241,52 @@ struct PressToolTests {
         let (text, isError) = try await rig.rendered(["key": "Meta+ArrowRight"])
         #expect(isError)
         #expect(text == "Nothing was sent: Meta+ArrowRight is a chord, and this tab cannot take one: a hidden tab takes keys through WebKit's key press, which "
-            + "takes no modifier keys, and no tool changes how a tab is hosted. Press a single key instead (Tab, the arrows, "
+            + "takes no modifier keys, and a chord alone never takes a tab live. Press a single key instead (Tab, the arrows, "
             + "Backspace, Delete), use fill to replace a field's text, or click or fill a field by ref to move focus there (in "
             + "place of Shift+Tab).")
         #expect(await rig.engine.performs.isEmpty)
-        #expect(try await rig.engine.hostingMode(ofTab: target.tab) == .hidden, "the tool never switches hosting")
+        #expect(try await rig.engine.hostingMode(ofTab: target.tab) == .hidden, "a chord of another key never takes a tab live")
+        #expect(await rig.engine.liveKeyCalls.isEmpty, "a chord of another key never asks to go live")
     }
 
-    @Test("Home, End, PageUp and PageDown on a hidden tab are refused with nothing sent, naming the key and what works instead; the tab is not made live")
+    @Test("Home on a hidden tab makes it live first (ofs-cmq): the key then goes to the engine as the tool spells it, and the reply says the tab went live and why")
+    func liveOnlyKeyTakesHiddenTabLive() async throws {
+        let (rig, target) = try await rig()
+        await rig.engine.script([Self.success(Self.pressed(route: .nsevent)), Self.success(Self.pressed(route: .nsevent))])
+        let (home, homeIsError) = try await rig.rendered(["key": "home"])
+        #expect(!homeIsError, "\(home)")
+        let (outside, _) = split(home)
+        #expect(outside.first == "Pressed Home." && outside.contains("input: nsevent"), "\(outside)")
+        #expect(home.contains("This tab went live: it was hidden, and Home is a key hidden pages cannot receive (WebKit's key press, a "
+            + "hidden tab's only key route, has no Home, End, PageUp or PageDown), so Offstage made it live in place (the same page, "
+            + "nothing loaded again; its window stays off every display and is never shown) to press it by NSEvent."), "\(home)")
+        #expect(try await rig.engine.hostingMode(ofTab: target.tab) == .live)
+        // Once live, a key goes straight to the engine: going live is not asked again, and there is no second notice.
+        let end = try await rig.call(["key": "End"])
+        #expect(!end.isError && end.outcome == "Pressed End." && end.notices.isEmpty, "\(end)")
+        #expect(await rig.engine.liveKeyCalls == [.named("Home")])
+        #expect(await rig.engine.performs.map(\.action) == [.press(keys: "Home", target: nil), .press(keys: "End", target: nil)])
+    }
+
+    @Test("a chord of Home, End, PageUp or PageDown makes a hidden tab live too, and the chord goes to the engine whole")
+    func liveOnlyChordTakesHiddenTabLive() async throws {
+        let (rig, target) = try await rig()
+        await rig.engine.script([Self.success(Self.pressed(route: .nsevent))])
+        let reply = try await rig.call(["key": "shift+end"])
+        #expect(!reply.isError && reply.outcome == "Pressed Shift+End.", "\(reply)")
+        #expect(reply.notices.map(\.line).contains { $0.hasPrefix("This tab went live: it was hidden, and Shift+End is a key hidden pages cannot receive") },
+                "\(reply.notices)")
+        #expect(await rig.engine.liveKeyCalls == [.chord(KeyChord(modifiers: [.shift], key: "End"))])
+        #expect(await rig.engine.performs.map(\.action) == [.press(keys: "Shift+End", target: nil)])
+        #expect(try await rig.engine.hostingMode(ofTab: target.tab) == .live)
+    }
+
+    @Test("Home, End, PageUp and PageDown on a hidden tab Offstage could not make live are refused with nothing sent, naming the key, why and what works instead")
     func liveOnlyKeyOnHiddenTab() async throws {
         let (rig, target) = try await rig()
+        await rig.engine.answerLiveKeys(.success("going live on demand is off"))
         let lead = "Nothing was sent: Home is a key this tab cannot press: a hidden tab takes keys through WebKit's key press, which has no "
-            + "Home key, and no tool changes how a tab is hosted (on a tab Offstage hosts live, Home goes by NSEvent and scrolls "
-            + "the page, as on a Mac). "
+            + "Home key, and Offstage could not make the tab live to press it by NSEvent (going live on demand is off). "
         let (home, homeIsError) = try await rig.rendered(["key": "home"])
         #expect(homeIsError)
         #expect(home == lead + "To move the caret to the start of a one-line field press ArrowUp, or use fill to replace a field's "
@@ -258,19 +298,32 @@ struct PressToolTests {
         for name in ["PageUp", "PageDown"] {
             let reply = try await rig.call(["key": .string(name)])
             #expect(reply.isError && reply.outcome == "Nothing was sent: \(name) is a key this tab cannot press: a hidden tab takes keys "
-                + "through WebKit's key press, which has no \(name) key, and no tool changes how a tab is hosted (on a tab Offstage "
-                + "hosts live, \(name) goes by NSEvent and scrolls the page, as on a Mac). A read covers the whole page without "
-                + "scrolling, and click and fill scroll their target into view.", "\(reply.outcome)")
+                + "through WebKit's key press, which has no \(name) key, and Offstage could not make the tab live to press it by "
+                + "NSEvent (going live on demand is off). A read covers the whole page without scrolling, and click and fill scroll "
+                + "their target into view.", "\(reply.outcome)")
             #expect(reply.inputRoute == nil && reply.details.isEmpty)
         }
+        // A chord names itself and its key.
+        let chord = try await rig.call(["key": "Shift+Home"])
+        #expect(chord.isError && chord.outcome.hasPrefix("Nothing was sent: Shift+Home is a key this tab cannot press: a hidden tab takes "
+            + "keys through WebKit's key press, which has no Home key, and Offstage could not make"), "\(chord.outcome)")
+        #expect(!chord.outcome.contains("ArrowUp") && chord.outcome.hasSuffix("to select text use fill to replace a field's text, or a read, "
+            + "which covers the whole page without scrolling."), "\(chord.outcome)")
         #expect(await rig.engine.performs.isEmpty, "nothing reached the engine")
-        #expect(try await rig.engine.hostingMode(ofTab: target.tab) == .hidden, "the tool never switches hosting")
-        // On a script-pinned session it is the script route's refusal, as for a chord.
+        #expect(try await rig.engine.hostingMode(ofTab: target.tab) == .hidden)
+        // The person holding the session's window past the lease: the engine's refusal, as for any action.
+        await rig.engine.answerLiveKeys(.failure(.humanActive))
+        let held = try await rig.call(["key": "PageDown"])
+        #expect(held.isError && held.outcome == ClickTool.failureReply(for: .humanActive).outcome, "\(held)")
+        #expect(await rig.engine.performs.isEmpty)
+        // On a script-pinned session it is the script route's refusal, as for a chord, and going live is not asked.
+        let asked = await rig.engine.liveKeyCalls.count
         _ = try await rig.engine.pinInputRoute(.script, treatingAsMissing: [], for: target.session)
         let pinned = try await rig.call(["key": "PageDown"])
         #expect(pinned.isError && pinned.outcome.hasPrefix("Nothing was sent: no input route here can press keys"))
         #expect(pinned.details == ["why: this session's input is pinned to the script route"])
         #expect(await rig.engine.performs.isEmpty)
+        #expect(await rig.engine.liveKeyCalls.count == asked)
     }
 
     @Test("Home on a live tab and the keys WebKit's key press sends on a hidden tab go to the engine as the tool spells them")

@@ -59,6 +59,9 @@ public actor SessionRegistry {
     /// browser is unloaded: the app's approvals end the session's waiting questions and forget its allows (ofs-ml8.8). Runs
     /// on the registry's actor; it must not wait.
     let sessionEnded: @Sendable (String) -> Void
+    /// Each session's idle clock and its tiers (ofs-3jg.4, ofs-3jg.5; `SessionRegistry+Idle.swift`); nil runs none. The app's
+    /// launch starts it (`startIdleClock`).
+    public nonisolated let idle: SessionIdleClock?
 
     var creations: [String: Task<SessionID, any Error>] = [:]
     private var eventTasks: [String: Task<Void, Never>] = [:]
@@ -86,6 +89,7 @@ public actor SessionRegistry {
     /// deletes a session's spill folder when it ends for good (`end`) and a connection's when it ends
     /// (`connectionEnded`); without one, nothing is deleted. `sessionEnded` is told each session `end` forgets.
     /// `carryOver` finds the offers to carry a moved folder's saved logins over (ofs-bkw); without one there are none.
+    /// `idle` is each session's idle clock (ofs-3jg.4); without one no session reaches an idle tier.
     public init(engine: any BrowserEngine, policies: any ProfilePolicyProviding = StandardProfilePolicies(),
                 profiles: any SessionProfileResolving = ProfileSelector(),
                 storage: ProfileStorage = ProfileStorage(),
@@ -93,10 +97,12 @@ public actor SessionRegistry {
                 spill: (any SpillPruning)? = nil,
                 carryOver: SavedLoginsCarryOver? = nil,
                 sessionNamed: @escaping @Sendable () -> Void = {},
-                sessionEnded: @escaping @Sendable (String) -> Void = { _ in }) {
+                sessionEnded: @escaping @Sendable (String) -> Void = { _ in },
+                idle: SessionIdleClock? = nil) {
         self.init(engine: engine,
                   ledger: AttachmentLedger(profiles: profiles, detachedRetention: detachedRetention, carryOver: carryOver),
-                  storage: storage, policies: policies, spill: spill, sessionNamed: sessionNamed, sessionEnded: sessionEnded)
+                  storage: storage, policies: policies, spill: spill, sessionNamed: sessionNamed, sessionEnded: sessionEnded,
+                  idle: idle)
     }
 
     init(
@@ -106,8 +112,10 @@ public actor SessionRegistry {
         policies: any ProfilePolicyProviding = StandardProfilePolicies(),
         spill: (any SpillPruning)? = nil,
         sessionNamed: @escaping @Sendable () -> Void = {},
-        sessionEnded: @escaping @Sendable (String) -> Void = { _ in }
+        sessionEnded: @escaping @Sendable (String) -> Void = { _ in },
+        idle: SessionIdleClock? = nil
     ) {
+        self.idle = idle
         self.engine = engine
         self.ledger = ledger
         self.storage = storage
@@ -254,7 +262,10 @@ public actor SessionRegistry {
         devStores[claudeSessionID] = nil
         devInputPins[claudeSessionID] = nil
         eventTasks.removeValue(forKey: claudeSessionID)?.cancel()
-        guard let record = ledger.remove(claudeSessionID) else { return }
+        let removed = ledger.remove(claudeSessionID)
+        // After the record goes, so a call that ends later finds the session gone and starts no clock for it.
+        idle?.forget(claudeSessionID)
+        guard let record = removed else { return }
         sessionEnded(claudeSessionID)
         if let session = record.engineSessionID { await engine.endSession(session) }
         removeSpillFolder(forKey: claudeSessionID)

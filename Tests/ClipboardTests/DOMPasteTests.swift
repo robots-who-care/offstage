@@ -9,9 +9,9 @@ import WebKit
 
 /// DOM paste requests (ofs-vhe.34): a page's `navigator.clipboard.readText()` and `read()` with transient activation must
 /// never open WebKit's native Paste menu. Part of `ClipboardTests`, so it runs serialized behind both of that suite's nets:
-/// `ClipboardSafetyNet` and the change counts of the real general and Find pasteboards, and `MenuSafetyNet`, which went
-/// in before the product's DOM paste gate and refuses (never shows) every menu that gets past it. `Untouched` checks both
-/// in every test. The page (`dom-paste.html`) records only each call's outcome and error name, never what a read returned,
+/// `ClipboardSafetyNet` with the gate's backstop (and the recorded change counts of the real general and Find
+/// pasteboards), and `MenuSafetyNet`, which went in before the product's DOM paste gate and refuses (never shows) every
+/// menu that gets past it. `Untouched` checks both in every test. The page (`dom-paste.html`) records only each call's outcome and error name, never what a read returned,
 /// and every read here lands on the clipboard gate's private pasteboard, never the real one.
 extension ClipboardTests {
     /// One read call as `dom-paste.html` recorded it.

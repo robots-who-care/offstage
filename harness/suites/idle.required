@@ -1,3 +1,5 @@
 idle-suspend
 idle-unload-restore
 idle-hosting-switch
+idle-paused-by-call
+idle-paused-by-handoff

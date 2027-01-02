@@ -259,6 +259,8 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     public func perform(_ action: PageAction, sensitivity: ActionSensitivity, in tab: TabID,
                         timeout: Duration) async throws(EngineError) -> ActionOutcome {
         let (session, target) = try lookup(tab)
+        // Home, End, PageUp or PageDown on a hidden tab goes live first (ofs-cmq, `goLiveForPress`).
+        try await session.goLiveForPress(action, in: target)
         let started = ContinuousClock.now
         do {
             return try await performOnce(action, sensitivity: sensitivity, on: target, in: session, timeout: timeout)

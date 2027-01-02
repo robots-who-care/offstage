@@ -54,7 +54,7 @@ struct StatusReporter: Sendable {
             endsAt: record.state == .detached ? record.keepUntil : nil,
             profilePeers: Optional(ledger.peerIDs(of: record)).flatMap { $0.isEmpty ? nil : $0 },
             readOnly: record.readOnly.map(Self.readOnlyStatus), savedLoginsOff: record.savedLoginsOff?.rawValue,
-            savedLoginsOffers: savedLoginsOffers(of: record))
+            savedLoginsOffers: savedLoginsOffers(of: record), idle: registry?.idleStatus(ofClaudeSession: record.claudeSessionID))
     }
 
     /// The pending offer of a moved folder's saved logins for the session's profile (ofs-bkw), by folder names and profile

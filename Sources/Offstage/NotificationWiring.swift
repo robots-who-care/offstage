@@ -10,7 +10,8 @@ import RelayWire
 ///
 /// The waits are every question a call waits on the person for (`PersonApprovals`: a login's first fill in sign_in and
 /// fill_totp, a passkey's creation, a passkey's sign-in, and any later kind) and every call waiting for the person to take
-/// the page over (`request_human`, counted by the activity as a handoff). As for the icon's needs-you state, a detached
+/// the page over (`request_human`, counted by the activity as a handoff), and every session with a call waiting on the
+/// password manager's own approval (sign_in, fill_totp; `callsWaitingForPasswordManager`, ofs-ml8.30). As for the icon's needs-you state, a detached
 /// session's waits do not count: no agent is there for the answer, and its menu row shows no question. A question's wait
 /// carries what its notification names (ofs-ab4): the login's title and the site (`ApprovalRequest.itemTitle`, `site`),
 /// the top-level site for a question a frame embedded in another site asked (`topSite`: its notification offers no
@@ -22,6 +23,9 @@ enum NotificationWiring {
 
     /// The notification identifier of a session's handoff.
     static func handoffID(_ claudeSessionID: String) -> String { "offstage.handoff.\(claudeSessionID)" }
+
+    /// The notification identifier of a session's wait on the password manager's approval (ofs-ml8.30).
+    static func passwordManagerID(_ claudeSessionID: String) -> String { "offstage.password-manager.\(claudeSessionID)" }
 
     /// The waits on the person now: each attached session's pending approvals, oldest first, then each attached session
     /// with a call waiting for a handoff that the person has not taken over yet (once they have the page, nothing waits on
@@ -41,6 +45,13 @@ enum NotificationWiring {
         for session in sessions where !session.isDetached && session.callsWaitingForHandoff > 0 && !isTakenOver(session.claudeSessionID) {
             waits.append(PersonWait(id: handoffID(session.claudeSessionID), claudeSessionID: session.claudeSessionID,
                                     sessionTitle: title(session), kind: .handoff, isSessionRevealed: isRevealed(session.claudeSessionID)))
+        }
+        // A sign_in or fill_totp call waiting on 1Password's own approval (ofs-ml8.30): one wait per session however many
+        // calls wait; the person answers in the password manager, so it has no answers.
+        for session in sessions where !session.isDetached && session.callsWaitingForPasswordManager > 0 {
+            waits.append(PersonWait(id: passwordManagerID(session.claudeSessionID), claudeSessionID: session.claudeSessionID,
+                                    sessionTitle: title(session), kind: .passwordManagerApproval,
+                                    isSessionRevealed: isRevealed(session.claudeSessionID)))
         }
         return waits
     }

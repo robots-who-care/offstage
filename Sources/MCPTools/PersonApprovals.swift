@@ -112,6 +112,11 @@ public protocol PersonApproving: Sendable {
 public enum HumanWait {
     @TaskLocal public static var mark: (@Sendable (_ waiting: Bool) -> Void)?
 
+    /// Lets a call say that the wait it marked through `mark` is one on the password manager's own approval (1Password's
+    /// panel; ofs-ml8.30), which the person answers there and which posts its own notification. Set before `mark(true)`
+    /// and cleared after `mark(false)`.
+    @TaskLocal public static var markPasswordManager: (@Sendable (_ waiting: Bool) -> Void)?
+
     /// Runs `body` with the current call marked as waiting for the person, and working again afterward.
     static func during<Result: Sendable>(_ body: () async -> Result) async -> Result {
         let mark = Self.mark

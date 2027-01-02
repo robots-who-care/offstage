@@ -62,6 +62,10 @@ public final class MCPHostService: @unchecked Sendable {
         }
         self.ledger = ledger
         self.callActivity = servers.activity
+        // A call in flight holds its session's idle clock, and the end of the last one begins a new idle period (ofs-3jg.4).
+        if let idle = registry?.idle {
+            servers.activity.sessionCalls.setObserver { session, began in began ? idle.callBegan(session) : idle.callEnded(session) }
+        }
         let classify: PeerClassifier = { pid in
             guard let fullAccessRequirement else { return .full }
             if fullAccessRequirement.isSatisfied(byProcess: pid) { return .full }

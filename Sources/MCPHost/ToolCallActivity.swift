@@ -49,6 +49,10 @@ final class ToolCallActivity: Sendable {
         /// The calls among `waitingForHuman` that are handoffs (`request_human`): the person takes the page over, which is
         /// a wait of its own, not a question under the row (ofs-ml8.5).
         var waitingForHandoff = 0
+        /// The calls among `waitingForHuman` that wait on the password manager's own approval (1Password's panel, sign_in
+        /// and fill_totp), counted apart from a question or a handoff: the person answers in the password manager, and the
+        /// wait posts a notification of its own (ofs-ml8.30).
+        var waitingForPasswordManager = 0
     }
 
     /// A call's handle, passed to the body of `hold` so the call can say it is waiting for the human.
@@ -69,12 +73,19 @@ final class ToolCallActivity: Sendable {
         func setWaitingForHuman(_ waiting: Bool) {
             activity.setPhase(waiting ? .waitingForHuman : .working, ofCall: id)
         }
+
+        /// Marks the call's wait as one on the password manager's approval (ofs-ml8.30): `HumanWait.markPasswordManager`,
+        /// set before the wait is marked and cleared after it ends.
+        func setWaitingForPasswordManager(_ waiting: Bool) {
+            activity.setPasswordManager(waiting, ofCall: id)
+        }
     }
 
     private struct Entry {
         var session: String?
         var phase: Phase
         var isHandoff = false
+        var isPasswordManager = false
     }
 
     private struct State {
@@ -86,6 +97,8 @@ final class ToolCallActivity: Sendable {
     private let state = Mutex(State())
     /// Fired after every call start, end and phase change, with no lock held (ofs-ml8.1).
     let changes = ActivityChangeSignal()
+    /// Fired as each call of a Claude session begins and ends, with no lock held: the idle clock (ofs-3jg.4).
+    let sessionCalls = SessionCallSignal()
     private let begin: BeginKind
     private let end: End
 
@@ -119,6 +132,7 @@ final class ToolCallActivity: Sendable {
                 case .waitingForHuman:
                     result[session, default: SessionCalls()].waitingForHuman += 1
                     if entry.isHandoff { result[session, default: SessionCalls()].waitingForHandoff += 1 }
+                    if entry.isPasswordManager { result[session, default: SessionCalls()].waitingForPasswordManager += 1 }
                 }
             }
             return result
@@ -137,7 +151,12 @@ final class ToolCallActivity: Sendable {
     ) async rethrows -> Result {
         let call = enter(reason: reason, session: session, handoff: handoff)
         changes.fire()
-        defer { leave(call); changes.fire() }
+        if let session { sessionCalls.fire(session, began: true) }
+        defer {
+            leave(call)
+            changes.fire()
+            if let session { sessionCalls.fire(session, began: false) }
+        }
         return try await body(call)
     }
 
@@ -156,6 +175,15 @@ final class ToolCallActivity: Sendable {
             guard state.calls[id] != nil else { return false }
             state.calls[id]?.phase = phase
             reconcileToken(in: &state, reason: "request_human wait")
+            return true
+        }
+        if changed { changes.fire() }
+    }
+
+    fileprivate func setPasswordManager(_ waiting: Bool, ofCall id: Int) {
+        let changed: Bool = state.withLock { state in
+            guard state.calls[id] != nil, state.calls[id]?.isPasswordManager != waiting else { return false }
+            state.calls[id]?.isPasswordManager = waiting
             return true
         }
         if changed { changes.fire() }

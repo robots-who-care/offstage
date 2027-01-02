@@ -921,6 +921,8 @@ public struct SessionStatus: Codable, Equatable, Sendable {
     public var browser: Browser?
     /// Why the browser could not be read, when the engine failed to answer.
     public var browserProblem: String?
+    /// The session's idle clock and its last tier 1 (ofs-3jg.4, ofs-3jg.5); nil from an app without one.
+    public var idle: SessionIdleStatus?
 
     public init(
         claudeSessionId: String, projectDirectory: String?, state: String, helperPid: Int, isHelperAlive: Bool,
@@ -929,8 +931,9 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         tabs: [Tab], browser: Browser?, browserProblem: String?, sessionName: String? = nil,
         profileSource: String? = nil, profileProblem: String? = nil, savedLogins: Bool? = nil,
         endsAt: Date? = nil, profilePeers: [String]? = nil, readOnly: ReadOnly? = nil, savedLoginsOff: String? = nil,
-        savedLoginsOffers: [SavedLoginsOfferStatus]? = nil
+        savedLoginsOffers: [SavedLoginsOfferStatus]? = nil, idle: SessionIdleStatus? = nil
     ) {
+        self.idle = idle
         self.savedLoginsOffers = savedLoginsOffers
         self.savedLoginsOff = savedLoginsOff
         self.readOnly = readOnly
@@ -975,6 +978,7 @@ public struct SessionStatus: Codable, Equatable, Sendable {
         case endsAt = "ends_at"
         case readOnly = "read_only"
         case savedLoginsOffers = "saved_logins_offers"
+        case idle
     }
 }
 

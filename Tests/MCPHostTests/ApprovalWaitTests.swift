@@ -44,6 +44,19 @@ struct ApprovalWaitTests {
         #expect(wait.timedOut == false)
     }
 
+    @Test("the call's marks go up password manager first and come down password manager last, so a reader of the wait sees its kind (ofs-ml8.30)")
+    func passwordManagerMarkOrder() async {
+        let calls = Calls()
+        await HumanWait.$mark.withValue({ calls.record($0 ? "human" : "human off") }) {
+            await HumanWait.$markPasswordManager.withValue({ calls.record($0 ? "pm" : "pm off") }) {
+                let wait = ApprovalWait(progress: nil, grace: .milliseconds(100))
+                await wait.run { await Self.span(.milliseconds(800), .answered) }
+            }
+        }
+        #expect(calls.all == ["pm", "human", "human off", "pm off"], "\(calls.all)")
+        #expect(ApprovalWait.boundMarks() == nil, "a call that binds neither has no marks")
+    }
+
     @Test("a span shorter than the grace is no wait: no mark, no line")
     func briefSpan() async {
         let calls = Calls()

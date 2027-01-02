@@ -12,8 +12,8 @@ import WebKit
 /// "Clipboard"), live, on `clipboard-reveal.html`.
 ///
 /// **What stands in.** The person's clipboard is a pasteboard with a unique name (`PasteboardGate.personEditingStandIn`),
-/// seeded with synthetic text; the real general and Find pasteboards are never read or written, and `Untouched` checks
-/// their change counts and both safety nets as every test of the suite does. The person's window is
+/// seeded with synthetic text; the real general and Find pasteboards are never read or written, and `Untouched` records
+/// their change counts and checks both safety nets as every test of the suite does. The person's window is
 /// `StandInRevealWindow`, a plain borderless window parked as the engine parks its own (alpha 0 and click-through before
 /// it is ever ordered in, ordered to the back, far beyond every display, held there by the parking guard), answering keys
 /// as the reveal panel does: the page first, then the edit at WebKit's hand-back. The panel is key in the product, so

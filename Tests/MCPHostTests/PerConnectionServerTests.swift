@@ -1,7 +1,9 @@
+import Credentials
 import Foundation
 import MCP
-import MCPTools
+@testable import MCPTools
 import RelayWire
+import Synchronization
 import Testing
 @testable import MCPHost
 
@@ -12,6 +14,28 @@ private struct ApprovingHandler: ToolHandling {
     func handle(_ call: ToolCall) async throws -> CallTool.Result {
         let outcome = await approvals.ask(ApprovalRequest(session: call.caller.claudeSessionID ?? "", subject: "login:x", prompt: "?"))
         return .text(outcome == .allowed(.allowForSession) ? "allowed for the session" : "not allowed")
+    }
+}
+
+/// Waits on the password manager's approval as sign_in and fill_totp do (ofs-ml8.7): an `ApprovalWait` made as those tools
+/// make it, so its marks are the ones the server bound for the call, and one span reported for the calling task that lasts
+/// until the test lets it end.
+private struct PasswordManagerWaitHandler: ToolHandling {
+    final class Release: Sendable {
+        private let released = Mutex(false)
+        func open() { released.withLock { $0 = true } }
+        func wait() async {
+            let backstop = ContinuousClock.now + .seconds(20)
+            while !released.withLock({ $0 }), ContinuousClock.now < backstop { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+    }
+
+    let release: Release
+
+    func handle(_ call: ToolCall) async throws -> CallTool.Result {
+        let wait = ApprovalWait()
+        await wait.run { await ApprovalWaitReport.span({ await release.wait() }, end: { .answered }) }
+        return .text(wait.line ?? "no wait")
     }
 }
 
@@ -134,6 +158,22 @@ struct PerConnectionServerTests {
         #expect(await waitFor { fixture.activity.callsInFlight == 0 })
     }
 
+    @Test("a call waiting on the password manager's approval is counted as such through the server's own bindings, and no longer once the wait ends (ofs-ml8.30)")
+    func passwordManagerWaitCounted() async throws {
+        let release = PasswordManagerWaitHandler.Release()
+        let fixture = HostFixture(handler: PasswordManagerWaitHandler(release: release))
+        let helper = try await connect(fixture, session: "foxtrot")
+        async let reply = helper.request(id: 1, method: "tools/call", params: #"{"name":"sign_in","arguments":{}}"#)
+        // The record's grace (1 s) passes before the wait counts.
+        #expect(await waitFor(within: .seconds(10)) { fixture.activity.callsBySession()["foxtrot"]?.waitingForPasswordManager == 1 })
+        #expect(fixture.activity.callsBySession()["foxtrot"]?.waitingForHuman == 1, "a password-manager wait is a wait on the person")
+        release.open()
+        let text = resultText(try await reply)
+        #expect(text.hasSuffix("for the person to approve Offstage in the password manager; approved"), "\(text)")
+        #expect(await waitFor { fixture.activity.callsInFlight == 0 })
+        #expect((fixture.activity.callsBySession()["foxtrot"]?.waitingForPasswordManager ?? 0) == 0)
+    }
+
     @Test("a long call's progress reaches the client as notifications/progress for the request's token, and none without a token (ofs-ml8.6)")
     func progressNotifications() async throws {
         let fixture = HostFixture(handler: ProgressingHandler())
@@ -154,8 +194,8 @@ struct PerConnectionServerTests {
         #expect(helper.notifications.count == before, "no token, no notification")
     }
 
-    private func waitFor(_ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(3)
+    private func waitFor(within limit: Duration = .seconds(3), _ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline {
             if condition() { return true }
             try? await Task.sleep(for: .milliseconds(10))

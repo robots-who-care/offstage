@@ -481,6 +481,26 @@ struct ToolCallActivityKindTests {
     }
 }
 
+extension ToolCallActivityKindTests {
+    @Test("a call waiting on the password manager's approval is counted apart from a question or a handoff (ofs-ml8.30)")
+    func passwordManagerCounted() async {
+        let activity = activity(KindRecorder())
+        await activity.hold(for: "sign_in call", session: "s1") { call in
+            call.setWaitingForPasswordManager(true)
+            #expect(activity.callsBySession() == ["s1": .init(working: 1, waitingForHuman: 0)], "the flag alone is no wait")
+            call.setWaitingForHuman(true)
+            #expect(activity.callsBySession() == ["s1": .init(working: 0, waitingForHuman: 1, waitingForHandoff: 0, waitingForPasswordManager: 1)])
+            call.setWaitingForHuman(false)
+            call.setWaitingForPasswordManager(false)
+            #expect(activity.callsBySession() == ["s1": .init(working: 1, waitingForHuman: 0)])
+        }
+        await activity.hold(for: "sign_in call", session: "s2") { call in
+            call.setWaitingForHuman(true)
+            #expect(activity.callsBySession() == ["s2": .init(working: 0, waitingForHuman: 1)], "a question's wait is no password-manager wait")
+        }
+    }
+}
+
 @Suite("Host session summaries")
 struct HostSessionSummaryTests {
     private func record(
@@ -512,6 +532,10 @@ struct HostSessionSummaryTests {
         #expect(summaries[0].callsWorking == 1)
         #expect(summaries[0].callsWaitingForHuman == 1 && summaries[0].callsWaitingForHandoff == 1, "a handoff waits (ofs-ml8.5)")
         #expect(summaries[1].callsWaitingForHandoff == 0)
+        #expect(summaries[0].callsWaitingForPasswordManager == 0)
+        let approving = MCPHostService.summaries(
+            of: records, calls: ["bbbbbb-2": .init(working: 0, waitingForHuman: 1, waitingForPasswordManager: 1)])
+        #expect(approving[0].callsWaitingForPasswordManager == 1 && approving[0].callsWaitingForHandoff == 0, "a password-manager wait (ofs-ml8.30)")
         #expect(summaries[1].isDetached && summaries[1].keepUntil == kept && summaries[1].profile == "work")
         #expect(summaries[1].projectFolder == "shop")
     }

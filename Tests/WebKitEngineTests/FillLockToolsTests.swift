@@ -145,7 +145,7 @@ struct FillLockToolsTests {
         let safetyNet = NativePopupSuppression.safetyNetCancellationCount
         let popovers = NativePopupSuppression.suppressedPopoverCount
         let suppressedMenus = NativePopupSuppression.suppressedMenuCount
-        let clipboard = TextEntryTests.SystemClipboardWatch()
+        let clipboard = SystemClipboardWatch()
 
         func url(_ page: String, localhost: Bool = false) -> URL {
             localhost ? URL(string: "http://localhost:\(other.port)/\(page)")! : server.url(page)
@@ -240,7 +240,7 @@ struct FillLockToolsTests {
             #expect(NativePopupSuppression.safetyNetCancellationCount == safetyNet, sourceLocation: sourceLocation)
             #expect(NativePopupSuppression.suppressedPopoverCount == popovers, "a popover had to be swallowed", sourceLocation: sourceLocation)
             #expect(NativePopupSuppression.suppressedMenuCount == suppressedMenus, "a menu had to be swallowed", sourceLocation: sourceLocation)
-            #expect(clipboard.unchanged, "the system clipboard changed during the test", sourceLocation: sourceLocation)
+            clipboard.check(sourceLocation: sourceLocation)
         }
     }
 

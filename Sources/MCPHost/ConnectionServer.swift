@@ -64,8 +64,10 @@ struct ConnectionServerFactory: Sendable {
         return try await activity.hold(for: "\(call.tool.rawValue) call", session: call.caller.claudeSessionID,
                                        handoff: call.tool == .requestHuman) { held in
             try await HumanWait.$mark.withValue({ waiting in held.setWaitingForHuman(waiting) }) {
-                try await StepCallObserver.$current.withValue({ step in await recordStep(step) }) {
-                    try await handler.handle(call)
+                try await HumanWait.$markPasswordManager.withValue({ waiting in held.setWaitingForPasswordManager(waiting) }) {
+                    try await StepCallObserver.$current.withValue({ step in await recordStep(step) }) {
+                        try await handler.handle(call)
+                    }
                 }
             }
         }

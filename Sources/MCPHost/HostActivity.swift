@@ -42,6 +42,9 @@ public struct HostSessionSummary: Sendable, Equatable {
     /// The calls among `callsWaitingForHuman` that are handoffs (`request_human`), each a wait on the person that posts a
     /// notification (ofs-ml8.5); a call waiting on a question is counted by the question instead.
     public var callsWaitingForHandoff: Int
+    /// The calls among `callsWaitingForHuman` that wait on the password manager's approval (1Password's panel), each a wait
+    /// on the person that posts its own notification (ofs-ml8.30).
+    public var callsWaitingForPasswordManager: Int
     /// Whether the session is read-only (ofs-5uz.32).
     public var isReadOnly: Bool
     /// The session's profile identity (`ProfileIdentity.storeKey`), which the profile's settings are keyed by; nil when
@@ -58,8 +61,9 @@ public struct HostSessionSummary: Sendable, Equatable {
         claudeSessionID: String, sessionName: String? = nil, projectFolder: String, profile: String, tabTitle: String? = nil,
         isDetached: Bool = false, keepUntil: Date? = nil, callsWorking: Int = 0, callsWaitingForHuman: Int = 0,
         isReadOnly: Bool = false, profileStoreKey: String? = nil, callsWaitingForHandoff: Int = 0,
-        savedLoginsOffer: SavedLoginsOffer? = nil
+        savedLoginsOffer: SavedLoginsOffer? = nil, callsWaitingForPasswordManager: Int = 0
     ) {
+        self.callsWaitingForPasswordManager = callsWaitingForPasswordManager
         self.savedLoginsOffer = savedLoginsOffer
         self.callsWaitingForHandoff = callsWaitingForHandoff
         self.profileStoreKey = profileStoreKey
@@ -104,7 +108,8 @@ extension MCPHostService {
                 isDetached: record.state == .detached, keepUntil: record.state == .detached ? record.keepUntil : nil,
                 callsWorking: sessionCalls.working, callsWaitingForHuman: sessionCalls.waitingForHuman,
                 isReadOnly: record.readOnly != nil, profileStoreKey: storeKey,
-                callsWaitingForHandoff: sessionCalls.waitingForHandoff, savedLoginsOffer: storeKey.flatMap { offers[$0] })
+                callsWaitingForHandoff: sessionCalls.waitingForHandoff, savedLoginsOffer: storeKey.flatMap { offers[$0] },
+                callsWaitingForPasswordManager: sessionCalls.waitingForPasswordManager)
         }
         return summaries.filter { !$0.isDetached } + summaries.filter(\.isDetached)
     }

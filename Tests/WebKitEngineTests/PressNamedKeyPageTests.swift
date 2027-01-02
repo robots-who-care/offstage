@@ -16,7 +16,8 @@ import WebKit
 ///   caret to a one-line field's start, ...), in the spelling `KeyPress.keyPressSpellings` gives it, or, for Home, End,
 ///   PageUp and PageDown, which WebKit's key press would type as their letters, is refused before anything is sent with
 ///   the tool's line (`PressTool.keyOnHiddenReply`, whose wording `PressToolTests` checks): no key event, no input, the value, caret and scroll unchanged. The
-///   engine refuses them too, in any case, when called directly.
+///   engine refuses them too, in any case, when called directly. This engine has going live on demand off (the engine's
+///   default); with it on, as in the app, those four take the tab live first (ofs-cmq, `PressLiveOnDemandTests`).
 /// - Live tab, automatic order: the SPI route rules those four out up front and the NSEvent route presses them, one
 ///   trusted keydown each that scrolls the page and leaves the caret; a session pinned to the SPI route gets the no-route
 ///   refusal naming the SPI route's reason, with nothing sent.

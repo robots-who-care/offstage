@@ -236,6 +236,25 @@ struct PageNoticeTests {
         #expect(outside.contains(lines[0].line), "\(text)")
     }
 
+    @Test("a tab that went live on demand for a key (ofs-cmq): the notice names the key, why a hidden tab cannot press it and that it went by NSEvent")
+    func wentLiveForKeyWording() {
+        let notices = PageNotices(events: [
+            .wentLive(LiveOnDemand(tab: here, cause: .key("Home"), trigger: .press, elapsedMilliseconds: 608)),
+            .wentLive(LiveOnDemand(tab: there, cause: .key("Shift+End"), trigger: .press, elapsedMilliseconds: 611)),
+        ])
+        let lines = PageNoticeText.notices(for: notices, actingOn: here)
+        let tail = ", so Offstage made it live in place (the same page, nothing loaded again; its window stays off every display and is "
+            + "never shown) to press it by NSEvent. It stays live while its pages are on this host, and goes back to hidden when it "
+            + "loads a page on another."
+        #expect(lines.map(\.line) == [
+            "This tab went live: it was hidden, and Home is a key hidden pages cannot receive (WebKit's key press, a hidden tab's only "
+                + "key route, has no Home, End, PageUp or PageDown)" + tail,
+            "Tab tab-b went live: it was hidden, and Shift+End is a key hidden pages cannot receive (WebKit's key press, a hidden tab's "
+                + "only key route, has no Home, End, PageUp or PageDown)" + tail,
+        ])
+        #expect(lines.allSatisfy { $0.pageText == nil })
+    }
+
     @Test("a page reloaded after a call a navigation left open (ofs-fm3): the notice names the navigation, not a timeout")
     func pageReloadedAfterNavigationWording() {
         let notices = PageNotices(events: [
@@ -253,6 +272,25 @@ struct PageNoticeTests {
                 + "that run's call was still open in the old document 12 s after the navigation and " + tail,
         ])
         #expect(lines.allSatisfy { !$0.line.contains("timed out") && !$0.line.contains("timeout") && $0.pageText == nil })
+    }
+
+    @Test("a page idle tier 1 loaded again (ofs-3jg.5): the notice names the idle time and why, says refs are stale, with no page text")
+    func pageReloadedByIdleTierOneWording() {
+        let notices = PageNotices(events: [
+            .pageReloaded(tab: here, cause: .idleTierOne(idleSeconds: 60)),
+            .pageReloaded(tab: there, cause: .idleTierOne(idleSeconds: 75)),
+        ])
+        let lines = PageNoticeText.notices(for: notices, actingOn: here)
+        let tail = "Offstage replaced the tab's view and restored its history (the same address; the session's logins are kept). "
+            + "What the page held only in memory is gone, the globals your scripts set included, and refs from before are stale: "
+            + "read the page again."
+        #expect(lines.map(\.line) == [
+            "The page on this tab was loaded again: the session had no call and nothing from the person for 60 s, so to let the "
+                + "page's process suspend in hidden hosting, " + tail,
+            "The page on tab tab-b was loaded again: the session had no call and nothing from the person for 75 s, so to let the "
+                + "page's process suspend in hidden hosting, " + tail,
+        ])
+        #expect(lines.allSatisfy { !$0.line.contains("script call") && $0.pageText == nil })
     }
 
     @Test("a read-only refusal (ofs-5uz.32): route, method and layer in Offstage's words, the origin only inside the block, never a body")

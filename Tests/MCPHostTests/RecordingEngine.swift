@@ -42,6 +42,7 @@ actor RecordingEngine: BrowserEngine, SessionDiagnosing, SessionHostingControl, 
     func switchHosting(_ mode: HostingMode, ofSession session: SessionID, liveTab: TabID?) async throws(EngineError) -> [HostingSwitchReport] {
         let tabs = tabsBySession[session] ?? []
         sessionSwitches.append("\(mode.rawValue):\(liveTab?.rawValue ?? "-")")
+        if let sessionSwitchRefusal { throw sessionSwitchRefusal }
         hostingModes[session] = mode
         switch mode {
         case .hidden:
@@ -58,6 +59,11 @@ actor RecordingEngine: BrowserEngine, SessionDiagnosing, SessionHostingControl, 
 
     /// Session-level switches the registry asked for, in order: "mode:liveTab" ("-" for none).
     private(set) var sessionSwitches: [String] = []
+    /// What the session-level switch throws instead of switching, as the real one refuses (a revealed session, a live page's
+    /// running call); nil switches.
+    private var sessionSwitchRefusal: EngineError?
+
+    func refuseSessionSwitches(with refusal: EngineError?) { sessionSwitchRefusal = refusal }
 
     func hostingMode(ofTab tab: TabID) async throws(EngineError) -> HostingMode { liveTabs.contains(tab) ? .live : .hidden }
 

@@ -219,6 +219,19 @@ def dev_hosting(session, mode, binary=HELPER):
     return json.loads(result.stdout)
 
 
+def dev_idle(session, spec, binary=HELPER):
+    """Gives `session` its own idle tier timeouts in a dev-signed app, through `offstage-mcp --dev-idle` (ofs-3jg.4):
+    `spec` is "<tier 1 s>[,<tier 2 s>[,<tier 3 s>]]" (a tier left out keeps the product's value; each at most a day, in
+    order), "default" for the product's values, or "status" to only read the session's idle state. Setting either starts
+    a new idle period from now unless a call, a reveal, a handoff or a question holds the clock. Returns the app's JSON
+    answer ({"idle": {...}}, the session's `idle` as `status --json` shows it), or {"error": ...}."""
+    environment = clean_environment(session, SCRATCH)
+    result = subprocess.run([str(binary), "--dev-idle", spec], capture_output=True, text=True, timeout=60, env=environment)
+    if result.returncode != 0 or not result.stdout.strip():
+        return {"error": f"exit {result.returncode}: {result.stderr.strip()}"}
+    return json.loads(result.stdout)
+
+
 def dev_input_route(session, route, missing=(), binary=HELPER, faults=()):
     """Pins the input route of `session` (auto, spi, nsevent or script), with `missing` private symbols treated as
     missing, in a dev-signed app, through `offstage-mcp --dev-input-route` (ofs-5uz.3). `faults` names dev input faults
@@ -1449,7 +1462,11 @@ def hold_live(seconds):
     without an error with the marker page's url and title, the status report taken afterward shows
     the session hosted live, and the app lists an ordered-in live host window. It prints
     "hold-live: page loaded: Fixture marker" and the live host window ids, which must appear among
-    the check's "capture window" lines."""
+    the check's "capture window" lines.
+
+    Idle tier 1 (ofs-3jg.4, ofs-3jg.5) would send the page back to hidden 60 s after the last call, so the hold first
+    gives the session idle timeouts longer than the hold (`--dev-idle`); it stops if the app runs an idle clock and
+    refuses them."""
     sys.path.insert(0, str(ROOT / "harness/suites"))
     import skeleton  # the fixture server helper and page urls
 
@@ -1463,6 +1480,14 @@ def hold_live(seconds):
     try:
         helper.handshake()
         opened = helper.call("tabs", {"action": "new"}, timeout=60)
+        longer = min(int(seconds) + 600, 86400)
+        held_off = dev_idle(helper.session, f"{longer},{longer},{longer}")
+        if "idle" not in held_off:
+            before = status_report()
+            record = next((s for s in (before or {}).get("sessions", []) if s["claude_session_id"] == helper.session), None)
+            if record is None or "idle" in record:
+                print(f"hold-live: could not hold off idle tier 1 for the hold: {held_off}", flush=True)
+                return 1
         app_pid = app_pid_from_launchd()
         baseline = listed_windows(app_pid)["count"] if app_pid else None
         switched = dev_hosting(helper.session, "live")

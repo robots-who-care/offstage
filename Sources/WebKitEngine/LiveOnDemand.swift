@@ -129,6 +129,8 @@ extension WebKitSession {
             "live on demand (\(trigger.rawValue)): the hidden page \(wait.waitedOn), which a hidden tab never runs"
         case .stallingHost(let host):
             "live on demand (\(trigger.rawValue)): \(host) is listed as a site whose pages stall in a hidden tab"
+        case .key(let key):
+            "live on demand (\(trigger.rawValue)): \(key) is \(LiveOnDemandKeys.keyHiddenPagesCannotReceive)"
         }
     }
 

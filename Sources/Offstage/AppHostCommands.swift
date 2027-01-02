@@ -28,6 +28,7 @@ import WebKitEngine
 /// | `dev-quit` | `{"quitting":true}`, then quits the app as the menubar's Quit item does, through `NSApp.terminate` (dev builds only; ofs-gck) |
 /// | `dev-quit-reason=<reason>[:parameter][:run-loop]` | `{"quitting":true,"reason":"rlgo","from":"main-queue"}`, then sends this process the quit Apple Event a logout, restart or shutdown sends, with that `kAEQuitReason` (an attribute, or a parameter with `:parameter`), from a main-queue block or, with `:run-loop`, from a run-loop block; `none` sends it with no reason (dev builds only; ofs-285.11, `QuitEventSender`) |
 /// | `dev-hosting=<live\|hidden>:<claude session id>` | `{"hosting":"live","switches":[...]}` after the hosting switch (ofs-3jg.3): live moves the session's current tab live, hidden every tab hidden; `switches` holds each tab's `HostingSwitchReport` (dev builds only) |
+/// | `dev-idle=<tier 1 s>[,<tier 2 s>[,<tier 3 s>]]\|default\|status:<claude session id>` | `{"idle":{"state":"running","idle_since":"...","next_tier":1,"due_at":"...","timeouts":{"tier1_s":3,"tier2_s":1800,"tier3_s":28800,"source":"dev"},...}}` (`SessionIdleStatus`, as `status --json` shows it under the session's `idle`): gives the session its own idle timeouts in seconds (a tier left out keeps the product's value; each at most a day, in order), `default` puts the product's back, both starting a new idle period from now unless a call, a reveal, a handoff or a question holds the clock; `status` only reads it. In memory only, gone with the session (dev builds only; ofs-3jg.4) |
 /// | `dev-store=<store uuid>:<claude session id>` | `{"store":"<uuid>"}`: the session's browser, once created, uses that persistent store (dev builds only; ofs-1t4.22) |
 /// | `dev-end-session=<claude session id>` | `{"ended":true}` after the session was ended as `close` will end it: hard unload, record forgotten (dev builds only) |
 /// | `dev-forget-profile-store=<claude session id>` | `{"forgot":true,"store":"<uuid>"}` after the session was ended as `dev-end-session` ends it and its profile's entry was removed from `profile-stores.json`, so the profile's next browser gets a new, empty store; `{"forgot":false}` when the profile had no entry. The store stays on disk until the caller deletes it after a quit (dev builds only; ofs-5mq.2, the e2e case that makes a profile's store on purpose) |
@@ -50,6 +51,7 @@ final class AppHostCommands: HostCommandAnswering {
     private static let iconStatePrefix = "dev-icon-state="
     private static let gateRunPrefix = "dev-gate-run="
     private static let hostingPrefix = "dev-hosting="
+    private static let idlePrefix = "dev-idle="
     private static let storePrefix = "dev-store="
     private static let endSessionPrefix = "dev-end-session="
     private static let forgetProfileStorePrefix = "dev-forget-profile-store="
@@ -86,6 +88,9 @@ final class AppHostCommands: HostCommandAnswering {
         var forgetProfileStore: @Sendable (_ claudeSessionID: String) async throws -> UUID? = { _ in throw HostingSwitchError.unavailable }
         /// The pending offer of a moved folder's saved logins for a Claude session's profile (ofs-bkw), or nil.
         var loginOffer: @Sendable (_ claudeSessionID: String) -> SavedLoginsOffer? = { _ in nil }
+        /// Sets, clears or reads a Claude session's idle timeouts (ofs-3jg.4); returns its idle state.
+        var idle: @Sendable (_ request: IdleDevRequest, _ claudeSessionID: String) async throws -> SessionIdleStatus =
+            { _, _ in throw HostingSwitchError.unavailable }
         /// Answers an offer as the person's choice in the menu does, through the same handler.
         var answerLoginOffer: @Sendable (_ offer: SessionLoginOfferRow, _ choice: SessionLoginOfferRow.Choice) async
             -> SavedLoginsOfferOutcome = { _, _ in SavedLoginsOfferOutcome(kind: .gone, reason: "this app makes no such offers") }
@@ -183,6 +188,7 @@ final class AppHostCommands: HostCommandAnswering {
         case "dev-quit": quit()
         case _ where command.hasPrefix(Self.quitReasonPrefix): quit(reason: String(command.dropFirst(Self.quitReasonPrefix.count)))
         case _ where command.hasPrefix(Self.hostingPrefix): setHosting(String(command.dropFirst(Self.hostingPrefix.count)))
+        case _ where command.hasPrefix(Self.idlePrefix): setIdle(String(command.dropFirst(Self.idlePrefix.count)))
         case _ where command.hasPrefix(Self.storePrefix): useStore(String(command.dropFirst(Self.storePrefix.count)))
         case _ where command.hasPrefix(Self.endSessionPrefix): endSession(String(command.dropFirst(Self.endSessionPrefix.count)))
         case _ where command.hasPrefix(Self.forgetProfileStorePrefix):
@@ -537,6 +543,21 @@ final class AppHostCommands: HostCommandAnswering {
         }
     }
 
+    /// `argument` is `<tier 1 s>[,<tier 2 s>[,<tier 3 s>]]|default|status:<claude session id>` (ofs-3jg.4). The answer is
+    /// the session's idle state with ISO 8601 dates, as `status --json` gives it.
+    private func setIdle(_ argument: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        let parts = argument.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, !parts[1].isEmpty, let request = IdleDevRequest(parts[0]) else {
+            return Self.encode(["error": "dev-idle needs <tier 1 seconds>[,<tier 2 seconds>[,<tier 3 seconds>]], default or "
+                + "status, then :<claude session id>; each at most a day, the tiers in order"])
+        }
+        let idle = sessionHooks.idle
+        return waitForHook("the idle setting") {
+            StatusJSON.string(from: DevIdleAnswer(idle: try await idle(request, parts[1])))
+        }
+    }
+
     /// `argument` is `<store uuid>:<claude session id>`.
     private func useStore(_ argument: String) -> String {
         guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
@@ -755,6 +776,11 @@ struct DevInputRouteRequest: Equatable {
         claudeSessionID = session
         pin = InputRoutePin(route: route, missing: missing, faults: faults)
     }
+}
+
+/// What `dev-idle=` answers (ofs-3jg.4).
+private struct DevIdleAnswer: Encodable {
+    var idle: SessionIdleStatus
 }
 
 /// What `dev-hosting=` answers (ofs-3jg.3).

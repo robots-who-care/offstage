@@ -24,7 +24,7 @@ import WebKit
 /// sign-in page counts trusted input events per field. No test clicks a `<select>`, date or color control.
 ///
 /// Every page test ends with the invisibility and silence checks of `TextEntryTests`: no window or panel, the app never
-/// active, no beep, no menu or popover, the system clipboard unchanged.
+/// active, no beep, no menu or popover, no write from this process on the system clipboard.
 @MainActor
 @Suite("Sign-in", .serialized, .registryIsolated, .timeLimit(.hangBackstop))
 struct SignInTests {
@@ -112,7 +112,7 @@ struct SignInTests {
         let safetyNet = NativePopupSuppression.safetyNetCancellationCount
         let popovers = NativePopupSuppression.suppressedPopoverCount
         let suppressedMenus = NativePopupSuppression.suppressedMenuCount
-        let clipboard = TextEntryTests.SystemClipboardWatch()
+        let clipboard = SystemClipboardWatch()
 
         func url(_ page: String, localhost: Bool = false) -> URL {
             localhost ? URL(string: "http://localhost:\(other.port)/\(page)")! : server.url(page)
@@ -175,7 +175,7 @@ struct SignInTests {
             #expect(NativePopupSuppression.safetyNetCancellationCount == safetyNet, sourceLocation: sourceLocation)
             #expect(NativePopupSuppression.suppressedPopoverCount == popovers, "a popover had to be swallowed", sourceLocation: sourceLocation)
             #expect(NativePopupSuppression.suppressedMenuCount == suppressedMenus, "a menu had to be swallowed", sourceLocation: sourceLocation)
-            #expect(clipboard.unchanged, "the system clipboard changed during the test", sourceLocation: sourceLocation)
+            clipboard.check(sourceLocation: sourceLocation)
         }
     }
 

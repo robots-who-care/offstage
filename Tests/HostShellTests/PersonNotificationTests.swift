@@ -52,7 +52,7 @@ final class StandInNotificationCenter: NotificationPosting {
 private func wait(_ number: Int, session: String = "claude-a", title: String = "Wi-Fi check", kind: PersonWait.Kind = .loginApproval,
                   revealed: Bool = false, itemTitle: String? = nil, site: String? = nil) -> PersonWait {
     PersonWait(id: "offstage.approval.\(number)", claudeSessionID: session, sessionTitle: title, kind: kind, isSessionRevealed: revealed,
-               itemTitle: itemTitle, site: site, approvalID: kind == .handoff ? nil : number)
+               itemTitle: itemTitle, site: site, approvalID: kind == .handoff || kind == .passwordManagerApproval ? nil : number)
 }
 
 @MainActor
@@ -85,6 +85,28 @@ struct PersonNotificationTests {
         #expect(center.requests == 0, "an authorized app is not asked")
     }
 
+    @Test("a wait on the password manager's approval posts once with no answer, Show in Menu only, and is withdrawn when it ends (ofs-ml8.30)")
+    func passwordManagerApproval() throws {
+        let (notifier, center) = notifier()
+        let approval = PersonWait(id: "offstage.password-manager.claude-a", claudeSessionID: "claude-a", sessionTitle: "Wi-Fi check",
+                                  kind: .passwordManagerApproval)
+        notifier.update([approval], isMenuShowing: false)
+        notifier.update([approval], isMenuShowing: false)
+        #expect(center.posted == [PersonNotification(id: "offstage.password-manager.claude-a", title: "Wi-Fi check",
+                                                     body: "Approve Offstage in 1Password to continue", claudeSessionID: "claude-a",
+                                                     categoryIdentifier: "offstage.wait.password_manager_approval")])
+        #expect(approval.answers.isEmpty)
+        let category = try #require(approval.category)
+        #expect(category.actions.map(\.response) == [.showInMenu], "the person answers in the password manager, not here")
+        #expect(category.hiddenPreviewBody == "Approve Offstage in 1Password to continue", "a hidden preview still says what waits")
+        #expect(PersonNotificationCategory.all.filter { $0.identifier.contains("password_manager") }.map(\.identifier)
+                == ["offstage.wait.password_manager_approval"], "no framed category: the kind offers no answer")
+        #expect(notifier.snapshot().waits.map(\.wait.kind.rawValue) == ["password_manager_approval"])
+        notifier.update([], isMenuShowing: false)
+        #expect(center.withdrawn == ["offstage.password-manager.claude-a"])
+        #expect(notifier.snapshot().withdrawn == 1)
+    }
+
     @Test("each kind's reason says what waits in plain words, and names no page, site or value")
     func bodies() {
         #expect(PersonWait.Kind.loginApproval.reason == "Waiting for your approval to use a saved login")
@@ -92,6 +114,7 @@ struct PersonNotificationTests {
         #expect(PersonWait.Kind.passkeySignIn.reason == "Waiting for your approval to sign in with a passkey")
         #expect(PersonWait.Kind.approval.reason == "Waiting for your approval")
         #expect(PersonWait.Kind.handoff.reason == "Waiting for you to take over")
+        #expect(PersonWait.Kind.passwordManagerApproval.reason == "Approve Offstage in 1Password to continue")
         for kind in PersonWait.Kind.allCases {
             #expect(!kind.reason.contains("http") && !kind.reason.contains("\u{201C}") && !kind.reason.contains(":"), "\(kind)")
         }

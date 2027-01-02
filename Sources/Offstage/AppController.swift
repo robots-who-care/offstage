@@ -212,6 +212,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             settings.onDetachedKeepChange { Task { await sweeper.keepTimeChanged() } }
             sweeper.start()
             self.sweeper = sweeper
+            // Idle sessions reach their tiers (ofs-3jg.4): tier 1 returns their live pages to hidden hosting (ofs-3jg.5).
+            registry.startIdleClock()
         }
         var profilesSource = SettingsProfilesWiring.source(
             selector: toolHost.profiles, sessionProfiles: { registry.knownProfiles() }, stateDirectory: stateDirectory,
@@ -236,6 +238,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                     pinInputRoute: { pin, claudeSessionID in try await registry.pinDevInputRoute(pin, forClaudeSession: claudeSessionID) },
                     forgetProfileStore: { claudeSessionID in try await registry.forgetProfileStore(ofClaudeSession: claudeSessionID) },
                     loginOffer: { claudeSessionID in registry.savedLoginsOffer(ofClaudeSession: claudeSessionID) },
+                    idle: { request, claudeSessionID in try await registry.applyIdleRequest(request, ofClaudeSession: claudeSessionID) },
                     answerLoginOffer: { offer, choice in
                         let outcome = await CarryOverWiring.answer(offer, choice, registry: registry)
                         await MainActor.run { shell.refreshStatusIcon() }
@@ -622,8 +625,13 @@ final class AppController: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { shell?.refreshStatusIcon() }
         }
         serviceListener.setActivityChangeHandler { refresh.request() }
-        // A question asked, answered or ended (ofs-ml8.8) shows in the menu at once too.
-        approvals.setChangeHandler { refresh.request() }
+        // A question asked, answered or ended (ofs-ml8.8) shows in the menu at once too, and holds or restarts its session's
+        // idle clock (ofs-3jg.4).
+        let (approvals, idle) = (approvals, registry.idle)
+        approvals.setChangeHandler { [weak approvals] in
+            refresh.request()
+            idle?.questionsChanged { Set(approvals?.pending().map(\.request.session) ?? []) }
+        }
     }
 
     /// Answers every terminate request. Who asks decides how (ofs-285.11; the full table is on

@@ -21,7 +21,7 @@ import WebKit
 /// in the page with the value as a call argument, and check lengths. No test clicks a `<select>`, date or color control.
 ///
 /// Every page test ends with the invisibility and silence checks of `TextEntryTests`: no window or panel, the app never
-/// active, no beep, no menu or popover, the system clipboard unchanged.
+/// active, no beep, no menu or popover, no write from this process on the system clipboard.
 @MainActor
 @Suite("Secret fill", .serialized, .registryIsolated, .timeLimit(.hangBackstop))
 struct SecretFillTests {
@@ -92,7 +92,7 @@ struct SecretFillTests {
         let safetyNet = NativePopupSuppression.safetyNetCancellationCount
         let popovers = NativePopupSuppression.suppressedPopoverCount
         let suppressedMenus = NativePopupSuppression.suppressedMenuCount
-        let clipboard = TextEntryTests.SystemClipboardWatch()
+        let clipboard = SystemClipboardWatch()
 
         /// The page on `127.0.0.1` (the fixture's `login-a` and `login-b` items), and the same page on `localhost` (`totp`).
         var mainURL: URL { server.url(SecretFillTests.page) }
@@ -188,7 +188,7 @@ struct SecretFillTests {
             #expect(NativePopupSuppression.safetyNetCancellationCount == safetyNet, sourceLocation: sourceLocation)
             #expect(NativePopupSuppression.suppressedPopoverCount == popovers, "a popover had to be swallowed", sourceLocation: sourceLocation)
             #expect(NativePopupSuppression.suppressedMenuCount == suppressedMenus, "a menu had to be swallowed", sourceLocation: sourceLocation)
-            #expect(clipboard.unchanged, "the system clipboard changed during the test", sourceLocation: sourceLocation)
+            clipboard.check(sourceLocation: sourceLocation)
         }
     }
 
