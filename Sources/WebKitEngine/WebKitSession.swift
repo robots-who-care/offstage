@@ -112,6 +112,15 @@ final class WebKitSession: TabLifecycleHandling {
 
     var hasLoadedPages: Bool { !tabs.isEmpty }
 
+    /// Set while idle tier 2 has released tabs of the session that a restore will open again (ofs-3jg.8,
+    /// `IdleRelease.swift`); cleared by the restore. The session's store holds its session-only cookies meanwhile, in the
+    /// shared network process, so a hard unload of another session must not end that process (`keepsNetworkProcess`).
+    var holdsReleasedTabs = false
+
+    /// Whether the shared network process must keep running for this session: it has a page loaded, or idle tier 2 released
+    /// its pages and keeps its store for their restore (session-only cookies live only in that process).
+    var keepsNetworkProcess: Bool { hasLoadedPages || holdsReleasedTabs }
+
     /// Routes the session's input by `router` from now on, in its open tabs and the tabs it opens later (ofs-5uz.3).
     func setInputRouter(_ router: InputRouter, pin: InputRoutePin?) {
         inputRouter = router
@@ -158,15 +167,18 @@ final class WebKitSession: TabLifecycleHandling {
     static let maximumTabs = 24
 
     /// A new tab hosted `hosting`. The hosting switch's rule (at most one live page) is the caller's: `openTabFollowingHosting`.
-    func openTab(hosting: HostingMode = .hidden) throws(EngineError) -> WebKitTab {
+    /// `id` and `index` are a restore's (ofs-3jg.11): the released tab's own id, put back at its place among the tabs; a new
+    /// tab gets a fresh id and goes last.
+    func openTab(hosting: HostingMode = .hidden, id: TabID? = nil, at index: Int? = nil) throws(EngineError) -> WebKitTab {
         try requireClipboardGate()
-        let tab = try WebKitTab(id: Self.newTabID(), dataStore: dataStore, startsMuted: isAudioMuted,
+        if let id, tab(id) != nil { throw .invalidRequest("tab \(id) is open already") }
+        let tab = try WebKitTab(id: id ?? Self.newTabID(), dataStore: dataStore, startsMuted: isAudioMuted,
                                 hosting: hosting, lifecycle: self, dialogHoldLimit: dialogHoldLimit, domPasteGate: domPasteGate,
                                 features: spiFeatures, prepare: readOnly.prepare, sessionWindow: sessionWindow, emit: eventSink)
         tab.inputRouter = inputRouter
         tab.actionabilityCap = actionabilityCap
         if let passkeys { PasskeyShim.install(on: tab.webView, authenticator: passkeys) }
-        register(tab)
+        register(tab, at: index)
         return tab
     }
 
@@ -174,7 +186,7 @@ final class WebKitSession: TabLifecycleHandling {
 
     private var eventSink: EventSink { { [weak self] event in self?.broadcast(event) } }
 
-    private func register(_ tab: WebKitTab) {
+    private func register(_ tab: WebKitTab, at index: Int? = nil) {
         tab.onScriptCallAbandoned = { [weak self] tab, call in
             if let self { self.scriptCallAbandoned(call, on: tab) } else { tab.sendEnd(for: call) }
         }
@@ -186,7 +198,7 @@ final class WebKitSession: TabLifecycleHandling {
             guard let self, let tab else { return false }
             return self.fillLock(blocking: tab) != nil
         }
-        tabs.append(tab)
+        if let index { tabs.insert(tab, at: min(max(index, 0), tabs.count)) } else { tabs.append(tab) }
         noteHostingState()
         // The page can change cookies from now on (ofs-9q7).
         cookieChanges?.startObserving()
@@ -265,6 +277,18 @@ final class WebKitSession: TabLifecycleHandling {
         if tabs.isEmpty { cookieChanges?.stopObserving(flushingLast: true) }
         noteHostingState()
         broadcast(.tabClosed(id))
+    }
+
+    /// Releases the tab for idle tier 2 (ofs-3jg.8): it closes as `closeTab` closes it (a dialog held is dismissed as an
+    /// unload, which the release's checks rule out, its delegates detached, its waits ended), so its view goes and WebKit ends
+    /// the page's process once its last page is gone; but no `tabClosed` goes to the listeners, since the tab is not gone
+    /// for the agent: a restore opens it again with the same id.
+    func releaseTab(_ id: TabID) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs.remove(at: index).close(because: .sessionUnloaded)
+        noteCookieActivity()
+        if tabs.isEmpty { cookieChanges?.stopObserving(flushingLast: true) }
+        noteHostingState()
     }
 
     /// A new stream of this session's events. Each caller gets its own stream.

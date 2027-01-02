@@ -6,6 +6,10 @@
 //                                          the session's browser profile (else OFFSTAGE_PROFILE, the profile map,
 //                                          or the project folder's own profile)
 //        offstage-mcp session-event the Claude Code SessionStart hook: tell the app the session id on stdin
+//        offstage-mcp register [--profile <name>] [--replace] [--path <helper>]   add the user-scope MCP entry and the
+//                                          SessionStart hook to Claude Code's user settings (idempotent)
+//        offstage-mcp unregister [--path <helper>]   remove exactly what register added
+//        offstage-mcp hook-stanza [<helper>]   print the SessionStart hook stanza register installs
 //        offstage-mcp status [--json] [--windows]   per-session processes, footprint, state, counters and icon
 //        offstage-mcp sessions [--json]   one line per session (id, name, profile, state, tab-separated), for Shortcuts
 //        offstage-mcp profile [--profile <name>] [--json]   which profile a relay started here would get, and why
@@ -77,7 +81,14 @@ func printIdentifiers() throws {
 func printUsage() -> Never {
     FileHandle.standardError.write(Data("""
     usage: offstage-mcp [--profile <name>]  relay MCP over stdio to the Offstage app (Claude Code runs this)
-           offstage-mcp session-event  Claude Code SessionStart hook: reads the hook JSON on stdin
+           offstage-mcp session-event  Claude Code SessionStart hook: reads the hook JSON on stdin; never starts
+                                       the app (a startup, resume or fork hook waits briefly for one launchd is starting)
+           offstage-mcp register [--profile <name>] [--replace] [--path <helper>]
+                                       add the user-scope MCP server (claude mcp add --scope user) and the SessionStart
+                                       hook (user settings.json); --replace replaces an entry that differs; the helper
+                                       path is /opt/homebrew/bin/offstage-mcp and never a Cellar path
+           offstage-mcp unregister [--path <helper>]  remove exactly the entry and the hook register added
+           offstage-mcp hook-stanza [<helper>]  print the SessionStart hook stanza as JSON (installs nothing)
            offstage-mcp status [--json] [--windows]  per-session processes, footprint and counters; --windows adds the window list
            offstage-mcp sessions [--json]  one line per session: id, name, profile and state, separated by tabs (empty
                                        when unnamed or without a profile); --json prints them as an array of objects
@@ -172,6 +183,16 @@ case _ where RelayArguments.parse(arguments) != nil:
 case _ where arguments.first == "profile":
     guard let options = ProfileCommand.parse(Array(arguments.dropFirst())) else { printUsage() }
     exit(ProfileCommand.run(options))
+case _ where arguments.first == "register":
+    guard let options = RegisterCommand.parseRegister(Array(arguments.dropFirst())) else { printUsage() }
+    exit(RegisterCommand.run(options))
+case _ where arguments.first == "unregister":
+    guard let options = RegisterCommand.parseUnregister(Array(arguments.dropFirst())) else { printUsage() }
+    exit(RegisterCommand.run(options))
+case _ where arguments.first == "hook-stanza":
+    let status = RegisterCommand.printStanza(Array(arguments.dropFirst()))
+    if status != 0 { printUsage() }
+    exit(status)
 case ["session-event"]:
     // Never fails the hook: the command always exits 0 and prints nothing.
     exit(SessionEventCommand.run())

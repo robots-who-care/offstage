@@ -67,7 +67,9 @@ public struct ContractToolHandler: ToolHandling {
         } catch let refusal as TabRequiredRefusal {
             reply = refusal.reply
         }
-        if let gate { reply.details += await gate.takeNotices(for: call.caller) }
+        if let gate {
+            reply.details = await gate.takeLeadingNotices(for: call.caller) + reply.details + gate.takeNotices(for: call.caller)
+        }
         return contract.render(reply, tool: call.tool, caller: call.caller)
     }
 }

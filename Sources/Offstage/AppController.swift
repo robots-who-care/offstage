@@ -214,6 +214,10 @@ final class AppController: NSObject, NSApplicationDelegate {
             self.sweeper = sweeper
             // Idle sessions reach their tiers (ofs-3jg.4): tier 1 returns their live pages to hidden hosting (ofs-3jg.5).
             registry.startIdleClock()
+            // Tier 2 records each session's tabs in the state folder (ofs-3jg.8); records of sessions gone are pruned now.
+            registry.keepSessionRecords(in: SessionRecordsFile(file: stateDirectory.root.appending(path: SessionRecordsFile.fileName)) { data in
+                try stateDirectory.write(data, named: SessionRecordsFile.fileName)
+            })
         }
         var profilesSource = SettingsProfilesWiring.source(
             selector: toolHost.profiles, sessionProfiles: { registry.knownProfiles() }, stateDirectory: stateDirectory,

@@ -200,7 +200,7 @@ enum StatusMenuCard {
 /// corner (`fullQuestionButton`, ofs-gft) chooses the card's Show Full Question… item, which opens the whole question in
 /// a window. The button is for the pointer only (the item is the keyboard's and VoiceOver's way) and takes no click until
 /// the pointer has moved since the menu opened or the last swap, as the icon row's buttons. The plain drawing, and a card
-/// whose answers start as standard rows when a notification's click opened the menu, keep at least
+/// drawn when a notification's click opened the menu, keep at least
 /// `StatusMenuCard.minimumTextHeight`, so the first answer, which no pointer guard covers there, starts 130 points or more
 /// below the menu's top, where a second click on the notification cannot reach it. A handoff's lines are not limited.
 @MainActor

@@ -71,6 +71,16 @@ private func spokenOrder(in view: NSView) -> [String] {
 /// How bright `image` is at a point of the icon's 1024-point canvas (from its top left), drawn 128 pixels square.
 @MainActor
 private func brightness(of image: NSImage, x: CGFloat, y: CGFloat) throws -> CGFloat {
+    let color = try sampled(image, x: x, y: y)
+    return color.brightnessComponent * color.alphaComponent
+}
+
+private func saturation(of image: NSImage, x: CGFloat, y: CGFloat) throws -> CGFloat {
+    try sampled(image, x: x, y: y).saturationComponent
+}
+
+/// The color at (`x`, `y`) in the 1024-point drawing, from a 128-pixel rendering (top-left origin).
+private func sampled(_ image: NSImage, x: CGFloat, y: CGFloat) throws -> NSColor {
     let side = 128
     let rep = try #require(NSBitmapImageRep(
         bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
@@ -80,8 +90,7 @@ private func brightness(of image: NSImage, x: CGFloat, y: CGFloat) throws -> CGF
     NSGraphicsContext.current = context
     image.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
     NSGraphicsContext.restoreGraphicsState()
-    let color = try #require(rep.colorAt(x: Int(x / 1024 * CGFloat(side)), y: Int(y / 1024 * CGFloat(side)))?.usingColorSpace(.deviceRGB))
-    return color.brightnessComponent * color.alphaComponent
+    return try #require(rep.colorAt(x: Int(x / 1024 * CGFloat(side)), y: Int(y / 1024 * CGFloat(side)))?.usingColorSpace(.deviceRGB))
 }
 
 @MainActor
@@ -359,15 +368,18 @@ struct SettingsAboutTests {
         #expect(button.target === pane && button.action == #selector(AboutSettingsPane.toggleBeam(_:)))
         #expect(!button.isBordered)
 
-        // The pool of light on the floor, and the middle of the cone, are lit only while the beam is on.
-        for (x, y) in [(600.0, 772.0), (560.0, 600.0)] {
-            #expect(try brightness(of: pane.beamOnImage, x: x, y: y) > 0.45, "lit at \(x), \(y)")
-            #expect(try brightness(of: pane.beamOffImage, x: x, y: y) < 0.3, "dark at \(x), \(y)")
+        // Inside the fan of light the orange tile is washed toward cream only while the beam is on (measured: saturation
+        // about 0.7 lit, 0.9 unlit), and the lens is lit glass, then dark glass.
+        for (x, y) in [(560.0, 600.0), (700.0, 560.0)] {
+            let lit = try saturation(of: pane.beamOnImage, x: x, y: y), unlit = try saturation(of: pane.beamOffImage, x: x, y: y)
+            #expect(lit < unlit - 0.12, "lit at \(x), \(y): \(lit) against \(unlit)")
         }
-        // The lantern's body is the same picture in both.
-        let lanternOn = try brightness(of: pane.beamOnImage, x: 350, y: 303)
-        let lanternOff = try brightness(of: pane.beamOffImage, x: 350, y: 303)
-        #expect(abs(lanternOn - lanternOff) < 0.05)
+        #expect(try brightness(of: pane.beamOnImage, x: 490, y: 465) > 0.8, "the lens is lit")
+        #expect(try brightness(of: pane.beamOffImage, x: 490, y: 465) < 0.35, "the lens is dark")
+        // The lamp's body is the same picture in both.
+        let lampOn = try brightness(of: pane.beamOnImage, x: 350, y: 303)
+        let lampOff = try brightness(of: pane.beamOffImage, x: 350, y: 303)
+        #expect(abs(lampOn - lampOff) < 0.05)
 
         pane.toggleBeam(button)
         #expect(!pane.isBeamOn && button.image === pane.beamOffImage)

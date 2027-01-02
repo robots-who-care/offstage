@@ -933,6 +933,8 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     private func unloadReportingNetwork(_ session: SessionID, depth: UnloadDepth) async throws(EngineError) -> Bool? {
         let target = try self.session(session)
         let isHard = depth == .terminateProcesses
+        // An unload ends the session's claim on its released tabs (ofs-3jg.8): nothing restores them after it.
+        target.holdsReleasedTabs = false
         closePages(of: target, endingProcesses: isHard)
         // The streams end with the pages, before the wait below: the session stays usable, and a
         // tab opened in it during the flush keeps its events.
@@ -959,12 +961,20 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     }
 
     /// Whether a session of any engine in this process has a page loaded.
+    /// A session whose pages idle tier 2 released counts too: its store keeps its session-only cookies in that process for
+    /// the restore (ofs-3jg.8).
     private static var anyEngineHasLoadedPages: Bool {
-        liveEngines.allObjects.contains { $0.sessions.values.contains(where: \.hasLoadedPages) }
+        liveEngines.allObjects.contains { $0.sessions.values.contains(where: \.keepsNetworkProcess) }
     }
 
     /// The hard-unload result of the last `unload(.terminateProcesses)`, for tests.
     private(set) var lastWebContentEnding: WebContentEndingReport?
+
+    /// Whether idle tier 2 ends the released views' web content processes at once (`IdleRelease.swift`); false leaves them
+    /// to WebKit, which ends each once its last page is gone: only a test that measures the release alone sets it.
+    var endsProcessesAtIdleRelease = true
+    /// What the last idle tier 2 did with the released views' processes, for tests.
+    var lastIdleReleaseEnding: WebContentEndingReport?
 
     /// Whether the last `unload(.terminateProcesses)` left the shared network process running because a page was
     /// loaded in some engine of this process (`false`: it asked for the process to end), for tests.

@@ -608,7 +608,7 @@ extension WebKitSession {
     /// The last check before the swap, with nothing awaited between it and the swap: every check that reads no page, again
     /// (a page timer may have raised a dialog, started a navigation or submitted a form while the page was read), and the
     /// page compared with `baseline` (the checks were about that page).
-    private func lastRefusal(for tab: WebKitTab, checkedAgainst baseline: ReplacementBaseline) -> String? {
+    func lastRefusal(for tab: WebKitTab, checkedAgainst baseline: ReplacementBaseline) -> String? {
         if tab.isClosed || self.tab(tab.id) !== tab { return "the tab closed during the switch" }
         guard let late = immediateRefusal(for: tab) ?? baseline.change(in: tab) else { return nil }
         return "\(late) (found by the last check before the view would have been replaced)"
@@ -667,7 +667,7 @@ extension WebKitSession {
 
     /// Runs `operation`, ending it early with `.heldDialog` when a dialog pauses `tab`'s page meanwhile (the restored page
     /// may raise one while it loads). The operation's own wait is left to run out in the background, as in `whileUnblocked`.
-    private func raceAgainstDialogs(on tab: WebKitTab,
+    func raceAgainstDialogs(on tab: WebKitTab,
                                     _ operation: @escaping @MainActor () async -> WebKitTab.FollowedLoad) async -> WebKitTab.FollowedLoad {
         if let dialog = blockingDialog(for: tab) { return .heldDialog(dialog) }
         let race = FirstResult<WebKitTab.FollowedLoad>()

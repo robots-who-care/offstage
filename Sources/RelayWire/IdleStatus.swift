@@ -97,9 +97,16 @@ public struct SessionIdleStatus: Codable, Equatable, Sendable {
     public var timeouts: Timeouts
     /// The last tier 1 the session went through, kept after a new idle period begins; nil before the first.
     public var lastTier1: TierOne?
+    /// True while idle tier 2 has released the session's views and no call has restored them (ofs-3jg.8); nil otherwise.
+    public var unloaded: Bool?
+    /// The last tier 2 and the last restore (`IdleUnloadStatus.swift`), kept after a new idle period begins; nil before the
+    /// first.
+    public var lastTier2: TierTwo?
+    public var lastRestore: Restore?
 
     public init(state: State, idleSince: Date? = nil, pausedBecause: [Pause]? = nil, nextTier: Int? = nil, dueAt: Date? = nil,
-                reached: [Reached]? = nil, timeouts: Timeouts, lastTier1: TierOne? = nil) {
+                reached: [Reached]? = nil, timeouts: Timeouts, lastTier1: TierOne? = nil, unloaded: Bool? = nil,
+                lastTier2: TierTwo? = nil, lastRestore: Restore? = nil) {
         self.state = state
         self.idleSince = idleSince
         self.pausedBecause = pausedBecause
@@ -108,14 +115,19 @@ public struct SessionIdleStatus: Codable, Equatable, Sendable {
         self.reached = reached
         self.timeouts = timeouts
         self.lastTier1 = lastTier1
+        self.unloaded = unloaded
+        self.lastTier2 = lastTier2
+        self.lastRestore = lastRestore
     }
 
     private enum CodingKeys: String, CodingKey {
-        case state, reached, timeouts
+        case state, reached, timeouts, unloaded
         case idleSince = "idle_since"
         case pausedBecause = "paused_because"
         case nextTier = "next_tier"
         case dueAt = "due_at"
         case lastTier1 = "last_tier1"
+        case lastTier2 = "last_tier2"
+        case lastRestore = "last_restore"
     }
 }

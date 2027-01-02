@@ -55,6 +55,11 @@ render_beam_off() {
   local derived=$work/beam-off.svg
   sed -E -e '/id="beam-[a-z]+"/d' -e "s/(id=\"lens\"[^>]*fill=\")#[0-9a-fA-F]{6}/\\1$unlit_lens/" $source_svg > $derived
   ! grep -q 'id="beam-' $derived || fail "a beam element is still in the derived picture (each must sit on its own line)"
+  # Only the beam elements' own lines may go: a line that also holds other markup (defs, a gradient or clip path whose id
+  # starts with "beam-") would take it along and break the picture.
+  local removed=$(( $(wc -l < $source_svg) - $(wc -l < $derived) ))
+  local beams=$(grep -c '<path id="beam-[a-z]*"' $source_svg)
+  (( removed == beams )) || fail "deriving the beam-off picture removed $removed lines for $beams beam elements; give each beam element a line of its own and start no other id with \"beam-\""
   grep -q "id=\"lens\"[^>]*fill=\"$unlit_lens\"" $derived || fail "the lens was not switched off in the derived picture"
   rsvg-convert -w $beam_off_pixels -h $beam_off_pixels $derived -o $beam_off_output
   print "make-appicon: wrote ${beam_off_output#$root/} ($(stat -f %z $beam_off_output) bytes)"

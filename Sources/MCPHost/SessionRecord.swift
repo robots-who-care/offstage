@@ -14,6 +14,10 @@ extension AttachmentLedger {
         /// Whether the agent opened the tab: the session's first tab or one from `tabs new`, never a
         /// popup. Only these count toward the rule that a call must name its tab (ofs-5uz.28).
         var openedByAgent: Bool = false
+        /// Set once idle tier 2 released the tab with a history state a secret may be in (`ReleasedTab.historyHoldsSecret`),
+        /// and kept for the tab's life: a restored view's history is rebuilt from that state, so no later release may write
+        /// it to disk, whatever the engine says then (ofs-3jg.8, `SessionRecordsFile`).
+        var historyHoldsSecret: Bool = false
     }
 
     /// Everything Offstage knows about one Claude session: how it attaches, which browser session
@@ -85,6 +89,14 @@ extension AttachmentLedger {
         /// Why the session keeps no saved logins (ofs-5mq.3); nil when it uses its profile's. The agent's opt-out is set
         /// before the browser opens and kept for the session's life; the profile's is set when a browser is created.
         var savedLoginsOff: SavedLoginsOff? = nil
+        /// Set while idle tier 2 has released the session's views (ofs-3jg.8, `IdleUnloadRecords.swift`): what the restore
+        /// needs, history included. Nil while its pages are loaded. `tabs` keeps listing every tab meanwhile.
+        var idleUnload: AttachmentLedger.TierTwoPass? = nil
+        /// The session's last tier 2 and its last restore (ofs-3jg.11), for `status`; the tier 2 without any history.
+        var lastTierTwo: AttachmentLedger.TierTwoPass? = nil
+        var lastRestore: AttachmentLedger.RestorePass? = nil
+        /// Offstage's lines the session's next reply starts with, each once: the restore's note of what was lost.
+        var leadingNotices: [String] = []
     }
 
     /// The profile part of a hello and the profile chosen from it.
@@ -141,6 +153,8 @@ extension AttachmentLedger.SessionRecord {
         tabs = []
         currentTab = nil
         isPersistent = false
+        // The released tabs were the old browser's; nothing restores them now.
+        idleUnload = nil
         // The new profile's read-only default applies to the new browser; read-only already on stays on.
         readOnlyDefaultReapplies = readOnlyDefaultApplied
         readOnlyDefaultApplied = false

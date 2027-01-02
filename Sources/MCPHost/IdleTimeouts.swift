@@ -4,7 +4,7 @@ import Foundation
 ///
 /// - Tier 1: every page of the session that is live, or whose view was live, goes back to hidden hosting, so its process can
 ///   suspend (ofs-3jg.5).
-/// - Tier 2: the session's views are released, its tabs recorded for a restore (ofs-3jg.8; a named hook that only logs).
+/// - Tier 2: the session's views are released, its tabs recorded for a restore (ofs-3jg.8).
 /// - Tier 3: the session's store is released (ofs-3jg.10; a named hook that only logs).
 public enum IdleTier: Int, Sendable, Equatable, Comparable, CaseIterable, Codable {
     case one = 1
@@ -44,6 +44,10 @@ public struct IdleTimeouts: Sendable, Equatable {
     /// Whether every delay is positive and each tier comes no earlier than the one before it.
     public var isOrdered: Bool { tierOne > .zero && tierOne <= tierTwo && tierTwo <= tierThree }
 
+    /// At most this many sessions keep their pages loaded (ofs-3jg.2): when one more loads (its first browser, or a restore
+    /// from tier 2), the least recently used idle session goes to tier 2 first (`SessionRegistry+IdleUnload.swift`).
+    public static let loadedSessionCap = 10
+
     /// `duration` in seconds.
     public static func seconds(_ duration: Duration) -> Double {
         Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
@@ -60,17 +64,28 @@ public enum IdleDevRequest: Sendable, Equatable {
     case standard
     /// Only the session's idle state.
     case status
+    /// The app's loaded-session cap (ofs-3jg.8): this many sessions at most keep their pages loaded, for the whole app (not
+    /// the session) until `cap=default` or a quit; nil puts `IdleTimeouts.loadedSessionCap` back. Answers the session's idle
+    /// state like the others.
+    case cap(Int?)
+
+    /// The most sessions a dev cap may allow.
+    static let largestCap = 100
 
     /// The most a dev setting may ask for, per tier: a day.
     static let longest: Double = 24 * 60 * 60
 
-    /// Parses `status`, `default`, or one to three delays in seconds separated by commas (tier 1, then tier 2, then tier 3;
-    /// decimals allowed). A tier left out keeps its product value. Nil when a value is not a positive number of at most a day
-    /// or the tiers would come out of order.
+    /// Parses `status`, `default`, `cap=<sessions>` (1 to 100) or `cap=default`, or one to three delays in seconds separated
+    /// by commas (tier 1, then tier 2, then tier 3; decimals allowed). A tier left out keeps its product value. Nil when a
+    /// value is not a positive number of at most a day or the tiers would come out of order.
     public init?(_ text: String) {
         switch text {
         case "status": self = .status
         case "default": self = .standard
+        case "cap=default": self = .cap(nil)
+        case _ where text.hasPrefix("cap="):
+            guard let sessions = Int(text.dropFirst("cap=".count)), (1...Self.largestCap).contains(sessions) else { return nil }
+            self = .cap(sessions)
         default:
             let parts = text.split(separator: ",", omittingEmptySubsequences: false)
             guard (1...3).contains(parts.count) else { return nil }

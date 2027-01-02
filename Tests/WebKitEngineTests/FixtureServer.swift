@@ -21,6 +21,10 @@ final class FixtureServer: Sendable {
     private let heldTargets = Mutex<[String]>([])
     private let log = Mutex<[ServedRequest]>([])
     let port: UInt16
+    private let stopped = Mutex(false)
+
+    /// Whether the server's listener is still accepting: false once it was stopped or failed.
+    var isListening: Bool { !stopped.withLock { $0 } && listener.state == .ready }
 
     /// One request as the server saw it: its path (no query) and full target, when it arrived, when the server began
     /// writing its answer, and when the client closed the connection before the answer (a page that left, or a load
@@ -60,12 +64,22 @@ final class FixtureServer: Sendable {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("harness/fixtures/reader")
 
+    /// Where a pair's first port is picked: below the kernel's ephemeral range (`net.inet.ip.portrange.first`, 49152 on
+    /// macOS), so no port the kernel hands out can take the pair's second port between its two binds. The kernel hands
+    /// those out in sequence to listeners on port 0 and to the local end of every client connection, from every process
+    /// on the Mac (WebKit's network process, URLSession, other test runs), and the fixture server closes each connection
+    /// after one answer. A pair that started on a kernel port could lose first + 1 that way on every try under a full
+    /// run and fail its test with `cannotConnectToHost` (-1004, ofs-4ys). A port another process holds in this range
+    /// fails the bind, and the pair tries other ports.
+    static let pairPorts: Range<UInt16> = 20_000..<45_000
+
     /// Two servers on adjacent ports (the second on the first's port + 1), as the reader fixture's
-    /// cross-origin frame expects.
+    /// cross-origin frame expects. The first port is random in `pairPorts`.
     static func startPair(serving directory: URL = pagesDirectory) async throws -> (FixtureServer, FixtureServer) {
-        for _ in 0..<20 {
-            guard let first = try? await start(serving: directory) else { continue }
-            guard first.port < UInt16.max, let second = try? await start(port: first.port + 1, serving: directory) else {
+        for _ in 0..<40 {
+            let port = UInt16.random(in: pairPorts)
+            guard let first = try? await open(port: port, serving: directory) else { continue }
+            guard let second = try? await open(port: port + 1, serving: directory) else {
                 first.stop()
                 continue
             }
@@ -84,23 +98,40 @@ final class FixtureServer: Sendable {
         }
     }
 
+    /// How long a new listener may take to become ready before the start gives it up (and a free port or a pair tries
+    /// again). Readiness takes milliseconds; the bound only keeps a listener that never gets there from hanging its test.
+    private static let readyTimeout: DispatchTimeInterval = .seconds(10)
+
     private static func open(port requested: UInt16?, serving directory: URL) async throws -> FixtureServer {
-        let listener = try NWListener(using: .loopbackOnly(port: requested.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any))
+        let parameters = NWParameters.loopbackOnly(port: requested.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any)
+        // No address reuse: the kernel refuses a bind on a port another socket holds, so two servers never share one.
+        parameters.allowLocalEndpointReuse = false
+        let listener = try NWListener(using: parameters)
         let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
             let resumed = Mutex(false)
+            let finish: @Sendable (Result<UInt16, any Error>) -> Void = { result in
+                guard resumed.withLock({ already in defer { already = true }; return !already }) else { return }
+                if case .failure = result { listener.cancel() }
+                continuation.resume(with: result)
+            }
             listener.stateUpdateHandler = { state in
-                let isFirst = resumed.withLock { already in defer { already = true }; return !already }
-                guard isFirst else { return }
                 switch state {
-                case .ready: continuation.resume(returning: listener.port?.rawValue ?? 0)
-                case .failed(let error): listener.cancel(); continuation.resume(throwing: error)
+                case .ready: finish(.success(listener.port?.rawValue ?? 0))
+                case .failed(let error): finish(.failure(error))
                 // A port in use can leave the listener waiting rather than failed.
-                case .waiting(let error) where requested != nil: listener.cancel(); continuation.resume(throwing: error)
-                default: resumed.withLock { $0 = false }
+                case .waiting(let error) where requested != nil: finish(.failure(error))
+                default: break
                 }
             }
             listener.newConnectionHandler = { _ in }
             listener.start(queue: .global())
+            DispatchQueue.global().asyncAfter(deadline: .now() + readyTimeout) { finish(.failure(URLError(.timedOut))) }
+        }
+        listener.stateUpdateHandler = { state in
+            switch state {
+            case .failed, .waiting: print("FIXTURE-SERVER port \(port) left ready: \(state)")
+            default: break
+            }
         }
         return FixtureServer(listener: listener, port: port, directory: directory)
     }
@@ -124,6 +155,7 @@ final class FixtureServer: Sendable {
     }
 
     func stop() {
+        stopped.withLock { $0 = true }
         listener.cancel()
         held.withLock { connections in
             connections.forEach { $0.cancel() }

@@ -198,12 +198,16 @@ def session_record(status, session):
     return next((s for s in (status or {}).get("sessions", []) if s["claudeSessionID"] == session), None)
 
 
-def app_log(minutes=10, start=None):
+def app_log(minutes=10, start=None, message_contains=None):
     """The app's log lines from the last `minutes`, or from `start` (a local "%Y-%m-%d %H:%M:%S"
     time) when given. A fixed start cannot slide past a line when the reading is slow, as `--last`
-    can (a Mac that sleeps or dark-wakes during a run)."""
+    can (a Mac that sleeps or dark-wakes during a run). `message_contains` (a plain text) keeps only the lines whose
+    message holds it, so the log reading has less to format."""
     window = ["--start", start] if start else ["--last", f"{minutes}m"]
-    command = ["log", "show", "--info", *window, "--style", "compact", "--predicate", f'subsystem == "{SUBSYSTEM}"']
+    predicate = f'subsystem == "{SUBSYSTEM}"'
+    if message_contains:
+        predicate += f' AND eventMessage CONTAINS "{message_contains}"'
+    command = ["log", "show", "--info", *window, "--style", "compact", "--predicate", predicate]
     return subprocess.run(command, capture_output=True, text=True, timeout=120).stdout
 
 
@@ -223,7 +227,8 @@ def dev_idle(session, spec, binary=HELPER):
     """Gives `session` its own idle tier timeouts in a dev-signed app, through `offstage-mcp --dev-idle` (ofs-3jg.4):
     `spec` is "<tier 1 s>[,<tier 2 s>[,<tier 3 s>]]" (a tier left out keeps the product's value; each at most a day, in
     order), "default" for the product's values, or "status" to only read the session's idle state. Setting either starts
-    a new idle period from now unless a call, a reveal, a handoff or a question holds the clock. Returns the app's JSON
+    a new idle period from now unless a call, a reveal, a handoff or a question holds the clock. "cap=<n>" sets the app's
+    loaded-session cap for every session and "cap=default" puts the product's back (ofs-3jg.8). Returns the app's JSON
     answer ({"idle": {...}}, the session's `idle` as `status --json` shows it), or {"error": ...}."""
     environment = clean_environment(session, SCRATCH)
     result = subprocess.run([str(binary), "--dev-idle", spec], capture_output=True, text=True, timeout=60, env=environment)
@@ -1016,6 +1021,7 @@ def cookie_quit_run(variant, report, quit=None, bystander=False, quit_label="--d
             started.stop()
         app_pid = app_pid_from_launchd()
         log_start = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 60))
+        quit_line_start = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 5))  # the line is written by the quit
         if before_quit is not None:
             before_quit()
         quit_answer, exited, quit_facts = quit()
@@ -1045,6 +1051,16 @@ def cookie_quit_run(variant, report, quit=None, bystander=False, quit_label="--d
             goodbye = wait_until(lambda: "app-quit-by-user" in helper_events(watcher), timeout=5, interval=0.05)
             report("the helper attached at the quit got the app's goodbye and stood down", goodbye, helper_events(watcher))
 
+        # The quit's log line exists once the app is gone, so it is read in the background (the same line, the same 20 s
+        # allowance) while the relaunch and the reader's calls run. launchd starts the job at most once every 10 s,
+        # counted from its last start, so the relaunch waits out only what is left of that since the app started (it has
+        # already run WARM_SECONDS and the write): the overlap hides at most that wait and the reader's calls.
+        found = []
+        quit_line = re.compile(rf"Offstage\[{app_pid}:.*stores written before quit: (.*)$", re.MULTILINE)
+        log_reader = threading.Thread(target=lambda: wait_until(
+            lambda: found.extend(quit_line.findall(app_log(start=quit_line_start, message_contains="stores written before quit")))
+            or found, timeout=20, interval=0.25), daemon=True)
+        log_reader.start()
         reader = helper()  # launchd starts the app on demand
         new_pid = app_pid_from_launchd()
         report("the app was started again under a new pid", new_pid is not None and new_pid != app_pid, f"{app_pid} -> {new_pid}")
@@ -1057,12 +1073,14 @@ def cookie_quit_run(variant, report, quit=None, bystander=False, quit_label="--d
         report("after the relaunch the store still holds the cookie the page set just before the quit",
                facts["kept"], f"the server saw: {read.body.strip()[:200]!r}")
 
-        quit_line = re.compile(rf"Offstage\[{app_pid}:.*stores written before quit: (.*)$", re.MULTILINE)
-        found = []
-        wait_until(lambda: found.extend(quit_line.findall(app_log(start=log_start))) or found, timeout=20, interval=1)
+        # The 20 s allowance plus one slow `log show` (`app_log` allows each read 120 s): a slow read is waited for, as
+        # when the check read the log in line, and one still running after that is reported as such, not as a missing line.
+        log_reader.join(timeout=150)
         facts["quit_log"] = found[0] if found else None
+        still_reading = log_reader.is_alive() and not found
         report("the quit's log line says what it wrote", bool(found) and re.fullmatch(spec["quit_line"], found[0]) is not None,
-               f"expected /{spec['quit_line']}/, got {facts['quit_log']!r}")
+               "the log reading was still running after 150 s, so the line could not be checked" if still_reading
+               else f"expected /{spec['quit_line']}/, got {facts['quit_log']!r}")
         if sigterm:
             requests, lines = terminate_lines(app_pid, log_start)
             handled = [int(m[1]) for m in (SIGTERM_HANDLED.search(line) for line in lines) if m]

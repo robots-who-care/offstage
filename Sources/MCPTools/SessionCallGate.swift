@@ -11,6 +11,14 @@ public protocol SessionCallGate: Sendable {
     func admit(_ caller: CallerIdentity) async throws
     /// Offstage's lines for the caller's next reply, each given once.
     func takeNotices(for caller: CallerIdentity) async -> [String]
+    /// Offstage's lines the caller's next reply leads its detail lines with, each given once: what a restore of the
+    /// session's unloaded pages did not bring back (ofs-3jg.11). They come after the outcome line and the `pageChanged:` and
+    /// `input:` facts a reply has, before every other line of Offstage's.
+    func takeLeadingNotices(for caller: CallerIdentity) async -> [String]
+}
+
+extension SessionCallGate {
+    public func takeLeadingNotices(for caller: CallerIdentity) async -> [String] { [] }
 }
 
 /// A call the host refused before any tool ran; `ContractToolHandler` turns it into an error reply with this text.

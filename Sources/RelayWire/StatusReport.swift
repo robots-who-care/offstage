@@ -15,18 +15,23 @@ public struct StatusReport: Codable, Equatable, Sendable {
     /// The profile map (`profiles.json` in the state folder) as the app last read it; nil from an app that predates
     /// profile selection (ofs-5mq.1).
     public var profileMap: ProfileMapStatus?
+    /// Idle tier 2 across the app (ofs-3jg.8): the loaded-session cap and the restore times; nil from an app without it.
+    public var idleUnload: IdleUnloadStatus?
 
-    public init(app: AppStatus, connections: Int, refusals: Int, sessions: [SessionStatus], profileMap: ProfileMapStatus? = nil) {
+    public init(app: AppStatus, connections: Int, refusals: Int, sessions: [SessionStatus], profileMap: ProfileMapStatus? = nil,
+                idleUnload: IdleUnloadStatus? = nil) {
         self.app = app
         self.connections = connections
         self.refusals = refusals
         self.sessions = sessions
         self.profileMap = profileMap
+        self.idleUnload = idleUnload
     }
 
     private enum CodingKeys: String, CodingKey {
         case app, connections, refusals, sessions
         case profileMap = "profile_map"
+        case idleUnload = "idle_unload"
     }
 
     /// Encodes with sorted keys, for stdout and for tests.

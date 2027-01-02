@@ -86,8 +86,9 @@ public final class DispatchIdleWake: IdleWakeScheduling {
 ///   own), each once per idle period, in order; a session's tier actions run one at a time, and each runs only while the
 ///   period that reached it still runs (`TierHandler`'s `stillIdle`): a call that begins just after the wake, or while an
 ///   earlier tier's action runs, skips it. The registry acts on them
-///   (`SessionRegistry.startIdleClock`): tier 1 returns the session's live pages to hidden hosting (ofs-3jg.5); tiers 2 and
-///   3 are named hooks that only log until their tasks (ofs-3jg.8, ofs-3jg.10).
+///   (`SessionRegistry.startIdleClock`): tier 1 returns the session's live pages to hidden hosting (ofs-3jg.5), tier 2
+///   releases its views and records its tabs for a restore (ofs-3jg.8); tier 3 is a named hook that only logs until its task
+///   (ofs-3jg.10).
 /// - **One wake** for every session (`IdleWakeScheduling`), armed for the earliest tier due, and only once `start` ran: the
 ///   app's own launch starts it, so a report run arms nothing.
 /// - A session that ends is forgotten (`forget`), which cancels its clock; a session the registry no longer knows is dropped
@@ -375,6 +376,23 @@ public final class SessionIdleClock: Sendable {
             guard let entry = state.entries[claudeSessionID] else { return false }
             return !entry.isHeld && entry.idleSince == since
         }
+    }
+
+    /// When the session's current idle period began, while it is idle: nothing holds its clock (a call, a reveal, a question,
+    /// an open handoff). Nil while something holds it, before its first idle period, and for a session the clock does not
+    /// follow. The loaded-session cap picks the least recently used idle session by it (ofs-3jg.8).
+    public func idleSince(of claudeSessionID: String) -> Date? {
+        guard !handoffOpen(claudeSessionID) else { return nil }
+        return state.withLock { state in
+            guard let entry = state.entries[claudeSessionID], !entry.isHeld else { return nil }
+            return entry.idleSince
+        }
+    }
+
+    /// A check that the idle period that began at `since` still runs for the session, as a tier action's `stillIdle`: for an
+    /// action the clock did not start (the loaded-session cap's tier 2).
+    public func stillIdleCheck(for claudeSessionID: String, since: Date) -> @Sendable () -> Bool {
+        { [weak self] in self?.isStillIdle(claudeSessionID, since: since) == true }
     }
 
     /// Waits until every tier action started so far has finished: for tests.

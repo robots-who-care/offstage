@@ -13,6 +13,7 @@ public enum StatusRenderer {
             lines.append("Profile map: \(map.state)" + (map.state == ProfileMapStatus.loaded ? ", \(map.entries) usable entries" : ""))
             lines += map.problems.map { "  map problem: \($0)" }
         }
+        if let unload = report.idleUnload { lines += idleUnloadLines(of: unload) }
         for session in report.sessions { lines += sessionLines(of: session) }
         return lines.joined(separator: "\n")
     }
@@ -175,6 +176,7 @@ public enum StatusRenderer {
                 lines.append("    tab \(tab.tab) \(tab.from) -> \(tab.to) \(tab.method), " + (tab.willSuspend ? "will suspend" : "will not suspend"))
             }
         }
+        lines += idleTierTwoLines(of: idle)
         return lines
     }
 

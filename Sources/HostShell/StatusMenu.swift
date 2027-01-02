@@ -69,9 +69,9 @@ import SPIGuard
 /// gate arms at the switch, as after a swap, but counts the keys' highlights at once (the one they had just made too):
 /// only a click that did not move the pointer, on what the switch brought under it, is held back. The next opening
 /// draws the card again, unless it starts with standard rows: a menu opened with a key (Control-F8, or the status item
-/// under Full Keyboard Access; `openedByKey`), and a menu a notification's click opened with an answer highlighted
-/// (`startWithAnswerRows()`, ofs-4hx), whose text then keeps its least height so the first answer stays 130 points below
-/// the top, out of reach of a second click on the notification.
+/// under Full Keyboard Access; `openedByKey`). A menu a notification's click opened with an answer highlighted
+/// (`startFromNotification()`, ofs-4hx) draws the card, its text at its least height so the first answer stays 130
+/// points below the top, out of reach of a second click on the notification.
 ///
 /// **The full question (ofs-gft).** A card whose question is cut at its line limit shows a "?" in its corner and a Show
 /// Full Question… item after Deny; either asks for the question window (`onShowQuestion`) with what it shows
@@ -132,15 +132,15 @@ public final class StatusMenu {
         case drawn
         /// Standard rows: the menu was opened with a key, or opens again after an answer Return chose.
         case keys
-        /// Standard rows, the card's text at its least height: a notification's click opened the menu with an answer
-        /// highlighted.
+        /// Drawn, the card's text at its least height: a notification's click opened the menu with an answer highlighted.
+        /// The drawn card, not standard rows: it is the menu the person knows, and the keys still switch it to rows.
         case notification
     }
     /// How the items now in the menu started.
     private(set) var builtStart = AnswerStart.drawn
     /// Whether the drawn card's answers are standard rows now: it started so, or the keys switched them (ofs-a69).
     private(set) var cardAnswersAreRows = false
-    /// A notification's click asked for the next opening to start with standard rows (`startWithAnswerRows`).
+    /// A notification's click asked for the next opening to draw the card with its answers kept low (`startFromNotification`).
     private var notificationStart = false
     /// An answer chosen while the card's answers were standard rows closed the menu: it opens again with them.
     private var reopenWithRows = false
@@ -412,9 +412,9 @@ public final class StatusMenu {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    /// How the card's answers start in the opening now beginning: standard rows for a notification's click that asked for
-    /// them, for a reopen after an answer Return chose, and for a menu opened with a key or under Full Keyboard Access;
-    /// else drawn.
+    /// How the card's answers start in the opening now beginning: standard rows for a reopen after an answer Return chose
+    /// and for a menu opened with a key or under Full Keyboard Access; drawn with the text at its least height for a
+    /// notification's click that highlights an answer; else drawn.
     private func openingStart() -> AnswerStart {
         defer {
             notificationStart = false
@@ -427,14 +427,15 @@ public final class StatusMenu {
     }
 
     /// A notification's click is about to open the menu with one of the card's answers highlighted (ofs-4hx): that opening
-    /// starts with the card's answers as standard rows, so Return chooses the highlighted one, and the card's text at its
-    /// least height. Without the private highlighting (`highlightIsUsable`) nothing will be highlighted, and the card draws
-    /// as before. `cancelAnswerRowsStart` takes it back when the menu did not open.
-    func startWithAnswerRows() {
+    /// draws the card with its text at its least height, so the first answer stays out of reach of a second click. The
+    /// keys still switch the answers to standard rows (ofs-a69). Without the private highlighting (`highlightIsUsable`)
+    /// nothing will be highlighted, and the card draws as any other opening. `cancelNotificationStart` takes it back when
+    /// the menu did not open.
+    func startFromNotification() {
         notificationStart = highlightIsUsable()
     }
 
-    func cancelAnswerRowsStart() {
+    func cancelNotificationStart() {
         notificationStart = false
     }
 
@@ -810,11 +811,11 @@ public final class StatusMenu {
         if showQuestion != nil { handlers.showQuestion = { [weak self] id in self?.showFullQuestion(id) } }
         shownDrawing = chosenDrawing
         builtStart = start
-        cardAnswersAreRows = shownDrawing == .cards && start != .drawn
+        cardAnswersAreRows = shownDrawing == .cards && start == .keys
         layout = StatusMenuLayout(rows: rows, focus: focus)
         waitingSessions = layout.waitingSessions
         let style = SessionMenuStyle(drawing: shownDrawing, locale: locale, timeZone: timeZone, home: home, pointerGuard: pointerGuard,
-                                     localizer: localizer, paused: showsPaused, answersAsRows: start != .drawn,
+                                     localizer: localizer, paused: showsPaused, answersAsRows: start == .keys,
                                      keepsAnswersLow: start == .notification)
         builtHandlers = handlers
         builtStyle = style

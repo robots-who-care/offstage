@@ -92,6 +92,8 @@ extension SessionRegistry: TabManaging {
 
     private func tabEntries(for caller: CallerIdentity) async throws(SessionRegistryError) -> [TabEntry] {
         let claudeSessionID = try requireSessionID(of: caller)
+        // Idle tier 2 released its views (ofs-3jg.8): they open again first, so the list is the engine's (ofs-3jg.11).
+        if needsIdleRestore(claudeSessionID) { await restoreReleasedTabs(ofClaudeSession: claudeSessionID) }
         guard let session = ledger.record(for: claudeSessionID)?.engineSessionID else { return [] }
         let summaries: [TabSummary]
         do { summaries = try await engine.tabs(in: session) } catch { throw .engine(error) }

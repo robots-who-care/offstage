@@ -53,6 +53,7 @@ extension AttachmentLedger {
                 record.tabs = []
                 record.currentTab = nil
                 record.isPersistent = false
+                record.idleUnload = nil
                 record.notices.append(SessionRecord.carryOverNotice(tabCount: switched.tabCount))
                 state.sessions[claudeSessionID] = record
                 closed.append(switched)

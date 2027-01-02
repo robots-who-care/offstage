@@ -29,7 +29,8 @@ struct StatusReporter: Sendable {
         for record in snapshot.sessions { sessions.append(await status(of: record)) }
         return StatusReport(
             app: appStatus(includeWindows: includeWindows), connections: snapshot.liveConnections,
-            refusals: snapshot.refusals, sessions: sessions, profileMap: ledger.profiles.mapStatus())
+            refusals: snapshot.refusals, sessions: sessions, profileMap: ledger.profiles.mapStatus(),
+            idleUnload: registry?.idleUnloadStatus())
     }
 
     // MARK: Sessions

@@ -339,6 +339,8 @@ extension AppReveal {
         Seams(
             target: { registry.revealTarget(ofClaudeSession: $0) },
             reveal: { tab, onEnd, onWaiting throws(EngineError) in
+                // A session idle tier 2 unloaded opens its tabs again first (ofs-3jg.11).
+                await registry.restoreReleasedTabs(holding: tab)
                 let revealed = try await engine.reveal(tab, onEnd: onEnd, onWaiting: onWaiting)
                 return RevealedPages(session: revealed.session, tab: revealed.tab, content: revealed.content,
                                      contentSize: revealed.contentSize, address: revealed.address)

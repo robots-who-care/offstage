@@ -312,11 +312,11 @@ public final class StatusItemController {
             opened(false)
             return
         }
-        // A notification's click with a highlight: the card's answers start as standard rows, so Return chooses the
-        // highlighted one (ofs-a69, ofs-4hx), when the private highlighting can run.
-        if highlighting != nil { statusMenu.startWithAnswerRows() }
+        // A notification's click with a highlight: the card draws with its answers kept low, out of reach of a second
+        // click (ofs-4hx), when the private highlighting can run.
+        if highlighting != nil { statusMenu.startFromNotification() }
         let attempt = MenuOpenAttempt(opened: { [weak self] didOpen in
-            if !didOpen { self?.statusMenu.cancelAnswerRowsStart() }
+            if !didOpen { self?.statusMenu.cancelNotificationStart() }
             if let highlighting {
                 if didOpen { self?.highlightWhileTracking(highlighting) } else { self?.onHighlightResult?(highlighting, false) }
             }

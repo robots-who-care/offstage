@@ -68,10 +68,20 @@ struct DevIdleCommandTests {
         let routed = Routed()
         let target = commands(hooksAreEnabled: true, routed: routed)
         for command in ["dev-idle=", "dev-idle=3", "dev-idle=3:", "dev-idle=0:claude-1", "dev-idle=5,4:claude-1", "dev-idle=soon:claude-1",
-                        "dev-idle=86401:claude-1", "dev-idle=1,2,3,4:claude-1"] {
+                        "dev-idle=86401:claude-1", "dev-idle=1,2,3,4:claude-1", "dev-idle=cap=0:claude-1", "dev-idle=cap=101:claude-1",
+                        "dev-idle=cap=many:claude-1"] {
             #expect(target.answer(command: command)?.contains("dev-idle needs") == true, "\(command)")
         }
         #expect(routed.all.isEmpty)
+    }
+
+    @Test("dev-idle routes the loaded-session cap and its default (ofs-3jg.8)")
+    func routesCap() {
+        let routed = Routed()
+        let target = commands(hooksAreEnabled: true, routed: routed)
+        #expect(target.answer(command: "dev-idle=cap=2:claude-1")?.contains("\"idle\"") == true)
+        _ = target.answer(command: "dev-idle=cap=default:claude-1")
+        #expect(routed.all == ["cap(Optional(2)) claude-1", "cap(nil) claude-1"])
     }
 
     @Test("a failed request comes back as an error with the reason")

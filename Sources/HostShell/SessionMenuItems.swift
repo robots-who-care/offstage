@@ -35,7 +35,7 @@ struct SessionMenuStyle {
     /// under the text, and a separator sets Deny apart.
     var answersAsRows = false
     /// Whether the card's text keeps its least height (`StatusMenuCard.minimumTextHeight`) although it is drawn: its
-    /// answers start as standard rows where a notification's click opened the menu, so the first answer must start 130
+    /// answers start low where a notification's click opened the menu, so the first answer must start 130
     /// points or more below the menu's top.
     var keepsAnswersLow = false
 

@@ -4,7 +4,103 @@ import OffstageEngine
 /// A `BrowserEngine` with no browser that counts what the registry asks of it and lets a test
 /// inject page events. (`StubEngine` lives in the EngineSeamTests target, which this target
 /// cannot import; this one also reports creations and options, which the registry tests assert.)
-actor RecordingEngine: BrowserEngine, SessionDiagnosing, SessionHostingControl, SessionInputRouteControl {
+actor RecordingEngine: BrowserEngine, SessionDiagnosing, SessionHostingControl, SessionInputRouteControl, SessionIdleUnloading {
+    // MARK: Idle tier 2 (ofs-3jg.8, ofs-3jg.11)
+
+    /// The sessions idle tier 2 released, in order, and the tabs each restore reopened.
+    private(set) var releases: [SessionID] = []
+    private(set) var restores: [[TabID]] = []
+    /// The tabs restores were told a secret may be in the history of (`ReleasedTab.historyHoldsSecret`).
+    private(set) var restoredWithSecret: Set<TabID> = []
+    /// Tabs a release leaves loaded, with the reason; tabs a secret went into; tabs whose restore load fails.
+    private var keptAtRelease: [TabID: String] = [:]
+    private var secretTabs: Set<TabID> = []
+    private var failingRestores: Set<TabID> = []
+    /// Held before a restore reopens anything.
+    private var restoreDelay: Duration = .zero
+
+    /// Where a release stops until the test lets it go on (`pauseReleases`), for tests that race a call with it: before it
+    /// asks `stillIdle`, or after, before the views go (a call that comes then finds it running, as when the real engine has
+    /// released the views and ends their processes).
+    enum ReleasePause: Sendable { case beforeIdleCheck, afterIdleCheck }
+    private var releasePause: ReleasePause?
+    private var pausedRelease: CheckedContinuation<Void, Never>?
+    private var pauseWatchers: [CheckedContinuation<Void, Never>] = []
+
+    func keepAtRelease(_ tab: TabID, because reason: String) { keptAtRelease[tab] = reason }
+    func stopKeeping(_ tab: TabID) { keptAtRelease[tab] = nil }
+    /// A secret went into the tab. As in the real engine the mark belongs to the open tab: a restore opens a new one, whose
+    /// count starts at zero, and this engine (unlike WebKit's) does not take the restore's mark back, so a registry test sees
+    /// what the ledger alone keeps.
+    func markSecret(_ tab: TabID) { secretTabs.insert(tab) }
+    func failRestore(of tab: TabID) { failingRestores.insert(tab) }
+    func setRestoreDelay(_ delay: Duration) { restoreDelay = delay }
+
+    /// The next release stops at `point` until `resumeRelease`.
+    func pauseReleases(at point: ReleasePause) { releasePause = point }
+
+    /// Returns once a release is stopped at the point `pauseReleases` set.
+    func releasePaused() async {
+        if pausedRelease != nil { return }
+        await withCheckedContinuation { pauseWatchers.append($0) }
+    }
+
+    /// Lets the stopped release go on; later releases do not stop.
+    func resumeRelease() {
+        releasePause = nil
+        pausedRelease?.resume()
+        pausedRelease = nil
+    }
+
+    private func pause(at point: ReleasePause) async {
+        guard releasePause == point else { return }
+        await withCheckedContinuation { continuation in
+            pausedRelease = continuation
+            for watcher in pauseWatchers { watcher.resume() }
+            pauseWatchers = []
+        }
+    }
+
+    func releaseViewsWhenIdle(_ session: SessionID, stillIdle: @escaping @Sendable () -> Bool) async throws(EngineError) -> IdleRelease? {
+        guard tabsBySession[session] != nil else { throw .unknownSession(session) }
+        await pause(at: .beforeIdleCheck)
+        guard stillIdle() else { return nil }
+        await pause(at: .afterIdleCheck)
+        guard let tabs = tabsBySession[session] else { return nil }
+        releases.append(session)
+        var released: [ReleasedTab] = []
+        var kept: [KeptTab] = []
+        for (index, tab) in tabs.enumerated() {
+            if let reason = keptAtRelease[tab] {
+                kept.append(KeptTab(tab: tab, reason: reason))
+                continue
+            }
+            released.append(ReleasedTab(tab: tab, index: index, url: URL(string: "https://example.test/\(tab.rawValue)"),
+                                        title: "Title \(tab.rawValue)", history: Data("history-\(tab.rawValue)".utf8),
+                                        historyHoldsSecret: secretTabs.contains(tab)))
+        }
+        tabsBySession[session] = tabs.filter { keptAtRelease[$0] != nil }
+        return IdleRelease(released: released, kept: kept, releasedProcesses: released.map { _ in 0 }, elapsedMilliseconds: 1)
+    }
+
+    func restoreReleasedTabs(_ tabs: [ReleasedTab], in session: SessionID) async throws(EngineError) -> TabRestore {
+        guard tabsBySession[session] != nil else { throw .unknownSession(session) }
+        try? await Task.sleep(for: restoreDelay)
+        restores.append(tabs.map(\.tab))
+        var restored: [RestoredTab] = []
+        for tab in tabs.sorted(by: { $0.index < $1.index }) {
+            var open = tabsBySession[session] ?? []
+            open.insert(tab.tab, at: min(tab.index, open.count))
+            tabsBySession[session] = open
+            secretTabs.remove(tab.tab)
+            if tab.historyHoldsSecret { restoredWithSecret.insert(tab.tab) }
+            restored.append(failingRestores.contains(tab.tab)
+                ? RestoredTab(tab: tab.tab, outcome: .failed, url: nil, problem: "its page did not load (a network or load error)")
+                : RestoredTab(tab: tab.tab, outcome: .history, url: tab.url))
+        }
+        return TabRestore(tabs: restored, elapsedMilliseconds: 2)
+    }
+
     private var hostingModes: [SessionID: HostingMode] = [:]
     /// The input route pins the registry set, by session (ofs-5uz.3).
     private(set) var inputPins: [SessionID: InputRoutePin] = [:]

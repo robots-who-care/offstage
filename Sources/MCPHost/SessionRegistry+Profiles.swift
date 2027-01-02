@@ -26,4 +26,10 @@ extension SessionRegistry: SessionCallGate {
         guard let claudeSessionID = caller.claudeSessionID else { return [] }
         return ledger.takeNotices(for: claudeSessionID) + savedLoginsOfferNotices(for: claudeSessionID)
     }
+
+    /// The restore's note of what it could not bring back (ofs-3jg.11), once, at the head of the reply.
+    public nonisolated func takeLeadingNotices(for caller: CallerIdentity) async -> [String] {
+        guard let claudeSessionID = caller.claudeSessionID else { return [] }
+        return ledger.takeLeadingNotices(for: claudeSessionID)
+    }
 }

@@ -1063,6 +1063,15 @@ final class WebKitTab {
 
     private(set) var secretFills = SecretFillCounts()
 
+    /// Set when idle tier 2's restore opened the tab from a history state a secret may be in (ofs-3jg.11): the released tab
+    /// had run an action carrying a secret. The restored back and forward list is rebuilt from that state, so the mark stays
+    /// for the tab's life, through every later release and restore.
+    var restoredFromSecretHistory = false
+
+    /// Whether the tab's history state may hold a secret, so it is never written to disk: an action carrying a secret ran
+    /// in the tab, in this view or before a restore (`restoredFromSecretHistory`).
+    var historyMayHoldSecret: Bool { secretFills.started > 0 || restoredFromSecretHistory }
+
     /// Whether this page may still hold a secret an action filled (ofs-57v.5), for evaluate's refusal
     /// (`WebKitSession.filledFieldLock`): a secret fill is running; or one went into a field the private world could not
     /// register and the main frame has not committed another document since (or a history navigation brought that

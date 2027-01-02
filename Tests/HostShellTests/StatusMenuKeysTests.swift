@@ -299,22 +299,25 @@ struct StatusMenuReturnTests {
         #expect(rig.answerItems.allSatisfy { $0.view is QuestionCardAnswerView })
     }
 
-    @Test("a notification's click with a highlight starts with the card's answers as rows, the text at its least height; a menu that did not open takes it back")
+    @Test("a notification's click with a highlight draws the card with its text at its least height; the keys still switch to rows; a menu that did not open takes it back")
     func notificationStart() throws {
         let rig = KeysRig()
-        rig.menu.startWithAnswerRows()
+        rig.menu.startFromNotification()
         rig.menu.menuWillOpen()
-        #expect(rig.answerItems.allSatisfy { $0.view == nil }, "Return answers the highlighted answer")
+        #expect(rig.answerItems.allSatisfy { $0.view is QuestionCardAnswerView }, "a notification's click draws the card")
         let text = try #require(rig.textView)
         #expect(text.frame.height == StatusMenuCard.minimumTextHeight, "the first answer stays out of reach of a second click")
         #expect(StatusMenuCard.menuTopPadding + StatusMenuCard.sectionHeaderHeight + text.frame.height >= 130)
         #expect(rig.width == StatusMenuCard.menuWidth)
         let identifier = SessionMenuItems.approvalChoiceIdentifier(approvalID: 11, choice: .allowForSession)
-        #expect(rig.menu.highlightItem(identifier) { _, _ in true }, "the highlight finds the standard row")
+        #expect(rig.menu.highlightItem(identifier) { _, _ in true }, "the highlight finds the drawn answer")
+        let answer = try #require(rig.answerItems.first)
+        rig.keysHighlight(answer)
+        #expect(rig.answerItems.allSatisfy { $0.view == nil }, "the keys switch the answers to rows, so Return answers")
         rig.menu.menuDidClose()
         rig.flush()
-        rig.menu.startWithAnswerRows()
-        rig.menu.cancelAnswerRowsStart()
+        rig.menu.startFromNotification()
+        rig.menu.cancelNotificationStart()
         rig.menu.menuWillOpen()
         #expect(rig.answerItems.allSatisfy { $0.view is QuestionCardAnswerView }, "the person's own opening draws the card")
         #expect((rig.textView?.frame.height ?? 0) < StatusMenuCard.minimumTextHeight)
@@ -322,9 +325,10 @@ struct StatusMenuReturnTests {
         rig.menu.menuDidClose()
         rig.flush()
         rig.highlightIsUsable = false
-        rig.menu.startWithAnswerRows()
+        rig.menu.startFromNotification()
         rig.menu.menuWillOpen()
         #expect(rig.answerItems.allSatisfy { $0.view is QuestionCardAnswerView } && rig.cardSeparators == 0, "the card draws as before")
+        #expect((rig.textView?.frame.height ?? 0) < StatusMenuCard.minimumTextHeight)
     }
 
     @Test("the plain drawing is unchanged by the keys: its answers are standard rows already")

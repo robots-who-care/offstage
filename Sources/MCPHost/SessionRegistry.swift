@@ -62,6 +62,12 @@ public actor SessionRegistry {
     /// Each session's idle clock and its tiers (ofs-3jg.4, ofs-3jg.5; `SessionRegistry+Idle.swift`); nil runs none. The app's
     /// launch starts it (`startIdleClock`).
     public nonisolated let idle: SessionIdleClock?
+    /// Idle tier 2 across the app (ofs-3jg.8, `SessionRegistry+IdleUnload.swift`): the loaded-session cap, the restore times
+    /// and the session records on disk.
+    public nonisolated let idleUnloads = IdleUnloadBook()
+    /// Idle tier 2's releases and restores in flight, per Claude session: a call waits for them (`restoreReleasedTabs`).
+    var idleReleases: [String: Task<Bool, Never>] = [:]
+    var idleRestores: [String: Task<Void, Never>] = [:]
 
     var creations: [String: Task<SessionID, any Error>] = [:]
     private var eventTasks: [String: Task<Void, Never>] = [:]
@@ -136,8 +142,19 @@ public actor SessionRegistry {
     /// The engine session of the caller's Claude session, created on first use.
     public func engineSession(for caller: CallerIdentity) async throws(SessionRegistryError) -> SessionID {
         let claudeSessionID = try requireSessionID(of: caller)
-        if let existing = ledger.record(for: claudeSessionID)?.engineSessionID { return existing }
-        let profile = try chosenProfile(of: caller, claudeSessionID: claudeSessionID)
+        if let existing = ledger.record(for: claudeSessionID)?.engineSessionID {
+            // Idle tier 2 released its views (ofs-3jg.8): they open again before the call uses them (ofs-3jg.11).
+            guard needsIdleRestore(claudeSessionID) else { return existing }
+            await restoreReleasedTabs(ofClaudeSession: claudeSessionID)
+            if let current = ledger.record(for: claudeSessionID)?.engineSessionID { return current }
+        }
+        var profile = try chosenProfile(of: caller, claudeSessionID: claudeSessionID)
+        if creations[claudeSessionID] == nil {
+            // One more session is about to load pages: the loaded-session cap may release an idle one first.
+            await makeRoom(forLoading: claudeSessionID)
+            if let existing = ledger.record(for: claudeSessionID)?.engineSessionID { return existing }
+            profile = try chosenProfile(of: caller, claudeSessionID: claudeSessionID)
+        }
         let creation = creations[claudeSessionID] ?? startCreation(on: profile, claudeSessionID: claudeSessionID)
         do {
             return try await creation.value
@@ -265,6 +282,8 @@ public actor SessionRegistry {
         let removed = ledger.remove(claudeSessionID)
         // After the record goes, so a call that ends later finds the session gone and starts no clock for it.
         idle?.forget(claudeSessionID)
+        // Its record on disk goes too (ofs-3jg.8): nothing will restore it.
+        idleUnloads.records?.remove(claudeSessionID)
         guard let record = removed else { return }
         sessionEnded(claudeSessionID)
         if let session = record.engineSessionID { await engine.endSession(session) }
@@ -310,7 +329,8 @@ public actor SessionRegistry {
 
     /// Ends each detached session whose keep time has passed, through `end` (so its browser is unloaded and its spill folder
     /// pruned), except a session `isShown` says the person has open in a window: that one is left until it is hidden, and
-    /// the next pass ends it. A session that reattached since the list was made is left alone.
+    /// the next pass ends it. A session that reattached since the list was made is left alone. The session records of
+    /// sessions the app does not know are pruned too, once past their retention (`pruneUnknownSessionRecords`).
     public func sweepExpiredSessions(isShown: @Sendable (String) -> Bool = { _ in false }) async -> ExpirySweep {
         var ended: [String] = []
         var skipped = 0
@@ -322,6 +342,10 @@ public actor SessionRegistry {
             guard ledger.expiredSessionIDs(at: now()).contains(claudeSessionID) else { continue }
             await end(claudeSessionID: claudeSessionID)
             ended.append(claudeSessionID)
+        }
+        let pruned = pruneUnknownSessionRecords()
+        if pruned > 0 {
+            idle?.log("idle: pruned \(pruned) session record(s) of sessions from before this launch, past their keep time or a day old")
         }
         return ExpirySweep(ended: ended, skippedShown: skipped, kept: ledger.snapshot().sessions.filter { $0.state == .detached }.count)
     }

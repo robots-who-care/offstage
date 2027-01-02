@@ -3,8 +3,9 @@ import OffstageEngine
 import RelayWire
 
 // The idle tiers (ofs-3jg.4, ofs-3jg.5; docs/architecture.md, "Idle timer and tier 1"): the registry acts on what the idle
-// clock reaches. Tier 1 returns the session's live pages to hidden hosting; tiers 2 and 3 are named hooks that only log until
-// their tasks (ofs-3jg.8 releases the views, ofs-3jg.10 the store).
+// clock reaches. Tier 1 returns the session's live pages to hidden hosting; tier 2 records its tabs and releases its views
+// (ofs-3jg.8, `SessionRegistry+IdleUnload.swift`); tier 3 is a named hook that only logs until its task (ofs-3jg.10 releases
+// the store).
 
 extension SessionRegistry {
     /// Starts the idle clock, if the registry has one: from now on each session that reaches a tier gets its action. Only the
@@ -23,7 +24,7 @@ extension SessionRegistry {
                          stillIdle: @escaping @Sendable () -> Bool) async -> IdleTierOnePass? {
         switch tier {
         case .one: return await idleTierOne(claudeSessionID: claudeSessionID, idleFor: idleFor, stillIdle: stillIdle)
-        case .two: idleTierTwo(claudeSessionID: claudeSessionID, idleFor: idleFor)
+        case .two: await idleTierTwo(claudeSessionID: claudeSessionID, idleFor: idleFor, stillIdle: stillIdle)
         case .three: idleTierThree(claudeSessionID: claudeSessionID, idleFor: idleFor)
         }
         return nil
@@ -41,6 +42,14 @@ extension SessionRegistry {
     /// engine once its switch's turn comes, before any page is touched; when it says no, nothing moves, no pass is kept (nil)
     /// and the log says the tier was skipped. The call that began starts a new idle period, whose tier 1 comes in its turn.
     func idleTierOne(claudeSessionID: String, idleFor: Duration, stillIdle: @escaping @Sendable () -> Bool) async -> IdleTierOnePass? {
+        let pass = await idleTierOneSwitch(claudeSessionID: claudeSessionID, idleFor: idleFor, stillIdle: stillIdle)
+        // The session's record on disk follows its tabs at each tier 1 (ofs-3jg.8): addresses and titles, from the ledger.
+        if pass != nil, ledger.record(for: claudeSessionID)?.engineSessionID != nil { recordSession(claudeSessionID, tier: 1) }
+        return pass
+    }
+
+    private func idleTierOneSwitch(claudeSessionID: String, idleFor: Duration,
+                                   stillIdle: @escaping @Sendable () -> Bool) async -> IdleTierOnePass? {
         let at = ledger.now()
         guard let record = ledger.record(for: claudeSessionID), let session = record.engineSessionID, !record.tabs.isEmpty else {
             return IdleTierOnePass(at: at, idleFor: idleFor, reports: [])
@@ -86,32 +95,29 @@ extension SessionRegistry {
         return line
     }
 
-    /// Tier 2 (ofs-3jg.8 builds it: record the tabs, release the views, keep the store). Only logs for now.
-    func idleTierTwo(claudeSessionID: String, idleFor: Duration) {
-        idle?.log("idle: tier 2 after \(Int(IdleTimeouts.seconds(idleFor).rounded())) s: \(browserWords(of: claudeSessionID)); "
-            + "releasing the views is not built yet, so nothing changed")
-    }
-
     /// Tier 3 (ofs-3jg.10 builds it: release the store after a cookie flush). Only logs for now.
     func idleTierThree(claudeSessionID: String, idleFor: Duration) {
-        idle?.log("idle: tier 3 after \(Int(IdleTimeouts.seconds(idleFor).rounded())) s: \(browserWords(of: claudeSessionID)); "
+        idle?.log("idle: tier 3 after \(Int(IdleTimeouts.seconds(idleFor).rounded())) s: \(browserLabel(of: claudeSessionID)); "
             + "releasing the store is not built yet, so nothing changed")
-    }
-
-    private nonisolated func browserWords(of claudeSessionID: String) -> String {
-        ledger.record(for: claudeSessionID)?.engineSessionID.map { "browser \($0.rawValue)" } ?? "a session with no browser"
     }
 
     // MARK: Status and the dev hook
 
     /// The session's idle state for `status --json`; nil without an idle clock.
     nonisolated func idleStatus(ofClaudeSession claudeSessionID: String) -> SessionIdleStatus? {
-        idle?.status(of: claudeSessionID)
+        guard var status = idle?.status(of: claudeSessionID) else { return nil }
+        if let record = ledger.record(for: claudeSessionID) {
+            status.unloaded = record.isIdleUnloaded ? true : nil
+            status.lastTier2 = record.lastTierTwo.map(Self.tierTwoStatus)
+            status.lastRestore = record.lastRestore.map(Self.restoreStatus)
+        }
+        return status
     }
 
     /// The dev hook behind `offstage-mcp --dev-idle` (ofs-3jg.4): sets the session's own idle timeouts (a new idle period
-    /// begins now unless something holds its clock), puts the product's back, or only reads the state; returns the session's
-    /// idle state. Kept in memory only, and gone with the session.
+    /// begins now unless something holds its clock), puts the product's back, sets the app's loaded-session cap (ofs-3jg.8;
+    /// for every session, until `cap=default` or a quit), or only reads the state; returns the session's idle state. Kept in
+    /// memory only; the timeouts are gone with the session.
     public func applyIdleRequest(_ request: IdleDevRequest, ofClaudeSession claudeSessionID: String) throws(SessionRegistryError) -> SessionIdleStatus {
         guard ledger.record(for: claudeSessionID) != nil else { throw .unknownSession(claudeSessionID) }
         guard let idle else { throw .engine(.invalidRequest("this app runs no idle clock")) }
@@ -119,7 +125,10 @@ extension SessionRegistry {
         case .set(let timeouts): idle.setTimeouts(timeouts, for: claudeSessionID)
         case .standard: idle.setTimeouts(nil, for: claudeSessionID)
         case .status: break
+        case .cap(let cap):
+            idleUnloads.setCap(cap)
+            idle.log("idle: loaded-session cap set to \(idleUnloads.cap) (\(idleUnloads.capSource)) by the dev hook")
         }
-        return idle.status(of: claudeSessionID)
+        return idleStatus(ofClaudeSession: claudeSessionID) ?? idle.status(of: claudeSessionID)
     }
 }
