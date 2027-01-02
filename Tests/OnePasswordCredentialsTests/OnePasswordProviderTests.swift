@@ -1,6 +1,7 @@
 import Credentials
 import Foundation
 import OnePasswordBridge
+import Synchronization
 import Testing
 @testable import OnePasswordCredentials
 
@@ -617,6 +618,116 @@ struct OnePasswordProviderTests {
             == .notFound("the item's 1Password account is no longer listed in Offstage Settings > General > 1Password"))
         #expect(fixture.provider.state() == .ready)
         #expect(!fixture.events.all.joined(separator: "\n").contains("placeholder"), "accounts are logged by position only")
+    }
+
+    // MARK: Waits told to the calling task (ofs-ml8.7)
+
+    /// The spans one task hears through `ApprovalWaitReport`, in order: "began", then "ended <how>".
+    final class HeardSpans: Sendable {
+        private let lines = Mutex<[String]>([])
+        var all: [String] { lines.withLock { $0 } }
+        var observer: ApprovalWaitReport.Observer {
+            ApprovalWaitReport.Observer(began: { [self] in
+                record("began")
+                return { [self] end in record("ended \(end)") }
+            })
+        }
+
+        private func record(_ line: String) { lines.withLock { $0.append(line) } }
+
+        /// Runs `body` with this record as the task's observer.
+        func listening<Value: Sendable>(_ body: () async -> Value) async -> Value {
+            await ApprovalWaitReport.$observer.withValue(observer) { await body() }
+        }
+    }
+
+    @Test("a call hears its own wait on a creation, started or joined, and how it ended; a state read and an unbound call hear nothing")
+    func creationWaitsTold() async throws {
+        let fixture = Fixture()
+        let gate = Gate()
+        fixture.bridge.script(create: .block(gate, then: .success(7)))
+        let first = HeardSpans(), joined = HeardSpans()
+        let starter = Task { await first.listening { await outcome { try await fixture.provider.resolve(passwordRequest) } } }
+        #expect(await gate.waitUntilEntered())
+        let joiner = Task { await joined.listening { await outcome { try await fixture.provider.resolve(passwordRequest) } } }
+        let unbound = Task { await outcome { try await fixture.provider.resolve(passwordRequest) } }
+        #expect(await eventually { joined.all == ["began"] }, "\(joined.all)")
+        #expect(first.all == ["began"])
+        _ = fixture.provider.state()
+        gate.open()
+        #expect(await starter.value.value != nil)
+        #expect(await joiner.value.value != nil)
+        #expect(await unbound.value.value != nil)
+        #expect(first.all == ["began", "ended answered"])
+        #expect(joined.all == ["began", "ended answered"])
+
+        // Approved and in use: the next call waits on nobody.
+        let later = HeardSpans()
+        _ = await later.listening { await outcome { try await fixture.provider.resolve(passwordRequest) } }
+        #expect(later.all.isEmpty, "\(later.all)")
+    }
+
+    @Test("a creation that times out, or that 1Password refuses, ends the call's wait timed out or refused")
+    func creationWaitEnds() async {
+        let fixture = Fixture()
+        let gate = Gate()
+        fixture.bridge.script(create: .block(gate, then: .success(3)))
+        let heard = HeardSpans()
+        let task = Task { await heard.listening { await outcome { try await fixture.provider.resolve(passwordRequest) } } }
+        #expect(await gate.waitUntilEntered())
+        #expect(await fixture.clock.waitForSleeper(dueIn: .seconds(60)))
+        fixture.clock.advance(by: .seconds(60))
+        #expect(await task.value.failure == .approvalRequired("approve Offstage in 1Password"))
+        #expect(heard.all == ["began", "ended timedOut"])
+        gate.open()
+
+        let refusing = Fixture()
+        refusing.bridge.script(create: .answer(.failure(BridgeFailure(code: "needs-approval", message: "Denied authorization for SDK client"))))
+        let denied = HeardSpans()
+        #expect(await denied.listening { await outcome { try await refusing.provider.resolve(passwordRequest) } }.failure
+            == .approvalRequired("approve Offstage in 1Password"))
+        #expect(denied.all == ["began", "ended refused"])
+    }
+
+    @Test("a call on a ready account waits on nobody while another listed account has no approval yet and the state says needs approval")
+    func secondUnusedAccount() async throws {
+        let fixture = Fixture(config: Fixture.accountsConfig([(placeholderAccount, nil), (secondPlaceholderAccount, nil)]))
+        _ = try await fixture.provider.resolve(passwordRequest)
+        #expect(fixture.provider.state().name == "needs_approval", "account 2 has no approval yet: \(fixture.provider.state())")
+        let heard = HeardSpans()
+        let secret = await heard.listening { await outcome { try await fixture.provider.resolve(passwordRequest) } }
+        #expect(secret.value?.revealedString() == "fixture-password-1")
+        #expect(heard.all.isEmpty, "\(heard.all)")
+        #expect(fixture.bridge.createdAccounts == [placeholderAccount], "the second account was never asked")
+    }
+
+    @Test("a read on a client idle 9 minutes may be re-authorized, so it is told as a possible wait; under 9 minutes it is not")
+    func idleReadWaitsTold() async throws {
+        let fixture = Fixture()
+        _ = try await fixture.provider.resolve(passwordRequest)
+        fixture.clock.advance(by: .seconds(8 * 60))
+        let fresh = HeardSpans()
+        _ = await fresh.listening { await outcome { try await fixture.provider.resolve(passwordRequest) } }
+        #expect(fresh.all.isEmpty, "used 8 minutes ago: \(fresh.all)")
+
+        fixture.clock.advance(by: .seconds(9 * 60))
+        #expect(fixture.provider.state() == .needsApproval("unused for 9 minutes; 1Password asks again after 10 idle minutes"))
+        let idle = HeardSpans()
+        _ = await idle.listening { await outcome { try await fixture.provider.resolve(passwordRequest) } }
+        // Answered at once: the call's record holds it to a grace before it counts as a wait for the person.
+        #expect(idle.all == ["began", "ended answered"], "\(idle.all)")
+
+        fixture.clock.advance(by: .seconds(9 * 60))
+        let gate = Gate()
+        fixture.bridge.script(password: .block(gate, then: .success(ItemSecret(websites: [], value: SecretValue("x")))))
+        let stuck = HeardSpans()
+        let task = Task { await stuck.listening { await outcome { try await fixture.provider.resolve(passwordRequest) } } }
+        #expect(await gate.waitUntilEntered())
+        #expect(await fixture.clock.waitForSleeper(dueIn: .seconds(60)))
+        fixture.clock.advance(by: .seconds(60))
+        #expect(await task.value.failure == .approvalRequired("approve Offstage in 1Password"))
+        #expect(stuck.all == ["began", "ended timedOut"])
+        gate.open()
     }
 
     // MARK: Status

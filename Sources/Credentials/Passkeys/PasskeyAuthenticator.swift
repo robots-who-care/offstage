@@ -154,8 +154,8 @@ public struct PasskeyAssertion: Equatable, Sendable {
 /// - **Sign count** starts at 0 and the store advances it by one per signature.
 /// - **Choice.** A sign-in with several matching passkeys uses the most recently used one.
 /// - **A security key** (`authenticatorAttachment` `cross-platform`) is refused with `NotAllowedError`: there is none.
-/// - **A locked Mac** (ofs-ub8): a store that refuses because the Mac is locked (`PasskeyStoreError.locked`) gives the page
-///   `NotAllowedError` with `lockedMessage`, the observer `locked`, and the log the store's line ("the Mac is locked;
+/// - **A locked Mac** (ofs-ub8): a store that refuses because the Mac is locked (`PasskeyStoreError.locked`) gives the authenticator's caller
+///   `NotAllowedError` with `lockedMessage` (the bridge shows the page only WebKit's generic text), the observer `locked`, and the log the store's line ("the Mac is locked;
 ///   Offstage's passkeys sign only while it is unlocked"). Any other store failure is logged with its reason, which
 ///   names no site and no key material, and after approval the observer hears `failed`.
 public struct PasskeyAuthenticator: Sendable {
@@ -167,8 +167,10 @@ public struct PasskeyAuthenticator: Sendable {
     /// as browsers bound it.
     public static let defaultTimeout: Duration = .seconds(300)
     public static let timeoutRange: ClosedRange<Duration> = .seconds(15) ... .seconds(600)
-    /// What the page's `NotAllowedError` says when the store refused because the Mac is locked.
+    /// What the error says (the agent's reply and the log, never the page) when the store refused because the Mac is locked.
     public static let lockedMessage = "The Mac is locked; Offstage's passkeys sign only while it is unlocked."
+    /// What the error says when the page asked for a security key (`authenticatorAttachment` `cross-platform`).
+    public static let noSecurityKeyMessage = "Offstage has no security key; it creates platform passkeys only."
 
     public let store: any PasskeyKeyStore
     public let approval: any PasskeyApproving
@@ -199,7 +201,7 @@ public struct PasskeyAuthenticator: Sendable {
             throw .notSupported("Offstage's passkeys use ES256 (COSE -7) only, which pubKeyCredParams does not include.")
         }
         guard options.authenticatorAttachment != "cross-platform" else {
-            throw .notAllowed("Offstage has no security key; it creates platform passkeys only.")
+            throw .notAllowed(Self.noSecurityKeyMessage)
         }
         let request = PasskeyApprovalRequest(action: .create(options.account), relyingPartyID: relyingPartyID, caller: caller)
         try await requireApproval(request, timeoutMilliseconds: options.timeoutMilliseconds, observer: observer)

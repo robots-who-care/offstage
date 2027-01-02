@@ -312,6 +312,61 @@ struct HostingSwitchTests {
         await rig.stop()
     }
 
+    /// A page that counts as it loads: one GET of itself and one tagged fetch per load, a random id for its document, and
+    /// animation frames that each hold the main thread for 40 ms once it renders, so in place it paints well below the live
+    /// bar (55 fps), as every page did in the app while the Mac's display was idle (about 30 fps, ofs-fyc).
+    static let slowFramesPage = "hosting-switch-slow-frames.html"
+    static let slowFramesHTML = """
+        <!doctype html><meta charset="utf-8"><title>Slow frames</title><p>Slow frames</p>
+        <script>
+        window.__documentID = String(Math.random());
+        fetch('/api/delay?ms=0&tag=fx-slow-frames-load');
+        const frame = () => { const until = performance.now() + 40; while (performance.now() < until) {} requestAnimationFrame(frame); };
+        requestAnimationFrame(frame);
+        </script>
+        """
+
+    @Test("a switch to live never loads the page again (ofs-fyc): a page that paints below the live bar in place stays live in place, with the probe's reading, its document and its requests as they were",
+          .runLimit(.minutes(1)), .runsAlone)
+    func liveSwitchNeverReloads() async throws {
+        FixtureServer.inlinePages.withLock { $0[Self.slowFramesPage] = Self.slowFramesHTML }
+        let rig = try await rig("live-never-reloads")
+        _ = try await rig.engine.navigate(rig.tab, to: .url(rig.server.url(Self.slowFramesPage)), timeout: .seconds(30))
+        let load = "/api/delay?ms=0&tag=fx-slow-frames-load"
+        let loaded = ContinuousClock.now + .seconds(5)
+        while rig.served(load) < 1, ContinuousClock.now < loaded { try await Task.sleep(for: .milliseconds(50)) }
+        let hiddenView = ObjectIdentifier(rig.view)
+        let document = try await rig.script("return window.__documentID") as? String
+        #expect(document != nil)
+
+        // The session-level switch, as the app's `dev-hosting live` hook makes it; a tab-level switch runs the same `makeLive`.
+        let live = try only(try await rig.engine.switchHosting(.live, ofSession: rig.session, liveTab: rig.tab))
+        #expect(live.to == .live && live.method == .inPlace, "\(live)")
+        #expect(live.visibility == "visible" && (live.framesPerSecond ?? 99) < RenderingProbe.minimumFramesPerSecond,
+                "the probe read below the bar, so the path that replaced a view is the one tested: \(live)")
+        #expect(live.reason?.contains("kept in place") == true, "\(live)")
+        #expect(live.restoreNavigations == nil, "\(live)")
+        #expect(ObjectIdentifier(rig.view) == hiddenView, "the same view went live")
+        #expect(try await rig.engine.hostingMode(ofTab: rig.tab) == .live)
+
+        // One load: the server saw the page and its fetch once, the document is the one from before, and the request log
+        // holds one tagged fetch, from the document the tab shows now.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(rig.served("/\(Self.slowFramesPage)") == 1, "\(rig.requests(since: 0))")
+        #expect(rig.served(load) == 1, "\(rig.requests(since: 0))")
+        #expect(try await rig.script("return window.__documentID") as? String == document, "the page's document and state are the same")
+        let log = try await rig.engine.requestLog(in: rig.tab, timeout: .seconds(10))
+        let fetches = log.requests.filter { $0.url.query?.contains("tag=fx-slow-frames-load") == true }
+        #expect(fetches.count == 1 && fetches.first?.document != nil && fetches.first?.document == log.currentDocument,
+                "\(log.requests.map { "#\($0.id) d\($0.document.map(String.init) ?? "?") \($0.url.absoluteString)" }), current d\(log.currentDocument.map(String.init) ?? "?")")
+        print("""
+            HOSTING-SWITCH-MEASURE slow-frames-to-live method=\(live.method.rawValue) visibility=\(live.visibility ?? "?") \
+            fps=\(String(format: "%.1f", live.framesPerSecond ?? 0)) switch-ms=\(Int(live.elapsedMilliseconds)) note=\(live.reason ?? "-")
+            """)
+        rig.checkUnseen("live")
+        await rig.stop()
+    }
+
     // MARK: Input
 
     @Test("input after the switches: NSEvent on the live tab, refs from before the replacement stale, SPI on the replaced hidden view",

@@ -53,7 +53,7 @@ struct SessionApprovalMenuTests {
         #expect(items.map(\.tag) == [SessionMenuItems.waitingHeaderTag, SessionMenuItems.questionTextTag, SessionMenuItems.approvalItemTag, SessionMenuItems.approvalItemTag,
                                       0, 0, SessionMenuItems.sessionRowTag, SessionMenuItems.sessionRowTag])
         #expect(items[0].isSectionHeader && items[5].isSectionHeader)
-        #expect(items[6].subtitle == MenuText.middleCut("Needs you · \(Self.question.prompt)", limit: MenuText.subtitleBudget))
+        #expect(items[6].subtitle == SessionMenuItems.rowSubtitle("Needs you · \(Self.question.prompt)"))
         #expect(items[6].accessibilityLabel() == "shop, Needs you · \(Self.question.prompt)", "VoiceOver reads the line whole")
         #expect(items[6].accessibilityValue() as? String == SessionMenuItems.waitingValue)
         let prompt = items[1]

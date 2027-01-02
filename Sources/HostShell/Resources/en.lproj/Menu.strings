@@ -172,3 +172,37 @@
 "menu.voiceOver.nothingWaiting" = "Nothing else is waiting for you.";
 /* Announced by VoiceOver when a press came just as the menu changed under it, so it was ignored. */
 "menu.voiceOver.ignored" = "Nothing was chosen. The menu had just changed.";
+
+/* A session's row line while the person holds its web page in a window and the AI agent has not tried to act on it since. */
+"menu.row.held" = "You hold this page";
+
+/* Item after a question's answers when the question is too long for the menu: opens a window with the whole question. The ellipsis says a window opens. */
+"menu.card.fullQuestion" = "Show Full Question…";
+/* Tooltip of the question mark button in the corner of a question that is too long for the menu, and of Show Full Question…. */
+"menu.card.fullQuestion.toolTip" = "Show the full question in a window";
+/* Title of the window that shows a whole question an AI agent asks. %@ is the session's name. */
+"menu.questionWindow.title" = "Question from %@";
+/* Label in the question window before the address of the website the question is about. */
+"menu.questionWindow.site" = "Site";
+/* Shown before a website's address in the question window when its connection is not secure (not HTTPS). */
+"menu.questionWindow.notSecure" = "Not Secure";
+/* Label in the question window before the name of the session that asks. */
+"menu.questionWindow.session" = "Session";
+/* The session's name in the question window, in quotes because the AI agent chose it. %@ is the name. */
+"menu.questionWindow.sessionName" = "“%@”";
+/* The session's name in the question window, then a gray note saying the AI agent chose it. %1$@ is the quoted name, %2$@ the note. */
+"menu.questionWindow.sessionAndNote" = "%1$@ %2$@";
+/* Gray note after a session's name in the question window: the AI agent chose the name, so it may not be accurate. */
+"menu.questionWindow.namedByAgent" = "named by the agent";
+/* Label in the question window before the project folder of the session that asks. */
+"menu.questionWindow.folder" = "Folder";
+/* Label in the question window before the name of the profile (a set of saved logins) the session uses. */
+"menu.questionWindow.profile" = "Profile";
+/* VoiceOver label of the website's address in the question window, over a secure connection. %@ is the host name. */
+"menu.questionWindow.site.secure" = "Site: %@, secure connection";
+/* VoiceOver label of the website's address in the question window, over a connection that is not secure. %@ is the host name. */
+"menu.questionWindow.site.notSecure" = "Site: %@, not secure";
+/* VoiceOver label of the session's name in the question window: the AI agent chose it. %@ is the name. */
+"menu.questionWindow.session.accessibility" = "Session: %@, named by the agent";
+/* Under "This question ended" in the question window: its answers no longer do anything. */
+"menu.questionWindow.endedDetail" = "It was answered elsewhere, timed out or its session ended. Its answers are off.";

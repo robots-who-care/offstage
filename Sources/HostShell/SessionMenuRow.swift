@@ -78,12 +78,15 @@ public struct SessionApprovalRow: Sendable, Equatable {
     public enum AnswerSource: Sendable, Equatable {
         case statusMenu
         case notification
+        /// The question window the person opened from the card's "?" or Show Full Question… (ofs-gft).
+        case questionWindow
 
-        /// How the record of the answer names it: "the status menu", "a notification".
+        /// How the record of the answer names it: "the status menu", "a notification", "the question window".
         public var phrase: String {
             switch self {
             case .statusMenu: "the status menu" // l10n-ok: the app's record of the answer
             case .notification: "a notification" // l10n-ok: the app's record of the answer
+            case .questionWindow: "the question window" // l10n-ok: the app's record of the answer
             }
         }
     }
@@ -103,9 +106,13 @@ public struct SessionApprovalRow: Sendable, Equatable {
     /// When the waiting calls give up: the card's "answer by" time, and the order of the questions (the one due soonest
     /// is the menu's card). Nil when unknown.
     public var deadline: Date?
+    /// The address of the site the question is about (a login's frame, a passkey's site: scheme, host and port), which
+    /// the question window shows with its lock or "Not Secure" (ofs-gft); nil when unknown.
+    public var address: URL?
 
     public init(id: Int, prompt: String, detail: String? = nil, choices: [Choice] = [.allowForSession, .deny],
-                frameLine: String? = nil, deadline: Date? = nil) {
+                frameLine: String? = nil, deadline: Date? = nil, address: URL? = nil) {
+        self.address = address
         self.id = id
         self.prompt = prompt
         self.detail = detail
@@ -205,6 +212,24 @@ public struct SessionProfileLogins: Sendable, Equatable {
     }
 }
 
+/// The person holds the session's page in its window (ofs-ml8.4, the human lease): since when, and how often the agent
+/// tried to act on it since (each try refused as "human active"). The row says so: "You hold this page · the agent tried
+/// 3 times".
+public struct SessionHeldPage: Sendable, Equatable {
+    public var since: Date
+    /// The agent's actions refused while the person holds the page.
+    public var agentTries: Int
+    public var firstTry: Date?
+    public var lastTry: Date?
+
+    public init(since: Date, agentTries: Int = 0, firstTry: Date? = nil, lastTry: Date? = nil) {
+        self.since = since
+        self.agentTries = agentTries
+        self.firstTry = firstTry
+        self.lastTry = lastTry
+    }
+}
+
 /// The facts of one session that the menu row is made from.
 public struct SessionMenuFacts: Sendable, Equatable {
     public var claudeSessionID: String
@@ -233,14 +258,17 @@ public struct SessionMenuFacts: Sendable, Equatable {
     public var revealNote: SessionRevealNote?
     /// A call of the session waiting for the person to take the page over (`request_human`); nil when none waits.
     public var handoff: SessionHandoffRow?
+    /// The person holds the session's page in its window (ofs-ml8.4); nil when they do not.
+    public var heldPage: SessionHeldPage?
 
     public init(
         claudeSessionID: String, sessionName: String? = nil, projectFolder: String, profile: String, tabTitle: String? = nil,
         isDetached: Bool = false, keepUntil: Date? = nil, callsWorking: Int = 0, callsWaitingForHuman: Int = 0,
         isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false, isReadOnly: Bool = false,
         approvals: [SessionApprovalRow] = [], profileLogins: SessionProfileLogins? = nil,
-        revealNote: SessionRevealNote? = nil, handoff: SessionHandoffRow? = nil
+        revealNote: SessionRevealNote? = nil, handoff: SessionHandoffRow? = nil, heldPage: SessionHeldPage? = nil
     ) {
+        self.heldPage = heldPage
         self.revealNote = revealNote
         self.profileLogins = profileLogins
         self.isReadOnly = isReadOnly
@@ -288,6 +316,10 @@ public struct SessionMenuRow: Sendable, Equatable {
     /// Whether the session is read-only (ofs-5uz.32). The subtitle then starts with `readOnlyLabel`, and the row's submenu
     /// has the person's control to turn it off (`SessionMenuItems`).
     public let isReadOnly: Bool
+    /// The session's project folder and its profile's name as a person reads it (`shownProfile`), for the question window
+    /// (ofs-gft); nil for a row made without them.
+    public let projectFolder: String?
+    public let profile: String?
 
     /// The menu line's word for a read-only session.
     public static var readOnlyLabel: String { MenuStrings().readOnly }
@@ -314,6 +346,8 @@ public struct SessionMenuRow: Sendable, Equatable {
     public let keptUntil: String?
     /// A call waiting for the person to take the page over; nil when none waits. A detached session has none.
     public internal(set) var handoff: SessionHandoffRow?
+    /// The person holds the session's page in its window (ofs-ml8.4); nil when they do not. A detached session has none.
+    public let heldPage: SessionHeldPage?
 
     /// What VoiceOver reads for the row: its title and the line beneath it, uncut.
     public var accessibilityLabel: String { accessibilityLabel(MenuStrings()) }
@@ -328,7 +362,10 @@ public struct SessionMenuRow: Sendable, Equatable {
                 canReveal: Bool = false, isRevealed: Bool = false, isReadOnly: Bool = false, approvals: [SessionApprovalRow] = [],
                 profileLogins: SessionProfileLogins? = nil, revealNote: SessionRevealNote? = nil,
                 isNamed: Bool = true, tabTitle: String? = nil, keptUntil: String? = nil,
-                handoff: SessionHandoffRow? = nil) {
+                handoff: SessionHandoffRow? = nil, heldPage: SessionHeldPage? = nil, projectFolder: String? = nil, profile: String? = nil) {
+        self.projectFolder = projectFolder
+        self.profile = profile
+        self.heldPage = heldPage
         self.revealNote = revealNote
         self.profileLogins = profileLogins
         self.isReadOnly = isReadOnly
@@ -353,6 +390,8 @@ public struct SessionMenuRow: Sendable, Equatable {
     ) {
         let shortID = String(facts.claudeSessionID.prefix(Self.shortIDLength))
         let folder = facts.projectFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        projectFolder = facts.projectFolder
+        profile = Self.shownProfile(facts.profile)
         toolTip = [facts.projectFolder, shortID, Self.shownProfile(facts.profile)].joined(separator: " · ") // l10n-ok: names, no words
         if let name = facts.sessionName, !name.isEmpty {
             title = name
@@ -369,6 +408,7 @@ public struct SessionMenuRow: Sendable, Equatable {
         isReadOnly = facts.isReadOnly
         approvals = facts.isDetached ? [] : facts.approvals
         handoff = facts.isDetached ? nil : facts.handoff
+        heldPage = facts.isDetached ? nil : facts.heldPage
         profileLogins = facts.profileLogins
         tabTitle = facts.tabTitle.flatMap { $0.isEmpty ? nil : $0 }
         keptUntil = facts.isDetached
@@ -404,14 +444,16 @@ public struct SessionMenuRow: Sendable, Equatable {
     }
 
     /// The line the menu shows beneath the title: "State · tab title", or "Needs you · <question>" for a waiting
-    /// session, "Claude session ended · kept until <time>" for a detached one, or a reveal's note. The state is also a word,
-    /// never a color or an icon alone.
+    /// session, "Claude session ended · kept until <time>" for a detached one, a reveal's note, or, while the person holds
+    /// the session's page and nothing waits on them, "You hold this page · the agent tried 3 times" (ofs-ml8.4). The state
+    /// is also a word, never a color or an icon alone.
     public var menuSubtitle: String? { menuSubtitle(MenuStrings()) }
 
     /// `menuSubtitle` in the tables `strings` reads: its parts side by side through `MenuStrings.join`.
     func menuSubtitle(_ strings: MenuStrings) -> String? {
         if let revealNote { return revealNote.text(strings) }
         if badge == .detached { return keptUntil.map(strings.endedKeptUntil) ?? strings.ended }
+        if badge != .needsYou, let heldPage { return strings.heldPage(agentTries: heldPage.agentTries) }
         var parts = [stateWord(strings)]
         var detail = tabTitle
         if badge == .needsYou {

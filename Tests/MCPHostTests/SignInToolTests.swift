@@ -41,6 +41,10 @@ struct SignInToolTests {
             var unanswered: [UnansweredAccount] = []
             var searchError: CredentialError?
             var resolveError: CredentialError?
+            var approvalWait: Duration?
+            var approvalError: CredentialError?
+            var approvalEnd: ApprovalWaitReport.End = .answered
+            var reportedState: CredentialProviderState = .ready
             var searches = 0
             var resolved: [SecretField] = []
         }
@@ -53,11 +57,19 @@ struct SignInToolTests {
         func setUnanswered(_ accounts: [UnansweredAccount]) { store.withLock { $0.unanswered = accounts } }
         func failSearch(_ error: CredentialError?) { store.withLock { $0.searchError = error } }
         func failResolve(_ error: CredentialError?) { store.withLock { $0.resolveError = error } }
+        /// A pending approval (ofs-ml8.7): the next resolve reports a wait on the person to the calling task for `wait`, as the
+        /// app's provider does, then answers, or throws `error`; the wait ends `end` (by default answered, or timed out
+        /// with an error).
+        func pendApproval(for wait: Duration?, then error: CredentialError? = nil, end: ApprovalWaitReport.End? = nil) {
+            store.withLock { $0.approvalWait = wait; $0.approvalError = error; $0.approvalEnd = end ?? (error == nil ? .answered : .timedOut) }
+        }
+        /// What `state()` reads, whatever the calls do (another account's state, say).
+        func report(_ state: CredentialProviderState) { store.withLock { $0.reportedState = state } }
         var searches: Int { store.withLock { $0.searches } }
         /// The fields a value was resolved for, in order.
         var resolved: [SecretField] { store.withLock { $0.resolved } }
 
-        func state() -> CredentialProviderState { .ready }
+        func state() -> CredentialProviderState { store.withLock { $0.reportedState } }
 
         func candidates(for origin: CredentialOrigin) async throws(CredentialError) -> [CredentialCandidate] {
             try await searchCandidates(for: origin).candidates
@@ -79,6 +91,15 @@ struct SignInToolTests {
         func resolve(_ request: SecretRequest) async throws(CredentialError) -> SecretValue {
             let (items, error) = store.withLock { ($0.items, $0.resolveError) }
             if let error { throw error }
+            // One wait: once it is over, the next call finds the approval given.
+            let (wait, failure, end) = store.withLock { state in
+                defer { state.approvalWait = nil }
+                return (state.approvalWait, state.approvalError, state.approvalEnd)
+            }
+            if let wait {
+                await ApprovalWaitReport.span({ try? await Task.sleep(for: wait) }, end: { end })
+                if let failure { throw failure }
+            }
             guard let item = items.first(where: { $0.id == request.item.rawValue }) else { throw .notFound("no such item") }
             guard item.origins.contains(request.origin) else { throw .originMismatch(origin: request.origin, itemWebsites: item.websites) }
             let value: String
@@ -478,6 +499,73 @@ struct SignInToolTests {
         #expect(!reply.isError && reply.outcome.hasPrefix("Filled the password of the saved login \"Login A\" and pressed Enter in the password field"), "\(reply)")
         #expect(reply.details.contains("username: the saved login has no username, so the username field was left as it was"))
         #expect(rig.provider.resolved == [.password])
+    }
+
+    // MARK: A pending approval (ofs-ml8.7)
+
+    /// The call's needs-you marks (`HumanWait`), in order, as the connection would set them.
+    final class Marks: Sendable {
+        private let values = Mutex<[Bool]>([])
+        func record(_ waiting: Bool) { values.withLock { $0.append(waiting) } }
+        var all: [Bool] { values.withLock { $0 } }
+    }
+
+    private func marked(_ body: () async throws -> ToolReply) async throws -> (ToolReply, [Bool]) {
+        let marks = Marks()
+        let reply = try await HumanWait.$mark.withValue({ marks.record($0) }) { try await body() }
+        return (reply, marks.all)
+    }
+
+    @Test("a fill that waits for the person's approval in the password manager is marked needs you meanwhile, fills once it comes, and the reply says it waited")
+    func approvalPendingThenApproved() async throws {
+        let (rig, _) = try await rig([Self.item("stand-in/a", title: "Login A")])
+        rig.provider.pendApproval(for: .milliseconds(1_300))
+        await rig.engine.script([PageEngine.ScriptedAction(result: .success(Self.pressed()), load: next.url)])
+        let (reply, marks) = try await marked { try await rig.call(["item": "stand-in/a"]) }
+        #expect(!reply.isError, "\(reply)")
+        #expect(reply.details.contains { $0.hasPrefix("approval: waited ") && $0.hasSuffix("to approve Offstage in the password manager; approved") },
+                "\(reply.details)")
+        #expect(marks == [true, false], "needs you while the approval was pending, then working again: \(marks)")
+        #expect(rig.provider.resolved.contains(.password))
+    }
+
+    @Test("a fill whose approval never comes says approval timed out, and that it was waiting for the person")
+    func approvalPendingTimesOut() async throws {
+        let (rig, _) = try await rig([Self.item("stand-in/a", title: "Login A")])
+        rig.provider.pendApproval(for: .milliseconds(500), then: .approvalRequired("approve Offstage in 1Password"))
+        let reply = try await rig.call(["item": "stand-in/a"])
+        #expect(reply.isError && reply.outcome.hasPrefix("approval_required: approval timed out; approve Offstage in 1Password"), "\(reply)")
+        #expect(reply.details.contains { $0.hasPrefix("approval: waiting for the person to approve Offstage") }, "\(reply.details)")
+        #expect(!rig.provider.resolved.contains(.password))
+    }
+
+    @Test("a refused approval keeps the password manager's words, not \"approval timed out\", and says it was not approved")
+    func approvalRefused() async throws {
+        let (rig, _) = try await rig([Self.item("stand-in/a", title: "Login A")])
+        rig.provider.pendApproval(for: .milliseconds(1_200), then: .approvalRequired("approve Offstage in 1Password"), end: .refused)
+        let reply = try await rig.call(["item": "stand-in/a"])
+        #expect(reply.isError && reply.outcome.hasPrefix("approval_required: approve Offstage in 1Password (while filling"), "\(reply)")
+        #expect(reply.details.contains { $0.hasPrefix("approval: waited ") && $0.hasSuffix("in the password manager; not approved") },
+                "\(reply.details)")
+    }
+
+    @Test("a call that never waits has no approval line and is never marked, even while the provider's state needs approval")
+    func noApprovalLine() async throws {
+        let (rig, _) = try await rig([Self.item("stand-in/a", title: "Login A")])
+        // Another account unused, or this one idle nine minutes: the state says needs approval, but this call waits on nobody.
+        rig.provider.report(.needsApproval("account 1 ready; account 2 needs approval: no approval yet"))
+        let (reply, marks) = try await marked { try await rig.call(["item": "stand-in/a"]) }
+        #expect(!reply.details.contains { $0.hasPrefix("approval:") }, "\(reply.details)")
+        #expect(marks.isEmpty, "\(marks)")
+    }
+
+    @Test("a wait shorter than the grace (a read that only might have asked) is no wait for the person")
+    func briefWaitIsNone() async throws {
+        let (rig, _) = try await rig([Self.item("stand-in/a", title: "Login A")])
+        rig.provider.pendApproval(for: .milliseconds(100))
+        let (reply, marks) = try await marked { try await rig.call(["item": "stand-in/a"]) }
+        #expect(!reply.details.contains { $0.hasPrefix("approval:") }, "\(reply.details)")
+        #expect(marks.isEmpty, "\(marks)")
     }
 
     // MARK: Errors and redaction

@@ -186,12 +186,23 @@ enum StatusMenuCard {
 
 /// The card's text block (ofs-l9d): the view of one disabled menu item whose title names the session and the question
 /// and whose subtitle is when it gives up and its detail, so the fallback window, VoiceOver and the tests read the same
-/// words. It only draws: the eyebrow (a warning icon, the session's title, and when the question gives up), the question,
-/// and its detail, all wrapping, never cut; in the card drawing also the top of the card, in the plain drawing no card at
-/// all. It holds no controls and is not an accessibility element of its own: the item is the one element, with its own
-/// label. The item is disabled, so the menu never highlights it and the arrow keys pass it, and a click on it does
-/// nothing. Its height is at least `StatusMenuCard.minimumTextHeight` in either drawing. A question that ends while the
-/// menu is open keeps its place: `showEnded` dims the text and puts a note in the eyebrow.
+/// words. It draws the eyebrow (a warning icon, the session's title cut in the middle to one line, and when the question
+/// gives up), the question and its detail, wrapping; in the card drawing also the top of the card, in the plain drawing no
+/// card at all. It is not an accessibility element of its own: the item is the one element, with its own label. The item
+/// is disabled, so the menu never highlights it and the arrow keys pass it, and a click on its text does nothing. A
+/// question that ends while the menu is open keeps its place: `showEnded` dims the text and puts a note in the eyebrow.
+///
+/// **Its height hugs its text (ofs-3e4).** The card drawing is as tall as the eyebrow, the wrapped question and details
+/// and fixed insets (`fixedHeight`), nothing more. A question takes at most `promptLineLimit` lines and each detail
+/// `detailLineLimit`; past that a detail's last line is cut at its end, and the question is cut so that the site it names
+/// stays whole (`fittedPrompt`): the words before the site lose their middle, so a long login title never pushes the
+/// origin's registrable domain and port off the card. Either cut sets `isCut`, and the "?" button in the card's top trailing
+/// corner (`fullQuestionButton`, ofs-gft) chooses the card's Show Full Question… item, which opens the whole question in
+/// a window. The button is for the pointer only (the item is the keyboard's and VoiceOver's way) and takes no click until
+/// the pointer has moved since the menu opened or the last swap, as the icon row's buttons. The plain drawing, and a card
+/// whose answers start as standard rows when a notification's click opened the menu, keep at least
+/// `StatusMenuCard.minimumTextHeight`, so the first answer, which no pointer guard covers there, starts 130 points or more
+/// below the menu's top, where a second click on the notification cannot reach it. A handoff's lines are not limited.
 @MainActor
 final class QuestionCardTextView: NSView, CardTransitionDrawing {
     struct Content: Equatable {
@@ -202,35 +213,97 @@ final class QuestionCardTextView: NSView, CardTransitionDrawing {
         var prompt: String
         /// The lines beneath the question, each its own paragraph.
         var details: [String]
+        /// The host of the site the question is about (a login's frame, a passkey's site), which a cut of the question
+        /// never takes; nil when unknown.
+        var site: String? = nil
     }
+
+    /// The most lines the question, and each of its details, take on the card before the rest is cut.
+    static let promptLineLimit = 3
+    static let detailLineLimit = 3
 
     let content: Content
     /// Whether the text sits on the card (`cards`) or alone, as a standard row's text does (`plain`).
     let drawing: MenuCardDrawing
     /// How the eyebrow puts the session's name and the deadline side by side, in the menu's language.
     let strings: MenuStrings
+    /// Whether the question and its details are held to their line limits (a question), or wrap whole (a handoff).
+    let limitsLines: Bool
+    /// Whether the question or a detail was cut at its line limit: the card then shows the "?" button and the Show Full
+    /// Question… item.
+    let isCut: Bool
+    /// The session's title as the eyebrow shows it, cut in the middle to keep the eyebrow to one line.
+    let shownSession: String
+    /// The question as the card shows it: whole, or cut to its lines with the site it names kept (`fittedPrompt`).
+    let shownPrompt: String
+    /// The heights of the eyebrow's line, of the question and of each detail as drawn (cut at their limits).
+    let eyebrowHeight: CGFloat
+    let promptHeight: CGFloat
+    let detailHeights: [CGFloat]
     /// The note that replaced the eyebrow's deadline once the question ended ("This question ended"), nil while it waits.
     private(set) var endedNote: String?
-    /// Where the content draws during a swap (ofs-ly1).
+    /// Where the content draws during a swap (ofs-ly1); the "?" button hides while it moves.
     var transition = CardTransition.identity {
-        didSet { if transition != oldValue { needsDisplay = true } }
+        didSet {
+            guard transition != oldValue else { return }
+            needsDisplay = true
+            fullQuestionButton?.isHidden = transition != .identity
+        }
     }
+    /// Whether the card's outline closes under the text: its answers show as standard rows (the keys, ofs-a69), so no
+    /// answer view closes it. The height stays as it is.
+    var closesCard = false {
+        didSet { if closesCard != oldValue { needsDisplay = true } }
+    }
+    /// The "?" button while the text is cut (ofs-gft); nil otherwise.
+    private(set) var fullQuestionButton: NSButton?
+    /// The card's Show Full Question… item, whose action the "?" button sends.
+    weak var fullQuestionItem: NSMenuItem?
+    /// Told whether the pointer has moved since the menu opened or the last swap; nil allows every click.
+    weak var pointerGuard: MenuPointerGuard?
+    /// How many clicks on the "?" button were ignored, for the tests.
+    private(set) var ignoredClicks = 0
     private var textWidth: CGFloat { StatusMenuCard.menuWidth - 2 * Self.leftInset(drawing) }
     private static let eyebrowIconSize: CGFloat = 13
     private static let topPadding: CGFloat = 8
     private static let bottomPadding: CGFloat = 9
+    /// The "?" button's size, and the room the eyebrow leaves for it.
+    static let fullQuestionButtonSize: CGFloat = 18
+    private static let fullQuestionRoom: CGFloat = 22
 
-    init(content: Content, drawing: MenuCardDrawing = .cards, strings: MenuStrings = MenuStrings()) {
+    /// - Parameter minimumHeight: the least height; nil takes the drawing's (at least `minimumTextHeight` plain, none on
+    ///   the card).
+    init(content: Content, drawing: MenuCardDrawing = .cards, strings: MenuStrings = MenuStrings(), limitsLines: Bool = true,
+         minimumHeight: CGFloat? = nil) {
         self.content = content
         self.drawing = drawing
         self.strings = strings
-        super.init(frame: .zero)
+        self.limitsLines = limitsLines
         let width = StatusMenuCard.menuWidth - 2 * Self.leftInset(drawing)
-        setFrameSize(NSSize(width: StatusMenuCard.menuWidth, height: Self.height(
-            eyebrow: Self.eyebrow(content, endedNote: nil, strings: strings), prompt: Self.prompt(content, ended: false),
-            details: Self.details(content, ended: false), width: width, drawing: drawing)))
+        let shown = limitsLines ? Self.fittedPrompt(content.prompt, site: content.site, width: width) : content.prompt
+        shownPrompt = shown
+        let prompt = Self.measured(Self.prompt(shown, ended: false), width: width, limit: limitsLines ? Self.promptLineLimit : nil)
+        let details = Self.details(content, ended: false).map {
+            Self.measured($0, width: width, limit: limitsLines ? Self.detailLineLimit : nil)
+        }
+        isCut = shown != content.prompt || prompt.cut || details.contains { $0.cut }
+        promptHeight = prompt.height
+        detailHeights = details.map(\.height)
+        let eyebrowWidth = width - Self.eyebrowIconSize - 5 - (isCut ? Self.fullQuestionRoom : 0)
+        let session = MenuText.fitted(content.session) { candidate in
+            Self.eyebrow(content, endedNote: nil, strings: strings, session: candidate).size().width <= eyebrowWidth
+        }
+        shownSession = session
+        eyebrowHeight = max(StatusMenuCard.height(of: Self.eyebrow(content, endedNote: nil, strings: strings, session: session),
+                                                  width: 100_000), 15)
+        super.init(frame: .zero)
+        let natural = Self.fixedHeight(drawing: drawing, details: content.details.count) + eyebrowHeight + promptHeight
+            + detailHeights.reduce(0, +)
+        let least = minimumHeight ?? (drawing == .plain ? StatusMenuCard.minimumTextHeight : 0)
+        setFrameSize(NSSize(width: StatusMenuCard.menuWidth, height: max(ceil(natural), least)))
         autoresizingMask = [.width]
         setAccessibilityElement(false)
+        if isCut { addFullQuestionButton() }
     }
 
     @available(*, unavailable)
@@ -239,6 +312,66 @@ final class QuestionCardTextView: NSView, CardTransitionDrawing {
     }
 
     override var isFlipped: Bool { true }
+
+    /// The height the card's text block has besides its text: the card's top margin (card drawing), the padding above and
+    /// below, the gap under the eyebrow and 2 points above each detail.
+    static func fixedHeight(drawing: MenuCardDrawing, details: Int) -> CGFloat {
+        (drawing == .cards ? StatusMenuCard.cardTopMargin : 0) + topPadding + 4 + bottomPadding + 2 * CGFloat(details)
+    }
+
+    /// The height of `text` wrapped to `width`, held to `limit` lines, and whether it was cut to fit them.
+    static func measured(_ text: NSAttributedString, width: CGFloat, limit: Int?) -> (height: CGFloat, cut: Bool) {
+        let full = StatusMenuCard.height(of: text, width: width)
+        guard let limit, text.length > 0 else { return (full, false) }
+        let most = linesHeight(limit, attributes: text.attributes(at: 0, effectiveRange: nil), width: width)
+        return full > most + 0.5 ? (most, true) : (full, false)
+    }
+
+    /// The height of `lines` lines of text with `attributes`.
+    private static func linesHeight(_ lines: Int, attributes: [NSAttributedString.Key: Any], width: CGFloat) -> CGFloat {
+        let sample = NSAttributedString(string: Array(repeating: "X", count: lines).joined(separator: "\n"), // l10n-ok: a measuring sample
+                                        attributes: attributes)
+        return StatusMenuCard.height(of: sample, width: width)
+    }
+
+    /// `prompt` as the card shows it in `promptLineLimit` lines of `width`: whole when it fits. Past that, the site it
+    /// names is never cut: the word that holds the last mention of `site` (with the scheme, the port and the question mark
+    /// around it) and the words after it stay whole, and the words before it are cut in the middle, so a long login title
+    /// loses its middle and the origin stays (`Use the login "Shared Ope…(ADMIN)" on https://host.example.com:8443?`).
+    /// When the site's word and the words after it take more than the lines alone, the site's word loses its front,
+    /// so its end (the registrable domain and the port) stays. With no site known, or none named, the question is cut in
+    /// the middle, which keeps its end too.
+    static func fittedPrompt(_ prompt: String, site: String?, width: CGFloat) -> String {
+        let most = linesHeight(promptLineLimit, attributes: [.font: StatusMenuCard.promptFont, .paragraphStyle: StatusMenuCard.paragraph()],
+                               width: width)
+        let fits = { (text: String) in StatusMenuCard.height(of: Self.prompt(text, ended: false), width: width) <= most + 0.5 }
+        guard !fits(prompt) else { return prompt }
+        guard let word = siteWordRange(in: prompt, site: site) else { return MenuText.fitted(prompt, fits: fits) }
+        let head = String(prompt[..<word.lowerBound]), kept = String(prompt[word]), tail = String(prompt[word.upperBound...])
+        if !head.isEmpty {
+            let cut = MenuText.fitted(head, fits: { fits($0 + kept + tail) })
+            if fits(cut + kept + tail) { return cut + kept + tail }
+        }
+        let ellipsis = "\u{2026}"
+        guard fits(ellipsis + tail) else { return MenuText.fitted(prompt, cut: .end, fits: fits) }
+        // The longest end of the site's word that fits with the words after it: the width grows with the characters kept.
+        var low = 0, high = kept.count
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if fits(ellipsis + String(kept.suffix(middle)) + tail) { low = middle } else { high = middle - 1 }
+        }
+        return ellipsis + String(kept.suffix(low)) + tail
+    }
+
+    /// The range of the word (between white space) that holds the last mention of `site` in `prompt`, matched without
+    /// case; nil without a site or a mention.
+    static func siteWordRange(in prompt: String, site: String?) -> Range<String.Index>? {
+        guard let site, !site.isEmpty, let found = prompt.range(of: site, options: [.caseInsensitive, .backwards]) else { return nil }
+        var lower = found.lowerBound, upper = found.upperBound
+        while lower > prompt.startIndex, !prompt[prompt.index(before: lower)].isWhitespace { lower = prompt.index(before: lower) }
+        while upper < prompt.endIndex, !prompt[upper].isWhitespace { upper = prompt.index(after: upper) }
+        return lower..<upper
+    }
 
     /// The question ended while the menu was open: the text stays where it is, dimmed, under `note`.
     func showEnded(_ note: String) {
@@ -250,17 +383,18 @@ final class QuestionCardTextView: NSView, CardTransitionDrawing {
         drawing == .cards ? StatusMenuCard.sideInset + StatusMenuCard.textInset : StatusMenuCard.plainTextInset
     }
 
-    /// The eyebrow: the session's name in bold and when the question gives up, side by side as the language puts them
-    /// (`MenuStrings.join`); once it ended, the note in bold and the name.
-    static func eyebrow(_ content: Content, endedNote: String?, strings: MenuStrings) -> NSAttributedString {
+    /// The eyebrow: the session's name (`session`, else the content's) in bold and when the question gives up, side by side
+    /// as the language puts them (`MenuStrings.join`); once it ended, the note in bold and the name.
+    static func eyebrow(_ content: Content, endedNote: String?, strings: MenuStrings, session: String? = nil) -> NSAttributedString {
+        let session = session ?? content.session
         let secondary: [NSAttributedString.Key: Any] = [.font: StatusMenuCard.smallFont, .foregroundColor: StatusMenuCard.secondaryText]
         let bold: [NSAttributedString.Key: Any] = [.font: StatusMenuCard.smallBoldFont, .foregroundColor: StatusMenuCard.secondaryText]
         let (text, emphasis): (String, String) = if let endedNote {
-            (strings.join(endedNote, content.session), endedNote)
+            (strings.join(endedNote, session), endedNote)
         } else if let due = content.due {
-            (strings.join(content.session, due), content.session)
+            (strings.join(session, due), session)
         } else {
-            (content.session, content.session)
+            (session, session)
         }
         let line = NSMutableAttributedString(string: text, attributes: secondary)
         let range = (text as NSString).range(of: emphasis)
@@ -269,8 +403,8 @@ final class QuestionCardTextView: NSView, CardTransitionDrawing {
         return line
     }
 
-    private static func prompt(_ content: Content, ended: Bool) -> NSAttributedString {
-        NSAttributedString(string: content.prompt, attributes: [
+    private static func prompt(_ text: String, ended: Bool) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [
             .font: StatusMenuCard.promptFont, .foregroundColor: ended ? NSColor.tertiaryLabelColor : NSColor.labelColor,
             .paragraphStyle: StatusMenuCard.paragraph(),
         ])
@@ -285,15 +419,61 @@ final class QuestionCardTextView: NSView, CardTransitionDrawing {
         }
     }
 
-    private static func height(eyebrow: NSAttributedString, prompt: NSAttributedString, details: [NSAttributedString],
-                               width: CGFloat, drawing: MenuCardDrawing) -> CGFloat {
-        var height = (drawing == .cards ? StatusMenuCard.cardTopMargin : 0) + topPadding
-        height += max(StatusMenuCard.height(of: eyebrow, width: width - eyebrowIconSize - 5), 15) + 4
-        height += StatusMenuCard.height(of: prompt, width: width)
-        for detail in details { height += 2 + StatusMenuCard.height(of: detail, width: width) }
-        height += bottomPadding
-        return max(ceil(height), StatusMenuCard.minimumTextHeight)
+    // MARK: The "?" button (ofs-gft)
+
+    /// The "?" in the card's top trailing corner: a borderless symbol button in the secondary label color, with its
+    /// tooltip. It is not an accessibility element: the Show Full Question… item is VoiceOver's and the keyboard's way.
+    private func addFullQuestionButton() {
+        let size = Self.fullQuestionButtonSize
+        let button = NSButton(frame: NSRect(x: bounds.maxX - Self.leftInset(drawing) - size + 3,
+                                            y: (drawing == .cards ? StatusMenuCard.cardTopMargin : 0) + Self.topPadding - 2,
+                                            width: size, height: size))
+        button.image = NSImage(systemSymbolName: "questionmark.circle", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+        button.imagePosition = .imageOnly
+        button.isBordered = false
+        button.title = ""
+        button.contentTintColor = .secondaryLabelColor
+        button.toolTip = strings.fullQuestionToolTip
+        button.target = self
+        button.action = #selector(chooseFullQuestion(_:))
+        button.autoresizingMask = [.minXMargin]
+        button.setAccessibilityElement(false)
+        addSubview(button)
+        fullQuestionButton = button
     }
+
+    /// A click on the "?" button: ignored until the pointer has moved since the menu opened or the last swap, else as
+    /// `showFullQuestion()`. (Not `perform(_:)`; see `MenuItemAction`.)
+    @objc(chooseFullQuestion:) func chooseFullQuestion(_ sender: NSButton) {
+        guard pointerGuard?.allowsClick() ?? true else {
+            ignoredClicks += 1
+            return
+        }
+        showFullQuestion()
+    }
+
+    /// Chooses the card's Show Full Question… item: ends the menu's tracking, then sends the item's action once the
+    /// tracking loop has ended (the run loop's next turn in its default or modal mode), as choosing the item does, so the
+    /// menu is gone before the window shows. Outside a menu it sends the action at once.
+    func showFullQuestion() {
+        guard let item = fullQuestionItem, item.action != nil else { return }
+        guard let menu = enclosingMenuItem?.menu else {
+            MenuItemAction(item: item).sendItemAction(self)
+            return
+        }
+        menu.cancelTracking()
+        RunLoop.main.perform(inModes: [.default, .modalPanel]) {
+            MainActor.assumeIsolated { self.sendFullQuestionAction() }
+        }
+    }
+
+    private func sendFullQuestionAction() {
+        guard let item = fullQuestionItem else { return }
+        MenuItemAction(item: item).sendItemAction(self)
+    }
+
+    // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
         transition.apply(drawContent)
@@ -301,29 +481,28 @@ final class QuestionCardTextView: NSView, CardTransitionDrawing {
 
     private func drawContent() {
         let ended = endedNote != nil
-        if drawing == .cards { StatusMenuCard.drawCard(in: bounds, isTop: true, isBottom: false) }
+        if drawing == .cards { StatusMenuCard.drawCard(in: bounds, isTop: true, isBottom: closesCard) }
         let left = bounds.minX + Self.leftInset(drawing)
         var y = bounds.minY + (drawing == .cards ? StatusMenuCard.cardTopMargin : 0) + Self.topPadding
         let iconSize = Self.eyebrowIconSize
         StatusMenuCard.symbol(ended ? "xmark.circle" : "exclamationmark.circle", pointSize: 11,
                               color: ended ? .tertiaryLabelColor : StatusMenuCard.warningColor)?
             .draw(in: NSRect(x: left, y: y + 1, width: iconSize, height: iconSize))
-        let eyebrowWidth = textWidth - iconSize - 5
-        // The eyebrow keeps the height it had while the question waited, so nothing beneath it moves once it ends.
-        let eyebrowHeight = StatusMenuCard.height(of: Self.eyebrow(content, endedNote: nil, strings: strings), width: eyebrowWidth)
-        Self.eyebrow(content, endedNote: endedNote, strings: strings).draw(
+        let eyebrowWidth = textWidth - iconSize - 5 - (isCut ? Self.fullQuestionRoom : 0)
+        // One line, as tall as it was while the question waited, so nothing beneath it moves once it ends.
+        Self.eyebrow(content, endedNote: endedNote, strings: strings, session: shownSession).draw(
             with: NSRect(x: left + iconSize + 5, y: y, width: eyebrowWidth, height: eyebrowHeight),
             options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine])
-        y += max(eyebrowHeight, 15) + 4
-        let prompt = Self.prompt(content, ended: ended)
-        let promptHeight = StatusMenuCard.height(of: prompt, width: textWidth)
-        prompt.draw(with: NSRect(x: left, y: y, width: textWidth, height: promptHeight), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        y += eyebrowHeight + 4
+        // Held to its lines: the question was cut to fit them (`fittedPrompt`); a detail's last visible line ends with an
+        // ellipsis when the text goes on.
+        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
+        Self.prompt(shownPrompt, ended: ended).draw(with: NSRect(x: left, y: y, width: textWidth, height: promptHeight), options: options)
         y += promptHeight
-        for detail in Self.details(content, ended: ended) {
+        for (detail, height) in zip(Self.details(content, ended: ended), detailHeights) {
             y += 2
-            let detailHeight = StatusMenuCard.height(of: detail, width: textWidth)
-            detail.draw(with: NSRect(x: left, y: y, width: textWidth, height: detailHeight), options: [.usesLineFragmentOrigin, .usesFontLeading])
-            y += detailHeight
+            detail.draw(with: NSRect(x: left, y: y, width: textWidth, height: height), options: options)
+            y += height
         }
     }
 

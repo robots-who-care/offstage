@@ -161,6 +161,7 @@ public final class HostShell {
             self?.clearMenuFocus()
             self?.reportPersonIdle()
         }
+        personWindows?.questionActions = questionWindowActions()
         notifications.openMenu = { [weak self] session, approvalID, rehearsal in
             self?.openMenu(atSession: session, highlightingApproval: approvalID, rehearsal: rehearsal)
                 ?? MenuAtSession(response: "none", personSpan: false, firstRowSession: nil)
@@ -199,6 +200,7 @@ public final class HostShell {
         statusItem?.onSetProfileKeepsSavedLogins = savedLoginsHandler
         statusItem?.onEndSession = endSessionHandler
         statusItem?.onAnswerApproval = approvalHandler.map(Self.menuAnswer)
+        statusItem?.onShowQuestion = { [weak self] content in self?.showQuestion(content) }
         statusItem?.onHighlightResult = { [weak self] identifier, applied in self?.highlightReported(identifier, applied: applied) }
         statusItem?.onQuit = { [weak self] in self?.requestQuit() }
         statusItem?.onSetPaused = { [weak self] paused in self?.setAllSessionsPaused(paused) }
@@ -336,6 +338,34 @@ public final class HostShell {
     private static func menuAnswer(_ handler: @escaping @MainActor (Int, SessionApprovalRow.Choice, SessionApprovalRow.AnswerSource) -> Void)
         -> @MainActor (Int, SessionApprovalRow.Choice) -> Void {
         { handler($0, $1, .statusMenu) }
+    }
+
+    // MARK: The question window (ofs-gft)
+
+    /// Opens the question window for `content`, or brings its open window forward (`PersonWindowCoordinator.showQuestion`).
+    /// Only a person's choice in the menu gets here. Before `start()` it does nothing.
+    func showQuestion(_ content: QuestionWindowContent) {
+        personWindows?.showQuestion(content)
+    }
+
+    /// The question window's answers go to the app's approvals as the question window's (`AnswerSource.questionWindow`),
+    /// inside the window's person span; an open menu follows the answer as its own (`menuFollowsWindowAnswer`), and the
+    /// icon and the rows follow at once. Show Session is the menu row's reveal.
+    func questionWindowActions() -> QuestionWindowActions {
+        QuestionWindowActions(
+            answer: { [weak self] id, choice in
+                guard let self, let approvalHandler = self.approvalHandler else { return }
+                approvalHandler(id, choice, .questionWindow)
+                self.menuFollowsWindowAnswer(id, choice)
+                self.refreshStatusIcon()
+            },
+            showSession: { [weak self] claudeSessionID in self?.revealHandler?(claudeSessionID) })
+    }
+
+    /// How an open menu follows an answer given in a question window: the status item's menu takes it as its own answer
+    /// (the card flows to the next one, the header's count drops). The tests put a menu of their own here.
+    lazy var menuFollowsWindowAnswer: @MainActor (Int, SessionApprovalRow.Choice) -> Void = { [weak self] id, choice in
+        self?.statusItem?.answeredInWindow(id, choice: choice)
     }
 
     /// Tells the shell what choosing Carry Over or Not Now for an offer of a moved folder's saved logins does (ofs-bkw,

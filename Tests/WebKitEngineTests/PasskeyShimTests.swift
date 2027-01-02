@@ -121,6 +121,28 @@ struct PasskeyShimTests {
                                                      "challenge": WebAuthnEncoding.base64URL(challenge)], in: frame)
         }
 
+        /// The session's passkey notices, taken as a reply takes them, until one ends with `result` or 5 s pass.
+        func passkeyNotices(endingWith result: PasskeyNotice.Result) async throws -> [PasskeyNotice] {
+            var found: [PasskeyNotice] = []
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(5)
+            while !found.contains(where: { $0.phase == .ended(result) }), clock.now < deadline {
+                for case .passkey(let step) in try await engine.takePageNotices(in: session).events { found.append(step) }
+                if !found.contains(where: { $0.phase == .ended(result) }) { try await Task.sleep(for: .milliseconds(10)) }
+            }
+            return found
+        }
+
+        /// Expects the agent's notice of a refusal the page read only as the generic text (ofs-wgr): the action and the
+        /// reason's category, with the frame's host as the site when given.
+        func expectRefusalNotice(_ result: PasskeyNotice.Result, action: PasskeyNotice.Action, site: String? = nil,
+                                 sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            let notices = try await passkeyNotices(endingWith: result)
+            let refusal = notices.last { $0.phase == .ended(result) }
+            #expect(refusal?.action == action, "\(notices)", sourceLocation: sourceLocation)
+            if let site { #expect(refusal?.relyingPartyID == site, "\(notices)", sourceLocation: sourceLocation) }
+        }
+
         /// The frame at `position` in the reader's breadth-first list (1: the first frame below the main frame).
         func subframe(_ position: Int = 1) async throws -> WKFrameInfo {
             let frames = try await ReaderFrames(webView: view).enumerate().frames
@@ -294,7 +316,8 @@ struct PasskeyShimTests {
         let disabledFrame = try await rig.subframe()
         let disabled = try await rig.signIn(in: disabledFrame)
         #expect(disabled["error"] as? String == "NotAllowedError", "\(disabled)")
-        #expect((disabled["message"] as? String)?.contains("disables publickey-credentials-get") == true, "\(disabled)")
+        #expect(disabled["message"] as? String == PasskeyBridge.genericNotAllowedMessage, "\(disabled)")
+        try await rig.expectRefusalNotice(.framePolicy, action: .signIn, site: "localhost")
         let stillCreates = try await rig.register(challenge: Data(repeating: 4, count: 32), in: disabledFrame)
         #expect(stillCreates["error"] == nil, "only get was disabled: \(stillCreates)")
         await rig.stop()
@@ -312,10 +335,12 @@ struct PasskeyShimTests {
         let frame = try await rig.subframe()
         let signIn = try await rig.signIn(allow: registration["id"] as? String, in: frame)
         #expect(signIn["error"] as? String == "NotAllowedError", "\(signIn)")
-        #expect((signIn["message"] as? String)?.contains("publickey-credentials-get") == true, "\(signIn)")
+        #expect(signIn["message"] as? String == PasskeyBridge.genericNotAllowedMessage, "\(signIn)")
+        try await rig.expectRefusalNotice(.framePolicy, action: .signIn, site: "localhost")
         let created = try await rig.register(in: frame)
         #expect(created["error"] as? String == "NotAllowedError", "\(created)")
-        #expect((created["message"] as? String)?.contains("publickey-credentials-create") == true, "\(created)")
+        #expect(created["message"] as? String == PasskeyBridge.genericNotAllowedMessage, "\(created)")
+        try await rig.expectRefusalNotice(.framePolicy, action: .create, site: "localhost")
         #expect(rig.store.allRecords.count == 1)
         #expect(rig.store.allRecords.first?.signCount == 0, "nothing was signed")
         await rig.stop()
@@ -373,7 +398,8 @@ struct PasskeyShimTests {
             } catch (error) { return { error: error.name, message: error.message }; }
             """, in: frame)
         #expect(late["error"] as? String == "NotAllowedError", "without an activation: \(late)")
-        #expect((late["message"] as? String)?.contains("user activation") == true, "\(late)")
+        #expect(late["message"] as? String == PasskeyBridge.genericNotAllowedMessage, "\(late)")
+        try await rig.expectRefusalNotice(.noActivation, action: .create, site: "localhost")
         await rig.stop()
     }
 
@@ -446,7 +472,8 @@ struct PasskeyShimTests {
         let frame = try await rig.subframe()
         let created = try await rig.register(in: frame)
         #expect(created["error"] as? String == "NotAllowedError", "\(created)")
-        #expect((created["message"] as? String)?.contains("opaque") == true, "\(created)")
+        #expect(created["message"] as? String == PasskeyBridge.genericNotAllowedMessage, "\(created)")
+        try await rig.expectRefusalNotice(.frameOrigin, action: .create)
         #expect(rig.store.allRecords.isEmpty)
         await rig.stop()
     }
@@ -489,7 +516,7 @@ struct PasskeyShimTests {
         await rig.stop()
     }
 
-    @Test("an aborted signal rejects with its reason, a conditional request waits until aborted, and bad options are a TypeError",
+    @Test("an aborted signal rejects with its reason, a conditional get waits until aborted, a conditional create is the generic NotAllowedError, and bad options are a TypeError",
           .runLimit(.minutes(1)))
     func abortConditionalAndTypeErrors() async throws {
         let rig = try await rig()
@@ -519,7 +546,13 @@ struct PasskeyShimTests {
             const noAlgorithm = await outcome(navigator.credentials.create({ publicKey: { rp: { name: 'x' }, challenge: new Uint8Array(16),
               user: { id: new Uint8Array(4), name: 'a', displayName: 'A' }, pubKeyCredParams: [{ type: 'public-key', alg: -257 }] } }));
             const noPasskey = await outcome(navigator.credentials.get({ publicKey: { challenge: new Uint8Array(16) } }));
-            return { preAborted, pendingBeforeAbort, conditionalOutcome, noChallenge, stringChallenge, noUser, longUser, noAlgorithm, noPasskey };
+            let conditionalCreate = null;
+            try {
+              await navigator.credentials.create({ mediation: 'conditional', publicKey: { rp: { name: 'x' }, challenge: new Uint8Array(16),
+                user: { id: new Uint8Array(4), name: 'a', displayName: 'A' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } });
+            } catch (error) { conditionalCreate = { name: error.name, message: error.message, isDOMException: error instanceof DOMException }; }
+            return { preAborted, pendingBeforeAbort, conditionalOutcome, noChallenge, stringChallenge, noUser, longUser, noAlgorithm, noPasskey,
+                     conditionalCreate };
             """)
         #expect(results["preAborted"] as? String == "AbortError", "\(results)")
         #expect(results["pendingBeforeAbort"] as? Bool == true, "\(results)")
@@ -530,6 +563,10 @@ struct PasskeyShimTests {
         #expect(results["longUser"] as? String == "TypeError", "\(results)")
         #expect(results["noAlgorithm"] as? String == "NotSupportedError", "\(results)")
         #expect(results["noPasskey"] as? String == "NotAllowedError", "\(results)")
+        let conditionalCreate = results["conditionalCreate"] as? [String: Any]
+        #expect(conditionalCreate?["name"] as? String == "NotAllowedError", "\(results)")
+        #expect(conditionalCreate?["message"] as? String == PasskeyBridge.genericNotAllowedMessage, "the page's own refusal names nothing: \(results)")
+        #expect(conditionalCreate?["isDOMException"] as? Bool == true, "\(results)")
         #expect(rig.store.allRecords.isEmpty)
         await rig.stop()
     }

@@ -1,7 +1,9 @@
 import Credentials
 import Foundation
+import OSLog
 import OffstageEngine
 import SPIGuard
+import Synchronization
 import WebKit
 
 /// The shim's message handler (ofs-0y0.18), in `PasskeyShim.world` only: answers each request the private half posts.
@@ -20,7 +22,11 @@ import WebKit
 ///    activation, as WebAuthn requires. The client data then says `crossOrigin` and names the top-level origin.
 /// 4. **The request**, page data, goes to the authenticator, which checks the relying party ID against the origin.
 ///
-/// Every refusal answers the page with the `DOMException` a browser would give, and a message saying why.
+/// Every refusal answers the page with the `DOMException` a browser would give. A `NotAllowedError` carries WebKit's generic
+/// message whatever the reason (ofs-wgr), so a site learns nothing of the screen lock, the person's answer or its frames'
+/// policy. The reason, as a category that names no site (`PasskeyNotice.Result`), goes to the `passkeys` log at notice
+/// level and, as the tab's passkey notice, to the agent's next reply: the authenticator's observer reports the refusals it
+/// decides, and the bridge reports the rest (the calling frame, an unreadable request, a refusal before anybody was asked).
 @MainActor
 final class PasskeyBridge: NSObject, WKScriptMessageHandlerWithReply {
     let authenticator: PasskeyAuthenticator
@@ -28,6 +34,7 @@ final class PasskeyBridge: NSObject, WKScriptMessageHandlerWithReply {
     private var inFlight: [String: Task<String, Never>] = [:]
     /// One container lookup in an ancestor at most.
     static let ancestorTimeout: Duration = .seconds(5)
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "WebKitEngine", category: "passkeys")
 
     init(authenticator: PasskeyAuthenticator) {
         self.authenticator = authenticator
@@ -36,6 +43,8 @@ final class PasskeyBridge: NSObject, WKScriptMessageHandlerWithReply {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String, let token = body["token"] as? String else {
+            // No token: no notice can name the request, so only the log hears of it.
+            Self.logRefusal(nil, .unreadable)
             replyHandler(Self.json(Self.reply(.notAllowed("Offstage could not read the passkey request."))), nil)
             return
         }
@@ -47,9 +56,12 @@ final class PasskeyBridge: NSObject, WKScriptMessageHandlerWithReply {
         let frame = message.frameInfo
         let webView = message.webView
         let request = Request(kind: kind, options: body["options"] as? String, context: Context(body["context"]))
-        let observer = Self.observer(token: token, reporter: webView.flatMap { SurfaceReports.reporter(for: $0) })
+        let reporter = webView.flatMap { SurfaceReports.reporter(for: $0) }
+        let observer = Self.observer(token: token, reporter: reporter)
+        let refused = Self.refusalReport(token: token, reporter: reporter)
         let task = Task { @MainActor [authenticator] in
-            Self.json(await Self.answer(request, frame: frame, webView: webView, authenticator: authenticator, observer: observer))
+            Self.json(await Self.answer(request, frame: frame, webView: webView, authenticator: authenticator, observer: observer,
+                                        refused: refused))
         }
         inFlight[token] = task
         Task { @MainActor in
@@ -115,23 +127,98 @@ final class PasskeyBridge: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-    static func answer(_ request: Request, frame: WKFrameInfo, webView: WKWebView?,
-                       authenticator: PasskeyAuthenticator, observer: PasskeyObserver? = nil) async -> [String: Any] {
+    /// Reports a refusal the authenticator's observer never heard as the tab's passkey notice: the action, the site (the
+    /// calling frame's host as WebKit reports it, since no relying party ID was known) and the category.
+    typealias RefusalReport = @MainActor @Sendable (PasskeyNotice.Action, _ site: String, PasskeyNotice.Result) -> Void
+
+    static func refusalReport(token: String, reporter: SurfaceReports.Reporter?) -> RefusalReport? {
+        guard let reporter else { return nil }
+        let tab = reporter.tab
+        return { action, site, reason in
+            reporter.report(PasskeyNotice(tab: tab, request: token, relyingPartyID: site, action: action, phase: .ended(reason)))
+        }
+    }
+
+    static func answer(_ request: Request, frame: WKFrameInfo, webView: WKWebView?, authenticator: PasskeyAuthenticator,
+                       observer: PasskeyObserver? = nil, refused: RefusalReport? = nil) async -> [String: Any] {
+        let action: PasskeyNotice.Action = request.kind == "create" ? .create : .signIn
+        let heard = HeardOutcome()
+        let watched: PasskeyObserver = { progress in
+            heard.note(progress)
+            observer?(progress)
+        }
+        // The category of a refusal decided here, before the authenticator.
+        var reason: PasskeyNotice.Result?
         do throws(PasskeyError) {
             let isCreate: Bool
             switch request.kind {
             case "create": isCreate = true
             case "get": isCreate = false
-            default: throw .notAllowed("Offstage does not know the passkey request \"\(request.kind)\".")
+            default:
+                reason = .unreadable
+                throw .notAllowed("Offstage does not know the passkey request \"\(request.kind)\".")
             }
-            let caller = try await caller(isCreate: isCreate, context: request.context, frame: frame, webView: webView)
+            let caller: PasskeyCaller
+            do throws(Refusal) {
+                caller = try await Self.caller(isCreate: isCreate, context: request.context, frame: frame, webView: webView)
+            } catch {
+                reason = error.reason
+                throw error.error
+            }
             let options = try options(request.options)
             if isCreate {
-                return reply(try await authenticator.register(PasskeyCreationOptions(json: options), caller: caller, observer: observer))
+                return reply(try await authenticator.register(PasskeyCreationOptions(json: options), caller: caller, observer: watched))
             }
-            return reply(try await authenticator.authenticate(PasskeyRequestOptions(json: options), caller: caller, observer: observer))
+            return reply(try await authenticator.authenticate(PasskeyRequestOptions(json: options), caller: caller, observer: watched))
         } catch {
+            if case .notAllowed = error {
+                let outcome = heard.outcome
+                let category = refusalReason(error, decidedHere: reason, heard: outcome)
+                logRefusal(action, category)
+                if outcome == nil { refused?(action, frame.securityOrigin.host, category) }
+            }
             return reply(error)
+        }
+    }
+
+    /// The category of a `NotAllowedError`, which names no site: the outcome the authenticator's observer heard, else the
+    /// bridge's own reason, else what the authenticator refused before it asked anybody (a locked Mac at the store's
+    /// first read, a security key, a store failure).
+    static func refusalReason(_ error: PasskeyError, decidedHere reason: PasskeyNotice.Result?, heard outcome: PasskeyOutcome?) -> PasskeyNotice.Result {
+        if let outcome { return PasskeyNotice.Result(rawValue: outcome.rawValue) ?? .failed }
+        if let reason { return reason }
+        switch error {
+        case .notAllowed(PasskeyAuthenticator.lockedMessage): return .locked
+        case .notAllowed(PasskeyAuthenticator.noSecurityKeyMessage): return .noSecurityKey
+        default: return .failed
+        }
+    }
+
+    /// One `passkeys` line per refused request, at notice level so the log keeps it: the action and the category, never
+    /// the site, the reason's own words or anything of the request.
+    static func logRefusal(_ action: PasskeyNotice.Action?, _ reason: PasskeyNotice.Result) {
+        log.notice("passkey \(action?.rawValue ?? "unknown", privacy: .public) request refused: \(reason.rawValue, privacy: .public)")
+    }
+
+    /// The outcome the authenticator's observer heard for one request, if it heard one. The observer runs off the main actor.
+    private final class HeardOutcome: Sendable {
+        private let value = Mutex<PasskeyOutcome?>(nil)
+
+        func note(_ progress: PasskeyProgress) {
+            if case .finished(_, _, let outcome) = progress { value.withLock { $0 = outcome } }
+        }
+
+        var outcome: PasskeyOutcome? { value.withLock { $0 } }
+    }
+
+    /// A refusal the bridge decides from the calling frame, with the category the log and the agent's notice name.
+    struct Refusal: Error {
+        var reason: PasskeyNotice.Result
+        var error: PasskeyError
+
+        init(_ reason: PasskeyNotice.Result, _ message: String) {
+            self.reason = reason
+            error = .notAllowed(message)
         }
     }
 
@@ -146,32 +233,32 @@ final class PasskeyBridge: NSObject, WKScriptMessageHandlerWithReply {
     // MARK: The caller
 
     /// The caller as WebKit names it: the frame's origin, whether it is cross-origin with an ancestor, the top's origin.
-    static func caller(isCreate: Bool, context: Context?, frame: WKFrameInfo, webView: WKWebView?) async throws(PasskeyError) -> PasskeyCaller {
+    static func caller(isCreate: Bool, context: Context?, frame: WKFrameInfo, webView: WKWebView?) async throws(Refusal) -> PasskeyCaller {
         guard let origin = CredentialOrigin(frame.securityOrigin) else {
             // A sandboxed frame without allow-same-origin reaches here: WebKit reports its opaque origin with no host.
-            throw .notAllowed("The calling frame's origin is opaque or missing, so no passkey can be bound to it.")
+            throw Refusal(.frameOrigin, "The calling frame's origin is opaque or missing, so no passkey can be bound to it.")
         }
-        guard let context else { throw .notAllowed("Offstage could not describe the calling frame.") }
+        guard let context else { throw Refusal(.unreadable, "Offstage could not describe the calling frame.") }
         guard context.origin == PasskeyCaller.serialized(origin) else {
-            throw .notAllowed("The calling frame's origin is opaque or not its address's (\(context.origin)); passkeys need a frame with its own origin.")
+            throw Refusal(.frameOrigin, "The calling frame's origin is opaque or not its address's (\(context.origin)); passkeys need a frame with its own origin.")
         }
-        guard context.isSecure else { throw .notAllowed("The calling frame is not a secure context.") }
+        guard context.isSecure else { throw Refusal(.frameOrigin, "The calling frame is not a secure context.") }
         if frame.isMainFrame {
-            guard context.chain.isEmpty else { throw .notAllowed("The main frame reported ancestors.") }
+            guard context.chain.isEmpty else { throw Refusal(.frameOrigin, "The main frame reported ancestors.") }
             return PasskeyCaller(origin: origin)
         }
         guard !context.chain.isEmpty, !context.truncated, let webView else {
-            throw .notAllowed("The calling frame's ancestors could not be confirmed.")
+            throw Refusal(.frameOrigin, "The calling frame's ancestors could not be confirmed.")
         }
         var ancestors: [(info: WKFrameInfo, origin: CredentialOrigin)] = []
         for entry in context.chain {
             guard let handle = entry.frame, let info = await ReaderFrames.frameInfo(for: handle), let ancestorOrigin = CredentialOrigin(info.securityOrigin) else {
-                throw .notAllowed("The calling frame's ancestors could not be confirmed.")
+                throw Refusal(.frameOrigin, "The calling frame's ancestors could not be confirmed.")
             }
             ancestors.append((info, ancestorOrigin))
         }
         guard let top = ancestors.last, top.info.isMainFrame, !ancestors.dropLast().contains(where: { $0.info.isMainFrame }) else {
-            throw .notAllowed("The calling frame's ancestors could not be confirmed.")
+            throw Refusal(.frameOrigin, "The calling frame's ancestors could not be confirmed.")
         }
         let sameOrigin = ancestors.allSatisfy { $0.origin == origin } && context.chain.allSatisfy(\.sameOrigin)
 
@@ -182,18 +269,18 @@ final class PasskeyBridge: NSObject, WKScriptMessageHandlerWithReply {
         for (position, ancestor) in ancestors.enumerated() {
             let lookup = await container(in: ancestor.info, childIndex: context.chain[position].index, webView: webView)
             guard let lookup, lookup.parentOrigin == PasskeyCaller.serialized(ancestor.origin) else {
-                throw .notAllowed("A frame above the calling frame has an opaque origin or did not answer.")
+                throw Refusal(.frameOrigin, "A frame above the calling frame has an opaque origin or did not answer.")
             }
             links.append(PasskeyFramePolicy.Link(parentOrigin: ancestor.origin, childOrigin: position == 0 ? origin : ancestors[position - 1].origin,
                                                  container: lookup.container))
         }
         guard PasskeyFramePolicy.isEnabled(feature, links: links.reversed()) else {
-            if sameOrigin { throw .notAllowed("An iframe allow attribute above the calling frame disables \(feature) for it.") }
-            throw .notAllowed("The calling frame is cross-origin with its ancestors and the page does not delegate \(feature) to it (an iframe allow attribute).")
+            if sameOrigin { throw Refusal(.framePolicy, "An iframe allow attribute above the calling frame disables \(feature) for it.") }
+            throw Refusal(.framePolicy, "The calling frame is cross-origin with its ancestors and the page does not delegate \(feature) to it (an iframe allow attribute).")
         }
         guard !sameOrigin else { return PasskeyCaller(origin: origin, isCrossOrigin: false, topOrigin: top.origin) }
         if isCreate, !context.hasActivation {
-            throw .notAllowed("A cross-origin frame may create a passkey only during a user activation.")
+            throw Refusal(.noActivation, "A cross-origin frame may create a passkey only during a user activation.")
         }
         return PasskeyCaller(origin: origin, isCrossOrigin: true, topOrigin: top.origin)
     }
@@ -240,13 +327,26 @@ final class PasskeyBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// A reply as the JSON text the private half reads: a reply crosses tasks, and text is `Sendable`.
     static func json(_ reply: [String: Any]) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: reply) else {
-            return #"{"ok":false,"name":"NotAllowedError","message":"Offstage could not write the passkey answer."}"#
+            return #"{"ok":false,"name":"NotAllowedError","message":"\#(genericNotAllowedMessage)"}"#
         }
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// What a browser's page reads for every `NotAllowedError` of a WebAuthn request (WebKit's own text), so a site
+    /// learns neither that the Mac is locked nor that the person denied, paused or timed out the request. The shim's two
+    /// script halves get the same text for the refusals they make themselves (`PasskeyShim`). It holds no quotation mark
+    /// or backslash, so it can stand inside a JSON or JavaScript string as it is.
+    static let genericNotAllowedMessage =
+        "The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client."
+
+    /// The message the page reads: the generic text for a refusal, the error's own for the other names.
+    static func pageMessage(for error: PasskeyError) -> String {
+        if case .notAllowed = error { return genericNotAllowedMessage }
+        return error.message
+    }
+
     static func reply(_ error: PasskeyError) -> [String: Any] {
-        ["ok": false, "name": error.errorName, "message": error.message]
+        ["ok": false, "name": error.errorName, "message": pageMessage(for: error)]
     }
 
     static func reply(_ registration: PasskeyRegistration) -> [String: Any] {

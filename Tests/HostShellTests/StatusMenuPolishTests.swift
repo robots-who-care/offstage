@@ -281,7 +281,7 @@ struct EmptyMenuTests {
         let hint = "Sessions appear when Claude Code uses Offstage's browser tools."
         let item = try #require(menu.emptyItem)
         #expect(item.view == nil && !item.isEnabled)
-        #expect(item.title == "No sessions" && item.subtitle == MenuText.middleCut(hint, limit: MenuText.subtitleBudget))
+        #expect(item.title == "No sessions" && item.subtitle == SessionMenuItems.rowSubtitle(hint))
         #expect(hint.count > MenuText.subtitleBudget && (item.subtitle?.count ?? 0) <= MenuText.subtitleBudget)
         #expect(item.subtitle?.contains("…") == true, "\(item.subtitle ?? "")")
         #expect(item.toolTip == hint, "the whole hint in its tooltip")

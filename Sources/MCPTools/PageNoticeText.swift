@@ -194,10 +194,20 @@ public enum PageNoticeText {
             case .canceled: "it ended without an answer (the page gave up or the session ended)."
             case .locked: "it was refused because the Mac is locked; Offstage's passkeys sign only while it is unlocked."
             case .failed: "it could not be completed (the passkey store failed)."
+            case .frameOrigin: "it was refused because the calling frame's origin is opaque or not secure, or Offstage could not "
+                + "confirm the frames above it."
+            case .framePolicy: "it was refused because the calling frame may not use passkeys: an iframe allow attribute above it "
+                + "withholds the feature, or its cross-origin page does not delegate it."
+            case .noActivation: "it was refused because a frame from another site may make a passkey only during a user "
+                + "activation, such as a click in that frame."
+            case .noSecurityKey: "it was refused because the page asked for a security key; Offstage makes platform passkeys only."
+            case .unreadable: "it was refused because Offstage could not read the request."
             }
             line = "A passkey request from \(place) to \(wants) ended: \(outcome)"
         }
-        return ReplyNotice(line: line, pageText: "passkey \(step.action.rawValue) request, site \(limited(step.relyingPartyID, to: 100))")
+        // A request refused before it named a site carries its frame's host, empty for an opaque origin.
+        let site = step.relyingPartyID.isEmpty ? "" : ", site \(limited(step.relyingPartyID, to: 100))"
+        return ReplyNotice(line: line, pageText: "passkey \(step.action.rawValue) request\(site)")
     }
 
     /// The end of a reload notice, the same for every cause.

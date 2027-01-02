@@ -246,7 +246,7 @@ struct StatusMenuFlowTests {
         #expect(rig.menu.phase == .open, "the menu was not closed")
         // The answered card drops and fades; nothing else moved yet, and the shell's refresh did not mark it ended.
         #expect(rig.animator.isRunning && rig.animator.durations == [StatusMenu.leaveDuration])
-        #expect(!rig.menu.cardEnded && rig.cardTitle == "Vendor portal: \(vendorPrompt)")
+        #expect(!rig.menu.cardEnded && rig.cardTitle == SessionMenuItems.wrappedTitle("Vendor portal: \(vendorPrompt)"))
         #expect(rig.items.map(\.title).dropFirst() == before.dropFirst(), "only the header's count changed while the card leaves")
         #expect(rig.items.first?.title == "Waiting for You \u{00B7} 2")
         rig.animator.advance(to: 0.5)
@@ -254,9 +254,9 @@ struct StatusMenuFlowTests {
         #expect(text.transition == CardTransition.leaving(0.5, motion: .drop) && text.transition.offset > 0 && text.transition.alpha == 0.5)
         rig.animator.finish()
         // The next question due (the checkout flow's) is the card now, coming in.
-        #expect(rig.menu.layout.card?.approvalID == 11 && rig.cardTitle == "Checkout flow: \(loginPrompt)")
+        #expect(rig.menu.layout.card?.approvalID == 11 && rig.cardTitle == SessionMenuItems.wrappedTitle("Checkout flow: \(loginPrompt)"))
         #expect(rig.item(12, .allowOnce) == nil && rig.item(11, .allowForSession) != nil)
-        #expect(Array(rig.menu.titles.prefix(6)) == ["Waiting for You \u{00B7} 2", "Checkout flow: \(loginPrompt)", "Allow for This Session",
+        #expect(Array(rig.menu.titles.prefix(6)) == ["Waiting for You \u{00B7} 2", SessionMenuItems.wrappedTitle("Checkout flow: \(loginPrompt)"), "Allow for This Session",
                                                      "Deny", "-", "Sessions"])
         #expect(rig.animator.isRunning && rig.animator.durations == [StatusMenu.leaveDuration, StatusMenu.enterDuration])
         let entering = try #require(rig.items[1].view as? QuestionCardTextView)
@@ -674,7 +674,7 @@ struct StatusMenuFlowGuardTests {
         try rig.click(try #require(rig.item(11, .allowForSession)))
         rig.animator.finish()
         #expect(rig.menu.lastSwap == StatusMenuSwap(route: .inPlace, origin: .card, next: .handoff, motion: .drop, waitingSessions: 1))
-        #expect(rig.cardTitle == "Review page: \(SessionMenuRow.handoffPrompt)")
+        #expect(rig.cardTitle == SessionMenuItems.wrappedTitle("Review page: \(SessionMenuRow.handoffPrompt)"))
         let show = try #require(rig.item(SessionMenuItems.handoffShowIdentifier(claudeSessionID: "review-0006")))
         let view = try #require(show.view as? QuestionCardAnswerView)
         #expect(view.pointerGuard === rig.menu.pointerGuard && !view.keepsMenuOpen && view.transition == .entering(0, motion: .drop))
@@ -703,7 +703,7 @@ struct StatusMenuFlowGuardTests {
         try rig.click(try #require(rig.item(11, .allowForSession)))
         #expect(rig.items.first?.title == "Waiting for You \u{00B7} 1", "the session that began waiting counts")
         rig.animator.finish()
-        #expect(rig.menu.layout.card?.approvalID == 20 && rig.cardTitle == "Docs research: \(reportPrompt)")
+        #expect(rig.menu.layout.card?.approvalID == 20 && rig.cardTitle == SessionMenuItems.wrappedTitle("Docs research: \(reportPrompt)"))
         #expect(rig.menu.lastSwap == StatusMenuSwap(route: .inPlace, origin: .card, next: .question, motion: .drop, waitingSessions: 1))
         let docs = try #require(rig.menu.submenu(ofRow: "Docs research"))
         #expect(!docs.items.contains { SessionMenuItems.wait(of: $0.identifier) != nil }, "its row, built before, is not changed")
@@ -784,7 +784,7 @@ struct StatusMenuFlowGuardTests {
         rig.movePointer()
         try rig.click(try #require(rig.item(11, .allowForSession)))
         rig.animator.finish()
-        #expect(rig.menu.layout.card?.approvalID == 30 && rig.cardTitle == "Idle 9: \(reportPrompt)")
+        #expect(rig.menu.layout.card?.approvalID == 30 && rig.cardTitle == SessionMenuItems.wrappedTitle("Idle 9: \(reportPrompt)"))
         #expect(rig.menu.submenu(ofRow: "Idle 9") === folded && folded.delegate is SubmenuHighlightFollower, "refilled in place")
         #expect(folded.items.allSatisfy { item in !before.contains { $0 === item } }, "its items were built again")
         // The gate hears a highlight made in that nested submenu: after the settling time, the keys' highlight of End Session.

@@ -274,8 +274,9 @@ public enum PageNotice: Sendable, Equatable {
     case wentLive(LiveOnDemand)
 }
 
-/// One step of a page's passkey request, for the agent's next reply (ofs-5uz.34). Names the site (the relying party ID) and
-/// never a credential ID, a user handle or a key.
+/// One step of a page's passkey request, for the agent's next reply (ofs-5uz.34). Names the site (the relying party ID, or
+/// for a request refused before one was known the calling frame's host, empty for an opaque origin) and never a
+/// credential ID, a user handle or a key.
 public struct PasskeyNotice: Sendable, Equatable {
     public enum Action: String, Sendable, Equatable { case create, signIn = "sign-in" }
     public enum Phase: Sendable, Equatable {
@@ -295,6 +296,18 @@ public struct PasskeyNotice: Sendable, Equatable {
         /// The Mac was locked, so the passkey could not be made or used (ofs-ub8).
         case locked
         case failed
+        /// Refused before anybody was asked (ofs-wgr), so the page's generic `NotAllowedError` says nothing of why: the
+        /// calling frame's origin is opaque or not secure, or the frames above it could not be confirmed.
+        case frameOrigin = "frame-origin"
+        /// An iframe `allow` attribute withholds the passkey feature from the calling frame, or a cross-origin frame's page
+        /// does not delegate it.
+        case framePolicy = "frame-policy"
+        /// A cross-origin frame asked to create a passkey without a user activation.
+        case noActivation = "no-activation"
+        /// The page asked for a security key; Offstage makes platform passkeys only.
+        case noSecurityKey = "no-security-key"
+        /// Offstage could not read the request.
+        case unreadable
     }
 
     public var tab: TabID

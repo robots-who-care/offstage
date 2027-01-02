@@ -5,7 +5,8 @@ import Foundation
 import MCP
 import OffstageEngine
 import RelayWire
-import SPIGuard
+@_spi(Check) import SPIGuard
+import Synchronization
 import Testing
 import WebKit
 @testable import MCPHost
@@ -297,6 +298,20 @@ struct SignInTests {
             #expect(reply.text.contains("login: item \"fixture/totp\""))
             #expect(reply.text.contains("The page then loaded a new page."))
             #expect(!Rig.leaks(password, in: reply.text))
+            await rig.stop()
+        }
+    }
+
+    @Test("a page that leaves at the Enter keydown: the submit's keys beep nowhere, and any suppressed beep is logged with its source (ofs-sv7)",
+          .runLimit(.minutes(2)))
+    func leavesAtKeydown() async throws {
+        try await exclusive {
+            let rig = try await rig("sign-in.html?navonkeydown", localhost: true)
+            let before = BeepLog.recentLines.withLock { $0.count }
+            let reply = try await rig.call(.signIn)
+            #expect(!reply.isError, "\(reply.text.prefix(300))")
+            let lines = BeepLog.recentLines.withLock { Array($0.dropFirst(min(before, $0.count))) }
+            #expect(lines.isEmpty, "suppressed beeps: \(lines)")
             await rig.stop()
         }
     }

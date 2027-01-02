@@ -61,6 +61,9 @@ struct TotpToolTests {
             var unanswered: [UnansweredAccount] = []
             var searchError: CredentialError?
             var codeError: CredentialError?
+            var approvalWait: Duration?
+            var approvalError: CredentialError?
+            var approvalEnd: ApprovalWaitReport.End = .answered
             var searches = 0
             var codeAsks = 0
             var passwordsResolved = 0
@@ -78,6 +81,12 @@ struct TotpToolTests {
         func setUnanswered(_ accounts: [UnansweredAccount]) { store.withLock { $0.unanswered = accounts } }
         func failSearch(_ error: CredentialError?) { store.withLock { $0.searchError = error } }
         func failCode(_ error: CredentialError?) { store.withLock { $0.codeError = error } }
+        /// A pending approval (ofs-ml8.7): the next code call reports a wait on the person to the calling task for `wait`, as the
+        /// app's provider does, then answers, or throws `error`; the wait ends `end` (by default answered, or timed out with
+        /// an error).
+        func pendApproval(for wait: Duration?, then error: CredentialError? = nil, end: ApprovalWaitReport.End? = nil) {
+            store.withLock { $0.approvalWait = wait; $0.approvalError = error; $0.approvalEnd = end ?? (error == nil ? .answered : .timedOut) }
+        }
         var searches: Int { store.withLock { $0.searches } }
         var codeAsks: Int { store.withLock { $0.codeAsks } }
 
@@ -116,6 +125,15 @@ struct TotpToolTests {
                 return (state.items, state.codeError)
             }
             if let error { throw error }
+            // One wait: once it is over, the next call finds the approval given.
+            let (wait, failure, end) = store.withLock { state in
+                defer { state.approvalWait = nil }
+                return (state.approvalWait, state.approvalError, state.approvalEnd)
+            }
+            if let wait {
+                await ApprovalWaitReport.span({ try? await Task.sleep(for: wait) }, end: { end })
+                if let failure { throw failure }
+            }
             guard let found = items.first(where: { $0.id == item.rawValue }) else { throw .notFound("no such item") }
             guard found.origins.contains(origin) else { throw .originMismatch(origin: origin, itemWebsites: ["localhost:*"]) }
             return OneTimeCode(code: SecretValue(Self.code(at: clock.currentDate())), period: .seconds(30))
@@ -554,6 +572,27 @@ struct TotpToolTests {
         #expect(reply.isError && reply.outcome == "fill failed: input unavailable.", "\(reply)")
         #expect(reply.details.contains { $0.contains("never pasted") && $0.contains("inside a frame") }, "\(reply.details)")
         #expect(await rig.engine.performs.isEmpty, "no paste, no click")
+    }
+
+    @Test("a code that waits for the person's approval in the password manager is typed once it comes, and the reply says it waited")
+    func approvalPendingThenApproved() async throws {
+        let (rig, tab) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        rig.provider.pendApproval(for: .milliseconds(1_300))
+        await rig.engine.queueFillLocks([FillLock(tab: tab)])
+        await rig.engine.script([PageEngine.ScriptedAction(result: .success(Self.pressed()), load: next.url)])
+        let reply = try await rig.call()
+        #expect(!reply.isError, "\(reply)")
+        #expect(reply.details.contains { $0.hasPrefix("approval: waited ") && $0.hasSuffix("to approve Offstage in the password manager; approved") },
+                "\(reply.details)")
+    }
+
+    @Test("a code whose approval never comes says approval timed out, and that it was waiting for the person")
+    func approvalPendingTimesOut() async throws {
+        let (rig, _) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        rig.provider.pendApproval(for: .milliseconds(500), then: .approvalRequired("approve Offstage in 1Password"))
+        let reply = try await rig.call(["ref": "21", "item": "stand-in/a"])
+        #expect(reply.isError && reply.outcome.hasPrefix("approval_required: approval timed out; approve Offstage in 1Password"), "\(reply)")
+        #expect(reply.details.contains { $0.hasPrefix("approval: waiting for the person to approve Offstage") }, "\(reply.details)")
     }
 
     @Test("a provider's refusals are categories: the kind, the text only for the person's instruction")

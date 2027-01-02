@@ -100,8 +100,8 @@ struct StatusMenuMomentTests {
     func oneCard() throws {
         let menu = designMenu()
         #expect(Array(menu.titles.prefix(15)) == [
-            "Waiting for You \u{00B7} 2", "Vendor portal: \(vendorPrompt)", vendorFrame, "Allow Once", "Allow for This Session", "Deny", "-",
-            "Sessions", "Vendor portal", "Checkout flow", "Docs research", "Shop site", "Usage report", "-", StatusMenuActionRow.itemTitle,
+            "Waiting for You \u{00B7} 2", SessionMenuItems.wrappedTitle("Vendor portal: \(vendorPrompt)"), SessionMenuItems.wrappedTitle(vendorFrame),
+            "Allow Once", "Allow for This Session", "Deny", "-", "Sessions", "Vendor portal", "Checkout flow", "Docs research", "Shop site", "Usage report", "-", StatusMenuActionRow.itemTitle,
         ])
         let items = menu.menu.items
         #expect(items[0].isSectionHeader && items[7].isSectionHeader)
@@ -129,9 +129,14 @@ struct StatusMenuMomentTests {
         #expect(menu.shownSessionRows.map(\.title) == ["Vendor portal", "Checkout flow", "Docs research", "Shop site", "Usage report"],
                 "waiting sessions first by due time, then the rest in start order")
         let subtitles = menu.menu.items.filter { $0.tag == SessionMenuItems.sessionRowTag }.map(\.subtitle)
-        #expect(subtitles == [MenuText.middleCut("Needs you · Sign in to login.example.net with the agent's passkey?", limit: MenuText.subtitleBudget),
+        #expect(subtitles == ["Needs you · Sign in to login.example.net with the agent's passkey?",
                               "Needs you · Use the login \u{201C}Router\u{201D} on site.example?",
-                              "Acting · Apple Developer Documentation", "Idle · Shop Site", "Read-only · Usage \u{2013} Example Console"])
+                              "Acting · Apple Developer Documentation", "Idle · Shop Site", "Read-only · Usage \u{2013} Example Console"]
+            .map(SessionMenuItems.rowSubtitle))
+        #expect(subtitles.first??.contains("\u{2026}") == true, "the passkey question is cut in the middle")
+        #expect(subtitles.dropFirst().first == "Needs you · Use the login \u{201C}Router\u{201D} on site.example?", "the short login question fits whole")
+        #expect(subtitles.allSatisfy { MenuText.width($0 ?? "", font: MenuText.subtitleFont) <= MenuText.subtitleWidth },
+                "each line fits one line of the 400-point menu (ofs-3e4)")
     }
 
     @Test("moment 2: every other question waits first in its session's submenu, then the session's items; no identifier repeats")
@@ -160,7 +165,8 @@ struct StatusMenuMomentTests {
     func focusedQuestion() {
         let menu = designMenu(focus: StatusMenuFocus(claudeSessionID: "checkout-0003", approvalID: 11))
         #expect(menu.layout.card?.approvalID == 11)
-        #expect(Array(menu.titles.prefix(5)) == ["Waiting for You \u{00B7} 2", "Checkout flow: \(loginPrompt)", "Allow for This Session", "Deny", "-"])
+        #expect(Array(menu.titles.prefix(5)) == ["Waiting for You \u{00B7} 2", SessionMenuItems.wrappedTitle("Checkout flow: \(loginPrompt)"), "Allow for This Session",
+                                                 "Deny", "-"])
         #expect(menu.shownSessionRows.first?.title == "Checkout flow")
         #expect(menuTitles(menu.submenu(ofRow: "Vendor portal")).first.map { plain($0) ?? $0 } == "Answer by 12:01 PM")
     }
@@ -205,7 +211,8 @@ struct StatusMenuMomentTests {
             choices: [.allowOnce, .deny], frameLine: vendorFrame, deadline: noon.addingTimeInterval(120))
         let rows = [session("vendor-0004", name: "Vendor portal", approvals: [creation])]
         let menu = designMenu(rows, focus: StatusMenuFocus(claudeSessionID: "vendor-0004", approvalID: 21))
-        #expect(Array(menu.titles.prefix(6)) == ["Waiting for You \u{00B7} 1", "Vendor portal: \(creation.prompt)", vendorFrame, "Allow Once", "Deny", "-"])
+        #expect(Array(menu.titles.prefix(6)) == ["Waiting for You \u{00B7} 1", SessionMenuItems.wrappedTitle("Vendor portal: \(creation.prompt)"),
+                                                 SessionMenuItems.wrappedTitle(vendorFrame), "Allow Once", "Deny", "-"])
         #expect(SessionMenuItems.highlightChoice(in: menu.shownSessionRows, approvalID: 21) == .allowOnce)
         let identifier = SessionMenuItems.approvalChoiceIdentifier(approvalID: 21, choice: .allowOnce)
         var highlighted: [String] = []
@@ -368,7 +375,8 @@ struct StatusMenuTextTests {
         let row = try #require(menu.menu.items.first { $0.tag == SessionMenuItems.sessionRowTag })
         #expect(row.title.count == MenuText.titleBudget && row.title.contains("\u{2026}"))
         #expect(row.title.hasPrefix("An unusually") && row.title.hasSuffix("this work"))
-        #expect((row.subtitle?.count ?? 0) == MenuText.subtitleBudget)
+        #expect((row.subtitle?.count ?? 0) <= MenuText.subtitleBudget && row.subtitle?.contains("\u{2026}") == true)
+        #expect(MenuText.width(row.subtitle ?? "", font: MenuText.subtitleFont) <= MenuText.subtitleWidth, "cut by its width (ofs-3e4)")
         #expect(row.toolTip == nil, "a tooltip would cover the row's submenu (ofs-d7w)")
         let identity = try #require(row.submenu?.items.first { $0.tag == SessionMenuItems.identityItemTag })
         #expect(identity.title == "project · long-0 · project" && identity.subtitle == long && !identity.isEnabled)
@@ -378,13 +386,18 @@ struct StatusMenuTextTests {
         #expect(menu.shownSessionRows.first?.title == long, "status reports the whole title")
     }
 
-    @Test("questions, their details and the frame line are never cut")
-    func questionsWhole() {
-        let prompt = String(repeating: "Use the login on a site with a very long name? ", count: 4)
+    @Test("the items' words are never cut: a long question's lines are broken to the menu's width; the card's text shows three lines and offers the whole")
+    func questionsWhole() throws {
+        let prompt = String(repeating: "Use the login on a site with a very long name? ", count: 4).trimmingCharacters(in: .whitespaces)
         let rows = [session("q-0001", name: "Q", approvals: [SessionApprovalRow(id: 5, prompt: prompt, detail: prompt, frameLine: prompt)])]
         let menu = designMenu(rows, drawing: "plain")
-        #expect(Array(menu.titles.prefix(3)) == ["Waiting for You \u{00B7} 1", "Q: \(prompt)", prompt])
+        #expect(Array(menu.titles.prefix(3)) == ["Waiting for You \u{00B7} 1", SessionMenuItems.wrappedTitle("Q: \(prompt)"),
+                                                 SessionMenuItems.wrappedTitle(prompt)])
+        #expect(SessionMenuItems.fullText(of: menu.menu.items[1]) == "Q: \(prompt)" && SessionMenuItems.fullText(of: menu.menu.items[2]) == prompt)
         #expect(menu.menu.items[1].subtitle == prompt)
+        let text = try #require(menu.menu.items[1].view as? QuestionCardTextView)
+        #expect(text.isCut, "the card's text holds the question to its lines")
+        #expect(menu.menu.items.contains { $0.identifier == SessionMenuItems.fullQuestionIdentifier(approvalID: 5) })
     }
 }
 
@@ -449,13 +462,18 @@ struct StatusMenuDrawingTests {
 
     @Test("the card's text block is at least its minimum height in either drawing, so the first answer starts 130 points or more below the menu's top")
     func topIsFree() {
-        let short = QuestionCardTextView(content: .init(session: "S", due: nil, prompt: "Use?", details: []))
+        let short = QuestionCardTextView(content: .init(session: "S", due: nil, prompt: "Use?", details: []), drawing: .plain)
         #expect(short.frame.height == StatusMenuCard.minimumTextHeight && short.frame.width == StatusMenuCard.menuWidth)
         #expect(StatusMenuCard.menuTopPadding + StatusMenuCard.sectionHeaderHeight + short.frame.height >= 130)
+        let low = QuestionCardTextView(content: .init(session: "S", due: nil, prompt: "Use?", details: []),
+                                       minimumHeight: StatusMenuCard.minimumTextHeight)
+        #expect(low.frame.height == StatusMenuCard.minimumTextHeight, "a card whose answers start as rows for a notification's click")
+        let hugging = QuestionCardTextView(content: .init(session: "S", due: nil, prompt: "Use?", details: []))
+        #expect(hugging.frame.height < StatusMenuCard.minimumTextHeight, "a drawn card hugs its text (ofs-3e4)")
         let long = QuestionCardTextView(content: .init(
             session: "Vendor portal", due: "answer by 9:59 AM", prompt: String(repeating: vendorPrompt + " ", count: 4),
             details: [vendorDetail, vendorDetail]))
-        #expect(long.frame.height > StatusMenuCard.minimumTextHeight, "a long question grows the card; it is never cut")
+        #expect(long.frame.height > hugging.frame.height && long.isCut, "a long question grows the card to its line limit")
         #expect(!long.isAccessibilityElement(), "its item carries the label")
         #expect(short.autoresizingMask.contains(.width))
         let plainText = QuestionCardTextView(content: .init(session: "S", due: nil, prompt: "Use?", details: []), drawing: .plain)
@@ -493,7 +511,8 @@ struct StatusMenuDrawingTests {
     func mirroring() throws {
         let menu = designMenu()
         let entries = StatusMenuEntry.entries(of: menu.menu)
-        #expect(Array(entries.prefix(7).map(\.title)) == ["Waiting for You \u{00B7} 2", "Vendor portal: \(vendorPrompt)", vendorFrame, "Allow Once",
+        #expect(Array(entries.prefix(7).map(\.title)) == ["Waiting for You \u{00B7} 2", SessionMenuItems.wrappedTitle("Vendor portal: \(vendorPrompt)"),
+                                                          SessionMenuItems.wrappedTitle(vendorFrame), "Allow Once",
                                                           "Allow for This Session", "Deny", ""])
         #expect(Array(entries.prefix(6).map(\.kind)) == [.text, .text, .text, .action, .action, .action])
         #expect(plain(entries[1].subtitle) == "Answer by 12:01 PM · \(vendorDetail)", "the window names the session and the deadline too")

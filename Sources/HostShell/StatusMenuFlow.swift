@@ -187,11 +187,15 @@ struct MenuAnswerGate: Equatable {
 
     var isArmed: Bool { armedAt != nil }
 
-    mutating func arm(pointer: CGPoint, now: Date) {
+    /// Arms the gate with the pointer at `pointer`. `highlighted` is an item the person highlighted just before, which
+    /// counts until the next highlight: the keys' move that switched the card's answers to rows (ofs-a69), so Return on
+    /// the item they chose acts at once. Any later highlight in the first `settling` seconds with the pointer still is
+    /// AppKit's own, as after every arming, and replaces it.
+    mutating func arm(pointer: CGPoint, now: Date, highlighted: AnyHashable? = nil) {
         armedAt = now
         origin = pointer
         pointerMoved = false
-        personHighlight = nil
+        personHighlight = highlighted
     }
 
     mutating func disarm() {

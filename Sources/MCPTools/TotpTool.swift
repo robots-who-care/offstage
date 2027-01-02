@@ -87,12 +87,17 @@ public struct TotpTool: ToolRunning {
         try await ReadOnlyCheck.refuse(.secretFill, for: call.caller, using: tabs)
         let tab = try await tabs.resolveTab(for: call.caller, requested: request.tab)
         let recorder = CodeProvider(provider, clock: clock)
-        let reply = switch await gate.withTurn(in: tab.session, tool: "fill_totp", tab: tab.tab, {
-            await fillCode(request, on: tab, caller: call.caller, recorder: recorder)
+        // The password manager's approval waits of this call's own provider calls (ofs-ml8.7).
+        let wait = ApprovalWait()
+        var reply = switch await wait.run({
+            await gate.withTurn(in: tab.session, tool: "fill_totp", tab: tab.tab, {
+                await fillCode(request, on: tab, caller: call.caller, recorder: recorder)
+            })
         }) {
         case .success(let reply): reply
         case .failure(let busy): busy.reply(for: "fill_totp", nothing: "nothing was typed")
         }
+        if let line = wait.line { reply.details.append(line) }
         let codes = recorder.codes
         return await reply.withPageNotices(from: engine, for: tab).redacting(codes, quotedSpans: false)
     }
@@ -553,7 +558,9 @@ public struct TotpTool: ToolRunning {
         if let detail = provider.scrubbedDetail(of: error) { details.append("detail: \(detail)") }
         let id = item.map { "\"\(SignInTool.quoted($0.rawValue))\"" } ?? "the login"
         let sentence: String = switch error {
-        case .notConfigured(let text), .approvalRequired(let text): text
+        case .notConfigured(let text): text
+        // "approval timed out" only when this call's own wait for the approval ran out; a refusal keeps the provider's words.
+        case .approvalRequired(let text): ApprovalWait.current?.timedOut == true ? "approval timed out; \(text)" : text
         case .locked: CredentialError.lockedMessage
         case .timedOut: "the password manager did not answer in time; try again"
         case .unavailable: "the password manager cannot be used now; offstage-mcp status says why"

@@ -11,9 +11,12 @@
 // resolves the handle to the ancestor's frame), the index of the frame below it among its frames, and whether this
 // world could read the ancestor's origin and found it the same.
 //
+// A refusal made here carries WebKit's generic NotAllowedError message, as every refusal the page reads does; the
+// reason is never sent toward the page.
+//
 // The placeholders (__OFFSTAGE_PASSKEY_REQUEST__, __OFFSTAGE_PASSKEY_RESPONSE__, __OFFSTAGE_PASSKEY_CANCEL__,
-// __OFFSTAGE_PASSKEY_HANDLER__, __OFFSTAGE_PASSKEY_MAX_DEPTH__, __OFFSTAGE_PASSKEY_MAX_REQUEST__) are replaced before the
-// script is installed.
+// __OFFSTAGE_PASSKEY_HANDLER__, __OFFSTAGE_PASSKEY_MAX_DEPTH__, __OFFSTAGE_PASSKEY_MAX_REQUEST__, and
+// __OFFSTAGE_PASSKEY_NOT_ALLOWED__, the generic message as a JSON string) are replaced before the script is installed.
 (() => {
   'use strict';
   const REQUEST = '__OFFSTAGE_PASSKEY_REQUEST__';
@@ -21,6 +24,7 @@
   const CANCEL = '__OFFSTAGE_PASSKEY_CANCEL__';
   const MAX_DEPTH = __OFFSTAGE_PASSKEY_MAX_DEPTH__;
   const MAX_REQUEST = __OFFSTAGE_PASSKEY_MAX_REQUEST__;
+  const REFUSED = { ok: false, name: 'NotAllowedError', message: __OFFSTAGE_PASSKEY_NOT_ALLOWED__ };
   const webkit = globalThis.webkit;
   const handler = webkit?.messageHandlers?.__OFFSTAGE_PASSKEY_HANDLER__;
   if (!handler || typeof webkit.createJSHandle !== 'function') return;
@@ -77,15 +81,17 @@
     if (!request || typeof request.id !== 'string' || (request.kind !== 'create' && request.kind !== 'get')) return;
     // Taken: the page-world half waits for the answer.
     event.preventDefault();
+    // Too large to forward.
     if (detail.length > MAX_REQUEST) {
-      respond(request.id, { ok: false, name: 'NotAllowedError', message: 'The passkey request is too large.' });
+      respond(request.id, REFUSED);
       return;
     }
     let context;
     try {
       context = describe();
     } catch (error) {
-      respond(request.id, { ok: false, name: 'NotAllowedError', message: 'Offstage could not describe the calling frame.' });
+      // The calling frame could not be described.
+      respond(request.id, REFUSED);
       return;
     }
     const token = newToken();
@@ -96,12 +102,13 @@
         delete tokens[request.id];
         let answer = null;
         try { answer = JSON.parse(reply); } catch (_) {}
-        respond(request.id, answer && typeof answer === 'object' ? answer : { ok: false, name: 'NotAllowedError', message: 'Offstage gave no answer.' });
+        respond(request.id, answer && typeof answer === 'object' ? answer : REFUSED);
       },
-      (error) => {
+      () => {
+        // The message handler failed; its error's words stay here.
         if (tokens[request.id] !== token) return;
         delete tokens[request.id];
-        respond(request.id, { ok: false, name: 'NotAllowedError', message: `Offstage could not answer: ${String(error && error.message)}` });
+        respond(request.id, REFUSED);
       },
     );
   });

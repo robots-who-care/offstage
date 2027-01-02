@@ -664,6 +664,8 @@ final class WebKitTab {
                  timeout: Duration, attempt: InputAttempt? = nil, oneTimeCode: Bool = false) async throws(EngineError) -> ActionOutcome {
         let attempt = attempt ?? InputAttempt()
         attempt.oneTimeCode = oneTimeCode && sensitivity == .carriesSecret
+        let endActivity = InputActivity.begin(InputActivity.name(of: action, secret: sensitivity == .carriesSecret, oneTimeCode: oneTimeCode))
+        defer { endActivity() }
         if sensitivity == .carriesSecret {
             secretFills.started += 1
             secretFills.inFlight += 1

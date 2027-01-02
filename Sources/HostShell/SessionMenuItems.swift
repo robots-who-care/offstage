@@ -11,6 +11,8 @@ struct SessionMenuHandlers {
     var turnOffReadOnly: (@MainActor (String) -> Void)?
     var setProfileKeepsSavedLogins: (@MainActor (SessionProfileLogins, Bool) -> Void)?
     var endSession: (@MainActor (String) -> Void)?
+    /// Show Full Question… and the card's "?" (ofs-gft): the question's id.
+    var showQuestion: (@MainActor (Int) -> Void)?
 }
 
 /// How the items look: the card drawn or plain, how times and paths read, the language of their words, and whether the
@@ -28,6 +30,14 @@ struct SessionMenuStyle {
     var localizer: Localizer = .standard
     /// Whether every session is paused: the empty menu then says so, with the light off.
     var paused = false
+    /// Whether the drawn card's answers (and its frame line) are standard rows under its drawn text (ofs-a69): the keys
+    /// are at work, and AppKit sends a standard item's action on Return, not a view item's. The card's outline then closes
+    /// under the text, and a separator sets Deny apart.
+    var answersAsRows = false
+    /// Whether the card's text keeps its least height (`StatusMenuCard.minimumTextHeight`) although it is drawn: its
+    /// answers start as standard rows where a notification's click opened the menu, so the first answer must start 130
+    /// points or more below the menu's top.
+    var keepsAnswersLow = false
 
     var strings: MenuStrings { MenuStrings(localizer) }
 }
@@ -87,6 +97,11 @@ enum SessionMenuItems {
     static let moreSessionsTag = 0x5E5C
     /// The tag of the empty menu's item ("No sessions", drawn or plain; ofs-xjx).
     static let emptyItemTag = 0x5E5D
+    /// The tag of a separator inside the card (before Deny as a standard row, before Show Full Question…), which does not
+    /// end the card's items as the separator after them does.
+    static let cardSeparatorTag = 0x5E5E
+    /// The tag of the card's Show Full Question… item (ofs-gft).
+    static let fullQuestionItemTag = 0x5E5F
 
     /// The Waiting for You header's title: the number of sessions waiting on a decision after it (ofs-ly1).
     static func waitingHeaderTitle(_ count: Int, strings: MenuStrings = MenuStrings()) -> String { strings.waitingHeader(count: count) }
@@ -245,15 +260,18 @@ enum SessionMenuItems {
         if style.drawing == .cards {
             item.view = EmptyMenuView(content: content)
         } else {
-            let cut = MenuText.middleCut(content.hint, limit: MenuText.subtitleBudget)
+            let cut = rowSubtitle(content.hint)
             item.subtitle = cut
             if cut != content.hint { item.toolTip = content.hint }
         }
         return item
     }
 
+    /// A submenu (More Sessions, Recent Sessions, a session's): 400 points wide, as the main menu is (ofs-3e4), so every
+    /// submenu has one width too and one refilled while open keeps it; its items are cut to fit it as the main menu's are.
     private static func submenuNamed(_ title: String) -> NSMenu {
         let menu = NSMenu(title: title)
+        menu.minimumWidth = StatusMenuCard.menuWidth
         // Informational items have no action; with auto-enabling off they keep the state set here.
         menu.autoenablesItems = false
         return menu
@@ -276,9 +294,13 @@ enum SessionMenuItems {
         item.representedObject = action
     }
 
-    /// A disabled item that reads as text, in the label color, so it is not dimmed: a question, a line of an offer.
-    private static func textItem(_ title: String, subtitle: String? = nil, tag: Int) -> NSMenuItem {
+    /// A disabled item that reads as text, in the label color, so it is not dimmed: a question, a line of an offer. Its
+    /// title's lines are broken to fit the menu's width (ofs-3e4): never cut, never wider than the menu, even when a view
+    /// draws the item (AppKit still widens the menu for a view item's long title).
+    private static func textItem(_ text: String, subtitle: String? = nil, tag: Int) -> NSMenuItem {
+        let title = wrappedTitle(text)
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        if title != text { item.representedObject = FullText(text: text) }
         item.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.labelColor,
                                                                                .font: NSFont.menuFont(ofSize: 0)])
         item.subtitle = subtitle
@@ -287,11 +309,31 @@ enum SessionMenuItems {
         return item
     }
 
+    /// A text item's title as the menu shows it (ofs-3e4): its lines broken at word boundaries to fit the 400-point menu
+    /// beside the submenu arrows of the session rows below it.
+    static func wrappedTitle(_ text: String) -> String {
+        MenuText.wrapped(text, font: MenuText.titleFont, width: MenuText.submenuTitleWidth)
+    }
+
+    /// The whole text of a text item, as it read before its lines were broken.
+    static func fullText(of item: NSMenuItem) -> String {
+        (item.representedObject as? FullText)?.text ?? item.title
+    }
+
+    /// A text item's words before `wrappedTitle` broke them, kept as the item's represented object.
+    final class FullText: NSObject {
+        let text: String
+        init(text: String) { self.text = text }
+    }
+
     // MARK: The card
 
-    /// The card's items: the text, the frame line, then the answers (see the type).
+    /// The card's items: the text, the frame line, then the answers, and Show Full Question… when the card cuts the
+    /// question (see the type). With `style.answersAsRows` the drawn card's answers and frame line are standard rows.
     static func cardItems(_ card: StatusMenuLayout.Card, handlers: SessionMenuHandlers, style: SessionMenuStyle) -> [NSMenuItem] {
         let drawn = style.drawing == .cards
+        let answerViews = drawn && !style.answersAsRows
+        let least: CGFloat? = drawn && style.keepsAnswersLow ? StatusMenuCard.minimumTextHeight : nil
         let strings = style.strings
         switch card {
         case .approval(let approval, let row):
@@ -303,25 +345,39 @@ enum SessionMenuItems {
                                 tag: questionTextTag)
             text.toolTip = eyebrow
             text.setAccessibilityLabel(strings.phrases([eyebrow, approval.prompt, approval.detail].compactMap { $0 }))
-            text.view = QuestionCardTextView(content: .init(session: row.title, due: due, prompt: approval.prompt,
-                                                            details: [approval.detail].compactMap { $0 }), drawing: style.drawing,
-                                             strings: strings)
+            let textView = QuestionCardTextView(content: .init(session: row.title, due: due, prompt: approval.prompt,
+                                                               details: [approval.detail].compactMap { $0 },
+                                                               site: approval.address?.host(percentEncoded: false)), drawing: style.drawing,
+                                                strings: strings, minimumHeight: least)
+            textView.pointerGuard = style.pointerGuard
+            textView.closesCard = drawn && style.answersAsRows
+            text.view = textView
             var items = [text]
             if let frameLine = approval.frameLine {
                 let frame = frameItem(frameLine, strings: strings)
-                if drawn { frame.view = QuestionCardFrameView(text: frameLine) }
+                if answerViews { frame.view = QuestionCardFrameView(text: frameLine) }
                 items.append(frame)
             }
             let choices = approval.choices.filter { $0 != .deny } + approval.choices.filter { $0 == .deny }
             for (index, choice) in choices.enumerated() {
                 let item = answerItem(approval, choice, answer: handlers.answer, context: eyebrow, strings: strings)
-                if drawn {
+                if answerViews {
                     item.view = QuestionCardAnswerView(
                         symbolName: choice.symbolName,
                         layout: .init(isFirst: index == 0, gapBefore: choice == .deny && index > 0, isLast: index == choices.count - 1),
                         pointerGuard: style.pointerGuard, keepsMenuOpen: true)
+                } else if drawn, choice == .deny, index > 0 {
+                    // Standard rows under the drawn text: a separator sets Deny apart, as the card's hairline does.
+                    items.append(cardSeparator())
                 }
                 items.append(item)
+            }
+            // A question the card cuts: Show Full Question…, set apart after Deny, for the keyboard and VoiceOver; the "?"
+            // in the card's corner sends the same action (ofs-gft).
+            if textView.isCut {
+                let full = fullQuestionItem(approval, show: handlers.showQuestion, context: eyebrow, strings: strings)
+                textView.fullQuestionItem = full
+                items += [cardSeparator(), full]
             }
             return items
         case .handoff(let handoff, let row):
@@ -335,15 +391,50 @@ enum SessionMenuItems {
                                 tag: questionTextTag)
             text.toolTip = eyebrow
             text.setAccessibilityLabel(strings.phrases([eyebrow, strings.handoffPrompt] + lines))
-            text.view = QuestionCardTextView(content: .init(session: row.title, due: due, prompt: strings.handoffPrompt,
-                                                            details: lines), drawing: style.drawing, strings: strings)
+            let textView = QuestionCardTextView(content: .init(session: row.title, due: due, prompt: strings.handoffPrompt,
+                                                               details: lines), drawing: style.drawing, strings: strings,
+                                                limitsLines: false, minimumHeight: least)
+            textView.closesCard = drawn && style.answersAsRows
+            text.view = textView
             let show = handoffShowItem(row, choose: handlers.choose, context: eyebrow, strings: strings)
-            if drawn {
+            if answerViews {
                 show.view = QuestionCardAnswerView(symbolName: "eye", layout: .init(isFirst: true, gapBefore: false, isLast: true),
                                                    pointerGuard: style.pointerGuard)
             }
             return [text, show]
         }
+    }
+
+    /// A separator inside the card, which does not end its items (`cardSeparatorTag`).
+    static func cardSeparator() -> NSMenuItem {
+        let separator = NSMenuItem.separator()
+        separator.tag = cardSeparatorTag
+        return separator
+    }
+
+    /// The card's Show Full Question… (ofs-gft): a standard item that opens the question window, with the question's own
+    /// identifier (`fullQuestionIdentifier`). Without `show` it is dimmed.
+    static func fullQuestionItem(_ approval: SessionApprovalRow, show: (@MainActor (Int) -> Void)?, context: String,
+                                 strings: MenuStrings) -> NSMenuItem {
+        let item = NSMenuItem(title: strings.fullQuestion, action: nil, keyEquivalent: "")
+        item.image = symbol("questionmark.circle")
+        item.toolTip = strings.fullQuestionToolTip
+        item.tag = fullQuestionItemTag
+        item.identifier = fullQuestionIdentifier(approvalID: approval.id)
+        item.setAccessibilityLabel(strings.phrases(strings.fullQuestion, approval.prompt))
+        item.setAccessibilityHelp(strings.phrases(context, strings.fullQuestionToolTip))
+        item.setAccessibilityUserInputLabels([strings.fullQuestion])
+        item.isEnabled = show != nil
+        if let show {
+            let id = approval.id
+            setAction(item) { show(id) }
+        }
+        return item
+    }
+
+    /// The identifier of question `approvalID`'s Show Full Question… item.
+    static func fullQuestionIdentifier(approvalID: Int) -> NSUserInterfaceItemIdentifier {
+        NSUserInterfaceItemIdentifier("offstage.question.\(approvalID).full")
     }
 
     /// The handoff's lines beneath its question: the agent's words when it gave any, then how to hand the page back.
@@ -354,9 +445,10 @@ enum SessionMenuItems {
     /// Shows the card's text item as ended (its wait ended while the menu was open): the note as its title, the session and
     /// question beneath, in the text color of a dimmed item; its view dims its text in place, so nothing moves.
     static func showEnded(_ text: NSMenuItem, note: String, strings: MenuStrings = MenuStrings()) {
-        let was = text.title
+        let was = fullText(of: text)
         text.attributedTitle = NSAttributedString(string: note, attributes: [.foregroundColor: NSColor.secondaryLabelColor,
                                                                               .font: NSFont.menuFont(ofSize: 0)])
+        text.representedObject = nil
         text.subtitle = was
         text.setAccessibilityLabel(strings.phrases(note, was))
         (text.view as? QuestionCardTextView)?.showEnded(note)
@@ -509,15 +601,26 @@ enum SessionMenuItems {
         return image
     }
 
+    /// A row's title as the menu shows it (ofs-3e4): cut in the middle to fit beside the image and a submenu's arrow, in
+    /// points in the menu's font, and to the title budget.
+    static func rowTitle(_ title: String) -> String {
+        MenuText.fitted(title, font: MenuText.titleFont, width: MenuText.submenuTitleWidth, limit: MenuText.titleBudget)
+    }
+
+    /// A row's line as the menu shows it: cut in the middle to one line of the subtitle's font, and to its budget.
+    static func rowSubtitle(_ line: String) -> String {
+        MenuText.fitted(line, font: MenuText.subtitleFont, width: MenuText.subtitleWidth, limit: MenuText.subtitleBudget)
+    }
+
     /// A session's row: the title and the line beneath it, cut in the middle, the state's icon, the full text in the
-    /// tooltip, and the submenu of its questions and items. The row itself does nothing when chosen.
+    /// VoiceOver label, and the submenu of its questions and items. The row itself does nothing when chosen.
     static func rowItem(
         for row: SessionMenuRow, cardApprovalID: Int?, cardHasHandoff: Bool, handlers: SessionMenuHandlers, style: SessionMenuStyle
     ) -> NSMenuItem {
         let strings = style.strings
-        let title = MenuText.middleCut(row.title, limit: MenuText.titleBudget)
+        let title = rowTitle(row.title)
         let line = row.menuSubtitle(strings)
-        let subtitle = line.map { MenuText.middleCut($0, limit: MenuText.subtitleBudget) }
+        let subtitle = line.map(rowSubtitle)
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.subtitle = subtitle
         item.image = stateImage(for: row, strings: strings)
@@ -604,10 +707,12 @@ enum SessionMenuItems {
     /// the submenu. Nil for a row made without one.
     static func identityItem(for row: SessionMenuRow, strings: MenuStrings = MenuStrings()) -> NSMenuItem? {
         guard let identity = row.toolTip else { return nil }
-        let item = NSMenuItem(title: identity, action: nil, keyEquivalent: "")
+        let shown = MenuText.fitted(identity, font: MenuText.titleFont, width: MenuText.titleWidth)
+        let item = NSMenuItem(title: shown, action: nil, keyEquivalent: "")
         item.isEnabled = false
         item.tag = identityItemTag
-        let title = MenuText.middleCut(row.title, limit: MenuText.titleBudget)
+        if shown != identity { item.toolTip = identity }
+        let title = rowTitle(row.title)
         if title != row.title { item.subtitle = row.title }
         item.setAccessibilityLabel(title != row.title ? strings.identityLabel(title: row.title, identity: identity) : identity)
         return item
@@ -623,8 +728,8 @@ enum SessionMenuItems {
         item.state = logins.keepsSavedLogins ? .off : .on
         item.toolTip = savedLoginsToolTip(logins, isOn: !logins.keepsSavedLogins, strings: strings)
         if logins.folder != nil {
-            item.subtitle = MenuText.folderPath(ofStoreKey: logins.storeKey).map { MenuText.shortPath($0, home: home, limit: MenuText.subtitleBudget) }
-                ?? logins.folder
+            item.subtitle = (MenuText.folderPath(ofStoreKey: logins.storeKey).map { MenuText.shortPath($0, home: home, limit: MenuText.subtitleBudget) }
+                ?? logins.folder).map(rowSubtitle)
         } else {
             item.subtitle = logins.name
         }
@@ -643,10 +748,8 @@ enum SessionMenuItems {
         item.image = symbol("clock")
         let submenu = submenuNamed(strings.recentSessions)
         for row in rows {
-            let title = MenuText.middleCut(row.title, limit: MenuText.titleBudget)
-            let recent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            let line = row.menuSubtitle(strings)
-            recent.subtitle = line.map { MenuText.middleCut($0, limit: MenuText.subtitleBudget) }
+            let recent = NSMenuItem(title: rowTitle(row.title), action: nil, keyEquivalent: "")
+            recent.subtitle = row.menuSubtitle(strings).map(rowSubtitle)
             recent.tag = sessionRowTag
             // No tooltip, as on the sessions' rows (ofs-d7w): it would cover the rows beneath. VoiceOver reads the title
             // and line uncut, the identity as help.

@@ -41,10 +41,17 @@ enum PasskeyShim {
         return (stem + "-request", stem + "-response", stem + "-cancel")
     }()
 
+    /// WebKit's generic `NotAllowedError` message as a JSON string, for the refusals the two halves make themselves.
+    static let notAllowedLiteral: String = {
+        let data = (try? JSONSerialization.data(withJSONObject: PasskeyBridge.genericNotAllowedMessage, options: [.fragmentsAllowed, .withoutEscapingSlashes])) ?? Data()
+        return String(decoding: data, as: UTF8.self)
+    }()
+
     static let pageSource: String = PasskeyPageScriptSource.text
         .replacingOccurrences(of: "__OFFSTAGE_PASSKEY_REQUEST__", with: eventNames.request)
         .replacingOccurrences(of: "__OFFSTAGE_PASSKEY_RESPONSE__", with: eventNames.response)
         .replacingOccurrences(of: "__OFFSTAGE_PASSKEY_CANCEL__", with: eventNames.cancel)
+        .replacingOccurrences(of: "__OFFSTAGE_PASSKEY_NOT_ALLOWED__", with: notAllowedLiteral)
 
     static let worldSource: String = PasskeyWorldScriptSource.text
         .replacingOccurrences(of: "__OFFSTAGE_PASSKEY_REQUEST__", with: eventNames.request)
@@ -53,6 +60,7 @@ enum PasskeyShim {
         .replacingOccurrences(of: "__OFFSTAGE_PASSKEY_HANDLER__", with: handlerName)
         .replacingOccurrences(of: "__OFFSTAGE_PASSKEY_MAX_DEPTH__", with: String(maximumDepth))
         .replacingOccurrences(of: "__OFFSTAGE_PASSKEY_MAX_REQUEST__", with: String(maximumRequestLength))
+        .replacingOccurrences(of: "__OFFSTAGE_PASSKEY_NOT_ALLOWED__", with: notAllowedLiteral)
 
     /// Installs the shim on `webView` for documents loaded from now on, answering from `authenticator`. A controller that
     /// has it already (a hosting switch's replacement view shares its predecessor's) is left as it is.

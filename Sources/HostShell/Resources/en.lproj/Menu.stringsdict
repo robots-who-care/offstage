@@ -71,5 +71,22 @@
 			<string>%lld sessions ended</string>
 		</dict>
 	</dict>
+	<!-- A session's row line while the person holds its web page in a window: how many times the AI agent tried to act on it since. -->
+	<key>menu.row.heldTried</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>You hold this page · the agent tried once</string>
+			<key>other</key>
+			<string>You hold this page · the agent tried %lld times</string>
+		</dict>
+	</dict>
 </dict>
 </plist>

@@ -55,9 +55,10 @@ extension WebKitSession {
         do throws(EngineError) {
             let reports = try await switchHosting(.live, of: tab)
             reports.forEach(keepAutomaticSwitch)
+            // The switch to live keeps the view (it never loads the page again, ofs-fyc), so the capture is of the page the
+            // agent read, even one that renders below the live bar.
             let toLive = reports.last
-            switch (toLive?.to, toLive?.method) {
-            case (.live?, .inPlace?):
+            if toLive?.to == .live {
                 let left = ContinuousClock.now.duration(to: deadline)
                 do throws(EngineError) {
                     guard left > .seconds(1) else { throw .timedOut(operation: "the screenshot while the page rendered") }
@@ -67,12 +68,7 @@ extension WebKitSession {
                 } catch {
                     notRendered = "the capture while it rendered failed (\(error.description))"
                 }
-            case (.live?, _):
-                // In place it did not render, so the switch gave it a new view, which loaded the page again: a capture now
-                // would not be of the page the agent read.
-                reloaded = true
-                notRendered = "it did not render in place, and the view made for it loaded the page again"
-            default:
+            } else {
                 notRendered = "it did not go live (\(toLive?.reason ?? "the switch moved nothing"))"
             }
         } catch {
@@ -84,7 +80,7 @@ extension WebKitSession {
                 let reports = try await switchHosting(.hidden, of: tab)
                 reports.forEach(keepAutomaticSwitch)
                 if let back = reports.last {
-                    reloaded = reloaded || back.method == .replaced
+                    reloaded = back.method == .replaced
                     if !back.willSuspend, !tab.isClosed {
                         kept = back.reason ?? "the view it rendered in stays, so the page will not be suspended"
                     }

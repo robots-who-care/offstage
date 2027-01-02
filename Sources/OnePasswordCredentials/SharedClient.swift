@@ -29,6 +29,9 @@ enum CallFailure: Error, Equatable {
 ///   caller stops waiting for the bridge call.
 /// - **Failures noted.** A call that fails with `failed` leaves the bridge's scrubbed detail in `FailureNotes` and one
 ///   line in the events (never the message).
+/// - **Waits told to the caller** (ofs-ml8.7). The calling task's `ApprovalWaitReport` hears each span in which its call
+///   may be waiting on the person: waiting on a creation (started or joined), and a bridge call on a lease that may
+///   prompt (`Lease.mayPrompt`). Nothing else: not a creation the call does not wait on, not `approvalState()`.
 final class SharedClient: Sendable {
     /// A call's hold on the client.
     struct Lease: Equatable, Sendable {
@@ -45,7 +48,7 @@ final class SharedClient: Sendable {
         var closed = false
         var inFlight: [UInt64: Int] = [:]
         var retired: Set<UInt64> = []
-        var creation: Task<Result<Void, CallFailure>, Never>?
+        var creation: Task<Creation, Never>?
         var lastSuccess: Duration?
         /// Whether a call on the live client has succeeded since it was created.
         var answered = false
@@ -53,6 +56,12 @@ final class SharedClient: Sendable {
         var problem: CredentialProviderState?
         var created = 0
         var released: [UInt64] = []
+    }
+
+    /// A creation's result, and how its wait for the person ended, for each waiting caller's `ApprovalWaitReport`.
+    struct Creation: Sendable {
+        var result: Result<Void, CallFailure>
+        var end: ApprovalWaitReport.End
     }
 
     private let state = Mutex(State())
@@ -112,11 +121,15 @@ final class SharedClient: Sendable {
         // or the caller is canceled. A stuck call does not hold it past that, so it cannot block every later call.
         defer { gate?.leave() }
         let handle = lease.handle
-        let outcome = await runner.run(deadline: deadline, { operation(handle, deadline) }, late: { [weak self] result in
-            // Dropped, not delivered and not logged: only the lease is settled.
-            let retires = if case .failure(let failure)? = result { failure.retiresClient } else { false }
-            self?.complete(handle, retire: retires, succeeded: false)
-        })
+        let run = { [runner] () async -> WatchedOutcome<Result<Value, BridgeFailure>> in
+            await runner.run(deadline: deadline, { operation(handle, deadline) }, late: { [weak self] result in
+                // Dropped, not delivered and not logged: only the lease is settled.
+                let retires = if case .failure(let failure)? = result { failure.retiresClient } else { false }
+                self?.complete(handle, retire: retires, succeeded: false)
+            })
+        }
+        // A lease that may prompt: 1Password may show its approval panel inside this call, so the caller hears a possible wait.
+        let outcome = lease.mayPrompt ? await ApprovalWaitReport.span(run, end: Self.end(of:)) : await run()
         switch outcome {
         case .finished(.success(let value)):
             complete(handle, retire: false, succeeded: true)
@@ -168,11 +181,28 @@ final class SharedClient: Sendable {
         "another 1Password account's item list did not finish within \(seconds(deadline)); try again"
     }
 
+    /// How a bridge call on a lease that may prompt ended, for the caller's `ApprovalWaitReport`.
+    static func end<Value>(of outcome: WatchedOutcome<Result<Value, BridgeFailure>>) -> ApprovalWaitReport.End {
+        switch outcome {
+        case .finished(.success): .answered
+        case .finished(.failure(let failure)):
+            switch failure.code {
+            case BridgeFailure.timeout: .timedOut
+            case BridgeFailure.needsApproval: .refused
+            case BridgeFailure.unavailable: .other
+            // 1Password answered the call (no such item, a refusal of the request): any approval it needed came.
+            default: .answered
+            }
+        case .timedOut: .timedOut
+        case .canceled: .other
+        }
+    }
+
     /// Takes a lease on the live client, waiting for or starting its creation.
     private func lease(approvalEnd: Duration, check: @Sendable () throws(CredentialError) -> Void) async throws(CallFailure) -> Lease {
         enum Step {
             case leased(Lease)
-            case wait(Task<Result<Void, CallFailure>, Never>)
+            case wait(Task<Creation, Never>)
             case failed(CallFailure)
         }
         while true {
@@ -200,15 +230,18 @@ final class SharedClient: Sendable {
             case .leased(let lease): return lease
             case .failed(let failure): throw failure
             case .wait(let creation):
-                // A canceled caller stops waiting at once; the creation goes on for the others.
-                guard let result = await DeadlineRunner.value(of: creation) else { throw .failed(.canceled) }
-                if case .failure(let failure) = result { throw failure }
+                // 1Password shows its approval panel for a creation, so this call waits on the person, whether it started
+                // the creation or joined another call's. A canceled caller stops waiting at once; the creation goes on for
+                // the others.
+                let outcome = await ApprovalWaitReport.span({ await DeadlineRunner.value(of: creation) }, end: { $0?.end ?? .other })
+                guard let outcome else { throw .failed(.canceled) }
+                if case .failure(let failure) = outcome.result { throw failure }
             }
         }
     }
 
     /// Creates the client: 1Password shows its approval panel, and this waits at most `deadline` for the person.
-    private func create(deadline: Duration) async -> Result<Void, CallFailure> {
+    private func create(deadline: Duration) async -> Creation {
         let bridge = bridge
         let account = account
         let started = clock.now()
@@ -218,6 +251,7 @@ final class SharedClient: Sendable {
             if case .success(let handle)? = result { bridge.releaseClient(handle) }
         })
         let result: Result<Void, CallFailure>
+        let end: ApprovalWaitReport.End
         switch outcome {
         case .finished(.success(let handle)):
             let now = clock.now()
@@ -238,17 +272,24 @@ final class SharedClient: Sendable {
             }
             guard kept else {
                 releaseClient(handle)
-                return .failure(.failed(.unavailable(Self.removedAccount)))
+                return Creation(result: .failure(.failed(.unavailable(Self.removedAccount))), end: .other)
             }
             events("1Password approved a new client in \(Self.seconds(now - started))")
-            return .success(())
+            return Creation(result: .success(()), end: .answered)
         case .finished(.failure(let failure)):
             result = .failure(.failed(creationError(failure)))
+            end = switch failure.code {
+            case BridgeFailure.timeout: .timedOut
+            case BridgeFailure.needsApproval: .refused
+            default: .other
+            }
         case .timedOut:
             events("1Password's approval did not come within \(Self.seconds(deadline))")
             result = .failure(.failed(.approvalRequired(OnePasswordProvider.approvalMessage)))
+            end = .timedOut
         case .canceled:
             result = .failure(.failed(.canceled))
+            end = .other
         }
         let problem: CredentialProviderState? = switch result {
         case .failure(.failed(.unavailable(let text))): .unavailable(text)
@@ -259,7 +300,7 @@ final class SharedClient: Sendable {
             state.creation = nil
             if let problem { state.problem = problem }
         }
-        return result
+        return Creation(result: result, end: end)
     }
 
     /// The error of a creation that 1Password answered with a failure.

@@ -295,11 +295,11 @@ final class RefOracle {
     /// The switch is `switchHosting(.live, ofTab:)`, the one the app's `dev-hosting live` hook reaches through the session
     /// level (`WebKitSession.switchHosting(_:of:)`): the same view moves into the session window, parked at
     /// `SessionWindow.parkedOrigin` off every display, alpha 0 and click-through, ordered to the back and never front or
-    /// key; a view that does not render live in place is replaced by one made for live hosting and its page restored. A tab
+    /// key; a page that renders below the live bar stays live in place (a switch to live never loads the page again). A tab
     /// that is live already (a reload after a navigation keeps its view) is only brought to the front of the window. After a
-    /// switch that changed anything the page gets the settle wait again (a replacement loaded it again, and an in-place
-    /// move changes its visibility). Undone by closing the tab: its view leaves the window, which closes with its last
-    /// view; no switch back to hidden, which would replace the view for nothing.
+    /// switch that changed anything the page gets the settle wait again (an in-place move changes its visibility). Undone by
+    /// closing the tab: its view leaves the window, which closes with its last view; no switch back to hidden, which would
+    /// replace the view for nothing.
     ///
     /// A tab that is not live afterward, or whose window is not the parked host window, fails the page (`notLive`, exit 2).
     func hostLive(_ tab: TabID, options: Options, row: inout PageRow) async throws {
@@ -755,8 +755,8 @@ struct LiveHosting: Codable, Sendable, Equatable {
 
     /// Switches made: one after each load (the first and every reload).
     var switches = 0
-    /// Switches by how they went: `in-place` (the same view moved into the window), `replaced` (a view made for live
-    /// hosting, the page restored), `unchanged` (live already, brought to the front).
+    /// Switches by how they went: `in-place` (the same view moved into the window), `unchanged` (live already, brought to
+    /// the front). A switch to live no longer replaces a view (ofs-fyc), so `replaced` stays absent.
     var byMethod: [String: Int] = [:]
     /// The longest switch, in milliseconds.
     var msMax: Double?

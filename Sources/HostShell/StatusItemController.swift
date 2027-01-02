@@ -247,6 +247,17 @@ public final class StatusItemController {
         set { statusMenu.onAnswerApproval = newValue }
     }
 
+    /// What Show Full Question… and the card's "?" do (ofs-gft): open the question window with what it shows.
+    public var onShowQuestion: (@MainActor (QuestionWindowContent) -> Void)? {
+        get { statusMenu.onShowQuestion }
+        set { statusMenu.onShowQuestion = newValue }
+    }
+
+    /// The person answered a question in its question window (ofs-gft): an open menu follows it as its own answer.
+    public func answeredInWindow(_ id: Int, choice: SessionApprovalRow.Choice) {
+        statusMenu.answeredInWindow(id, choice: choice)
+    }
+
     /// Whether the status menu is open now, however it was opened: a person's click on the icon or a reopen.
     public var isMenuOpen: Bool { menuTracker.isOpen }
 
@@ -301,7 +312,11 @@ public final class StatusItemController {
             opened(false)
             return
         }
+        // A notification's click with a highlight: the card's answers start as standard rows, so Return chooses the
+        // highlighted one (ofs-a69, ofs-4hx), when the private highlighting can run.
+        if highlighting != nil { statusMenu.startWithAnswerRows() }
         let attempt = MenuOpenAttempt(opened: { [weak self] didOpen in
+            if !didOpen { self?.statusMenu.cancelAnswerRowsStart() }
             if let highlighting {
                 if didOpen { self?.highlightWhileTracking(highlighting) } else { self?.onHighlightResult?(highlighting, false) }
             }

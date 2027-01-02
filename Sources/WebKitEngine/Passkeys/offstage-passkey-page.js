@@ -10,13 +10,18 @@
 // any page script runs. The functions it replaces are Proxies over WebKit's, so their names, lengths and native
 // toString stay. No message handler is added to the page world: window.webkit stays as WebKit leaves it.
 //
+// Every NotAllowedError the page gets carries WebKit's own generic message, whoever refused and why, so a site learns
+// nothing of the reason (the screen lock, the person's answer, its frames' policy); Offstage tells the agent and its log.
+//
 // __OFFSTAGE_PASSKEY_REQUEST__, __OFFSTAGE_PASSKEY_RESPONSE__ and __OFFSTAGE_PASSKEY_CANCEL__ are replaced with event names
-// random for the process before the script is installed.
+// random for the process before the script is installed, and __OFFSTAGE_PASSKEY_NOT_ALLOWED__ with the generic message
+// as a JSON string.
 (() => {
   'use strict';
   const REQUEST = '__OFFSTAGE_PASSKEY_REQUEST__';
   const RESPONSE = '__OFFSTAGE_PASSKEY_RESPONSE__';
   const CANCEL = '__OFFSTAGE_PASSKEY_CANCEL__';
+  const NOT_ALLOWED = __OFFSTAGE_PASSKEY_NOT_ALLOWED__;
 
   const Container = globalThis.CredentialsContainer;
   // No CredentialsContainer: not a secure context, so there is no API to answer.
@@ -253,10 +258,15 @@
     return credential;
   };
 
+  const notAllowed = () => new DOMExceptionType(NOT_ALLOWED, 'NotAllowedError');
+
   const errorFrom = (answer) => {
+    const name = typeof answer.name === 'string' ? answer.name : 'NotAllowedError';
+    // The generic message whatever the answer says: the one place every refusal Offstage sends becomes the page's error.
+    if (name === 'NotAllowedError') return notAllowed();
     const message = typeof answer.message === 'string' ? answer.message : 'The request was refused.';
-    if (answer.name === 'TypeError') return new TypeErrorType(message);
-    return new DOMExceptionType(message, typeof answer.name === 'string' ? answer.name : 'NotAllowedError');
+    if (name === 'TypeError') return new TypeErrorType(message);
+    return new DOMExceptionType(message, name);
   };
 
   // MARK: Requests
@@ -305,7 +315,8 @@
       if (signal && isAborted(signal)) return promiseReject(reasonOf(signal));
       if (options.mediation === 'conditional') {
         if (kind === 'get') return conditional(signal);
-        return promiseReject(new DOMExceptionType('Offstage does not create passkeys conditionally.', 'NotAllowedError'));
+        // No conditional creation: refused as every request is.
+        return promiseReject(notAllowed());
       }
       payload = kind === 'create' ? creationOptions(options) : requestOptions(options);
     } catch (error) {
@@ -327,7 +338,7 @@
       // its listeners erased) fails at once instead of leaving the page waiting.
       if (ReflectApply(dispatch, doc, [event])) {
         delete pending[id];
-        reject(new DOMExceptionType('Offstage could not take the passkey request in this document.', 'NotAllowedError'));
+        reject(notAllowed());
       }
     });
   };

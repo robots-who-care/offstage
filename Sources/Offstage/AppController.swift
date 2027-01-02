@@ -528,7 +528,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             let sessions = listener.activity().sessions
             return sessions.map { summary in
                 let id = summary.claudeSessionID
-                return SessionMenuRow(SessionMenuFacts(
+                var facts = SessionMenuFacts(
                     summary, isPaused: paused, canReveal: registry.revealTarget(ofClaudeSession: id) != nil,
                     isRevealed: reveal?.isShown(id) ?? false, approvals: questions[id] ?? [],
                     profileLogins: summary.profileStoreKey.map { key in
@@ -536,7 +536,12 @@ final class AppController: NSObject, NSApplicationDelegate {
                             storeKey: key, name: summary.profile, folder: ProfileIdentity(storeKey: key)?.folderName,
                             keepsSavedLogins: stored.keepsSavedLogins(storeKey: key),
                             isEditable: settings != nil && settingsProblem == nil)
-                    }, revealNote: reveal?.note(for: id), handoff: handoffs.pending(in: id)), now: now)
+                    }, revealNote: reveal?.note(for: id), handoff: handoffs.pending(in: id))
+                // The page the person holds in its window, and how often the agent tried it meanwhile (ofs-ml8.4).
+                facts.heldPage = handoff?.heldPage(id).map {
+                    SessionHeldPage(since: $0.since, agentTries: $0.agentTries, firstTry: $0.firstTry, lastTry: $0.lastTry)
+                }
+                return SessionMenuRow(facts, now: now)
             }
         }
         // Carry Over and Not Now on an offer of a moved folder's saved logins (ofs-bkw, ofs-507): the person's answer on the

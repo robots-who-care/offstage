@@ -221,6 +221,51 @@ struct MenuStrings {
     }
     var stepStillRunning: String { string("menu.reveal.stepStillRunning", "The reason a page could not be shown: the AI agent's step is still running. Follows \"Could not show:\", in lowercase.") }
 
+    // MARK: The held page (ofs-ml8.4)
+
+    /// A session's row line while the person holds its page in a window: "You hold this page", or with how many times the
+    /// agent tried to act on it since ("You hold this page · the agent tried 3 times").
+    func heldPage(agentTries: Int) -> String {
+        guard agentTries > 0 else {
+            return string("menu.row.held", "A session's row line while the person holds its web page in a window and the AI agent has not tried to act on it since.")
+        }
+        return plural("menu.row.heldTried", count: agentTries, "A session's row line while the person holds its web page in a window: how many times the AI agent tried to act on it since. The middle dot separates the two parts.")
+    }
+
+    // MARK: The question pop-out (ofs-gft)
+
+    var fullQuestion: String { string("menu.card.fullQuestion", "Item after a question's answers when the question is too long for the menu: opens a window with the whole question. The ellipsis says a window opens.") }
+    var fullQuestionToolTip: String { string("menu.card.fullQuestion.toolTip", "Tooltip of the question mark button in the corner of a question that is too long for the menu, and of Show Full Question….") }
+    /// The question window's title: "Question from <session>".
+    func questionWindowTitle(session: String) -> String {
+        format("menu.questionWindow.title", "Title of the window that shows a whole question an AI agent asks. %@ is the session's name.", session)
+    }
+    var questionWindowSite: String { string("menu.questionWindow.site", "Label in the question window before the address of the website the question is about.") }
+    var questionWindowNotSecure: String { string("menu.questionWindow.notSecure", "Shown before a website's address in the question window when its connection is not secure (not HTTPS).") }
+    var questionWindowSession: String { string("menu.questionWindow.session", "Label in the question window before the name of the session that asks.") }
+    /// The session's name as the agent gave it, in quotes.
+    func questionWindowSessionName(_ name: String) -> String {
+        format("menu.questionWindow.sessionName", "The session's name in the question window, in quotes because the AI agent chose it. %@ is the name.", name)
+    }
+    /// The session's name and the gray note after it: "“Checkout” named by the agent".
+    func questionWindowSessionAndNote(_ name: String, note: String) -> String {
+        format("menu.questionWindow.sessionAndNote", "The session's name in the question window, then a gray note saying the AI agent chose it. %1$@ is the quoted name, %2$@ the note.", name, note)
+    }
+    var questionWindowNamedByAgent: String { string("menu.questionWindow.namedByAgent", "Gray note after a session's name in the question window: the AI agent chose the name, so it may not be accurate.") }
+    var questionWindowFolder: String { string("menu.questionWindow.folder", "Label in the question window before the project folder of the session that asks.") }
+    var questionWindowProfile: String { string("menu.questionWindow.profile", "Label in the question window before the name of the profile (a set of saved logins) the session uses.") }
+    /// What VoiceOver reads for the site: the host, and whether the connection is secure.
+    func questionWindowSiteLabel(_ host: String, secure: Bool) -> String {
+        secure
+            ? format("menu.questionWindow.site.secure", "VoiceOver label of the website's address in the question window, over a secure connection. %@ is the host name.", host)
+            : format("menu.questionWindow.site.notSecure", "VoiceOver label of the website's address in the question window, over a connection that is not secure. %@ is the host name.", host)
+    }
+    /// What VoiceOver reads for the session: its name, said to be the agent's words.
+    func questionWindowSessionLabel(_ name: String) -> String {
+        format("menu.questionWindow.session.accessibility", "VoiceOver label of the session's name in the question window: the AI agent chose it. %@ is the name.", name)
+    }
+    var questionWindowEndedDetail: String { string("menu.questionWindow.endedDetail", "Under \"This question ended\" in the question window: its answers no longer do anything.") }
+
     // MARK: VoiceOver announcements
 
     func asks(session: String, prompt: String) -> String {

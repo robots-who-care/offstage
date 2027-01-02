@@ -173,6 +173,10 @@ def make_live(ctx, helper):
     if "dev hooks are disabled" in answer.get("error", ""):
         ctx.skip("the app is not signed for development, so the hosting hook is off")
     ctx.expect("error" not in answer and answer.get("hosting") == "live", f"--dev-hosting live answered {answer}")
+    # A switch to live keeps the page (ofs-fyc): a replaced view would load it again, its script running twice (the
+    # requests cases' page then lists its requests twice).
+    reloaded = [switch for switch in answer.get("switches", []) if switch.get("to") == "live" and switch.get("method") == "replaced"]
+    ctx.expect(not reloaded, f"the switch to live loaded the page again: {reloaded}")
 
 
 def page_value(helper, script):
@@ -1315,7 +1319,7 @@ def notification_passkeys(ctx):
     hidden = [LOCAL_ORIGIN, LOCAL_ORIGIN.split("//")[-1]]
 
     for button, kind, answer, wanted, body in (("Register", "passkey_creation", "allow-once", "fx-registered", CREATE_PROMPT),
-                                               ("Sign in", "passkey_sign_in", "deny", "fx-error NotAllowedError", SIGN_IN_PROMPT)):
+                                               ("Sign in", "passkey_sign_in", "deny", "fx-error NotAllowedError: The operation either timed out or was not allowed.", SIGN_IN_PROMPT)):
         thread, box = call_in_thread(helper, "click", {"role": "button", "name": button}, 60)
         try:
             pending = wait_for_question(ctx, helper.session)
@@ -1477,7 +1481,7 @@ def passkey_register_sign_in(ctx):
     ctx.expect(state.get("checks") == ["registration verified", "sign-in 1 verified", "sign-in 2 verified"]
                and not state.get("errors"), f"the page's own checks: {state}")
 
-    denied = passkey_press(ctx, helper, "Register", "deny", "fx-error NotAllowedError")
+    denied = passkey_press(ctx, helper, "Register", "deny", "fx-error NotAllowedError: The operation either timed out or was not allowed.")
     ctx.expect((denied or {}).get("choices") == ["allow_once", "deny"], f"creating asked {denied}")
 
     report = ctx.scenarios.status_report(windows=False) or {}

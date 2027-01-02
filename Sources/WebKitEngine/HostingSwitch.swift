@@ -9,8 +9,11 @@ import WebKit
 //
 // - Hidden to live moves the same web view into the live host window (`TabHost`), then measures that the page reports
 //   itself visible and paints animation frames at 55 fps or more. In place is enough there (the idle-transition spike: a
-//   re-attached view applied occlusion detection within 0.1 s); a view that does not render live in place is replaced by
-//   one made for live hosting, through the same restore as below.
+//   re-attached view applied occlusion detection within 0.1 s). A page that reads below that bar stays live in place, with
+//   the probe's reading in the report: a switch to live never replaces the view, since the restore loads the page again,
+//   its load handlers run again and what it held in memory is lost (ofs-fyc). It used to be replaced by a view made for
+//   live hosting; that never made a page render (the replacement read below the bar too, 20 of 20 times in the app while
+//   the Mac's display was idle, every page there at about 30 fps), and it reloaded every page it touched.
 // - Live to hidden replaces the web view: a view that has been live never reaches `suspended` again (0 of 23 in the
 //   spike), and a fresh hidden view on the same store does (5 of 5, p50 7.9 s). The new view comes from
 //   `WebViewFactory.makeReplacementWebView` (the same store and configuration), the tab keeps its id and delegates, its
@@ -168,10 +171,8 @@ extension WebKitSession {
     /// is refused (`invalidRequest`): every switch to live, and a switch to hidden that changes a live page. A hidden page
     /// waiting for its replacement may still be replaced: it is not in the window.
     ///
-    /// `replacingIfNotRendering` false keeps a page that does not render in place in place, with the probe's reading in the
-    /// report, instead of replacing its view (which loads it again): going live on demand (ofs-57v.15) never reloads a page.
-    func switchHosting(_ mode: HostingMode, of tab: WebKitTab,
-                       replacingIfNotRendering: Bool = true) async throws(EngineError) -> [HostingSwitchReport] {
+    /// A switch to live never loads a page again (`makeLive`): the page and everything it holds are the same afterward.
+    func switchHosting(_ mode: HostingMode, of tab: WebKitTab) async throws(EngineError) -> [HostingSwitchReport] {
         try await hostingSwitches.serialized { () async throws(EngineError) -> [HostingSwitchReport] in
             guard self.tab(tab.id) === tab else { throw .unknownTab(tab.id) }
             let others = switch mode {
@@ -194,7 +195,7 @@ extension WebKitSession {
                 // The window stays open while the old live tab leaves and this one enters (ofs-ml8.2).
                 try await sessionWindow.keepingOpen { () async throws(EngineError) in
                     for other in others { reports.append(leaveSessionWindow(other)) }
-                    reports.append(await makeLive(tab, replacingIfNotRendering: replacingIfNotRendering))
+                    reports.append(await makeLive(tab))
                 }
             case .hidden:
                 for other in others { reports.append(await returnToHidden(other)) }
@@ -352,7 +353,9 @@ extension WebKitSession {
 
     // MARK: Hidden to live
 
-    func makeLive(_ tab: WebKitTab, replacingIfNotRendering: Bool = true) async -> HostingSwitchReport {
+    /// Moves the hidden `tab` into the session window in place and measures it. Never replaces the view: a page that reads
+    /// below the live bar stays live in place, with the probe's reading in the report's reason.
+    func makeLive(_ tab: WebKitTab) async -> HostingSwitchReport {
         let started = ContinuousClock.now
         guard !tab.isClosed else {
             return HostingSwitchReport(tab: tab.id, from: .hidden, to: .hidden, method: .unchanged, reason: "the tab closed",
@@ -397,15 +400,15 @@ extension WebKitSession {
         var inPlace = await tab.probeRendering()
         var firstProbe: String?
         if inPlace?.isRendering != true {
-            // Once more before replacing: rendering can take a moment to come back (the first switch after a build has
-            // read below the bar in place, then 60 fps 400 ms later; one run saw 0 fps in place and in its replacement,
-            // then 60 fps a few seconds later).
+            // Once more, for the report's reading: rendering can take a moment to come back (the first switch after a build
+            // has read below the bar in place, then 60 fps 400 ms later; one run saw 0 fps in place and in a replacement,
+            // then 60 fps a few seconds later). Either way the page stays live in place.
             firstProbe = inPlace.map { "the first probe read \($0.visibility) at \(Self.rate($0.framesPerSecond)) fps" }
                 ?? "the page did not answer the first probe"
             try? await Task.sleep(for: .milliseconds(400))
             inPlace = await tab.probeRendering() ?? inPlace
         }
-        // The keep ends before anything else touches the page: a replacement reads the position it left.
+        // The keep ends before the switch returns: what the caller does next starts from the position it held.
         let kept = await keeping
         let keptX = kept == nil ? nil : scroll.map { Double($0.x) }
         let keptY = kept == nil ? nil : scroll.map { Double($0.y) }
@@ -416,52 +419,14 @@ extension WebKitSession {
                                        scrollX: keptX, scrollY: keptY, scrollRestored: kept, willSuspend: false,
                                        elapsedMilliseconds: Self.milliseconds(since: started))
         }
-        // In place did not render: a view made for live hosting, by the same restore as a return to hidden.
+        // Below the bar: live in place all the same. A replacement would load the page again (ofs-fyc).
         let measured = inPlace.map { "in place the page reported \($0.visibility) at \(Self.rate($0.framesPerSecond)) fps" }
             ?? "in place the page did not answer the rendering probe"
-        guard replacingIfNotRendering else {
-            return HostingSwitchReport(tab: tab.id, from: .hidden, to: .live, method: .inPlace,
-                                       reason: "\(measured); kept in place, since this switch never loads the page again",
-                                       visibility: inPlace?.visibility, framesPerSecond: inPlace?.framesPerSecond,
-                                       scrollX: keptX, scrollY: keptY, scrollRestored: kept, willSuspend: false,
-                                       elapsedMilliseconds: Self.milliseconds(since: started))
-        }
-        let baseline = ReplacementBaseline(tab)
-        var refusal = await replacementRefusal(for: tab)
-        var replacement: ViewReplacement?
-        do {
-            if refusal == nil {
-                switch try await replaceView(of: tab, hosting: .live, checkedAgainst: baseline) {
-                case .replaced(let done): replacement = done
-                case .refused(let late): refusal = late
-                }
-            }
-        } catch {
-            return HostingSwitchReport(tab: tab.id, from: .hidden, to: .live, method: .inPlace,
-                                       reason: "\(measured); a replacement view could not be made: \(error.description)",
-                                       visibility: inPlace?.visibility, framesPerSecond: inPlace?.framesPerSecond, willSuspend: false,
-                                       elapsedMilliseconds: Self.milliseconds(since: started))
-        }
-        guard let replacement else {
-            // A tab closed during the switch reports the hosting it had before, unchanged: it is gone with its window.
-            if tab.isClosed {
-                return HostingSwitchReport(tab: tab.id, from: .hidden, to: .hidden, method: .unchanged,
-                                           reason: "\(measured); the tab closed during the switch", willSuspend: false,
-                                           elapsedMilliseconds: Self.milliseconds(since: started))
-            }
-            return HostingSwitchReport(tab: tab.id, from: .hidden, to: .live, method: .inPlace,
-                                       reason: "\(measured); not replaced: \(refusal ?? "-")", visibility: inPlace?.visibility,
-                                       framesPerSecond: inPlace?.framesPerSecond, scrollX: keptX, scrollY: keptY,
-                                       scrollRestored: kept, willSuspend: false, elapsedMilliseconds: Self.milliseconds(since: started))
-        }
-        let probe = tab.isClosed ? nil : await tab.probeRendering()
-        let problem = replacement.problem.map { "; \($0)" } ?? ""
-        let outcome = probe?.isRendering == true ? "" : "; the replacement does not render live either"
-        return HostingSwitchReport(tab: tab.id, from: .hidden, to: .live, method: .replaced, reason: measured + problem + outcome,
-                                   visibility: probe?.visibility, framesPerSecond: probe?.framesPerSecond,
-                                   restoreNavigations: replacement.restoreNavigations, scrollX: replacement.scroll.map { Double($0.x) },
-                                   scrollY: replacement.scroll.map { Double($0.y) }, scrollRestored: replacement.scrollRestored,
-                                   willSuspend: false, elapsedMilliseconds: Self.milliseconds(since: started))
+        return HostingSwitchReport(tab: tab.id, from: .hidden, to: .live, method: .inPlace,
+                                   reason: "\(measured); kept in place, since a switch to live never loads the page again",
+                                   visibility: inPlace?.visibility, framesPerSecond: inPlace?.framesPerSecond,
+                                   scrollX: keptX, scrollY: keptY, scrollRestored: kept, willSuspend: false,
+                                   elapsedMilliseconds: Self.milliseconds(since: started))
     }
 
     /// How long the scroll read before an attach may wait for the page: the attach waits for it. A suspended page answered

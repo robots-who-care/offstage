@@ -44,6 +44,7 @@ converted=(
   Sources/HostShell/SessionMenuItems.swift
   Sources/HostShell/SessionMenuRow.swift
   Sources/HostShell/MenuHighlightHold.swift
+  Sources/HostShell/QuestionWindow.swift
   Sources/HostShell/PersonNotifications.swift
   Sources/HostShell/LoginOfferNotification.swift
 )

@@ -1,4 +1,5 @@
 import AppKit
+import SPIGuard
 
 /// The status item's menu (ofs-ml8.29, ofs-l9d): what waits on the person as one card under "Waiting for You", the
 /// sessions under "Sessions" (each opening a submenu of its questions and items), ended sessions under Recent Sessions,
@@ -60,6 +61,22 @@ import AppKit
 /// reach and Return chooses (`showsPauseItemForKeys`). Nothing above it moves, and a person using the pointer sees the
 /// row alone. Resuming is only ever the person's choice in the menu, so the keyboard needs this path to it.
 ///
+/// **Return on a card (ofs-a69).** AppKit does not send a view item's action on Return, so on the same signal the drawn
+/// card's answers (and its frame line) become standard rows under its drawn text, the same items with their actions,
+/// titles and identifiers, Deny set apart by a separator (`cardAnswersAreRows`); the text keeps its place and the menu
+/// its width. Return then chooses the highlighted answer through AppKit, which closes the menu, and the menu opens again
+/// with the next card (`onReopenAfterAnswer`), its answers standard rows again since the keys are at work. The answer
+/// gate arms at the switch, as after a swap, but counts the keys' highlights at once (the one they had just made too):
+/// only a click that did not move the pointer, on what the switch brought under it, is held back. The next opening
+/// draws the card again, unless it starts with standard rows: a menu opened with a key (Control-F8, or the status item
+/// under Full Keyboard Access; `openedByKey`), and a menu a notification's click opened with an answer highlighted
+/// (`startWithAnswerRows()`, ofs-4hx), whose text then keeps its least height so the first answer stays 130 points below
+/// the top, out of reach of a second click on the notification.
+///
+/// **The full question (ofs-gft).** A card whose question is cut at its line limit shows a "?" in its corner and a Show
+/// Full Question… item after Deny; either asks for the question window (`onShowQuestion`) with what it shows
+/// (`QuestionWindowContent`). An answer chosen there reaches an open menu as its own answer would (`answeredInWindow`).
+///
 /// Built apart from the status item, so the reopen fallback window can show the same items (ofs-ml8.18) and the tests
 /// can build the menu without putting anything in the menubar. Nothing here opens or draws the menu. What the
 /// Capabilities submenu showed until ofs-ml8.19 is now Settings' Advanced pane.
@@ -109,6 +126,31 @@ public final class StatusMenu {
     public private(set) var showsPauseItemForKeys = false
     /// Follows the open menu's highlight for the keys' first move.
     private(set) var keyboardNavigation = MenuKeyboardNavigation()
+    /// How the card's answers start when the menu opens (ofs-a69).
+    enum AnswerStart: Equatable {
+        /// Drawn by the card's views, for the pointer.
+        case drawn
+        /// Standard rows: the menu was opened with a key, or opens again after an answer Return chose.
+        case keys
+        /// Standard rows, the card's text at its least height: a notification's click opened the menu with an answer
+        /// highlighted.
+        case notification
+    }
+    /// How the items now in the menu started.
+    private(set) var builtStart = AnswerStart.drawn
+    /// Whether the drawn card's answers are standard rows now: it started so, or the keys switched them (ofs-a69).
+    private(set) var cardAnswersAreRows = false
+    /// A notification's click asked for the next opening to start with standard rows (`startWithAnswerRows`).
+    private var notificationStart = false
+    /// An answer chosen while the card's answers were standard rows closed the menu: it opens again with them.
+    private var reopenWithRows = false
+    /// Whether the event that opened the menu was a key (Control-F8 and the arrow keys, Full Keyboard Access's Space).
+    var openedByKey: () -> Bool = { NSApp?.currentEvent?.type == .keyDown }
+    /// Whether the private menu highlighting a notification's click uses can run (`MenuHighlight`, ofs-4hx); the tests set
+    /// a stand-in. Without it nothing would be highlighted, so a notification's opening draws the card as any other does.
+    var highlightIsUsable: @MainActor () -> Bool = { MenuHighlight.isUsable() }
+    /// The item the menu last highlighted, as the answer gate knows it: the keys' highlight when they switched the card.
+    private var lastHighlightKey: AnyHashable?
     /// Whether the menu is highlighting an item itself (a notification's, `highlightItem`): not the keys.
     private var isHighlightingItself = false
     private var sessionRows: [SessionMenuRow]?
@@ -140,6 +182,7 @@ public final class StatusMenu {
     private var setProfileKeepsSavedLogins: (@MainActor (SessionProfileLogins, Bool) -> Void)?
     private var endSession: (@MainActor (String) -> Void)?
     private var answerApproval: (@MainActor (Int, SessionApprovalRow.Choice) -> Void)?
+    private var showQuestion: (@MainActor (QuestionWindowContent) -> Void)?
     /// The questions the person answered in the open menu (ofs-ly1): their items go at once, and a refresh that no longer
     /// holds them is not taken as their ending by themselves.
     private(set) var answeredWhileOpen: Set<Int> = []
@@ -332,7 +375,13 @@ public final class StatusMenu {
         hidePauseItemForKeys()
         followAssistiveTechnology()
         keyboardNavigation.menuOpened(pointer: pointer(), now: now())
-        if holdsChanges || chosenDrawing != shownDrawing { build() }
+        lastHighlightKey = nil
+        let start = openingStart()
+        // The keys' switch in an earlier opening is undone, and an opening that starts otherwise than the last is built so.
+        let switched = cardAnswersAreRows != (shownDrawing == .cards && builtStart != .drawn)
+        if holdsChanges || chosenDrawing != shownDrawing || start != builtStart || switched {
+            build(start: start)
+        }
         phase = .open
         openingGeneration += 1
         answerGate.disarm()
@@ -361,6 +410,32 @@ public final class StatusMenu {
         }
         // The common modes run while the menu tracks.
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    /// How the card's answers start in the opening now beginning: standard rows for a notification's click that asked for
+    /// them, for a reopen after an answer Return chose, and for a menu opened with a key or under Full Keyboard Access;
+    /// else drawn.
+    private func openingStart() -> AnswerStart {
+        defer {
+            notificationStart = false
+            reopenWithRows = false
+        }
+        if notificationStart { return .notification }
+        if reopening != nil, reopenWithRows { return .keys }
+        if openedByKey() || assistiveTechnology.running.contains(.fullKeyboardAccess) { return .keys }
+        return .drawn
+    }
+
+    /// A notification's click is about to open the menu with one of the card's answers highlighted (ofs-4hx): that opening
+    /// starts with the card's answers as standard rows, so Return chooses the highlighted one, and the card's text at its
+    /// least height. Without the private highlighting (`highlightIsUsable`) nothing will be highlighted, and the card draws
+    /// as before. `cancelAnswerRowsStart` takes it back when the menu did not open.
+    func startWithAnswerRows() {
+        notificationStart = highlightIsUsable()
+    }
+
+    func cancelAnswerRowsStart() {
+        notificationStart = false
     }
 
     /// The menu closed. What changed while it was open is built on the run loop's next turn, once AppKit has sent the
@@ -404,6 +479,7 @@ public final class StatusMenu {
     /// the menu makes itself), and for the answer gate, once it is armed.
     func itemWillHighlight(_ item: NSMenuItem?) {
         guard !isSwapping else { return }
+        lastHighlightKey = Self.gateKey(item)
         if !isHighlightingItself,
            keyboardNavigation.highlighted(item: item != nil, pointer: pointer(), now: now(), mouseButtonDown: mouseButtonDown()) {
             keysMovedHighlight()
@@ -413,17 +489,51 @@ public final class StatusMenu {
     }
 
     /// The keys moved the highlight in the open menu: the plain pause item shows under the icon row, so the arrow keys
-    /// reach it and Return chooses it. On the run loop's next turn in the common modes (which run while the menu tracks),
-    /// not inside AppKit's highlighting. Nothing to do while the plain items show already.
+    /// reach it and Return chooses it (not while the plain items show already), and a drawn card's answers become standard
+    /// rows (`showCardAnswersAsRows`, ofs-a69). On the run loop's next turn in the common modes (which run while the menu
+    /// tracks), not inside AppKit's highlighting.
     private func keysMovedHighlight() {
-        guard !showsPlainItems else { return }
         RunLoop.main.perform(inModes: [.common]) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.phase == .open, self.keyboardNavigation.isDetected, !self.showsPlainItems else { return }
-                self.showsPauseItemForKeys = true
-                self.pauseItem.isHidden = false
+                guard let self, self.phase == .open, self.keyboardNavigation.isDetected else { return }
+                if !self.showsPlainItems {
+                    self.showsPauseItemForKeys = true
+                    self.pauseItem.isHidden = false
+                }
+                self.showCardAnswersAsRows()
             }
         }
+    }
+
+    /// The keys are at work in the open menu (ofs-a69): the drawn card's answer items and frame line lose their views and
+    /// show as standard rows, the same items, so their actions, titles, images, identifiers and accessibility stay; a
+    /// separator sets Deny apart; the card's text stays where it is, its outline closed under it. The rows are shorter than
+    /// the drawn answers, so everything below the text moves up under a resting pointer: the pointer guard, the answer gate
+    /// and the keys' detection arm as after a swap, and what AppKit highlights under the pointer in the settling time
+    /// (button up or down) takes no Return and no click. Only the highlight the keys just made counts at once, so Return
+    /// on the item they chose acts. Nothing happens in the plain drawing, or when they are rows already.
+    func showCardAnswersAsRows() {
+        guard shownDrawing == .cards, !cardAnswersAreRows, let range = cardItemRange() else { return }
+        cardAnswersAreRows = true
+        isSwapping = true
+        defer { isSwapping = false }
+        let items = Array(menu.items[range])
+        for item in items {
+            if let text = item.view as? QuestionCardTextView {
+                text.closesCard = true
+            } else if item.view is QuestionCardAnswerView || item.view is QuestionCardFrameView {
+                item.view = nil
+            }
+        }
+        if let deny = items.firstIndex(where: Self.isDeny), deny > 0, items[deny - 1].tag == SessionMenuItems.approvalItemTag {
+            menu.insertItem(SessionMenuItems.cardSeparator(), at: range.lowerBound + deny)
+        }
+        armAfterSwap(keysHighlight: lastHighlightKey)
+    }
+
+    /// Whether `item` is a question's Deny.
+    private static func isDeny(_ item: NSMenuItem) -> Bool {
+        item.tag == SessionMenuItems.approvalItemTag && item.identifier?.rawValue.hasSuffix("." + SessionApprovalRow.Choice.deny.rawValue) == true
     }
 
     /// Hides the pause item the keys showed, unless the plain items show anyway.
@@ -567,6 +677,16 @@ public final class StatusMenu {
         }
     }
 
+    /// What choosing Show Full Question…, or the card's "?", does (ofs-gft): `HostShell` points it at the person's question
+    /// window, with what the window shows. Unset, a cut question has the item dimmed. Setting it rebuilds the session part.
+    public var onShowQuestion: (@MainActor (QuestionWindowContent) -> Void)? {
+        get { showQuestion }
+        set {
+            showQuestion = newValue
+            rebuild()
+        }
+    }
+
     /// How a person's press on Settings… or Quit Offstage opens the person-initiated span (ofs-87b): `HostShell` points it
     /// at `PersonWindowCoordinator.beginPersonAction()`. It covers the icon row's buttons (a click and VoiceOver's
     /// press) and the plain items.
@@ -666,8 +786,9 @@ public final class StatusMenu {
         }
     }
 
-    /// Builds the session part again from the rows, the focus, the handlers and the drawing now.
-    private func build() {
+    /// Builds the session part again from the rows, the focus, the handlers and the drawing now, the card's answers
+    /// starting as `start` says.
+    private func build(start: AnswerStart = .drawn) {
         buildGeneration += 1
         holdsChanges = false
         cardEnded = false
@@ -686,11 +807,15 @@ public final class StatusMenu {
         }
         if endSession != nil { handlers.endSession = { [weak self] id in self?.endSession?(id) } }
         if answerApproval != nil { handlers.answer = { [weak self] id, choice in self?.personAnswered(id, choice) } }
+        if showQuestion != nil { handlers.showQuestion = { [weak self] id in self?.showFullQuestion(id) } }
         shownDrawing = chosenDrawing
+        builtStart = start
+        cardAnswersAreRows = shownDrawing == .cards && start != .drawn
         layout = StatusMenuLayout(rows: rows, focus: focus)
         waitingSessions = layout.waitingSessions
         let style = SessionMenuStyle(drawing: shownDrawing, locale: locale, timeZone: timeZone, home: home, pointerGuard: pointerGuard,
-                                     localizer: localizer, paused: showsPaused)
+                                     localizer: localizer, paused: showsPaused, answersAsRows: start != .drawn,
+                                     keepsAnswersLow: start == .notification)
         builtHandlers = handlers
         builtStyle = style
         for (offset, item) in SessionMenuItems.items(for: layout, handlers: handlers, style: style).enumerated() {
@@ -717,6 +842,32 @@ public final class StatusMenu {
             pending += item.submenu?.items ?? []
             (item.target as? MenuClosureAction)?.admits = { [weak self] sender in self?.admits(sender) ?? true }
         }
+    }
+
+    // MARK: The full question (ofs-gft)
+
+    /// The person chose Show Full Question…, or the card's "?", for question `id`: the window is asked for with the
+    /// question as the rows the shell gave last hold it (else as the menu was built with it), and its session's row.
+    private func showFullQuestion(_ id: Int) {
+        guard let showQuestion else { return }
+        let rows = (sessionRows ?? []) + layout.allRows
+        for row in rows {
+            guard let approval = row.approvals.first(where: { $0.id == id }) else { continue }
+            showQuestion(QuestionWindowContent(approval: approval, row: row, home: home, locale: locale, timeZone: timeZone))
+            return
+        }
+        if case .approval(let approval, let row)? = layout.card, approval.id == id {
+            showQuestion(QuestionWindowContent(approval: approval, row: row, home: home, locale: locale, timeZone: timeZone))
+        }
+    }
+
+    /// The person answered question `id` in its question window (ofs-gft). An open menu follows it as it follows its own
+    /// answer: its card gives way to the next, its submenu loses it, the header counts again. A closed menu is built
+    /// afresh from the rows the shell gives next.
+    public func answeredInWindow(_ id: Int, choice: SessionApprovalRow.Choice) {
+        guard phase == .open, !answeredWhileOpen.contains(id) else { return }
+        answeredWhileOpen.insert(id)
+        follow(answered: id, choice: choice, origin: layout.card?.approvalID == id ? .card : .submenu)
     }
 
     // MARK: Following the person's answer (ofs-ly1)
@@ -762,6 +913,8 @@ public final class StatusMenu {
     /// turn, after what changed was built. An answer's reason is kept over a held-back press's.
     private func reopen(_ reason: Reopen) {
         guard let reopen = onReopenAfterAnswer else { return }
+        // An answer Return chose on a standard row: the keys are at work, so the next card's answers are rows too.
+        if case .answer = reason, cardAnswersAreRows { reopenWithRows = true }
         if case .answer? = reopening, case .ignored = reason {} else { reopening = reason }
         RunLoop.main.perform(inModes: [.default, .modalPanel]) { [weak self] in
             MainActor.assumeIsolated {
@@ -823,30 +976,31 @@ public final class StatusMenu {
     }
 
     /// Arms the pointer guard and the answer gate again: what lies under the pointer changed, and what AppKit highlights
-    /// there next is not the keys.
-    private func armAfterSwap() {
+    /// there next is not the keys. `keysHighlight` is the item the keys highlighted just before, which the gate lets act.
+    private func armAfterSwap(keysHighlight: AnyHashable? = nil) {
         pointerGuard.rearm()
-        armGate()
+        armGate(highlighted: keysHighlight)
         keyboardNavigation.itemsChanged(pointer: pointer(), now: now())
         onSwap?()
     }
 
-    /// Arms the answer gate from where the pointer is now. Not while VoiceOver, Switch Control, Voice Control or Full
-    /// Keyboard Access is on: their presses reach an item through its accessibility element, with no pointer move and
-    /// maybe no highlight the gate could see, so it would hold back every one (the menu is plain then, and every answer
-    /// opens it again).
-    private func armGate() {
+    /// Arms the answer gate from where the pointer is now, with `highlighted` counting as the person's until the next
+    /// highlight. Not while VoiceOver, Switch Control, Voice Control or Full Keyboard Access is on: their presses reach an
+    /// item through its accessibility element, with no pointer move and maybe no highlight the gate could see, so it would
+    /// hold back every one (the menu is plain then, and every answer opens it again).
+    private func armGate(highlighted: AnyHashable? = nil) {
         if voiceOver.isRunning || showsPlainItems || !assistiveTechnology.running.isEmpty {
             answerGate.disarm()
         } else {
-            answerGate.arm(pointer: pointer(), now: now())
+            answerGate.arm(pointer: pointer(), now: now(), highlighted: highlighted)
         }
     }
 
     /// The index range of the card's items in the menu: after the Waiting for You header, up to the separator after them.
     private func cardItemRange() -> Range<Int>? {
         guard let header = menu.items.firstIndex(where: { $0.tag == SessionMenuItems.waitingHeaderTag }) else { return nil }
-        let end = menu.items[(header + 1)...].firstIndex(where: \.isSeparatorItem) ?? menu.items.count
+        let end = menu.items[(header + 1)...].firstIndex { $0.isSeparatorItem && $0.tag != SessionMenuItems.cardSeparatorTag }
+            ?? menu.items.count
         return (header + 1)..<end
     }
 
@@ -890,7 +1044,10 @@ public final class StatusMenu {
         cardEnded = false
         var entering: [any CardTransitionDrawing] = []
         if let next {
-            let items = SessionMenuItems.cardItems(next, handlers: builtHandlers, style: builtStyle)
+            var style = builtStyle
+            style.answersAsRows = cardAnswersAreRows
+            style.keepsAnswersLow = false
+            let items = SessionMenuItems.cardItems(next, handlers: builtHandlers, style: style)
             entering = items.compactMap { $0.view as? any CardTransitionDrawing }
             if motion != .none { for view in entering { view.transition = .entering(0, motion: motion) } }
             for (offset, item) in items.enumerated() {

@@ -171,6 +171,7 @@ enum WebViewFactory {
         try DOMPasteRefusal.apply(domPasteGate(), to: configuration.preferences)
         // Hidden views must never beep; the call is idempotent and AppKit-wide.
         AppKitPatches.suppressAlertBeeps()
+        InputActivity.install()
         // No print operation or print panel, ever (ofs-5uz.15): the backstop behind the UI delegate's print answer.
         // Public API, idempotent and process-wide.
         PrintGate.install()

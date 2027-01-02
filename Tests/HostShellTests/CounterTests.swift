@@ -260,16 +260,15 @@ struct CounterTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(counters.snapshot().activeOutsideInjection == 0)
         counters.scopes.enter(.agentAction)
-        // The timer runs on the main queue every 10 ms, so 200 ms is about 20 samples; with other tests holding the main
-        // queue in a full run it can be far fewer, so wait for 5 with a deadline instead of for a fixed time.
-        let deadline = ContinuousClock.now + .seconds(5)
-        try await Task.sleep(for: .milliseconds(200))
-        while counters.snapshot().activeOutsideInjection < 5, ContinuousClock.now < deadline {
+        // The timer runs on the main queue every 10 ms. Other main-actor tests in a full run have held the main queue for
+        // about 20 s (ofs-wsy), so the test asks only that the timer repeats (two samples) and gives it a minute.
+        let deadline = ContinuousClock.now + .seconds(60)
+        while counters.snapshot().activeOutsideInjection < 2, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
         counters.scopes.leave(.agentAction)
         let recorded = counters.snapshot().activeOutsideInjection
-        #expect(recorded >= 5)
+        #expect(recorded >= 2, "the timer repeats while a scope is open")
         try await Task.sleep(for: .milliseconds(100))
         #expect(counters.snapshot().activeOutsideInjection == recorded)
     }

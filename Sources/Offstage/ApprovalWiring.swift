@@ -19,7 +19,7 @@ enum ApprovalWiring {
     static func row(_ pending: PendingApproval) -> SessionApprovalRow {
         SessionApprovalRow(id: pending.id, prompt: pending.request.prompt, detail: pending.request.detail,
                            choices: pending.request.choices.map(menuChoice), frameLine: pending.request.frameLine,
-                           deadline: pending.deadline)
+                           deadline: pending.deadline, address: QuestionWiring.address(of: pending.request))
     }
 
     /// Each session's rows, by Claude session id, oldest first.

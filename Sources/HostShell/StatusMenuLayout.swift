@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// What a click on a notification brought to the front of the status menu (ofs-4hx, ofs-l9d): its session, and the
 /// question it was about. The question is the menu's card while the focus holds; a session without one (a handoff)
@@ -133,14 +133,102 @@ public struct StatusMenuLayout: Sendable, Equatable {
     }
 }
 
-/// How the status menu cuts and shortens what it shows (ofs-l9d): the menu has a set width, and a standard item widens
-/// the menu rather than cutting its title, so titles, subtitles and paths are cut here, in the middle, with the full
-/// text in the item's tooltip. Questions, their details and the frame line are never cut.
+/// How the status menu cuts and shortens what it shows (ofs-l9d, ofs-3e4): the menu keeps one width, 400 points, and a
+/// standard item widens the menu rather than cutting its title, so titles, subtitles and paths are cut here, in the
+/// middle, measured in points in the menu's fonts (`fitted`), with the full text in the item's VoiceOver label (and its
+/// tooltip where the item may carry one). A question, its detail and the frame line are never cut where a standard item
+/// shows them: their lines are broken at word boundaries to fit the width instead (`wrapped`).
 enum MenuText {
-    /// The most characters of a row's title, of its subtitle, and of a path, at the menu's width of 400 points.
+    /// The most characters of a row's title, of its subtitle, and of a path: an upper bound; the measured width decides.
     static let titleBudget = 44
     static let subtitleBudget = 56
     static let pathBudget = 30
+
+    /// The room, in points, a standard item of the 400-point menu gives its text before AppKit widens the menu (a title)
+    /// or wraps it onto a second line (a subtitle), less a margin: measured on macOS 27.3, where a title widens the menu
+    /// past about 366 points and a subtitle wraps past about 283 points. Once any item of the menu has a submenu (a session's
+    /// row), every title has about 335 points beside the arrows' column, a view item's title included (AppKit measures it
+    /// though the view draws the item), so the top level's titles keep to `submenuTitleWidth`. The item's image and the
+    /// state column do not change them.
+    static let titleWidth: CGFloat = 358
+    static let submenuTitleWidth: CGFloat = 326
+    static let subtitleWidth: CGFloat = 274
+    /// The fonts AppKit draws a standard item's title and subtitle in.
+    static var titleFont: NSFont { .menuFont(ofSize: 0) }
+    static var subtitleFont: NSFont { .menuFont(ofSize: NSFont.smallSystemFontSize) }
+
+    /// How wide `text` is in `font`, in points, rounded up.
+    static func width(_ text: String, font: NSFont) -> CGFloat {
+        ceil(NSAttributedString(string: text, attributes: [.font: font]).size().width)
+    }
+
+    /// Where a cut goes: the middle of a title or a path, or the end of a question's last line.
+    enum Cut {
+        case middle, end
+    }
+
+    /// `text` cut (with an ellipsis where the cut is) so that it has at most `limit` characters and fits in `width` points
+    /// when drawn in `font`; unchanged when it fits.
+    static func fitted(_ text: String, font: NSFont, width: CGFloat, limit: Int? = nil, cut: Cut = .middle) -> String {
+        fitted(text, limit: limit, cut: cut) { self.width($0, font: font) <= width }
+    }
+
+    /// `text` cut as `fitted` cuts it, to the longest form `fits` accepts (at least its first and last character around the
+    /// ellipsis).
+    static func fitted(_ text: String, limit: Int? = nil, cut: Cut = .middle, fits: (String) -> Bool) -> String {
+        let shortened = { (count: Int) in cut == .middle ? middleCut(text, limit: count) : endCut(text, limit: count) }
+        let capped = limit.map(shortened) ?? text
+        guard !fits(capped) else { return capped }
+        // The longest cut that fits: the width grows with the characters kept, so a binary search finds it.
+        var low = 3, high = min(limit ?? text.count, text.count) - 1
+        var best = shortened(3)
+        while low <= high {
+            let middle = (low + high) / 2
+            let candidate = shortened(middle)
+            if fits(candidate) {
+                best = candidate
+                low = middle + 1
+            } else {
+                high = middle - 1
+            }
+        }
+        return best
+    }
+
+    /// `text` cut at the end to at most `limit` characters, the cut marked with an ellipsis; unchanged when it fits.
+    static func endCut(_ text: String, limit: Int) -> String {
+        guard text.count > limit, limit > 1 else { return text }
+        return String(text.prefix(limit - 1)).trimmingCharacters(in: .whitespaces) + "\u{2026}"
+    }
+
+    /// `text` with its lines broken at spaces so that each fits in `width` points in `font` (a word longer than a line is
+    /// broken where it reaches the edge). A line break already in the text stays. Nothing is left out.
+    static func wrapped(_ text: String, font: NSFont, width: CGFloat) -> String {
+        var lines: [String] = []
+        for paragraph in text.components(separatedBy: "\n") {
+            var line = ""
+            for word in paragraph.split(separator: " ", omittingEmptySubsequences: false).map(String.init) { // l10n-ok: words split at spaces
+                let candidate = line.isEmpty ? word : line + " " + word // l10n-ok: a space between words
+                if self.width(candidate, font: font) <= width {
+                    line = candidate
+                    continue
+                }
+                if !line.isEmpty { lines.append(line) }
+                line = ""
+                // A word wider than a line goes in pieces, each as long as fits.
+                var rest = Substring(word)
+                while self.width(String(rest), font: font) > width, rest.count > 1 {
+                    var count = rest.count - 1
+                    while count > 1, self.width(String(rest.prefix(count)), font: font) > width { count -= 1 }
+                    lines.append(String(rest.prefix(count)))
+                    rest = rest.dropFirst(count)
+                }
+                line = String(rest)
+            }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
 
     /// `text` cut in the middle to at most `limit` characters, the cut marked with an ellipsis; unchanged when it fits.
     static func middleCut(_ text: String, limit: Int) -> String {

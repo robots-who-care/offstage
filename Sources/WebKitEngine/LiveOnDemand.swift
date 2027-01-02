@@ -99,7 +99,7 @@ extension WebKitSession {
         if isRevealed { return "the person has this session's window open, and Offstage changes no hosting while they do" }
         let reports: [HostingSwitchReport]
         do throws(EngineError) {
-            reports = try await switchHosting(.live, of: tab, replacingIfNotRendering: false)
+            reports = try await switchHosting(.live, of: tab)
         } catch {
             LiveOnDemandLog.logger.notice("live on demand (\(trigger.rawValue, privacy: .public)): tab \(tab.id.rawValue, privacy: .public) stayed hidden: \(error.description, privacy: .public)")
             return "the switch was refused (\(error.description))"

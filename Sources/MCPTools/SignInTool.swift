@@ -85,12 +85,17 @@ public struct SignInTool: ToolRunning {
         try await ReadOnlyCheck.refuse(.secretFill, for: call.caller, using: tabs)
         let tab = try await tabs.resolveTab(for: call.caller, requested: request.tab)
         let recorder = ProviderRecorder(provider)
-        let reply = switch await gate.withTurn(in: tab.session, tool: "sign_in", tab: tab.tab, {
-            await signIn(request, on: tab, caller: call.caller, recorder: recorder)
+        // The password manager's approval waits of this call's own provider calls (ofs-ml8.7).
+        let wait = ApprovalWait()
+        var reply = switch await wait.run({
+            await gate.withTurn(in: tab.session, tool: "sign_in", tab: tab.tab, {
+                await signIn(request, on: tab, caller: call.caller, recorder: recorder)
+            })
         }) {
         case .success(let reply): reply
         case .failure(let busy): busy.reply(for: "sign_in", nothing: "nothing was filled")
         }
+        if let line = wait.line { reply.details.append(line) }
         // A username of one or two characters is not redacted: no page echo of it says anything, and it would rewrite the
         // reply's own words. Offstage's lines are redacted only from an engine error's free text on (`quotedSpans: false`),
         // so an item id or a title quoted in them stays usable; the page's URL, title and body are redacted in full.
@@ -608,7 +613,9 @@ public struct SignInTool: ToolRunning {
         if let detail = provider.scrubbedDetail(of: error) { details.append("detail: \(detail)") }
         let id = item.map { "\"\(Self.quoted($0.rawValue))\"" } ?? "the login"
         let sentence: String = switch error {
-        case .notConfigured(let text), .approvalRequired(let text): text
+        case .notConfigured(let text): text
+        // "approval timed out" only when this call's own wait for the approval ran out; a refusal keeps the provider's words.
+        case .approvalRequired(let text): ApprovalWait.current?.timedOut == true ? "approval timed out; \(text)" : text
         case .locked: CredentialError.lockedMessage
         case .timedOut: "the password manager did not answer in time; try again"
         case .unavailable: "the password manager cannot be used now; offstage-mcp status says why"

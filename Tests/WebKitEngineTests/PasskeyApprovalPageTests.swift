@@ -190,7 +190,7 @@ struct PasskeyApprovalPageTests {
         let (refused, question) = try await rig.answering(.deny) { try await rig.register() }
         #expect(question != nil)
         #expect(refused["error"] as? String == "NotAllowedError", "\(refused)")
-        #expect((refused["message"] as? String)?.contains("not approved") == true, "\(refused)")
+        #expect(refused["message"] as? String == PasskeyBridge.genericNotAllowedMessage, "\(refused)")
         #expect(rig.items.items.isEmpty)
 
         let (registration, _) = try await rig.answering(.allowOnce) { try await rig.register() }
@@ -352,7 +352,7 @@ struct PasskeyApprovalPageTests {
         #expect(try await rig.vault.removeSite("localhost", scope: Self.scope) == 1)
         let (signIn, asked) = try await rig.answering(.allowOnce, within: .milliseconds(300)) { try await rig.signIn() }
         #expect(signIn["error"] as? String == "NotAllowedError", "\(signIn)")
-        #expect((signIn["message"] as? String)?.contains("holds no passkey for localhost") == true, "\(signIn)")
+        #expect(signIn["message"] as? String == PasskeyBridge.genericNotAllowedMessage, "\(signIn)")
         #expect(asked == nil, "nothing to sign with, so nobody is asked")
         await rig.stop()
     }
@@ -385,7 +385,7 @@ struct PasskeyApprovalPageTests {
         #expect(state["checks"] as? [String] == ["registration verified", "sign-in 1 verified", "sign-in 2 verified"], "\(state)")
         #expect((state["errors"] as? [Any])?.isEmpty == true, "\(state)")
         #expect(try await press("register", on: rig, answering: .deny, previous: "fx-signed-in 2")
-                == "fx-error NotAllowedError: The passkey request was not approved.")
+                == "fx-error NotAllowedError: \(PasskeyBridge.genericNotAllowedMessage)")
         await rig.stop()
     }
 

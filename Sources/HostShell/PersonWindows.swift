@@ -116,6 +116,10 @@ public final class PersonWindowCoordinator {
     private var quitWarning: QuitWarningAlertController?
     /// The open reveal windows, by Claude session id (ofs-ml8.3).
     private var reveals: [String: RevealWindowController] = [:]
+    /// The open question windows, by question id (ofs-gft).
+    private var questions: [Int: QuestionWindowController] = [:]
+    /// What the question window's answers and Show Session do; `HostShell` points them at the app.
+    var questionActions = QuestionWindowActions()
     /// Where each session's reveal window was last, and the session window's sidebar.
     private let revealFrames: RevealFrameMemory
     /// The session rows at the last refresh, for the reveal windows (ofs-0rs).
@@ -313,6 +317,12 @@ public final class PersonWindowCoordinator {
         fallback?.update(menu: statusMenu.menu())
         if let sessionRows { lastSessionRows = sessionRows }
         for (id, reveal) in reveals { reveal.refresh(row: lastSessionRows.first { $0.claudeSessionID == id }) }
+        // A question the fresh rows no longer hold ended by itself: its window's answers turn off (ofs-gft).
+        if let sessionRows {
+            for (id, question) in questions where !sessionRows.contains(where: { $0.approvals.contains { $0.id == id } }) {
+                question.showEnded()
+            }
+        }
         // An offer of a moved folder's saved logins made or answered meanwhile shows or goes in an open Settings (ofs-507).
         settings?.profiles.refreshLoginOffers()
     }
@@ -688,6 +698,44 @@ public final class PersonWindowCoordinator {
                 self?.release()
             }
         }
+        release()
+    }
+
+    // MARK: The question window (ofs-gft)
+
+    /// Shows a question whole in its own window, or brings its open window forward. Only a person gets here: the menu's
+    /// Show Full Question… or the card's "?". The window is attributed and holds the person-initiated span like the
+    /// others; it reveals nothing and holds nothing of the agent's. Its answers go to `questionActions.answer`, and it
+    /// closes then; closing it gives activation back when nothing else of the person's is open.
+    func showQuestion(_ content: QuestionWindowContent) {
+        let id = content.approvalID
+        if let open = questions[id] {
+            log("question: bringing the open window forward")
+            open.armGuard()
+            presenter.bringForward(open.window)
+            return
+        }
+        let actions = questionActions
+        let controller = QuestionWindowController(
+            content: content, actions: actions,
+            schedule: { [weak presenter] delay, body in presenter?.schedule(after: delay, body) },
+            onClose: { [weak self] in self?.questionDidClose(id) })
+        questions[id] = controller
+        log("question: showing a question (\(questions.count) open)")
+        present(controller.window)
+        // Chosen in a menu that still showed a question that had ended meanwhile.
+        if !lastSessionRows.isEmpty, !lastSessionRows.contains(where: { $0.approvals.contains { $0.id == id } }) {
+            controller.showEnded()
+        }
+    }
+
+    /// The open question window for question `id`, for the tests.
+    func questionController(for id: Int) -> QuestionWindowController? { questions[id] }
+
+    private func questionDidClose(_ id: Int) {
+        guard let closing = questions.removeValue(forKey: id) else { return }
+        retire(closing)
+        log("question: closed")
         release()
     }
 
