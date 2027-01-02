@@ -1,7 +1,9 @@
 """The persistence suite: what survives a quit and a relaunch, and how sessions share or keep apart their logins (M6).
 
 Implemented: cookie-quit (ofs-5mq.15), login-survives-relaunch (ofs-5mq.2), optout-leaves-no-trace (ofs-5mq.3),
-stores-isolated, same-store-shared and reconnect-same-session (ofs-5mq.4), and moved-folder-carry-over (ofs-bkw).
+stores-isolated, same-store-shared and reconnect-same-session (ofs-5mq.4), moved-folder-carry-over (ofs-bkw), and
+close-keeps-login (ofs-3jg.12: the close tool ends the session's web content processes, and the next navigate is still signed
+in on the same store).
 
 stores-isolated, same-store-shared and reconnect-same-session put each session on a profile made for the run (`--profile
 e2e-...-<tag>`, with saved logins, so the sessions share what a person's sessions share) and give its browser a dev store
@@ -936,6 +938,78 @@ def reconnect_same_session(ctx):
     ctx.expect(not failed, f"{len(failed)} reconnect-same-session check(s) failed: " + "; ".join(failed))
 
 
+def web_content_pids(scenarios, session):
+    """The process ids of the session's web content processes in `status --json`, and the browser section itself (None when
+    the session has no browser)."""
+    browser = session_status(scenarios, session).get("browser") or None
+    processes = (browser or {}).get("processes", [])
+    return [p.get("pid") for p in processes if p.get("role") == "web-content" and p.get("pid")], browser
+
+
+def close_keeps_login(ctx):
+    """ofs-3jg.12: the close tool releases every page of the session: after it the session's web content processes have
+    exited (their ids are gone from `status --json`, and none is a WebContent process any more), the session stays attached with no browser and no
+    tabs, and the reply says what was released. The session's next navigate opens a new browser on the same store, and the
+    fixture login page is still signed in by its 30-day cookie (the session-only one is not carried past a close that ends
+    the network process, as at tier 3 or a quit). The session is on a profile made for the run, on a
+    dev store, with two tabs. Fails listing every failed check; leaves no store behind."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from skeleton import ORIGIN, Reply, ensure_fixture_server, tab_ids
+
+    ensure_fixture_server()
+    scenarios = ctx.scenarios
+    tag = uuid.uuid4().hex[:10]
+    profile, store = f"e2e-close-{tag}", new_store()
+    failed, facts = [], {}
+    check = checker(failed)
+
+    helper = start_on_dev_store(ctx, profile, store)  # skips here, before any browser, when the app is not dev-signed
+    try:
+        opened = Reply(helper.call("navigate", {"url": login_page(ORIGIN)}, timeout=60))
+        check("the cookie login page loaded", not opened.is_error, opened.text[:300])
+        signed = page_value(helper, SIGN_IN_ONLY_SCRIPT)
+        check("the session signed in", signed.get("status") == 200, signed)
+        added = Reply(helper.call("tabs", {"action": "new", "url": f"{ORIGIN}/nav-target.html?close={tag}"}, timeout=60))
+        check("a second tab opened", not added.is_error, added.text[:300])
+        pids, browser = web_content_pids(scenarios, helper.session)
+        facts["web_content_before"] = len(pids)
+        check("the session has web content processes before the close", bool(pids) and browser is not None, browser)
+
+        closed = Reply(helper.call("close", {}, timeout=60))
+        check("close answered, naming the two tabs it released",
+              not closed.is_error and closed.outcome.startswith("closed: released 2 tabs"), closed.text[:300])
+        check("the reply is one or two lines", len([line for line in closed.text.splitlines() if line.strip()]) <= 2, closed.text[:300])
+        # `is_web_content` checks the process is still a WebContent one, so a reused pid does not read as alive.
+        gone, seconds = wait_for(lambda: [pid for pid in pids if scenarios.is_web_content(pid)], lambda left: not left,
+                                 timeout=10, interval=0.1)
+        facts["processes_gone_after_s"] = seconds
+        check("the session's web content processes exited", not gone, gone)
+        after_pids, after_browser = web_content_pids(scenarios, helper.session)
+        check("status shows no web content process for the session", not after_pids, after_pids)
+        record = scenarios.session_record(scenarios.app_status(), helper.session) or {}
+        check("the session stays attached, with no browser and no tabs",
+              record.get("state") == "attached" and not record.get("engineSessionID") and not tab_ids(record),
+              {key: record.get(key) for key in ("state", "engineSessionID")})
+        check("tabs list shows no tab",
+              tab_listing(Reply(helper.call("tabs", {"action": "list"}, timeout=60)).text) == [], None)
+
+        again = Reply(helper.call("navigate", {"url": login_page(ORIGIN)}, timeout=60))
+        check("a later navigate starts a fresh session", not again.is_error and again.url == login_page(ORIGIN), again.text[:300])
+        state = page_value(helper, SESSION_STATE_SCRIPT)
+        facts["after_close"] = state
+        # The close is a hard unload: with no other page loaded the network process ends, and the session-only cookie with
+        # it, as at tier 3 or a quit (session-only cookies are not carried in v1). The 30-day login is what must survive.
+        facts["session_cookie_after_close"] = (state.get("present") or {}).get("fx_session")
+        check("still signed in after the close by its 30-day login cookie",
+              state.get("signedIn") is True and (state.get("valid") or {}).get("fx_persist") is True, state)
+        new_pids, _ = web_content_pids(scenarios, helper.session)
+        check("the new browser has its own web content process", bool(new_pids) and not set(new_pids) & set(pids), new_pids)
+    finally:
+        remove_run_state(ctx, [store], [profile], failed, facts)
+        ctx.record(**facts)
+    ctx.expect(not failed, f"{len(failed)} close-keeps-login check(s) failed: " + "; ".join(failed))
+
+
 # Offstage's line in a reply when an offer of a moved folder's saved logins waits in its Settings (ofs-bkw, ofs-507), and
 # the one after the person's answer closed the session's browser; both say nothing of where a folder is.
 OFFER_NOTICE = "an offer about this profile's saved logins is waiting for the person using this Mac in Offstage's Settings"
@@ -1149,7 +1223,8 @@ def moved_folder_carry_over(ctx):
 
 CASES = {"login-survives-relaunch": login_survives_relaunch, "optout-leaves-no-trace": optout_leaves_no_trace,
          "cookie-quit": cookie_quit, "stores-isolated": stores_isolated, "same-store-shared": same_store_shared,
-         "reconnect-same-session": reconnect_same_session, "moved-folder-carry-over": moved_folder_carry_over}
+         "reconnect-same-session": reconnect_same_session, "moved-folder-carry-over": moved_folder_carry_over,
+         "close-keeps-login": close_keeps_login}
 
 # How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
 # the pages of the sessions it starts, "app-global: <why>" when it must run alone.
@@ -1160,5 +1235,6 @@ SCOPES = {
     "stores-isolated": "app-global: quits the app to delete its dev stores, and reads every session's status",
     "same-store-shared": "app-global: quits the app to delete its dev stores, and reads every session's status",
     "reconnect-same-session": "app-global: quits the app to delete its dev store, and reads every session's listing",
+    "close-keeps-login": "app-global: quits the app to delete its dev store, and reads the session's processes in the app's status",
     "moved-folder-carry-over": "app-global: quits the app to delete the run's stores, and reads the status menu's rows and the app's notifications",
 }

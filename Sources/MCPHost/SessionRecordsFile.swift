@@ -4,15 +4,19 @@ import OffstageEngine
 import Synchronization
 
 /// The session records on disk (ofs-3jg.8; docs/architecture.md, "Idle tier 2 and restore"): for each session, what a restore
-/// after a relaunch needs (ofs-3jg.19 will read them): its Claude session id, name and whether the agent named it, profile,
-/// project folder, each tab's id, address, title and history state, which tab is in front, when it was recorded and the idle
-/// tier it had reached. One file in the app's state folder, `session-records.json`, written whole and renamed into place
-/// (0600) through the `write` the app passes; never in a WebKit store.
+/// after a relaunch needs (ofs-3jg.19, `SessionRegistry.restoreSessionsFromRecords`): its Claude session id, name and whether
+/// the agent named it, profile and the choice behind it, project and current folders, its read-only switch and saved-logins
+/// opt-out, each tab's id, address, title, opener and history state, which tab is in front, when it was recorded, the idle
+/// tier it had reached, and its keep times. One file in the app's state folder, `session-records.json`, written whole and
+/// renamed into place (0600) through the `write` the app passes; never in a WebKit store.
 ///
-/// - Written when a session reaches tier 1 (addresses and titles, from the ledger), at tier 2 (with each released tab's
-///   history state), and after a restore (the history dropped: the pages are loaded again and it is stale); removed when the
-///   session ends. Records of sessions the app does not know (from before a launch) are pruned at launch and at each
-///   keep-time pass, once their keep time passed or a day after they were recorded (`pruneUnknown`).
+/// - Written when a session reaches tier 1 (addresses and titles, from the ledger), at tier 2 and tier 3 (with each released
+///   tab's history state), after a restore (the history dropped: the pages are loaded again and it is stale), when a keep
+///   moves the session's end later (the agent's `keep_days` or the menu's Keep, at the tier on disk), when a session with
+///   such a keep detaches, and for every session as the app quits; removed when the session ends. At launch the records
+///   within their keep time come back as unloaded sessions and the others go; records of sessions the app does not know are
+///   pruned at each keep-time pass, once their keep time passed (`keep_until`, else the later of `extended_until` and a day
+///   after they were recorded; `pruneUnknown`).
 /// - Never holds a secret, a cookie or a token: a tab's history state (WebKit's opaque `interactionState`, which holds the
 ///   form state pages saved but never a password field) is written only for a tab no secret ever went into; others keep
 ///   their address and title only. Addresses and titles are recorded as they are, except that a secret Offstage resolved is
@@ -33,10 +37,16 @@ public final class SessionRecordsFile: Sendable {
             /// WebKit's `interactionState`, as it gave it (base64 in the file); nil when the tab's history may hold a secret,
             /// or was not taken (tier 1, after a restore).
             var interactionState: Data?
+            /// The tab whose page opened this one (a popup), and whether the agent opened it; nil in records from before the
+            /// fields.
+            var openedBy: String? = nil
+            var openedByAgent: Bool? = nil
 
             private enum CodingKeys: String, CodingKey {
                 case id, url, title
                 case interactionState = "interaction_state"
+                case openedBy = "opened_by"
+                case openedByAgent = "opened_by_agent"
             }
         }
 
@@ -48,10 +58,26 @@ public final class SessionRecordsFile: Sendable {
         var tabs: [Tab]
         var frontTab: String?
         var recordedAt: Date
-        /// The idle tier the session had reached when recorded: 0 while its pages are loaded (after a restore), 1, or 2.
+        /// The idle tier the session had reached when recorded: 0 while its pages are loaded (after a restore), 1, 2, or 3
+        /// once its store was released (tier 3, Unload Now, or brought back after a relaunch and not yet restored).
         var tier: Int
-        /// When the session's helper went away, and when the session is ended if none comes back; nil while attached.
+        /// When the session is ended if no helper comes back; nil while attached (a keep asked for while attached is
+        /// `extendedUntil`).
         var keepUntil: Date?
+        // What a relaunch needs to bring the session back as it was (ofs-3jg.19); nil in records from before the fields.
+        /// When its helper went away; nil while attached.
+        var detachedAt: Date? = nil
+        /// The latest keep the agent or the person extended it to.
+        var extendedUntil: Date? = nil
+        var firstAttachedAt: Date? = nil
+        var currentDirectory: String? = nil
+        /// The profile part of its last hello and the profile chosen from it, so a reattach with another profile is told
+        /// from one with the same.
+        var profileChoice: AttachmentLedger.ProfileChoice? = nil
+        /// The read-only switch, which only the person turns off, and whether the profile's default was applied.
+        var readOnly: AttachmentLedger.ReadOnlyRecord? = nil
+        var readOnlyDefaultApplied: Bool? = nil
+        var savedLoginsOff: SavedLoginsOff? = nil
 
         private enum CodingKeys: String, CodingKey {
             case profile, tabs, tier
@@ -62,6 +88,14 @@ public final class SessionRecordsFile: Sendable {
             case frontTab = "front_tab"
             case recordedAt = "recorded_at"
             case keepUntil = "keep_until"
+            case detachedAt = "detached_at"
+            case extendedUntil = "extended_until"
+            case firstAttachedAt = "first_attached_at"
+            case currentDirectory = "current_directory"
+            case profileChoice = "profile_choice"
+            case readOnly = "read_only"
+            case readOnlyDefaultApplied = "read_only_default_applied"
+            case savedLoginsOff = "saved_logins_off"
         }
     }
 
@@ -108,21 +142,29 @@ public final class SessionRecordsFile: Sendable {
         change { $0[stored.claudeSessionID] = stored }
     }
 
+    /// The idle tier the session's record has on disk; nil when it has none.
+    func tier(of claudeSessionID: String) -> Int? {
+        all()[claudeSessionID]?.tier
+    }
+
     /// Removes the session's record: its session ended.
     func remove(_ claudeSessionID: String) {
         guard all()[claudeSessionID] != nil else { return }
         change { $0[claudeSessionID] = nil }
     }
 
-    /// Drops the records of sessions the app does not know (`known` lists those it does) whose keep time passed, or that
-    /// were recorded more than `unknownRetention` ago: at launch, and at each keep-time pass, so a record from before a
-    /// launch never outlives its retention however long the app runs. Returns how many it dropped.
+    /// Drops the records of sessions the app does not know (`known` lists those it does) whose keep time passed, or, for a
+    /// record with no keep time, that were recorded more than `unknownRetention` ago: at launch, and at each keep-time pass,
+    /// so a record from before a launch never outlives its retention however long the app runs. A record whose keep time is
+    /// still ahead stays until then, however old, so a kept session (a week, a month) survives any relaunch within its keep.
+    /// Returns how many it dropped.
     @discardableResult
     func pruneUnknown(known: Set<String>, now: Date) -> Int {
         let stale = all().values.filter { stored in
             guard !known.contains(stored.claudeSessionID) else { return false }
-            if let keepUntil = stored.keepUntil, keepUntil < now { return true }
-            return now.timeIntervalSince(stored.recordedAt) > Self.unknownRetention
+            let keep = stored.keepUntil
+                ?? max(stored.extendedUntil ?? .distantPast, stored.recordedAt.addingTimeInterval(Self.unknownRetention))
+            return keep < now
         }.map(\.claudeSessionID)
         guard !stale.isEmpty else { return 0 }
         change { records in for id in stale { records[id] = nil } }
@@ -173,14 +215,21 @@ extension SessionRecordsFile.Stored {
     /// (`TabRecord.historyHoldsSecret`), says one may be in it.
     init(_ record: AttachmentLedger.SessionRecord, tier: Int, released: [ReleasedTab] = [], at: Date) {
         let front = record.currentTab.flatMap { tab in record.tabs.contains { $0.tab == tab } ? tab : nil } ?? record.tabs.last?.tab
+        let detached = record.state == .detached
+        var readOnly = record.readOnly
+        readOnly?.layers = nil  // the engine's, for the browser of the time
         self.init(
             claudeSessionID: record.claudeSessionID, sessionName: record.sessionName, namedByAgent: record.sessionName != nil,
             profile: record.profile, projectDirectory: record.projectDirectory,
             tabs: record.tabs.map { tab in
                 let kept = released.first { $0.tab == tab.tab }
                 return Tab(id: tab.tab.rawValue, url: (kept?.url ?? tab.url)?.absoluteString, title: kept?.title ?? tab.title,
-                           interactionState: kept.flatMap { $0.historyHoldsSecret || tab.historyHoldsSecret ? nil : $0.history })
+                           interactionState: kept.flatMap { $0.historyHoldsSecret || tab.historyHoldsSecret ? nil : $0.history },
+                           openedBy: tab.openedBy?.rawValue, openedByAgent: tab.openedByAgent)
             },
-            frontTab: front?.rawValue, recordedAt: at, tier: tier, keepUntil: record.state == .detached ? record.keepUntil : nil)
+            frontTab: front?.rawValue, recordedAt: at, tier: tier, keepUntil: detached ? record.keepUntil : nil,
+            detachedAt: detached ? record.lastDetachedAt : nil, extendedUntil: record.extendedUntil,
+            firstAttachedAt: record.firstAttachedAt, currentDirectory: record.currentDirectory, profileChoice: record.profileChoice,
+            readOnly: readOnly, readOnlyDefaultApplied: record.readOnlyDefaultApplied, savedLoginsOff: record.savedLoginsOff)
     }
 }

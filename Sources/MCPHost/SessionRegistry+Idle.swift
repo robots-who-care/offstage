@@ -25,7 +25,7 @@ extension SessionRegistry {
         switch tier {
         case .one: return await idleTierOne(claudeSessionID: claudeSessionID, idleFor: idleFor, stillIdle: stillIdle)
         case .two: await idleTierTwo(claudeSessionID: claudeSessionID, idleFor: idleFor, stillIdle: stillIdle)
-        case .three: idleTierThree(claudeSessionID: claudeSessionID, idleFor: idleFor)
+        case .three: await idleTierThree(claudeSessionID: claudeSessionID, idleFor: idleFor, stillIdle: stillIdle)
         }
         return nil
     }
@@ -95,12 +95,6 @@ extension SessionRegistry {
         return line
     }
 
-    /// Tier 3 (ofs-3jg.10 builds it: release the store after a cookie flush). Only logs for now.
-    func idleTierThree(claudeSessionID: String, idleFor: Duration) {
-        idle?.log("idle: tier 3 after \(Int(IdleTimeouts.seconds(idleFor).rounded())) s: \(browserLabel(of: claudeSessionID)); "
-            + "releasing the store is not built yet, so nothing changed")
-    }
-
     // MARK: Status and the dev hook
 
     /// The session's idle state for `status --json`; nil without an idle clock.
@@ -110,15 +104,18 @@ extension SessionRegistry {
             status.unloaded = record.isIdleUnloaded ? true : nil
             status.lastTier2 = record.lastTierTwo.map(Self.tierTwoStatus)
             status.lastRestore = record.lastRestore.map(Self.restoreStatus)
+            status.storeReleased = record.isStoreReleased ? true : nil
+            status.lastTier3 = record.lastTierThree.map(Self.tierThreeStatus)
         }
         return status
     }
 
     /// The dev hook behind `offstage-mcp --dev-idle` (ofs-3jg.4): sets the session's own idle timeouts (a new idle period
     /// begins now unless something holds its clock), puts the product's back, sets the app's loaded-session cap (ofs-3jg.8;
-    /// for every session, until `cap=default` or a quit), or only reads the state; returns the session's idle state. Kept in
+    /// for every session, until `cap=default` or a quit), takes the session to idle tier 3 now as the menu's Unload Now does
+    /// (ofs-3jg.10; refused, with why, when it cannot), or only reads the state; returns the session's idle state. Kept in
     /// memory only; the timeouts are gone with the session.
-    public func applyIdleRequest(_ request: IdleDevRequest, ofClaudeSession claudeSessionID: String) throws(SessionRegistryError) -> SessionIdleStatus {
+    public func applyIdleRequest(_ request: IdleDevRequest, ofClaudeSession claudeSessionID: String) async throws(SessionRegistryError) -> SessionIdleStatus {
         guard ledger.record(for: claudeSessionID) != nil else { throw .unknownSession(claudeSessionID) }
         guard let idle else { throw .engine(.invalidRequest("this app runs no idle clock")) }
         switch request {
@@ -128,6 +125,10 @@ extension SessionRegistry {
         case .cap(let cap):
             idleUnloads.setCap(cap)
             idle.log("idle: loaded-session cap set to \(idleUnloads.cap) (\(idleUnloads.capSource)) by the dev hook")
+        case .unloadNow:
+            if case .refused(let why) = await unloadNow(ofClaudeSession: claudeSessionID, by: "the dev hook") {
+                throw .engine(.invalidRequest("Unload Now was refused: \(why)"))
+            }
         }
         return idleStatus(ofClaudeSession: claudeSessionID) ?? idle.status(of: claudeSessionID)
     }

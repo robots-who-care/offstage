@@ -97,6 +97,12 @@ extension AttachmentLedger {
         var lastRestore: AttachmentLedger.RestorePass? = nil
         /// Offstage's lines the session's next reply starts with, each once: the restore's note of what was lost.
         var leadingNotices: [String] = []
+        /// Set while idle tier 3, Unload Now or a relaunch has left the session with no browser and no store object
+        /// (ofs-3jg.10, ofs-3jg.19; `IdleStoreRecords.swift`): the next call makes a new browser on its profile's store and
+        /// reopens the tabs `idleUnload` holds. Cleared when a browser is created.
+        var storeReleased = false
+        /// The session's last tier 3 (or Unload Now, or relaunch restore), for `status`.
+        var lastTierThree: AttachmentLedger.TierThreePass? = nil
     }
 
     /// The profile part of a hello and the profile chosen from it.
@@ -139,11 +145,16 @@ extension AttachmentLedger.SessionRecord {
     /// Takes the profile chosen at an attach. A browser never changes profile: when the session has one on another
     /// profile (or the new choice was refused), the browser's state leaves the record, the next reply says so once,
     /// and the switch names the engine session for the registry to close. Without a browser the record just changes.
+    /// Either way the new profile's defaults apply to the next browser (`takeNewProfileDefaults`).
     mutating func adopt(_ choice: AttachmentLedger.ProfileChoice) -> AttachmentLedger.ProfileSwitch? {
         let previous = profileChoice?.resolution.profile
         profileChoice = choice
         profile = choice.resolution.profile?.name
-        guard let previous, previous.identity != choice.resolution.profile?.identity, let session = engineSessionID else {
+        guard let previous, previous.identity != choice.resolution.profile?.identity else { return nil }
+        takeNewProfileDefaults()
+        // Tabs idle tier 3 or a relaunch left with no browser were the old profile's too (`IdleStoreRecords.swift`).
+        guard let session = engineSessionID else {
+            dropStoreReleasedTabs(from: previous.name, to: choice)
             return nil
         }
         let closed = AttachmentLedger.ProfileSwitch(
@@ -155,13 +166,18 @@ extension AttachmentLedger.SessionRecord {
         isPersistent = false
         // The released tabs were the old browser's; nothing restores them now.
         idleUnload = nil
-        // The new profile's read-only default applies to the new browser; read-only already on stays on.
-        readOnlyDefaultReapplies = readOnlyDefaultApplied
-        readOnlyDefaultApplied = false
-        // The new browser's store follows the new profile's setting; the agent's own opt-out stays.
-        if savedLoginsOff != .agent { savedLoginsOff = nil }
         notices.append(Self.switchNotice(closed, source: choice.resolution.source))
         return closed
+    }
+
+    /// After a profile change, with a browser closed for it or none (idle tier 3, Unload Now or a relaunch left the session
+    /// without one): the new profile's read-only default applies to the next browser, and read-only already on stays on; the
+    /// reply says so when the default turns it on again, also after two changes with no browser between them. That
+    /// browser's store follows the new profile's saved-logins setting; the agent's own opt-out stays.
+    mutating func takeNewProfileDefaults() {
+        readOnlyDefaultReapplies = readOnlyDefaultReapplies || readOnlyDefaultApplied
+        readOnlyDefaultApplied = false
+        if savedLoginsOff != .agent { savedLoginsOff = nil }
     }
 
     static func switchNotice(_ closed: AttachmentLedger.ProfileSwitch, source: ProfileSource) -> String {

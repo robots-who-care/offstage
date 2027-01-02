@@ -13,6 +13,7 @@ public final class IdleUnloadBook: Sendable {
         var restoreTimes: [Double] = []
         var lastCapRelease: IdleUnloadStatus.CapRelease?
         var records: SessionRecordsFile?
+        var restoredAtLaunch = 0
     }
 
     private let state = Mutex(State())
@@ -49,6 +50,15 @@ public final class IdleUnloadBook: Sendable {
 
     /// The restore times over the app's run; nil before the first restore.
     var restoreTimes: IdleUnloadStatus.RestoreTimes? { state.withLock { Self.times($0.restoreTimes) } }
+
+    /// How many sessions this launch brought back from their records (ofs-3jg.19).
+    var restoredAtLaunch: Int {
+        get { state.withLock { $0.restoredAtLaunch } }
+    }
+
+    func noteRestoredAtLaunch(_ count: Int) {
+        state.withLock { $0.restoredAtLaunch += count }
+    }
 
     func noteCapRelease(_ release: IdleUnloadStatus.CapRelease) {
         state.withLock { $0.lastCapRelease = release }

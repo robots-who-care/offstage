@@ -68,6 +68,8 @@ public enum IdleDevRequest: Sendable, Equatable {
     /// the session) until `cap=default` or a quit; nil puts `IdleTimeouts.loadedSessionCap` back. Answers the session's idle
     /// state like the others.
     case cap(Int?)
+    /// Takes the session to idle tier 3 at once, as the menu's Unload Now does (ofs-3jg.10); answers its idle state after.
+    case unloadNow
 
     /// The most sessions a dev cap may allow.
     static let largestCap = 100
@@ -75,13 +77,14 @@ public enum IdleDevRequest: Sendable, Equatable {
     /// The most a dev setting may ask for, per tier: a day.
     static let longest: Double = 24 * 60 * 60
 
-    /// Parses `status`, `default`, `cap=<sessions>` (1 to 100) or `cap=default`, or one to three delays in seconds separated
+    /// Parses `status`, `default`, `unload`, `cap=<sessions>` (1 to 100) or `cap=default`, or one to three delays in seconds separated
     /// by commas (tier 1, then tier 2, then tier 3; decimals allowed). A tier left out keeps its product value. Nil when a
     /// value is not a positive number of at most a day or the tiers would come out of order.
     public init?(_ text: String) {
         switch text {
         case "status": self = .status
         case "default": self = .standard
+        case "unload": self = .unloadNow
         case "cap=default": self = .cap(nil)
         case _ where text.hasPrefix("cap="):
             guard let sessions = Int(text.dropFirst("cap=".count)), (1...Self.largestCap).contains(sessions) else { return nil }

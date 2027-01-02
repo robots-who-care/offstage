@@ -110,30 +110,77 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
 
     // MARK: Sessions and tabs
 
-    /// The persistent stores the engine has opened, one object per identifier, each kept for the engine's whole life (the
-    /// app's): every session on that identifier gets this same object, and no unload, at either depth, lets it go. A
-    /// store object that is released takes its session-only cookies with it (spike 7, tier 3), and a profile's sessions
-    /// share one live jar (ofs-5mq.2), so closing one session must not close the store under the others.
+    /// The persistent stores the engine has opened, one object per identifier: every session on that identifier gets this
+    /// same object, and no unload, at either depth, lets it go, nor does a session's end. A store object that is released
+    /// takes its session-only cookies with it (spike 7, tier 3), and a profile's sessions share one live jar (ofs-5mq.2), so
+    /// closing one session must not close the store under the others. Only idle tier 3 lets an object go
+    /// (`releaseStoreWhenIdle`, `IdleStoreRelease.swift`), and only once no session of the engine holds it.
     private var persistentStores: [UUID: WKWebsiteDataStore] = [:]
 
+    /// The store objects tier 3 let go, held weakly until WebKit frees them: a new session on the identifier before then gets
+    /// the same object back, so the engine never has two objects for one store (the release of an old object while a new one
+    /// runs is where ofs-3jg.18 dropped a cookie from the running store).
+    private var releasedStores: [UUID: WeakStore] = [:]
+
+    /// A store object held weakly.
+    final class WeakStore {
+        weak var store: WKWebsiteDataStore?
+        init(_ store: WKWebsiteDataStore) { self.store = store }
+    }
+
     /// The store a new session on `storage` uses: a fresh non-persistent store, or the one kept object for a persistent
-    /// identifier, opened on first use.
+    /// identifier, opened on first use, or opened again after tier 3 let it go (the object tier 3 let go while WebKit still
+    /// holds it, else a new one, which reads the store from disk).
     func dataStore(for storage: SessionOptions.Storage) -> WKWebsiteDataStore {
         switch storage {
         case .ephemeral:
             return .nonPersistent()
         case .persistent(let identifier):
             if let kept = persistentStores[identifier] { return kept }
-            let store = WKWebsiteDataStore(forIdentifier: identifier)
+            let store = releasedStores.removeValue(forKey: identifier)?.store ?? WKWebsiteDataStore(forIdentifier: identifier)
             persistentStores[identifier] = store
             return store
         }
     }
 
-    /// The kept store object for a persistent identifier, or nil before a session opened it. For tests.
+    /// The kept store object for a persistent identifier, or nil before a session opened it and after tier 3 let it go. For
+    /// tests.
     func keptStore(for identifier: UUID) -> WKWebsiteDataStore? {
         persistentStores[identifier]
     }
+
+    /// The persistent sessions `endSession` ended, which stay in `sessions` as after any unload. Idle tier 3 forgets those on
+    /// the store it releases, since they would otherwise hold its object open for good.
+    private var endedSessions: Set<SessionID> = []
+
+    /// Forgets the session and lets go of its store object (idle tier 3). A persistent store's object leaves the kept ones
+    /// and is held weakly until WebKit frees it: another live session on it (a profile's other session) keeps it open while
+    /// it lives, and a new session on the identifier meanwhile gets it back. Sessions ended for good on the same object go
+    /// with it. Returns whether a live session of the engine still holds the object.
+    func forgetSessionAndStore(_ session: WebKitSession) -> Bool {
+        let store = session.dataStore
+        sessions[session.id] = nil
+        for (id, other) in sessions where other.dataStore === store && endedSessions.contains(id) {
+            sessions[id] = nil
+            endedSessions.remove(id)
+        }
+        endedSessions.remove(session.id)
+        if let identifier = persistentStores.first(where: { $0.value === store })?.key {
+            persistentStores[identifier] = nil
+            releasedStores[identifier] = WeakStore(store)
+        }
+        releasedStores = releasedStores.filter { $0.value.store != nil }
+        return sessions.values.contains { $0.dataStore === store }
+    }
+
+    /// The store object tier 3 let go for a persistent identifier while something still holds it, for tests: nil once WebKit
+    /// freed it.
+    func releasedStore(for identifier: UUID) -> WKWebsiteDataStore? {
+        releasedStores[identifier]?.store
+    }
+
+    /// Whether a session of any engine in this process has a page loaded or released tabs waiting (`keepsNetworkProcess`).
+    static var networkProcessInUse: Bool { anyEngineHasLoadedPages }
 
     public func createSession(_ options: SessionOptions) async throws(EngineError) -> SessionID {
         let id = SessionID(UUID().uuidString.lowercased())
@@ -913,7 +960,10 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     public func endSession(_ id: SessionID) async {
         guard let target = sessions[id] else { return }
         let networkKept = (try? await unloadReportingNetwork(id, depth: .terminateProcesses)) ?? nil
-        guard !target.isPersistent else { return }
+        guard !target.isPersistent else {
+            endedSessions.insert(id)
+            return
+        }
         if networkKept == true { await Self.removeAllData(of: target.dataStore) }
         sessions[id] = nil
     }
@@ -922,7 +972,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     static let endRemovalTimeout: Duration = .seconds(2)
 
     /// Removes every kind of website data from `store`, waiting at most `endRemovalTimeout`.
-    private static func removeAllData(of store: WKWebsiteDataStore) async {
+    static func removeAllData(of store: WKWebsiteDataStore) async {
         _ = try? await awaitCallback("store data removal", timeout: endRemovalTimeout) { (done: @escaping @Sendable (Bool) -> Void) in
             store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { done(true) }
         }
@@ -979,6 +1029,9 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// Whether the last `unload(.terminateProcesses)` left the shared network process running because a page was
     /// loaded in some engine of this process (`false`: it asked for the process to end), for tests.
     private(set) var lastHardUnloadKeptNetworkProcess: Bool?
+
+    /// What the last idle tier 3 did, for tests (`IdleStoreRelease.swift`).
+    var lastStoreRelease: StoreRelease?
 
     /// Closes every tab of `target` (held dialogs dismissed as `sessionUnloaded`, delegates detached,
     /// pending waits ended), then, for a hard unload, ends their WebContent processes

@@ -544,7 +544,7 @@ struct SessionRegistryIdleTests {
         #expect(last.tabs.isEmpty && last.problem == nil)
     }
 
-    @Test("tier 2 releases the session's views (IdleTierTwoRegistryTests has the rest); tier 3 reaches its named hook, which only logs")
+    @Test("tier 2 releases the session's views (IdleTierTwoRegistryTests has the rest); tier 3 releases its store (IdleTierThreeRegistryTests)")
     func laterTiersLog() async throws {
         let rig = IdleRegistryRig(timeouts: IdleTimeouts(tierOne: .seconds(1), tierTwo: .seconds(2), tierThree: .seconds(3)))
         let caller = rig.attach("claude-a")
@@ -553,8 +553,9 @@ struct SessionRegistryIdleTests {
         await rig.advance(by: 3)
         let lines = rig.lines.all
         #expect(lines.contains { $0.hasPrefix("idle: tier 2 after 3 s") && $0.contains("1 tab(s) recorded and released") }, "\(lines)")
-        #expect(lines.contains { $0.hasPrefix("idle: tier 3 after 3 s") && $0.contains("not built yet") })
+        #expect(lines.contains { $0.hasPrefix("idle: tier 3 after 3 s") && $0.contains("store released") }, "\(lines)")
         #expect(await rig.engine.releases.count == 1)
+        #expect(await rig.engine.storeReleases.count == 1)
         #expect(await rig.engine.unloaded.isEmpty)
     }
 

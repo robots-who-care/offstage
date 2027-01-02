@@ -43,6 +43,7 @@ converted=(
   Sources/HostShell/StatusMenuStrings.swift
   Sources/HostShell/SessionMenuItems.swift
   Sources/HostShell/SessionMenuRow.swift
+  Sources/HostShell/SessionMenuUnloadItem.swift
   Sources/HostShell/MenuHighlightHold.swift
   Sources/HostShell/QuestionWindow.swift
   Sources/HostShell/PersonNotifications.swift

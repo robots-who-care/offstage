@@ -34,7 +34,7 @@
 # status --json and the menu row (app.menu_sessions, never opened) show it, a click on the page's POST button is refused
 # and reported in the reply, a GET navigation loads, evaluate and read_only false are refused, and the fixture server's log
 # shows no write. 0 activations and no window on screen. Ending the session afterward needs a dev-signed bundle. About 10 s.
-# hard-unload (ofs-vhe.28, dev-signed bundle) ends a session with --dev-end-session (a hard unload, as close will) on a
+# hard-unload (ofs-vhe.28, dev-signed bundle) ends a session with --dev-end-session (a hard unload, as close does) on a
 # fresh --dev-store store and polls the WebContent pids `status --json` reported for it: they must be gone within 5 s,
 # and within 0.5 s with the app's unload log line naming them (WebKit's termination, not the release's ~1 s reap).
 # Variants: the session alone, its page holding a confirm, and beside a session that stays (on its own store or on the

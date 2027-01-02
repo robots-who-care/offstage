@@ -4,7 +4,7 @@ import OffstageEngine
 /// A `BrowserEngine` with no browser that counts what the registry asks of it and lets a test
 /// inject page events. (`StubEngine` lives in the EngineSeamTests target, which this target
 /// cannot import; this one also reports creations and options, which the registry tests assert.)
-actor RecordingEngine: BrowserEngine, SessionDiagnosing, SessionHostingControl, SessionInputRouteControl, SessionIdleUnloading {
+actor RecordingEngine: BrowserEngine, SessionDiagnosing, SessionHostingControl, SessionInputRouteControl, SessionStoreReleasing {
     // MARK: Idle tier 2 (ofs-3jg.8, ofs-3jg.11)
 
     /// The sessions idle tier 2 released, in order, and the tabs each restore reopened.
@@ -83,6 +83,43 @@ actor RecordingEngine: BrowserEngine, SessionDiagnosing, SessionHostingControl, 
         return IdleRelease(released: released, kept: kept, releasedProcesses: released.map { _ in 0 }, elapsedMilliseconds: 1)
     }
 
+    /// The sessions whose store idle tier 3 released (ofs-3jg.10), in order; the engine forgets each.
+    private(set) var storeReleases: [SessionID] = []
+    /// Set to make the next store releases report another session on the same store.
+    private var sharedStore = false
+    /// Set to make the last idle check of a store release answer false, as a call beginning during the cookie flush would.
+    private var callDuringStoreFlush = false
+
+    func shareStore(_ shared: Bool) { sharedStore = shared }
+    func beginCallDuringStoreFlush() { callDuringStoreFlush = true }
+
+    func releaseStoreWhenIdle(_ session: SessionID, stillIdle: @escaping @Sendable () -> Bool) async throws(EngineError) -> StoreRelease? {
+        guard let open = tabsBySession[session] else { throw .unknownSession(session) }
+        var released: [ReleasedTab] = []
+        var kept: [KeptTab] = []
+        if !open.isEmpty {
+            guard let pass = try await releaseViewsWhenIdle(session, stillIdle: stillIdle) else { return nil }
+            released = pass.released
+            kept = pass.kept
+        } else if !stillIdle() {
+            return nil
+        }
+        if !kept.isEmpty {
+            return StoreRelease(released: released, kept: kept, storeReleased: false, elapsedMilliseconds: 3,
+                                problem: "a tab had to stay loaded, so the session's store stays with them")
+        }
+        if callDuringStoreFlush || !stillIdle() {
+            callDuringStoreFlush = false
+            return StoreRelease(released: released, kept: [], storeReleased: false, elapsedMilliseconds: 3,
+                                problem: "the session stopped being idle before its store was released")
+        }
+        storeReleases.append(session)
+        tabsBySession[session] = nil
+        continuations.removeValue(forKey: session)?.finish()
+        return StoreRelease(released: released, kept: [], storeReleased: true, storeShared: sharedStore,
+                            networkProcess: sharedStore ? .keptForOtherSessions : .ended, elapsedMilliseconds: 3)
+    }
+
     func restoreReleasedTabs(_ tabs: [ReleasedTab], in session: SessionID) async throws(EngineError) -> TabRestore {
         guard tabsBySession[session] != nil else { throw .unknownSession(session) }
         try? await Task.sleep(for: restoreDelay)
@@ -96,7 +133,7 @@ actor RecordingEngine: BrowserEngine, SessionDiagnosing, SessionHostingControl, 
             if tab.historyHoldsSecret { restoredWithSecret.insert(tab.tab) }
             restored.append(failingRestores.contains(tab.tab)
                 ? RestoredTab(tab: tab.tab, outcome: .failed, url: nil, problem: "its page did not load (a network or load error)")
-                : RestoredTab(tab: tab.tab, outcome: .history, url: tab.url))
+                : RestoredTab(tab: tab.tab, outcome: tab.history == nil ? .address : .history, url: tab.url))
         }
         return TabRestore(tabs: restored, elapsedMilliseconds: 2)
     }

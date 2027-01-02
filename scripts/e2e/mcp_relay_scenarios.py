@@ -1245,7 +1245,7 @@ def scenario_quit_reason():
         print(json.dumps({"scenario": f"quit-reason/{name}", "facts": summary}), flush=True)
 
 
-# The hard-unload variants (ofs-vhe.28). Each ends a session the way `close` will (`--dev-end-session`:
+# The hard-unload variants (ofs-vhe.28). Each ends a session the way `/clear` does (`--dev-end-session`:
 # `unload(.terminateProcesses)`, then the record is forgotten) and watches the WebContent pids the app
 # reported for it. `other` adds a second session that stays: on its own non-persistent store, as the
 # product's sessions are today, or on the same persistent store, the only case where WebKit could put
@@ -1446,7 +1446,7 @@ def hard_unload_run(variant, report):
 
 
 def scenario_hard_unload():
-    """ofs-vhe.28: ending a session (`--dev-end-session`, as `close` will: `unload(.terminateProcesses)`)
+    """ofs-vhe.28: ending a session (`--dev-end-session`: `unload(.terminateProcesses)`, as `close` does too)
     ends its page's WebContent process within 5 s, and never one that still serves another session's page.
     `HARD_UNLOAD_VARIANTS` covers a session alone, one whose page holds a confirm, and one ended beside a
     session that stays, on its own store or on the same one. OFFSTAGE_HARD_UNLOAD_VARIANTS

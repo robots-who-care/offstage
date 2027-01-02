@@ -13,7 +13,7 @@ public struct ToolRouter: ToolRunning {
     }
 
     /// The runners of the tools that exist so far: `navigate`, `read`, `click`, `dialog`, `upload`, `fill`, `press`, `wait`,
-    /// `evaluate`, `fetch`, `requests`, `tabs`, `screenshot`, `console` and `pdf`, and `sign_in` and `fill_totp` when there is a credential provider (the app's,
+    /// `evaluate`, `fetch`, `requests`, `tabs`, `screenshot`, `console` and `pdf`, `close` when `tabs` can end a session (`SessionClosing`), and `sign_in` and `fill_totp` when there is a credential provider (the app's,
     /// ofs-57v.8, .9).
     /// The session registry is `tabs`: it finds tabs, names sessions and resolves each caller's profile policy. `approvals`
     /// asks the person before a login's first fill in each Claude session (ofs-ml8.8; the app's `PersonApprovals`); without
@@ -49,6 +49,8 @@ public struct ToolRouter: ToolRunning {
             runners[.signIn] = SignInTool(engine: engine, tabs: tabs, provider: credentials, approvals: approvals, gate: secretFills)
             runners[.fillTotp] = TotpTool(engine: engine, tabs: tabs, provider: credentials, approvals: approvals, gate: secretFills)
         }
+        // `close` needs a registry that can end a session (ofs-3jg.12); the app's registry is one.
+        if let closer = tabs as? any SessionClosing { runners[.close] = CloseTool(closer: closer, handoffs: handoffs) }
         return ToolRouter(runners)
     }
 

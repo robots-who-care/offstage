@@ -50,14 +50,14 @@ public actor SessionRegistry {
     let policies: any ProfilePolicyProviding
     /// Deletes the spill folder of a session that ended for good, and of a connection that ended; nil keeps every
     /// folder (tests that check no files).
-    private let spill: (any SpillPruning)?
+    let spill: (any SpillPruning)?
     private let now: @Sendable () -> Date
     /// Called after a session gets a new name, so the menubar can show it at once instead of at
     /// its next once-a-second refresh. Runs on the registry's actor; it must only schedule work.
     let sessionNamed: @Sendable () -> Void
-    /// Called with the Claude session id whenever `end` forgets a session (the `close` tool, expiry, the dev hook), before its
-    /// browser is unloaded: the app's approvals end the session's waiting questions and forget its allows (ofs-ml8.8). Runs
-    /// on the registry's actor; it must not wait.
+    /// Called with the Claude session id whenever `end` forgets a session (`/clear`, End Session, expiry, the dev hook), before
+    /// its browser is unloaded: the app's approvals end the session's waiting questions and forget its allows (ofs-ml8.8).
+    /// The `close` tool keeps the session, so it does not call it. Runs on the registry's actor; it must not wait.
     let sessionEnded: @Sendable (String) -> Void
     /// Each session's idle clock and its tiers (ofs-3jg.4, ofs-3jg.5; `SessionRegistry+Idle.swift`); nil runs none. The app's
     /// launch starts it (`startIdleClock`).
@@ -65,13 +65,16 @@ public actor SessionRegistry {
     /// Idle tier 2 across the app (ofs-3jg.8, `SessionRegistry+IdleUnload.swift`): the loaded-session cap, the restore times
     /// and the session records on disk.
     public nonisolated let idleUnloads = IdleUnloadBook()
+    /// Each session's calls running now but `close`, counted by the host (`MCPHostService` hands it to the connection
+    /// servers): `closeSession` refuses while any runs.
+    nonisolated let runningCalls = SessionCallCounter()
     /// Idle tier 2's releases and restores in flight, per Claude session: a call waits for them (`restoreReleasedTabs`).
     var idleReleases: [String: Task<Bool, Never>] = [:]
     var idleRestores: [String: Task<Void, Never>] = [:]
 
     var creations: [String: Task<SessionID, any Error>] = [:]
-    private var eventTasks: [String: Task<Void, Never>] = [:]
-    private var firstTabOpenings: [String: Task<TabID, any Error>] = [:]
+    var eventTasks: [String: Task<Void, Never>] = [:]
+    var firstTabOpenings: [String: Task<TabID, any Error>] = [:]
     /// Claude sessions whose browser gets a persistent store with this identifier instead of the
     /// profile's storage. Only the dev hook behind `offstage-mcp --dev-store` sets it, so an
     /// end-to-end test can check what survives a quit (ofs-1t4.22); memory only, so a relaunch
@@ -130,6 +133,8 @@ public actor SessionRegistry {
         self.now = ledger.now
         self.sessionNamed = sessionNamed
         self.sessionEnded = sessionEnded
+        // A session with a keep asked for has its record on disk rewritten when it detaches (`SessionRegistry+Keep.swift`).
+        ledger.setDetachHandler { [weak self] claudeSessionID in self?.sessionDetached(claudeSessionID) }
     }
 
     /// The sessions as the menubar and `status --json` read them. Never waits on the engine.
@@ -142,9 +147,12 @@ public actor SessionRegistry {
     /// The engine session of the caller's Claude session, created on first use.
     public func engineSession(for caller: CallerIdentity) async throws(SessionRegistryError) -> SessionID {
         let claudeSessionID = try requireSessionID(of: caller)
-        if let existing = ledger.record(for: claudeSessionID)?.engineSessionID {
-            // Idle tier 2 released its views (ofs-3jg.8): they open again before the call uses them (ofs-3jg.11).
-            guard needsIdleRestore(claudeSessionID) else { return existing }
+        if let existing = ledger.record(for: claudeSessionID)?.engineSessionID, !needsIdleRestore(claudeSessionID) { return existing }
+        // Idle tier 2 released its views (ofs-3jg.8), or tier 3 its store too (ofs-3jg.10; a relaunch leaves it so, ofs-3jg.19):
+        // they open again before the call uses them, in a new browser after tier 3 (ofs-3jg.11).
+        if needsIdleRestore(claudeSessionID) {
+            // After tier 3 the restore makes the browser, so the profile's checks come first.
+            if ledger.record(for: claudeSessionID)?.engineSessionID == nil { _ = try chosenProfile(of: caller, claudeSessionID: claudeSessionID) }
             await restoreReleasedTabs(ofClaudeSession: claudeSessionID)
             if let current = ledger.record(for: claudeSessionID)?.engineSessionID { return current }
         }
@@ -233,7 +241,7 @@ public actor SessionRegistry {
     }
 
     /// The profile recorded for the session, or why there is none.
-    private func chosenProfile(of caller: CallerIdentity, claudeSessionID: String) throws(SessionRegistryError) -> ResolvedProfile {
+    func chosenProfile(of caller: CallerIdentity, claudeSessionID: String) throws(SessionRegistryError) -> ResolvedProfile {
         if let problem = ledger.profileProblem(of: caller) { throw .profileRefused(problem) }
         guard let profile = ledger.record(for: claudeSessionID)?.profileChoice?.resolution.profile else {
             throw .unknownSession(claudeSessionID)
@@ -262,12 +270,13 @@ public actor SessionRegistry {
     }
 
     /// Ends one session: ends its engine session (`BrowserEngine.endSession`), forgets it and deletes its spill folder. A
-    /// later hello with the same id starts fresh (this is what `/clear` and the `close` tool use). The profile's store
+    /// later hello with the same id starts fresh (this is what `/clear` and the person's End Session use; the `close` tool
+    /// ends only the browser and keeps the record, `closeSession`). The profile's store
     /// stays open in the engine, so the profile's other sessions, and the next one, keep its logins (ofs-5mq.2); a session
     /// that kept no saved logins (ofs-5mq.3) leaves nothing: the engine removes its non-persistent store's data and lets it go.
     ///
-    /// Every path that forgets a session record comes through here (the `close` tool, expiry,
-    /// `endKnownSession`), so this is where a session's spilled files go: once the record is gone no
+    /// Every path that forgets a session record comes through here (expiry, `endKnownSession`,
+    /// `endByPerson`), so this is where a session's spilled files go: once the record is gone no
     /// later reply can name them. The folder is deleted after the unload, which cuts short any call
     /// still running in the session's pages, and before this returns, so a reply to the call that
     /// ended the session goes out only once the files are gone; a reply written after that leaves a
@@ -395,14 +404,14 @@ public actor SessionRegistry {
         devInputPins[claudeSessionID]
     }
 
-    /// Ends a session the ledger knows, as `close` and `/clear` will: a hard unload, then the
+    /// Ends a session the ledger knows, as `/clear` and End Session do: a hard unload, then the
     /// record is forgotten. The dev hook behind `offstage-mcp --dev-end-session`.
     public func endKnownSession(_ claudeSessionID: String) async throws(SessionRegistryError) {
         guard ledger.record(for: claudeSessionID) != nil else { throw .unknownSession(claudeSessionID) }
         await end(claudeSessionID: claudeSessionID)
     }
 
-    /// Ends a session as the person's End Session in the menu does (ofs-ml8.9): as `close` and `/clear` will, a hard
+    /// Ends a session as the person's End Session in the menu does (ofs-ml8.9): as `/clear` does, a hard
     /// unload and the record forgotten, a non-persistent store's data removed, and the session's next call is refused
     /// with `endedByPersonMessage` until it attaches again. Returns false when no session has the id. The profile's
     /// persistent store is left as it is, as for every end.
@@ -460,7 +469,7 @@ public actor SessionRegistry {
         return policy.keepsSavedLogins ? nil : .profile
     }
 
-    private func startCreation(on profile: ResolvedProfile, claudeSessionID: String) -> Task<SessionID, any Error> {
+    func startCreation(on profile: ResolvedProfile, claudeSessionID: String) -> Task<SessionID, any Error> {
         let record = ledger.record(for: claudeSessionID)
         let optOut = savedLoginsOptOut(of: record, on: profile)
         let options: SessionOptions

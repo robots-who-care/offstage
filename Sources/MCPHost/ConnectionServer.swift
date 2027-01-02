@@ -15,15 +15,20 @@ struct ConnectionServerFactory: Sendable {
     /// The hosting mode label for a Claude session, read when a call starts; nil files every call
     /// under `none`.
     var hostingMode: (@Sendable (_ claudeSessionID: String?) async -> String)?
+    /// Counts each call of a Claude session but `close` for its whole run, for `close` (the registry's `runningCalls`);
+    /// nil counts none.
+    var runningCalls: SessionCallCounter?
 
     init(
         handler: any ToolHandling = NotImplementedToolHandler(),
         activity: ToolCallActivity = ToolCallActivity(),
         ledger: AttachmentLedger,
         serverVersion: String = ConnectionServerFactory.bundleVersion,
-        hostingMode: (@Sendable (_ claudeSessionID: String?) async -> String)? = nil
+        hostingMode: (@Sendable (_ claudeSessionID: String?) async -> String)? = nil,
+        runningCalls: SessionCallCounter? = nil
     ) {
         self.hostingMode = hostingMode
+        self.runningCalls = runningCalls
         self.handler = handler
         self.activity = activity
         self.ledger = ledger
@@ -55,9 +60,12 @@ struct ConnectionServerFactory: Sendable {
     /// starts is counted too (`StepCallObserver`, ofs-5uz.10), inside the steps call's one activity. A call that waits for
     /// the person (an approval, ofs-ml8.8; a handoff, ofs-ml8.6) says so through `HumanWait`, and is counted as waiting for
     /// the human meanwhile, a `request_human` call as a handoff (`ToolCallActivity.Call.setWaitingForHuman`, so the Mac may
-    /// idle-sleep meanwhile, ofs-pqi).
+    /// idle-sleep meanwhile, ofs-pqi). Every call but `close` is counted in `runningCalls` from here until its reply is made,
+    /// a steps call once for all its steps, so `close` refuses rather than cut one short (ofs-3jg.12).
     private func run(_ original: ToolCall) async throws -> CallTool.Result {
         let call = withCurrentSession(original)
+        let finished = call.tool == .close ? nil : call.caller.claudeSessionID.flatMap { runningCalls?.began($0) }
+        defer { finished?() }
         let mode = await hostingMode?(call.caller.claudeSessionID) ?? SessionRegistry.noBrowserMode
         // A fixed-time wait is counted as `wait_fixed` instead of `wait` (ofs-vhe.20), so the total stays one per call.
         ledger.recordCall(tool: ToolCallCount.key(for: call), mode: mode, connectionID: call.caller.connectionID)

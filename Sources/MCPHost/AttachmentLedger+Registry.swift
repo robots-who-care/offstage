@@ -21,6 +21,8 @@ extension AttachmentLedger {
             record.engineSessionID = session
             record.profile = profile.name
             record.isPersistent = isPersistent
+            // A new browser: whatever idle tier 3 released is open again (ofs-3jg.10).
+            record.storeReleased = false
             state.sessions[claudeSessionID] = record
             return true
         }

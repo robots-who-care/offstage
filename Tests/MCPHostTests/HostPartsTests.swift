@@ -307,8 +307,9 @@ struct ToolSurfaceTests {
     /// bytes, 558 of them the target fragment it shares with click), for the same reason; and to 16,500 for navigate's
     /// `read_only` (ofs-5uz.32, about 160 bytes), and to 16,750 for its `saved_logins` (ofs-5mq.3, about 190 bytes), and to
     /// 17,750 for the requests tool (ofs-xqd.3, about 960 bytes), and to 17,900 for wait's `loaded` and its rewritten
-    /// description (ofs-78w, about 120 bytes), for the same reason.
-    static let definitionsBudget = 17_900
+    /// description (ofs-78w, about 120 bytes), and to 18,150 for navigate's `keep_days` (ofs-3jg.17, about 240 bytes), for the
+    /// same reason.
+    static let definitionsBudget = 18_150
     /// The dialog definition's budget.
     static let dialogBudget = 750
     /// The fill definition's budget: its fields carry the target fragment, as click does.

@@ -8,18 +8,22 @@ import os
 
 /// An in-process listener with the product's per-connection servers, and a way to connect fake helpers.
 final class HostFixture: @unchecked Sendable {
-    let ledger = AttachmentLedger()
+    let ledger: AttachmentLedger
     let activity: ToolCallActivity
     private let listener: HelperListener
     private let endpoint: xpc_endpoint_t
 
+    /// `ledger` is a registry's when the calls reach one; `runningCalls` is the registry's count for `close`, nil counts none.
     init(handler: any ToolHandling = NotImplementedToolHandler(), requirement: PeerRequirement? = nil,
          access: PeerAccess = .full, activity: ToolCallActivity = ToolCallActivity(),
-         connectionEnded: @escaping @Sendable (Int) -> Void = { _ in }, handOver: HandOverHandler? = nil) {
+         connectionEnded: @escaping @Sendable (Int) -> Void = { _ in }, handOver: HandOverHandler? = nil,
+         ledger: AttachmentLedger = AttachmentLedger(), runningCalls: SessionCallCounter? = nil) {
         self.activity = activity
+        self.ledger = ledger
         var context = HostContext(
             ledger: ledger,
-            servers: ConnectionServerFactory(handler: handler, activity: activity, ledger: ledger, serverVersion: "test"),
+            servers: ConnectionServerFactory(handler: handler, activity: activity, ledger: ledger, serverVersion: "test",
+                                             runningCalls: runningCalls),
             logger: Logger(subsystem: "io.github.robots-who-care.Offstage.tests", category: "host"))
         context.connectionEnded = connectionEnded
         context.handOver = handOver

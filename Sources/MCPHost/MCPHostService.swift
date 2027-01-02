@@ -49,7 +49,9 @@ public final class MCPHostService: @unchecked Sendable {
         let logger = Logger(subsystem: OffstageIdentity.logSubsystem, category: "mcp")
         var hostingMode: (@Sendable (String?) async -> String)?
         if let registry { hostingMode = { claudeSessionID in await registry.hostingModeLabel(ofClaudeSession: claudeSessionID) } }
-        let servers = ConnectionServerFactory(handler: handler, ledger: ledger, hostingMode: hostingMode)
+        // Each call but `close` is counted for the registry, so `close` never cuts one short (ofs-3jg.12).
+        let servers = ConnectionServerFactory(handler: handler, ledger: ledger, hostingMode: hostingMode,
+                                              runningCalls: registry?.runningCalls)
         var context = HostContext(
             ledger: ledger, servers: servers, logger: logger, commands: commands,
             statusReporter: StatusReporter(ledger: ledger, registry: registry, commands: commands))

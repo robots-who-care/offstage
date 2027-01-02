@@ -214,7 +214,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             self.sweeper = sweeper
             // Idle sessions reach their tiers (ofs-3jg.4): tier 1 returns their live pages to hidden hosting (ofs-3jg.5).
             registry.startIdleClock()
-            // Tier 2 records each session's tabs in the state folder (ofs-3jg.8); records of sessions gone are pruned now.
+            // Tier 2 records each session's tabs in the state folder (ofs-3jg.8); sessions recorded within their keep time come
+            // back unloaded (ofs-3jg.19), and the other records are pruned now.
             registry.keepSessionRecords(in: SessionRecordsFile(file: stateDirectory.root.appending(path: SessionRecordsFile.fileName)) { data in
                 try stateDirectory.write(data, named: SessionRecordsFile.fileName)
             })
@@ -548,6 +549,8 @@ final class AppController: NSObject, NSApplicationDelegate {
                 facts.heldPage = handoff?.heldPage(id).map {
                     SessionHeldPage(since: $0.since, agentTries: $0.agentTries, firstTry: $0.firstTry, lastTry: $0.lastTry)
                 }
+                // Unload Now (ofs-3jg.10): offered while the session has a browser loaded.
+                facts.canUnload = registry.canUnloadNow(ofClaudeSession: id)
                 return SessionMenuRow(facts, now: now)
             }
         }
@@ -564,7 +567,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                 HostLog.host.notice("read-only: the person turned it off from the menu (it was \(wasOn ? "on" : "already off", privacy: .public))")
             }
         }
-        // The menu's End Session (ofs-ml8.9): the person's own end of the session, as `close` ends one, with its reveal
+        // The menu's End Session (ofs-ml8.9): the person's own end of the session, as `/clear` ends one, with its reveal
         // window taken down first. The agent's next call is told the person ended it.
         shell?.setEndSessionHandler { claudeSessionID in
             Task { @MainActor in
@@ -572,6 +575,17 @@ final class AppController: NSObject, NSApplicationDelegate {
                 let ended = await registry.endByPerson(claudeSessionID: claudeSessionID)
                 HostLog.host.notice("session: the person ended it from the menu (\(ended ? "ended" : "already gone", privacy: .public))")
             }
+        }
+        // The menu's Unload Now (ofs-3jg.10): the session goes to idle tier 3 at once. No window opens.
+        shell?.setUnloadNowHandler { claudeSessionID in
+            Task { await registry.unloadNow(ofClaudeSession: claudeSessionID, by: "the person, from the menu") }
+        }
+        // The menu's Keep submenu on a detached session (ofs-3jg.17): the session's end moves later, into its record too.
+        shell?.setKeepSessionHandler { [weak shell] claudeSessionID, choice in
+            let until = choice.until(from: Date())
+            let kept = registry.keepSession(ofClaudeSession: claudeSessionID, until: until) != nil
+            HostLog.host.notice("session: the person kept a detached session for \(choice.days, privacy: .public) day(s) from the menu (\(kept ? "kept" : "already gone", privacy: .public))")
+            shell?.refreshStatusIcon()
         }
         // The menu's saved-logins item (ofs-ml8.9): the profile's `savedLogins` setting, which each new browser on the
         // profile reads when it is created. Not written while settings.json cannot be used (the item is dimmed then).
@@ -840,6 +854,8 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         logger.info("terminating")
+        // Each session's record on disk as it stands now, so the next launch brings the sessions back (ofs-3jg.19).
+        registry.recordSessionsAtQuit()
         // Every session window closes before the process ends (ofs-ml8.2): the live pages leave their windows in place.
         engine.closeSessionWindows()
         shell?.stop()

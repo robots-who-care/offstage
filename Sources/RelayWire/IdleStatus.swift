@@ -103,10 +103,14 @@ public struct SessionIdleStatus: Codable, Equatable, Sendable {
     /// first.
     public var lastTier2: TierTwo?
     public var lastRestore: Restore?
+    /// True while idle tier 3, Unload Now or a relaunch has released the session's store and no call has made a new browser
+    /// (ofs-3jg.10, ofs-3jg.19); nil otherwise. The last such pass (`IdleStoreStatus.swift`), kept after a restore.
+    public var storeReleased: Bool?
+    public var lastTier3: TierThree?
 
     public init(state: State, idleSince: Date? = nil, pausedBecause: [Pause]? = nil, nextTier: Int? = nil, dueAt: Date? = nil,
                 reached: [Reached]? = nil, timeouts: Timeouts, lastTier1: TierOne? = nil, unloaded: Bool? = nil,
-                lastTier2: TierTwo? = nil, lastRestore: Restore? = nil) {
+                lastTier2: TierTwo? = nil, lastRestore: Restore? = nil, storeReleased: Bool? = nil, lastTier3: TierThree? = nil) {
         self.state = state
         self.idleSince = idleSince
         self.pausedBecause = pausedBecause
@@ -118,6 +122,8 @@ public struct SessionIdleStatus: Codable, Equatable, Sendable {
         self.unloaded = unloaded
         self.lastTier2 = lastTier2
         self.lastRestore = lastRestore
+        self.storeReleased = storeReleased
+        self.lastTier3 = lastTier3
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -129,5 +135,7 @@ public struct SessionIdleStatus: Codable, Equatable, Sendable {
         case lastTier1 = "last_tier1"
         case lastTier2 = "last_tier2"
         case lastRestore = "last_restore"
+        case storeReleased = "store_released"
+        case lastTier3 = "last_tier3"
     }
 }

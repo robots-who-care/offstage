@@ -59,6 +59,8 @@ public final class HostShell {
     private var readOnlyOffHandler: (@MainActor (String) -> Void)?
     private var savedLoginsHandler: (@MainActor (SessionProfileLogins, Bool) -> Void)?
     private var endSessionHandler: (@MainActor (String) -> Void)?
+    private var unloadNowHandler: (@MainActor (String) -> Void)?
+    private var keepSessionHandler: (@MainActor (String, SessionKeepChoice) -> Void)?
     /// What choosing an answer under a session's question does (ofs-ml8.8): the app's approvals; nil until the app sets it.
     private var approvalHandler: (@MainActor (Int, SessionApprovalRow.Choice, SessionApprovalRow.AnswerSource) -> Void)?
     private var loginOfferHandler: (@MainActor (SessionLoginOfferRow, SessionLoginOfferRow.Choice) -> Void)?
@@ -199,6 +201,8 @@ public final class HostShell {
         statusItem?.onTurnOffReadOnly = readOnlyOffHandler
         statusItem?.onSetProfileKeepsSavedLogins = savedLoginsHandler
         statusItem?.onEndSession = endSessionHandler
+        statusItem?.onUnloadNow = unloadNowHandler
+        statusItem?.onKeepSession = keepSessionHandler
         statusItem?.onAnswerApproval = approvalHandler.map(Self.menuAnswer)
         statusItem?.onShowQuestion = { [weak self] content in self?.showQuestion(content) }
         statusItem?.onHighlightResult = { [weak self] identifier, applied in self?.highlightReported(identifier, applied: applied) }
@@ -319,11 +323,25 @@ public final class HostShell {
         statusItem?.onSetProfileKeepsSavedLogins = handler
     }
 
+    /// Tells the shell what a detached session's Keep items do: the app's keep of that session, with its Claude session id
+    /// and the choice. Only the person's choice reaches it.
+    public func setKeepSessionHandler(_ handler: @escaping @MainActor (String, SessionKeepChoice) -> Void) {
+        keepSessionHandler = handler
+        statusItem?.onKeepSession = handler
+    }
+
     /// Tells the shell what a session's End Session item does (ofs-ml8.9): the app's end of that session, with its Claude
     /// session id. Only the person's choice reaches it.
     public func setEndSessionHandler(_ handler: @escaping @MainActor (String) -> Void) {
         endSessionHandler = handler
         statusItem?.onEndSession = handler
+    }
+
+    /// Tells the shell what a session's Unload Now item does (ofs-3jg.10): the app's unload of that session to idle tier 3,
+    /// with its Claude session id. Only the person's choice reaches it; it never shows a window.
+    public func setUnloadNowHandler(_ handler: @escaping @MainActor (String) -> Void) {
+        unloadNowHandler = handler
+        statusItem?.onUnloadNow = handler
     }
 
     /// Tells the shell what choosing an answer under a session's question does (ofs-ml8.8): the app's answer to that

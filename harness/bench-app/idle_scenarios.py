@@ -142,7 +142,7 @@ class IdleScenarios:
 
     def scenario_unload_floor(self) -> None:
         """Five corpus pages in one session on a new persistent store (as a profile's sessions are), then a hard unload
-        (`offstage-mcp --dev-end-session`, as close will), sampled at UNLOAD_SAMPLES_S. A persistent store stays open
+        (`offstage-mcp --dev-end-session`, as close does), sampled at UNLOAD_SAMPLES_S. A persistent store stays open
         after the unload, so the network process lives on unless the unload ends it: `network-ended` is the product's
         path, `network-kept` the same with the hard-unload SPI treated as missing (`--dev-spi-disable`)."""
         helper = self.helpers[0]

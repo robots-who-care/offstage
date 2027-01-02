@@ -181,6 +181,8 @@ public final class StatusMenu {
     private var turnOffReadOnly: (@MainActor (String) -> Void)?
     private var setProfileKeepsSavedLogins: (@MainActor (SessionProfileLogins, Bool) -> Void)?
     private var endSession: (@MainActor (String) -> Void)?
+    private var unloadNow: (@MainActor (String) -> Void)?
+    private var keepSession: (@MainActor (String, SessionKeepChoice) -> Void)?
     private var answerApproval: (@MainActor (Int, SessionApprovalRow.Choice) -> Void)?
     private var showQuestion: (@MainActor (QuestionWindowContent) -> Void)?
     /// The questions the person answered in the open menu (ofs-ly1): their items go at once, and a refresh that no longer
@@ -657,6 +659,16 @@ public final class StatusMenu {
         }
     }
 
+    /// What choosing an item of a detached session's Keep submenu does: `HostShell` points it at the app's keep of that
+    /// session, with its Claude session id and the choice. Unset, rows have no Keep item. Setting it rebuilds the session part.
+    public var onKeepSession: (@MainActor (String, SessionKeepChoice) -> Void)? {
+        get { keepSession }
+        set {
+            keepSession = newValue
+            rebuild()
+        }
+    }
+
     /// What choosing a session's End Session, or End All Recent Sessions, does (ofs-ml8.9): `HostShell` points it at the
     /// app's end of that session, with its Claude session id. Unset, rows have no End Session item. Setting it rebuilds
     /// the session part.
@@ -664,6 +676,16 @@ public final class StatusMenu {
         get { endSession }
         set {
             endSession = newValue
+            rebuild()
+        }
+    }
+
+    /// What choosing a session's Unload Now does (ofs-3jg.10): `HostShell` points it at the app's unload of that session, with
+    /// its Claude session id. Unset, rows have no Unload Now item. Setting it rebuilds the session part.
+    public var onUnloadNow: (@MainActor (String) -> Void)? {
+        get { unloadNow }
+        set {
+            unloadNow = newValue
             rebuild()
         }
     }
@@ -807,6 +829,8 @@ public final class StatusMenu {
             handlers.setProfileKeepsSavedLogins = { [weak self] logins, keeps in self?.setProfileKeepsSavedLogins?(logins, keeps) }
         }
         if endSession != nil { handlers.endSession = { [weak self] id in self?.endSession?(id) } }
+        if unloadNow != nil { handlers.unloadNow = { [weak self] id in self?.unloadNow?(id) } }
+        if keepSession != nil { handlers.keepSession = { [weak self] id, choice in self?.keepSession?(id, choice) } }
         if answerApproval != nil { handlers.answer = { [weak self] id, choice in self?.personAnswered(id, choice) } }
         if showQuestion != nil { handlers.showQuestion = { [weak self] id in self?.showFullQuestion(id) } }
         shownDrawing = chosenDrawing

@@ -28,9 +28,9 @@ import WebKitEngine
 /// | `dev-quit` | `{"quitting":true}`, then quits the app as the menubar's Quit item does, through `NSApp.terminate` (dev builds only; ofs-gck) |
 /// | `dev-quit-reason=<reason>[:parameter][:run-loop]` | `{"quitting":true,"reason":"rlgo","from":"main-queue"}`, then sends this process the quit Apple Event a logout, restart or shutdown sends, with that `kAEQuitReason` (an attribute, or a parameter with `:parameter`), from a main-queue block or, with `:run-loop`, from a run-loop block; `none` sends it with no reason (dev builds only; ofs-285.11, `QuitEventSender`) |
 /// | `dev-hosting=<live\|hidden>:<claude session id>` | `{"hosting":"live","switches":[...]}` after the hosting switch (ofs-3jg.3): live moves the session's current tab live, hidden every tab hidden; `switches` holds each tab's `HostingSwitchReport` (dev builds only) |
-/// | `dev-idle=<tier 1 s>[,<tier 2 s>[,<tier 3 s>]]\|default\|status:<claude session id>` | `{"idle":{"state":"running","idle_since":"...","next_tier":1,"due_at":"...","timeouts":{"tier1_s":3,"tier2_s":1800,"tier3_s":28800,"source":"dev"},...}}` (`SessionIdleStatus`, as `status --json` shows it under the session's `idle`): gives the session its own idle timeouts in seconds (a tier left out keeps the product's value; each at most a day, in order), `default` puts the product's back, both starting a new idle period from now unless a call, a reveal, a handoff or a question holds the clock; `status` only reads it. In memory only, gone with the session. `cap=<1 to 100>` sets the app's loaded-session cap for every session until `cap=default` or a quit (ofs-3jg.8) (dev builds only; ofs-3jg.4) |
+/// | `dev-idle=<tier 1 s>[,<tier 2 s>[,<tier 3 s>]]\|default\|status\|unload:<claude session id>` | `{"idle":{"state":"running","idle_since":"...","next_tier":1,"due_at":"...","timeouts":{"tier1_s":3,"tier2_s":1800,"tier3_s":28800,"source":"dev"},...}}` (`SessionIdleStatus`, as `status --json` shows it under the session's `idle`): gives the session its own idle timeouts in seconds (a tier left out keeps the product's value; each at most a day, in order), `default` puts the product's back, both starting a new idle period from now unless a call, a reveal, a handoff or a question holds the clock; `status` only reads it. In memory only, gone with the session. `cap=<1 to 100>` sets the app's loaded-session cap for every session until `cap=default` or a quit (ofs-3jg.8); `unload` takes the session to idle tier 3 at once, as the menu's Unload Now does, and answers its idle state after (ofs-3jg.10) (dev builds only; ofs-3jg.4) |
 /// | `dev-store=<store uuid>:<claude session id>` | `{"store":"<uuid>"}`: the session's browser, once created, uses that persistent store (dev builds only; ofs-1t4.22) |
-/// | `dev-end-session=<claude session id>` | `{"ended":true}` after the session was ended as `close` will end it: hard unload, record forgotten (dev builds only) |
+/// | `dev-end-session=<claude session id>` | `{"ended":true}` after the session was ended as `/clear` and End Session end one: hard unload, record forgotten (dev builds only) |
 /// | `dev-forget-profile-store=<claude session id>` | `{"forgot":true,"store":"<uuid>"}` after the session was ended as `dev-end-session` ends it and its profile's entry was removed from `profile-stores.json`, so the profile's next browser gets a new, empty store; `{"forgot":false}` when the profile had no entry. The store stays on disk until the caller deletes it after a quit (dev builds only; ofs-5mq.2, the e2e case that makes a profile's store on purpose) |
 /// | `dev-input-route=<json>` | `{"session":"<claude session id>","route":"auto\|spi\|nsevent\|script","missing":["sym"],"faults":["whole-text-key-press"]}` pins the session's input route, and injects the named `InputFault`s into its input (`faults` optional; ofs-57v.10); answers `{"route":"nsevent","missing":[...],"applied":"now"}` or `"at browser creation"`, with `faults` when it named any (dev builds only; ofs-5uz.3) |
 /// | `dev-spi-disable=<name>[,<name>...]` | `{"entries":[...],"unusable":["persistence.cookie-flush",...]}`: adds the names to this process's SPI disable list, as `OFFSTAGE_SPI_DISABLE` would at launch, until the app quits; `entries` is the list now in effect, `unusable` every `SPIFeature` raw value not usable afterward. A name that matches no header symbol is an error and changes nothing (dev builds only; the e2e harness's cookie-quit stub) |
@@ -543,14 +543,14 @@ final class AppHostCommands: HostCommandAnswering {
         }
     }
 
-    /// `argument` is `<tier 1 s>[,<tier 2 s>[,<tier 3 s>]]|default|status|cap=<sessions>|cap=default:<claude session id>`
-    /// (ofs-3jg.4, ofs-3jg.8). The answer is the session's idle state with ISO 8601 dates, as `status --json` gives it.
+    /// `argument` is `<tier 1 s>[,<tier 2 s>[,<tier 3 s>]]|default|status|unload|cap=<sessions>|cap=default:<claude session id>`
+    /// (ofs-3jg.4, ofs-3jg.8, ofs-3jg.10). The answer is the session's idle state with ISO 8601 dates, as `status --json` gives it.
     private func setIdle(_ argument: String) -> String {
         guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
         let parts = argument.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2, !parts[1].isEmpty, let request = IdleDevRequest(parts[0]) else {
             return Self.encode(["error": "dev-idle needs <tier 1 seconds>[,<tier 2 seconds>[,<tier 3 seconds>]], default, "
-                + "status, cap=<1 to 100 sessions> or cap=default, then :<claude session id>; each at most a day, the tiers in order"])
+                + "status, unload, cap=<1 to 100 sessions> or cap=default, then :<claude session id>; each at most a day, the tiers in order"])
         }
         let idle = sessionHooks.idle
         return waitForHook("the idle setting") {

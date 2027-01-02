@@ -11,6 +11,10 @@ struct SessionMenuHandlers {
     var turnOffReadOnly: (@MainActor (String) -> Void)?
     var setProfileKeepsSavedLogins: (@MainActor (SessionProfileLogins, Bool) -> Void)?
     var endSession: (@MainActor (String) -> Void)?
+    /// Unload Now (ofs-3jg.10): the session's Claude session id.
+    var unloadNow: (@MainActor (String) -> Void)?
+    /// The Keep submenu of a detached session's submenu (`SessionKeepItems`): the session's Claude session id and the choice.
+    var keepSession: (@MainActor (String, SessionKeepChoice) -> Void)?
     /// Show Full Question… and the card's "?" (ofs-gft): the question's id.
     var showQuestion: (@MainActor (Int) -> Void)?
 }
@@ -152,7 +156,7 @@ enum SessionMenuItems {
         return strings.savedLoginsToolTip(profile: logins.name, isOn: isOn)
     }
 
-    /// The item in a session's submenu that ends the session, as `close` does.
+    /// The item in a session's submenu that ends the session, as `/clear` does.
     static var endSessionTitle: String { MenuStrings().endSession }
     static var endSessionToolTip: String { MenuStrings().endSessionToolTip }
 
@@ -285,7 +289,7 @@ enum SessionMenuItems {
     }
 
     /// Sets `item`'s action to run `body` (the item keeps its target alive; a menu item holds its target weakly).
-    private static func setAction(_ item: NSMenuItem, beginPersonAction: PersonActionBegin? = nil, _ body: @escaping @MainActor () -> Void) {
+    static func setAction(_ item: NSMenuItem, beginPersonAction: PersonActionBegin? = nil, _ body: @escaping @MainActor () -> Void) {
         let action = MenuClosureAction()
         action.beginPersonAction = beginPersonAction
         action.body = body
@@ -687,6 +691,9 @@ enum SessionMenuItems {
         if let logins = row.profileLogins, let set = handlers.setProfileKeepsSavedLogins {
             sessionItems.append(savedLoginsItem(for: logins, set: set, home: style.home, strings: strings))
         }
+        if let unload = handlers.unloadNow, let item = unloadNowItem(for: row, strings: strings, unload: { unload(id) }) {
+            sessionItems.append(item)
+        }
         if !sessionItems.isEmpty, !menu.items.isEmpty { menu.addItem(.separator()) }
         sessionItems.forEach(menu.addItem)
         if let end = handlers.endSession {
@@ -757,8 +764,14 @@ enum SessionMenuItems {
             if let identity = row.toolTip { recent.setAccessibilityHelp(identity) }
             recent.isEnabled = false
             if let choose = handlers.choose, let id = row.claudeSessionID {
-                setAction(recent) { choose(id) }
-                recent.isEnabled = row.canReveal
+                if let keep = handlers.keepSession {
+                    // With a Keep handler the row opens a submenu: Show Session, then Keep (`SessionKeepItems`).
+                    recent.submenu = SessionKeepItems.recentSubmenu(for: row, id: id, choose: choose, keep: keep, strings: strings)
+                    recent.isEnabled = true
+                } else {
+                    setAction(recent) { choose(id) }
+                    recent.isEnabled = row.canReveal
+                }
             }
             submenu.addItem(recent)
         }

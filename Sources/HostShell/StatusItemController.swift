@@ -229,10 +229,22 @@ public final class StatusItemController {
         set { statusMenu.onSetProfileKeepsSavedLogins = newValue }
     }
 
+    /// What a detached session's Keep items do; see `StatusMenu.onKeepSession`.
+    public var onKeepSession: (@MainActor (String, SessionKeepChoice) -> Void)? {
+        get { statusMenu.onKeepSession }
+        set { statusMenu.onKeepSession = newValue }
+    }
+
     /// What a session's End Session item does (ofs-ml8.9); see `StatusMenu.onEndSession`.
     public var onEndSession: (@MainActor (String) -> Void)? {
         get { statusMenu.onEndSession }
         set { statusMenu.onEndSession = newValue }
+    }
+
+    /// What a session's Unload Now item does (ofs-3jg.10); see `StatusMenu.onUnloadNow`.
+    public var onUnloadNow: (@MainActor (String) -> Void)? {
+        get { statusMenu.onUnloadNow }
+        set { statusMenu.onUnloadNow = newValue }
     }
 
     /// What choosing a read-only session's Turn Off Read-Only does (ofs-5uz.32).

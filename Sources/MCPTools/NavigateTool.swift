@@ -28,6 +28,12 @@ import OffstageEngine
 /// its store: once it is open on the profile's saved logins, the call loads no page and says the opt-out applies to a
 /// session that asks before its first page. With neither `url` nor `action` the call only opts out. `saved_logins: true`
 /// is refused: nothing turns saved logins back on for a session that keeps none.
+///
+/// `keep_days` keeps the caller's session that many days from now (1 to 30; more is cut to 30) if Claude Code disconnects,
+/// when the person asks (`SessionKeeping`). It is applied with the name, before the opt-out, read-only and the page, and a
+/// keep that cannot be applied is a note. With neither `url` nor `action` the call only applies the keep and loads no
+/// page, so the agent can keep a session mid-task without reloading a page the person may be using; a keep that cannot be
+/// applied is then the call's failure.
 public struct NavigateTool: ToolRunning {
     /// How long a navigation's load may take when the call gives no `timeoutMs`. The settle after it
     /// comes on top (`SettleAfterAction.longestWait`).
@@ -54,11 +60,18 @@ public struct NavigateTool: ToolRunning {
         if readOnly == false { throw EngineError.invalidRequest(ReadOnlyText.cannotTurnOff) }
         let savedLogins = try arguments.bool("saved_logins")
         if savedLogins == true { throw EngineError.invalidRequest(SavedLoginsText.cannotTurnOn) }
-        let target = try Self.target(from: arguments, optional: readOnly == true || savedLogins == false)
+        let requestedKeep = try SessionKeep.request(from: arguments)
+        let target = try Self.target(from: arguments, optional: readOnly == true || savedLogins == false || requestedKeep != nil)
         let timeout = try Self.timeout(from: arguments)
         let requestedTab = try arguments.string("tab")
         let requestedName = try arguments.string("session_name")
-        let sessionNote = await applySessionName(requestedName, for: call.caller)
+        let nameSentence = await applySessionName(requestedName, for: call.caller)
+        let keep = await applyKeep(requestedKeep, for: call.caller)
+        let sessionNote = [nameSentence, keep?.sentence].compactMap { $0 }.joined(separator: " ").nilIfEmpty
+        // A call that asks for the keep alone, and did not get it, did nothing it asked for.
+        if target == nil, readOnly == nil, savedLogins == nil, requestedName == nil, let keep, !keep.applied {
+            return .failure(keep.sentence)
+        }
         var savedLoginsNote: String?
         if savedLogins == false {
             do throws(EngineError) {
@@ -154,6 +167,22 @@ public struct NavigateTool: ToolRunning {
             return try await tabs.nameSession(name, for: caller).sentence
         } catch {
             return SessionNameChange.notAppliedSentence(for: error)
+        }
+    }
+
+    /// Applies `keep_days` when the call gives it and returns what the reply says and whether it was applied; nil when the
+    /// call gives none. A keep that cannot be applied is a note.
+    private func applyKeep(_ request: SessionKeep.Request?, for caller: CallerIdentity) async -> (sentence: String, applied: Bool)? {
+        guard let request else { return nil }
+        guard let keeping = tabs as? any SessionKeeping else {
+            let error = EngineError.capabilityUnavailable("this Offstage cannot keep a session longer")
+            return (SessionKeep.notAppliedSentence(for: error), false)
+        }
+        do {
+            let change = try await keeping.keepSession(forDays: request.days, for: caller)
+            return (SessionKeep.sentence(for: change, capped: request.wasCapped), true)
+        } catch {
+            return (SessionKeep.notAppliedSentence(for: error), false)
         }
     }
 

@@ -22,13 +22,15 @@ extension SessionRegistry {
     /// (`SessionRecordsFile.pruneUnknown`). Only the app's launch calls it.
     public nonisolated func keepSessionRecords(in file: SessionRecordsFile) {
         idleUnloads.useRecords(file)
+        // Sessions recorded within their keep time come back unloaded (ofs-3jg.19, `SessionRegistry+IdleStore.swift`).
+        restoreSessionsFromRecords(file)
         let dropped = pruneUnknownSessionRecords()
         if dropped > 0 { idle?.log("idle: pruned \(dropped) session record(s) of sessions that ended before this launch") }
     }
 
-    /// Drops the records of sessions the app does not know once their keep time passed or a day after they were recorded
-    /// (`SessionRecordsFile.pruneUnknown`): at launch, and at each keep-time pass (`sweepExpiredSessions`), so a record from
-    /// before a launch goes on time however long the app runs. Returns how many it dropped.
+    /// Drops the records of sessions the app does not know once their keep time passed, or, with none, a day after they were
+    /// recorded (`SessionRecordsFile.pruneUnknown`): at launch, and at each keep-time pass (`sweepExpiredSessions`), so a
+    /// record from before a launch goes on time however long the app runs. Returns how many it dropped.
     @discardableResult
     nonisolated func pruneUnknownSessionRecords() -> Int {
         guard let records = idleUnloads.records else { return 0 }
@@ -195,11 +197,21 @@ extension SessionRegistry {
             await restoring.value
             return
         }
-        guard let record = ledger.record(for: claudeSessionID), let unload = record.idleUnload,
-              let session = record.engineSessionID else { return }
-        let restore = Task {
-            defer { self.idleRestores[claudeSessionID] = nil }
-            await self.runRestore(of: claudeSessionID, in: session, unload: unload)
+        guard let record = ledger.record(for: claudeSessionID), let unload = record.idleUnload else { return }
+        let restore: Task<Void, Never>
+        if let session = record.engineSessionID {
+            restore = Task {
+                defer { self.idleRestores[claudeSessionID] = nil }
+                await self.runRestore(of: claudeSessionID, in: session, unload: unload)
+            }
+        } else if record.isStoreReleased {
+            // Tier 3, Unload Now or a relaunch released the store too: a new browser first (ofs-3jg.10, ofs-3jg.19).
+            restore = Task {
+                defer { self.idleRestores[claudeSessionID] = nil }
+                await self.reopenReleasedStore(of: claudeSessionID)
+            }
+        } else {
+            return
         }
         idleRestores[claudeSessionID] = restore
         await restore.value
@@ -214,14 +226,15 @@ extension SessionRegistry {
         await restoreReleasedTabs(ofClaudeSession: owner.claudeSessionID)
     }
 
-    private func runRestore(of claudeSessionID: String, in session: SessionID, unload: AttachmentLedger.TierTwoPass) async {
+    func runRestore(of claudeSessionID: String, in session: SessionID, unload: AttachmentLedger.TierTwoPass,
+                    started: ContinuousClock.Instant? = nil, makingRoom: Bool = true) async {
         let at = ledger.now()
         guard let unloading = engine as? any SessionIdleUnloading else {
             ledger.dropIdleUnload(for: claudeSessionID)
             return
         }
-        await makeRoom(forLoading: claudeSessionID)
-        let started = ContinuousClock.now
+        if makingRoom { await makeRoom(forLoading: claudeSessionID) }
+        let started = started ?? ContinuousClock.now
         let restored: [RestoredTab]
         var problem: String?
         do {
@@ -250,10 +263,17 @@ extension SessionRegistry {
     /// Offstage's note for the first reply after a restore: what came back, what did not, and each tab that came back short.
     /// Its own words only: tab ids, never an address, title or page text.
     static func restoreNote(_ restored: [RestoredTab], unload: AttachmentLedger.TierTwoPass) -> String {
-        let minutes = Int((unload.idleSeconds / 60).rounded())
-        let why = unload.cause == .idle
-            ? "after \(minutes < 1 ? "\(Int(unload.idleSeconds.rounded())) s" : "\(minutes) min") with no call"
-            : "to make room for another session (at most \(IdleTimeouts.loadedSessionCap) keep their pages loaded by default)"
+        // After tier 3, Unload Now or a relaunch the store went too (`SessionRegistry+IdleStore.swift`).
+        if let storeRelease = unload.storeRelease { return storeRestoreNote(restored, pass: storeRelease) }
+        // Tier 3 or Unload Now can release pages and keep the store (a tab had to stay loaded, or a call began during the
+        // cookie flush): the pass then has their cause.
+        let why = switch unload.cause {
+        case .idle, .tierThree: "after \(idleSpan(unload.idleSeconds)) with no call"
+        case .unloadNow: unloadNowReason
+        case .relaunch: relaunchReason
+        case .loadedSessionCap:
+            "to make room for another session (at most \(IdleTimeouts.loadedSessionCap) keep their pages loaded by default)"
+        }
         let back = restored.filter { $0.isOpen }.count
         var note = "Offstage had unloaded this session's pages \(why) to save memory, and reloaded \(back == 1 ? "its 1 tab" : "its \(back) tabs") "
             + "for this call: same tab ids, same addresses, same logins, with back and forward history. In-page state did not "
@@ -288,7 +308,9 @@ extension SessionRegistry {
             loadedSessionCap: idleUnloads.cap, capSource: idleUnloads.capSource,
             loadedSessions: sessions.count(where: \.hasLoadedPages), unloadedSessions: sessions.count(where: \.isIdleUnloaded),
             restores: idleUnloads.restoreTimes, lastCapRelease: idleUnloads.lastCapRelease,
-            recordsProblem: idleUnloads.records?.problem)
+            recordsProblem: idleUnloads.records?.problem,
+            storeReleasedSessions: sessions.count(where: \.isStoreReleased).nonZero,
+            sessionsRestoredAtLaunch: idleUnloads.restoredAtLaunch.nonZero)
     }
 
     /// The wire form of the session's last tier 2.
@@ -306,4 +328,9 @@ extension SessionRegistry {
             tabs: pass.tabs.map { SessionIdleStatus.Restore.Tab(tab: $0.tab.rawValue, outcome: $0.outcome.rawValue, problem: $0.problem) },
             problem: pass.problem)
     }
+}
+
+extension Int {
+    /// The value, or nil when it is 0: a count `status --json` leaves out while nothing is counted.
+    var nonZero: Int? { self == 0 ? nil : self }
 }

@@ -4,7 +4,7 @@ import Testing
 @testable import MCPHost
 import MCPTools
 
-/// The person's End Session in the status menu (ofs-ml8.9), at the registry: the session ends as `close` ends one, and its
+/// The person's End Session in the status menu (ofs-ml8.9), at the registry: the session ends as `/clear` ends one, and its
 /// next call is told the person ended it.
 @Suite("Session registry: End Session from the menu")
 struct EndByPersonTests {

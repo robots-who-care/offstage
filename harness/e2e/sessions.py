@@ -2,7 +2,7 @@
 
 A relay helper that stops only detaches its session: the app keeps the session, listed in its menu as detached and kept
 until its keep time runs out, among the person's own. So the runner ends every session a case started once the case is
-over (passed, failed, skipped or crashed), through `offstage-mcp --dev-end-session`, as `close` will end one; a case that
+over (passed, failed, skipped or crashed), through `offstage-mcp --dev-end-session`, as `/clear` ends one; a case that
 tests detaching or reconnecting keeps its behavior, since its sessions end only after its checks. After the last case,
 `status --json` must list no session the run started, else the run fails, naming how many (never an id of the person's).
 

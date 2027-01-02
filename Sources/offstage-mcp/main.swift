@@ -40,8 +40,9 @@
 //        offstage-mcp --dev-force-activation   test hook: count one activation (dev-signed apps only)
 //        offstage-mcp --dev-silent-sound       test hook: one inaudible sound-server request from the app (dev-signed apps only)
 //        offstage-mcp --dev-hosting live|hidden  test hook: host this CLAUDE_CODE_SESSION_ID's tabs live or hidden (dev-signed apps only)
-//        offstage-mcp --dev-idle <s>[,<s>[,<s>]]|default|status  test hook: this CLAUDE_CODE_SESSION_ID's own idle tier
-//                                              timeouts, the product's back, or read its idle state (dev-signed apps only; ofs-3jg.4)
+//        offstage-mcp --dev-idle <s>[,<s>[,<s>]]|default|status|unload  test hook: this CLAUDE_CODE_SESSION_ID's own idle tier
+//                                              timeouts, the product's back, read its idle state, or unload it now as the
+//                                              menu's Unload Now does (dev-signed apps only; ofs-3jg.4, ofs-3jg.10)
 //        offstage-mcp --dev-spi-disable <name>[,<name>...]  test hook: treat those private symbols as missing in the running app (dev-signed apps only)
 //        offstage-mcp --dev-quit               test hook: quit the app like the menubar item (dev-signed apps only)
 //        offstage-mcp --dev-quit-reason <reason>  test hook: the app sends itself a logout/restart/shutdown quit event (dev-signed apps only)
@@ -136,10 +137,11 @@ func printUsage() -> Never {
            offstage-mcp --dev-silent-sound      the app asks the sound server for a sound of all-zero samples, which
                                                 nobody hears (dev builds only)
            offstage-mcp --dev-hosting <live|hidden>  host the tabs of $CLAUDE_CODE_SESSION_ID live or hidden (dev builds only)
-           offstage-mcp --dev-idle <tier 1 s>[,<tier 2 s>[,<tier 3 s>]]|default|status
+           offstage-mcp --dev-idle <tier 1 s>[,<tier 2 s>[,<tier 3 s>]]|default|status|unload
                                                 give $CLAUDE_CODE_SESSION_ID its own idle tier timeouts in seconds (a new
                                                 idle period starts now), put the product's back, or read its idle state;
-                                                in memory only (dev builds only)
+                                                in memory only; unload takes it to idle tier 3 now, as the menu's
+                                                Unload Now does (dev builds only)
            offstage-mcp --dev-spi-disable <name>[,<name>...]
                                                 treat those private symbols as missing in the running app, as
                                                 OFFSTAGE_SPI_DISABLE would at launch, until it quits (dev builds only)
@@ -147,7 +149,7 @@ func printUsage() -> Never {
            offstage-mcp --dev-quit-reason <reason>  the app sends itself the quit event of a logout (logout, really-logout),
                                                 restart or shutdown (restart, shutdown, ...), or none; then :parameter, :run-loop (dev builds only)
            offstage-mcp --dev-store <uuid>      give the browser of $CLAUDE_CODE_SESSION_ID that persistent store (dev builds only)
-           offstage-mcp --dev-end-session       end $CLAUDE_CODE_SESSION_ID with a hard unload, as close will (dev builds only)
+           offstage-mcp --dev-end-session       end $CLAUDE_CODE_SESSION_ID with a hard unload, as /clear does (dev builds only)
            offstage-mcp --dev-forget-profile-store
                                                 end $CLAUDE_CODE_SESSION_ID and remove its profile's saved-logins entry;
                                                 prints the store to delete after a quit (dev builds only)

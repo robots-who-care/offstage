@@ -260,14 +260,18 @@ public struct SessionMenuFacts: Sendable, Equatable {
     public var handoff: SessionHandoffRow?
     /// The person holds the session's page in its window (ofs-ml8.4); nil when they do not.
     public var heldPage: SessionHeldPage?
+    /// Whether the session has a browser loaded that Unload Now could take to idle tier 3 (ofs-3jg.10).
+    public var canUnload: Bool
 
     public init(
         claudeSessionID: String, sessionName: String? = nil, projectFolder: String, profile: String, tabTitle: String? = nil,
         isDetached: Bool = false, keepUntil: Date? = nil, callsWorking: Int = 0, callsWaitingForHuman: Int = 0,
         isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false, isReadOnly: Bool = false,
         approvals: [SessionApprovalRow] = [], profileLogins: SessionProfileLogins? = nil,
-        revealNote: SessionRevealNote? = nil, handoff: SessionHandoffRow? = nil, heldPage: SessionHeldPage? = nil
+        revealNote: SessionRevealNote? = nil, handoff: SessionHandoffRow? = nil, heldPage: SessionHeldPage? = nil,
+        canUnload: Bool = false
     ) {
+        self.canUnload = canUnload
         self.heldPage = heldPage
         self.revealNote = revealNote
         self.profileLogins = profileLogins
@@ -348,6 +352,8 @@ public struct SessionMenuRow: Sendable, Equatable {
     public internal(set) var handoff: SessionHandoffRow?
     /// The person holds the session's page in its window (ofs-ml8.4); nil when they do not. A detached session has none.
     public let heldPage: SessionHeldPage?
+    /// Whether the row's submenu offers Unload Now, and whether it can be chosen now (ofs-3jg.10).
+    public let unloadNow: SessionUnloadNow
 
     /// What VoiceOver reads for the row: its title and the line beneath it, uncut.
     public var accessibilityLabel: String { accessibilityLabel(MenuStrings()) }
@@ -362,7 +368,9 @@ public struct SessionMenuRow: Sendable, Equatable {
                 canReveal: Bool = false, isRevealed: Bool = false, isReadOnly: Bool = false, approvals: [SessionApprovalRow] = [],
                 profileLogins: SessionProfileLogins? = nil, revealNote: SessionRevealNote? = nil,
                 isNamed: Bool = true, tabTitle: String? = nil, keptUntil: String? = nil,
-                handoff: SessionHandoffRow? = nil, heldPage: SessionHeldPage? = nil, projectFolder: String? = nil, profile: String? = nil) {
+                handoff: SessionHandoffRow? = nil, heldPage: SessionHeldPage? = nil, projectFolder: String? = nil, profile: String? = nil,
+                unloadNow: SessionUnloadNow = .hidden) {
+        self.unloadNow = unloadNow
         self.projectFolder = projectFolder
         self.profile = profile
         self.heldPage = heldPage
@@ -409,6 +417,7 @@ public struct SessionMenuRow: Sendable, Equatable {
         approvals = facts.isDetached ? [] : facts.approvals
         handoff = facts.isDetached ? nil : facts.handoff
         heldPage = facts.isDetached ? nil : facts.heldPage
+        unloadNow = SessionUnloadNow.state(for: facts)
         profileLogins = facts.profileLogins
         tabTitle = facts.tabTitle.flatMap { $0.isEmpty ? nil : $0 }
         keptUntil = facts.isDetached

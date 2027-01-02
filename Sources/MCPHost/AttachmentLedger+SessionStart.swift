@@ -42,6 +42,7 @@ extension AttachmentLedger {
                 outcome: moved ? .rebound : .unchanged, previousSessionID: previous, sessionID: event.sessionID), switches)
         }
         if result.acknowledgment.outcome == .rebound { changes.fire() }
+        reportDetaches()
         return result
     }
 

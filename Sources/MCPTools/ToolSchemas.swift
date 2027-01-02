@@ -74,6 +74,7 @@ enum ToolSchemas {
         "tab": tab,
         "timeoutMs": timeout,
         "session_name": string(ToolText.sessionNameDescription),
+        "keep_days": integer(SessionKeep.argumentDescription),
         "read_only": boolean(ReadOnlyText.argumentDescription),
         "saved_logins": boolean(SavedLoginsText.argumentDescription),
     ])

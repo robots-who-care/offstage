@@ -54,9 +54,15 @@ public struct IdleUnloadStatus: Codable, Equatable, Sendable {
     public var lastCapRelease: CapRelease?
     /// Why the session records could not be written to the state folder; nil while they can.
     public var recordsProblem: String?
+    /// Sessions whose store idle tier 3, Unload Now or a relaunch released, and no call has opened again (ofs-3jg.10); nil
+    /// when none.
+    public var storeReleasedSessions: Int?
+    /// Sessions this launch brought back from their records on disk (ofs-3jg.19); nil when none.
+    public var sessionsRestoredAtLaunch: Int?
 
     public init(loadedSessionCap: Int, capSource: String, loadedSessions: Int, unloadedSessions: Int,
-                restores: RestoreTimes? = nil, lastCapRelease: CapRelease? = nil, recordsProblem: String? = nil) {
+                restores: RestoreTimes? = nil, lastCapRelease: CapRelease? = nil, recordsProblem: String? = nil,
+                storeReleasedSessions: Int? = nil, sessionsRestoredAtLaunch: Int? = nil) {
         self.loadedSessionCap = loadedSessionCap
         self.capSource = capSource
         self.loadedSessions = loadedSessions
@@ -64,6 +70,8 @@ public struct IdleUnloadStatus: Codable, Equatable, Sendable {
         self.restores = restores
         self.lastCapRelease = lastCapRelease
         self.recordsProblem = recordsProblem
+        self.storeReleasedSessions = storeReleasedSessions
+        self.sessionsRestoredAtLaunch = sessionsRestoredAtLaunch
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -74,6 +82,8 @@ public struct IdleUnloadStatus: Codable, Equatable, Sendable {
         case unloadedSessions = "unloaded_sessions"
         case lastCapRelease = "last_cap_release"
         case recordsProblem = "records_problem"
+        case storeReleasedSessions = "store_released_sessions"
+        case sessionsRestoredAtLaunch = "sessions_restored_at_launch"
     }
 }
 
@@ -91,7 +101,8 @@ extension SessionIdleStatus {
         }
 
         public var at: Date
-        /// `idle` (the clock reached tier 2) or `loaded_session_cap` (another session loaded while the cap was reached).
+        /// `idle` (the clock reached tier 2), `loaded_session_cap` (another session loaded while the cap was reached), or
+        /// `tier3` or `unload_now` (idle tier 3 or the person's Unload Now released pages still loaded, ofs-3jg.10).
         public var cause: String
         public var idleSeconds: Double
         /// The tabs recorded and released, by id: while the session is unloaded, every tab its unload holds released, those of

@@ -14,6 +14,12 @@ extension AttachmentLedger {
             /// Another session loaded while the loaded-session cap was reached, and this one was the least recently used idle
             /// session (`SessionRegistry+IdleUnload.swift`).
             case loadedSessionCap = "loaded_session_cap"
+            /// Idle tier 3 released pages tier 2 had left loaded, or the person's Unload Now released a loaded session's pages
+            /// (ofs-3jg.10, `SessionRegistry+IdleStore.swift`).
+            case tierThree = "tier3"
+            case unloadNow = "unload_now"
+            /// A relaunch brought the session back from its record on disk (ofs-3jg.19).
+            case relaunch
         }
 
         var at: Date
@@ -25,6 +31,9 @@ extension AttachmentLedger {
         var elapsedMilliseconds: Double
         /// Why nothing was released, in Offstage's words; nil when the release ran.
         var problem: String?
+        /// Set once idle tier 3, Unload Now or a relaunch released the session's store too (ofs-3jg.10): the restore then
+        /// makes a new browser, and its note lists the session-only cookies among what was lost.
+        var storeRelease: TierThreePass? = nil
 
         /// The pass without the released tabs' history states, for `lastTierTwo`: status never needs them.
         var withoutHistory: TierTwoPass {

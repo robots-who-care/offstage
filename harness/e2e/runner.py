@@ -201,7 +201,7 @@ class Session:
     # Ending sessions (ofs-8d4), through the scenarios module's dev hook and status (the runner's tests give a stand-in app).
 
     def end_session(self, session):
-        """Ends `session` as `close` will, through the dev hook (dev-signed apps only, as every run needs). Returns the
+        """Ends `session` as `/clear` does, through the dev hook (dev-signed apps only, as every run needs). Returns the
         app's answer."""
         return self.scenarios.dev_session_hook(session, "--dev-end-session")
 

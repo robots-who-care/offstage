@@ -505,7 +505,7 @@ struct IdleTierTwoRegistryTests {
         #expect(rig.lines.all.contains { $0 == "idle: pruned 2 session record(s) of sessions that ended before this launch" })
     }
 
-    @Test("a record of a session from before the launch goes at a keep-time pass once it is a day old, however long the app runs")
+    @Test("a record of a session from before the launch goes at a keep-time pass once it is a day old, however long the app runs (the session it brought back ends then)")
     func recordsPrunedAtSweep() async throws {
         let rig = try Rig()
         defer { rig.scratch.remove() }
@@ -522,8 +522,149 @@ struct IdleTierTwoRegistryTests {
         rig.time.advance(by: 3600 + 1)
         _ = await rig.registry.sweepExpiredSessions()
         #expect(try ids().isEmpty, "a day after it was recorded, the pass dropped it")
-        #expect(rig.lines.all.contains { $0.hasPrefix("idle: pruned 1 session record(s) of sessions from before this launch") },
-                "\(rig.lines.all)")
+        // The launch brought the session back (ofs-3jg.19), so the pass ended it at its keep time, and its record went with it.
+        #expect(rig.registry.ledger.record(for: "claude-earlier") == nil)
+    }
+
+    // MARK: The close tool (ofs-3jg.12)
+
+    @Test("close after tier 2 drops the released tabs without restoring them, removes the record on disk and counts them as idle's")
+    func closeAfterTierTwo() async throws {
+        let rig = try Rig()
+        defer { rig.scratch.remove() }
+        let caller = rig.attach("claude-a")
+        _ = try await (rig.registry.openTab(for: caller), rig.registry.openTab(for: caller))
+        rig.call("claude-a")
+        await rig.advance(by: 1800)
+        let session = try #require(rig.record("claude-a")?.engineSessionID)
+        #expect(rig.record("claude-a")?.isIdleUnloaded == true)
+        #expect(try rig.scratch.sessions().count == 1)
+
+        var outcome: SessionCloseOutcome?
+        try await rig.call("claude-a") { outcome = try await rig.registry.closeSession(for: caller) }
+
+        guard case .closed(let result) = try #require(outcome) else {
+            Issue.record("close was refused: \(String(describing: outcome))")
+            return
+        }
+        #expect(result.tabs == 2 && result.idleUnloadedTabs == 2 && result.hadBrowser)
+        #expect(await rig.engine.restores.isEmpty, "nothing is restored first")
+        #expect(await rig.engine.unloaded == [session])
+        let record = try #require(rig.record("claude-a"), "the Claude session stays")
+        #expect(record.engineSessionID == nil && record.tabs.isEmpty && !record.isIdleUnloaded)
+        #expect(try rig.scratch.sessions().isEmpty, "the record on disk is gone")
+        #expect(rig.registry.idleUnloadStatus().unloadedSessions == 0)
+        await rig.advance(by: 60)
+        #expect(try rig.scratch.sessions().isEmpty, "a session with no browser is not recorded again at its next tier 1")
+    }
+
+    @Test("a tab tier 2 kept loaded is released by close, and only the others count as idle's")
+    func closeAfterPartialTierTwo() async throws {
+        let rig = try Rig()
+        defer { rig.scratch.remove() }
+        let caller = rig.attach("claude-a")
+        let (first, _) = try await (rig.registry.openTab(for: caller), rig.registry.openTab(for: caller))
+        await rig.engine.keepAtRelease(first, because: "a confirm is held on the page")
+        rig.call("claude-a")
+        await rig.advance(by: 1800)
+        #expect(rig.record("claude-a")?.hasLoadedPages == true && rig.record("claude-a")?.isIdleUnloaded == true)
+
+        let outcome = try await rig.registry.closeSession(for: caller)
+
+        #expect(outcome == .closed(SessionCloseResult(tabs: 2, idleUnloadedTabs: 1, keptLogins: false)))
+        #expect(await rig.engine.unloaded.count == 1)
+        #expect(await rig.engine.restores.isEmpty)
+    }
+
+    @Test("close that arrives while a tier 2 release runs waits for it, then closes: nothing restored, nothing left marked unloaded")
+    func closeWaitsForRelease() async throws {
+        let rig = try Rig()
+        defer { rig.scratch.remove() }
+        let caller = rig.attach("claude-a")
+        _ = try await rig.registry.openTab(for: caller)
+        rig.call("claude-a")
+        await rig.advance(by: 1799)
+        await rig.engine.pauseReleases(at: .afterIdleCheck)
+        rig.time.advance(by: 1)
+        rig.wake.fire()
+        await rig.engine.releasePaused()
+        let session = try #require(rig.record("claude-a")?.engineSessionID)
+        let ended = Lines()
+        let close = Task { () -> SessionCloseOutcome in
+            rig.idle.callBegan("claude-a")
+            defer {
+                rig.idle.callEnded("claude-a")
+                ended.add("close")
+            }
+            return try await rig.registry.closeSession(for: caller)
+        }
+        // A moment for close to reach the registry before the release goes on; it passes in either order.
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(ended.all.isEmpty, "close went on while the release was still running")
+        #expect(await rig.engine.unloaded.isEmpty)
+
+        await rig.engine.resumeRelease()
+        let outcome = try await close.value
+        await rig.idle.tierActionsFinished()
+
+        #expect(outcome == .closed(SessionCloseResult(tabs: 1, idleUnloadedTabs: 1, keptLogins: false)))
+        #expect(await rig.engine.releases == [session])
+        #expect(await rig.engine.restores.isEmpty)
+        #expect(await rig.engine.unloaded == [session])
+        let record = try #require(rig.record("claude-a"))
+        #expect(record.engineSessionID == nil && !record.isIdleUnloaded && record.tabs.isEmpty)
+        #expect(try rig.scratch.sessions().isEmpty, "the release's record is not left behind")
+    }
+
+    @Test("a call that begins while close waits for a release holds it off: nothing is closed, and the call restores and keeps its tab")
+    func callDuringCloseWaitHoldsItOff() async throws {
+        let rig = try Rig()
+        defer { rig.scratch.remove() }
+        let caller = rig.attach("claude-a")
+        let tab = try await rig.registry.openTab(for: caller)
+        rig.call("claude-a")
+        await rig.advance(by: 1799)
+        await rig.engine.pauseReleases(at: .afterIdleCheck)
+        rig.time.advance(by: 1)
+        rig.wake.fire()
+        await rig.engine.releasePaused()
+        let close = Task { try await rig.registry.closeSession(for: caller) }
+        // A moment for close to reach the registry and wait on the release; it passes in either order.
+        try await Task.sleep(for: .milliseconds(20))
+        // Another call of the session begins, counted by the host as it arrives.
+        let finished = rig.registry.runningCalls.began("claude-a")
+        await rig.engine.resumeRelease()
+
+        #expect(try await close.value == .refused(runningCalls: 1))
+        let target = try await rig.registry.resolveTab(for: caller, requested: nil)
+        finished()
+        await rig.idle.tierActionsFinished()
+        #expect(target.tab == tab)
+        #expect(await rig.engine.unloaded.isEmpty, "the call's browser was not ended under it")
+        #expect(await rig.engine.restores == [[tab]])
+        #expect(rig.record("claude-a")?.engineSessionID == target.session)
+
+        // Once the call ended, close goes on.
+        #expect(try await rig.registry.closeSession(for: caller) == .closed(SessionCloseResult(tabs: 1, keptLogins: false)))
+    }
+
+    @Test("close keeps the session's idle clock: its own call still holds it, the dev timeouts stay, and its end starts a new period")
+    func closeKeepsIdleClock() async throws {
+        let rig = try Rig()
+        defer { rig.scratch.remove() }
+        let caller = rig.attach("claude-a")
+        _ = try await rig.registry.openTab(for: caller)
+        rig.idle.setTimeouts(IdleTimeouts(tierOne: .seconds(3), tierTwo: .seconds(1_800), tierThree: .seconds(28_800)), for: "claude-a")
+
+        rig.idle.callBegan("claude-a")
+        _ = try await rig.registry.closeSession(for: caller)
+        let held = try #require(rig.status("claude-a"))
+        #expect(held.state == .paused && held.pausedBecause == [.call], "\(held)")
+        #expect(held.timeouts.source == "dev")
+        rig.idle.callEnded("claude-a")
+
+        let after = try #require(rig.status("claude-a"))
+        #expect(after.state == .running && after.timeouts.source == "dev" && after.nextTier == 1, "\(after)")
     }
 
     @Test("the percentiles are nearest-rank over the app's run")

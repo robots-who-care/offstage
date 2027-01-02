@@ -731,7 +731,10 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
 
     func importState(_ state: SessionState, into session: SessionID, timeout: Duration) async throws(EngineError) {}
 
-    func unload(_ session: SessionID, depth: UnloadDepth) async throws(EngineError) {}
+    /// The sessions `unload` (and so `endSession`) was called for, in order (the close tool's tests).
+    private(set) var unloaded: [SessionID] = []
+
+    func unload(_ session: SessionID, depth: UnloadDepth) async throws(EngineError) { unloaded.append(session) }
 
     // MARK: Read-only (ofs-5uz.32)
 

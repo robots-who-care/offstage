@@ -5,3 +5,4 @@ stores-isolated
 same-store-shared
 reconnect-same-session
 moved-folder-carry-over
+close-keeps-login

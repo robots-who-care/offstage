@@ -318,7 +318,7 @@ public enum HelperCommands {
     }
 
     /// `--dev-end-session`: in a dev-signed app, ends the session named by this process's
-    /// `CLAUDE_CODE_SESSION_ID` as `close` will (a hard unload). Prints the app's answer as JSON.
+    /// `CLAUDE_CODE_SESSION_ID` as `/clear` does (a hard unload). Prints the app's answer as JSON.
     public static func endSessionForTests(environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
         guard let command = endSessionCommand(sessionID: environment["CLAUDE_CODE_SESSION_ID"]) else {
             FileHandle.standardError.write(Data("offstage-mcp: --dev-end-session needs CLAUDE_CODE_SESSION_ID in the environment\n".utf8))

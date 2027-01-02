@@ -84,6 +84,16 @@ struct DevIdleCommandTests {
         #expect(routed.all == ["cap(Optional(2)) claude-1", "cap(nil) claude-1"])
     }
 
+    @Test("dev-idle routes unload, the menu's Unload Now (ofs-3jg.10), and a refusal comes back as an error")
+    func routesUnload() {
+        let routed = Routed()
+        #expect(commands(hooksAreEnabled: true, routed: routed).answer(command: "dev-idle=unload:claude-1")?.contains("\"idle\"") == true)
+        #expect(routed.all == ["unloadNow claude-1"])
+        let refused = commands(hooksAreEnabled: true, routed: Routed(), failure: "Unload Now was refused: a call is running")
+            .answer(command: "dev-idle=unload:claude-1")
+        #expect(refused == #"{"error":"Unload Now was refused: a call is running"}"#)
+    }
+
     @Test("a failed request comes back as an error with the reason")
     func failure() {
         let answer = commands(hooksAreEnabled: true, routed: Routed(), failure: "no Offstage session").answer(command: "dev-idle=status:claude-1")

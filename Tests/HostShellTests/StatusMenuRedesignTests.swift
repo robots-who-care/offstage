@@ -293,16 +293,19 @@ struct StatusMenuSubmenuToolTipTests {
         rows += [offered, session("rel-0002", name: "Release notes", detached: true, keepUntil: noon.addingTimeInterval(600))]
         for drawing in [nil, "plain"] {
             let menu = designMenu(rows, drawing: drawing)
+            // With the app's Keep handler, a Recent Sessions row opens Show Session and Keep, and Keep its choices.
+            menu.onKeepSession = { _, _ in }
             let items = allItems(menu.menu)
             let opening = items.filter { $0.submenu != nil }
-            #expect(opening.count >= 16, "the sessions' rows, More Sessions and its rows, Recent Sessions\(drawing.map { ", " + $0 } ?? "")")
+            #expect(opening.count >= 18, "the sessions' rows, More Sessions and its rows, Recent Sessions, its row and Keep\(drawing.map { ", " + $0 } ?? "")")
             #expect(opening.contains { $0.title == SessionMenuItems.moreSessionsTitle })
             #expect(opening.contains { $0.title == SessionMenuItems.recentSessionsTitle })
+            #expect(opening.contains { $0.title == "Keep" })
             for item in opening {
                 #expect(item.toolTip == nil, "\(item.title) opens a submenu and has a tooltip")
                 #expect(item.view?.toolTip == nil, "\(item.title)")
             }
-            // Recent Sessions' rows too, though they open nothing: their tooltips covered the rows beneath.
+            // Recent Sessions' rows too, whether or not they open a submenu: their tooltips covered the rows beneath.
             let recent = try #require(menu.menu.items.first { $0.title == SessionMenuItems.recentSessionsTitle }?.submenu)
             #expect(recent.items.filter { $0.tag == SessionMenuItems.sessionRowTag }.allSatisfy { $0.toolTip == nil })
             #expect(recent.items.first?.accessibilityHelp() == "project · rel-00 · project", "VoiceOver keeps the identity")

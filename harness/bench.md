@@ -186,7 +186,7 @@ takes about 9 minutes:
 One new persistent dev store; each corpus page is loaded once on it (the store's warm-up, kept as
 `initial`); then `--trials` rounds over the five pages, the order rotating each round. A trial is a new
 session on the same store (`--dev-store`): `navigate` to the page, then a `read` (the first action),
-then `--dev-end-session` (a hard unload, as `close` will). The engine keeps a persistent store open
+then `--dev-end-session` (a hard unload, as `close` does). The engine keeps a persistent store open
 after the unload, so each trial recreates the views on the same store, never the store. With nothing
 else loaded the hard unload ends the network process, so each trial also starts one
 (`networkRunningBefore: false`, counted per page as `networkStartedForTrial`).

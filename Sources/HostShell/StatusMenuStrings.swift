@@ -119,6 +119,11 @@ struct MenuStrings {
     var handoffShowToolTip: String { string("menu.showSession.handoffToolTip", "Tooltip of Show Session while the AI agent waits for the person to take the page over; closing the window gives the page back.") }
     var turnOffReadOnly: String { string("menu.turnOffReadOnly", "Item in a read-only session's submenu that lets its pages send data again.") }
     var turnOffReadOnlyToolTip: String { string("menu.turnOffReadOnly.toolTip", "Tooltip of Turn Off Read-Only. POST, PUT, PATCH and DELETE are web request methods; keep them as they are.") }
+    var keepSession: String { string("menu.keep", "Item that opens a submenu of how long to keep a session whose Claude session ended.") }
+    var keepSessionHelp: String { string("menu.keep.help", "VoiceOver help of the Keep item: the session stays open longer than the usual keep time; the row shows when it ends.") }
+    var keepForDay: String { string("menu.keep.day", "Keep submenu item: keep the session open one more day.") }
+    var keepForWeek: String { string("menu.keep.week", "Keep submenu item: keep the session open one more week.") }
+    var keepForMonth: String { string("menu.keep.month", "Keep submenu item: keep the session open one more month (30 days).") }
     var savedLoginsFolder: String { string("menu.savedLogins.folder", "Check-mark item: new sessions in this project folder keep no saved logins.") }
     var savedLoginsProfile: String { string("menu.savedLogins.profile", "Check-mark item: new sessions on this named profile keep no saved logins.") }
     func savedLoginsToolTip(folder: String, isOn: Bool) -> String {
@@ -133,6 +138,9 @@ struct MenuStrings {
     }
     var endSession: String { string("menu.endSession", "Item that ends the session and closes its browser.") }
     var endSessionToolTip: String { string("menu.endSession.toolTip", "Tooltip of End Session.") }
+    var unloadNow: String { string("menu.unloadNow", "Item that unloads the session's pages and closes its browser to free memory, keeping its tabs and logins for the agent's next call.") }
+    var unloadNowToolTip: String { string("menu.unloadNow.toolTip", "Tooltip of Unload Now while it can be chosen.") }
+    var unloadNowBusyToolTip: String { string("menu.unloadNow.busyToolTip", "Tooltip of Unload Now while it is dimmed because the session is busy or shown.") }
     /// The identity line's VoiceOver label when the row cuts the session's title: the whole title, then the identity.
     func identityLabel(title: String, identity: String) -> String {
         format("menu.identity.accessibility", "VoiceOver label of a session's identity line. %1$@ is the session's whole title, %2$@ its folder, short id and profile.", title, identity)

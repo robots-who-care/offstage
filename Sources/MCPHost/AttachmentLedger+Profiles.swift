@@ -43,9 +43,10 @@ extension AttachmentLedger {
 
     /// Takes the session's pending notices, so each is said once, and adds the sharing notice (ofs-5mq.17) when the
     /// other sessions on its profile are not the ones it was last told about: the first reply after it attaches to a
-    /// profile in use, and the next one after a session joins, leaves or is ended (by `close`, the menu, or the
-    /// detached-session timer, which removes its record). Worked out here, from the records as they are now, so no
-    /// way of joining or leaving can miss it; a session alone, never told of anyone, gets nothing.
+    /// profile in use, and the next one after a session joins, leaves or is ended (by `/clear`, the menu, or the
+    /// detached-session timer, which removes its record; the `close` tool keeps the record, so it changes nothing here).
+    /// Worked out here, from the records as they are now, so no way of joining or leaving can miss it; a session alone,
+    /// never told of anyone, gets nothing.
     func takeNotices(for claudeSessionID: String) -> [String] {
         state.withLock { state in
             guard var record = state.sessions[claudeSessionID] else { return [] }

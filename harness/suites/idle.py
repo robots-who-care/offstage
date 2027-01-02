@@ -3,7 +3,10 @@
 Implemented: idle-hosting-switch (ofs-3jg.3); idle-suspend, idle-paused-by-call and idle-paused-by-handoff (the idle
 timer, ofs-3jg.4, and its tier 1, ofs-3jg.5); idle-unload-restore and idle-loaded-cap (tier 2 and its restore, ofs-3jg.8
 and ofs-3jg.11: the views released with their web content process gone, the next call reopening the same tabs at the same
-addresses with their history, on the same store, its reply starting with Offstage's note of what was lost).
+addresses with their history, on the same store, its reply starting with Offstage's note of what was lost);
+idle-tier3-restore, idle-unload-now and idle-unload-floor (tier 3 and the menu's Unload Now, ofs-3jg.10: the store released
+too, the next call opening a new browser, and the M8 floor 8 s after the last session unloads); idle-relaunch-restore (the
+session records bringing a session back after a relaunch, ofs-3jg.19).
 
 idle-hosting-switch switches a session between live and hidden hosting with `offstage-mcp --dev-hosting`, which only a
 dev-signed app answers. The idle cases shorten the session's tier 1 to a few seconds with `offstage-mcp --dev-idle`
@@ -522,9 +525,274 @@ def idle_loaded_cap(ctx):
         ctx.scenarios.dev_idle(first.session, "cap=default")
 
 
+# Idle tier 3, Unload Now and the relaunch restore (ofs-3jg.10, ofs-3jg.11, ofs-3jg.19).
+
+TIER_THREE_SETTING = "1,2,4"  # tier 1 at 1 s, tier 2 at 2 s and tier 3 at 4 s, for the case's own session
+TIER_THREE_SECONDS = 4
+NO_LOGINS_NOTE = "keeps no saved logins, so its cookies and site storage are gone"
+SESSION_ONLY_NOTE = "session-only cookies did not"
+FLOOR_SECONDS = 8  # the floor is judged 8 s after the last session unloads; its ceiling is in harness/thresholds.json
+THRESHOLDS = Path(__file__).resolve().parents[1] / "thresholds.json"
+
+
+def wait_for_store_release(ctx, session, limit=TIER_THREE_SECONDS + TIER_ONE_SLACK):
+    """Polls `status --json` until the session's idle section shows its store released; returns its record."""
+    deadline = time.monotonic() + limit
+    while True:
+        record = session_status(ctx, session)
+        idle = record.get("idle") or {}
+        if idle.get("store_released") is True and idle.get("last_tier3"):
+            return record
+        if time.monotonic() >= deadline:
+            ctx.record(idle_when_given_up=idle)
+            ctx.expect(False, f"no idle tier 3 released the session's store within {limit} s: {idle}")
+        time.sleep(POLL_INTERVAL)
+
+
+def restore_note(ctx, read):
+    """The first of Offstage's lines after the outcome line of a read's reply: where the restore's note goes."""
+    head = read.text.partition("<untrusted-page-content>")[0].splitlines()
+    details = [line for line in head[1:] if not line.startswith(("pageChanged:", "input:"))]
+    ctx.record(read_head=head[:4])
+    ctx.expect(bool(details) and details[0].startswith(RESTORE_NOTE), f"the reply does not start with the restore's note: {head[:4]}")
+    return details[0]
+
+
+def set_cookie(ctx, helper, name, value, persistent=False):
+    """A cookie from the fixture server (`/api/set-cookie`): session-only, or kept a day when `persistent`."""
+    path = f"/api/set-cookie?name={name}&value={value}" + ("&max_age=86400" if persistent else "")
+    reply = evaluate(helper, "return await (await fetch(path, {cache: 'no-store'})).json()", world="page", arguments={"path": path})
+    ctx.expect(not reply.is_error, f"the cookie {name} was not set: {reply.text[:300]}")
+
+
+def idle_tier_three_restore(ctx):
+    """ofs-3jg.10, ofs-3jg.11: with tier 3 shortened to 4 s, the session's pages and then its store are released: status
+    shows tier 3 reached and the store released, the session has no browser and no web content process and still lists its
+    tab; the next read opens a new browser and reopens the same tab at the same address with its history, its reply starting
+    with Offstage's note once. A test session keeps no logins, so the note says its cookies are gone, and the session-only
+    cookie set before is not sent."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    first, second = f"{ORIGIN}/nav-target.html", f"{ORIGIN}/states.html"
+    opened = Reply(helper.call("navigate", {"url": first}, timeout=60))
+    ctx.expect(not opened.is_error and opened.title == TARGET_TITLE, f"the fixture did not load: {opened.text[:300]}")
+    token = f"t{int(time.time() * 1000) % 10**9}"
+    set_cookie(ctx, helper, COOKIE_NAME, token)
+    moved = Reply(helper.call("navigate", {"url": second}, timeout=60))
+    ctx.expect(not moved.is_error and moved.title == STATES_TITLE, f"the second page did not load: {moved.text[:300]}")
+    ctx.expect(page_cookies(ctx, helper).get(COOKIE_NAME) == token, "the cookie was not sent before the release")
+    before = session_status(ctx, helper.session)
+    tabs_before = [tab.get("id") for tab in before.get("tabs") or []]
+    pids_before = web_content_pids(before)
+    ctx.expect(len(tabs_before) == 1 and len(pids_before) == 1, f"expected one tab and one web content process: {before}")
+
+    setting = idle_setting(ctx, helper, TIER_THREE_SETTING)
+    ctx.record(idle_setting=setting)
+    ctx.expect((setting.get("timeouts") or {}).get("tier3_s") == TIER_THREE_SECONDS, f"the setting did not take: {setting}")
+    try:
+        record = wait_for_store_release(ctx, helper.session)
+        idle = record.get("idle") or {}
+        last = idle.get("last_tier3") or {}
+        ctx.record(last_tier3=last, last_tier2=idle.get("last_tier2"), browser_unloaded=record.get("browser"))
+        ctx.expect(last.get("cause") == "idle" and last.get("store_released") is True and not last.get("problem"),
+                   f"tier 3 did not release the store: {last}")
+        ctx.expect(last.get("network_process") in ("ended", "left_to_webkit", "kept_for_other_sessions"), f"tier 3's pass: {last}")
+        ctx.expect(reached_at(idle, 3) is not None, f"status does not show tier 3 reached: {idle}")
+        ctx.expect([tab.get("id") for tab in record.get("tabs") or []] == tabs_before,
+                   f"the unloaded session does not still list its tab: {record.get('tabs')}")
+        ctx.expect(not web_content_pids(record), f"a web content process still serves the session: {record.get('browser')}")
+
+        read = ReadReply(helper.call("read", {"mode": "text"}, timeout=60))
+        ctx.expect(not read.is_error and read.url == second, f"the read after tier 3 failed or moved: {read.text[:400]}")
+        note = restore_note(ctx, read)
+        ctx.expect(NO_LOGINS_NOTE in note and "script state" in note, f"the note does not say what was lost: {note}")
+        again = ReadReply(helper.call("read", {"mode": "text"}, timeout=60))
+        ctx.expect(not again.is_error and RESTORE_NOTE not in again.text, f"the note was said twice: {again.text[:300]}")
+
+        after = session_status(ctx, helper.session)
+        ctx.record(last_restore=(after.get("idle") or {}).get("last_restore"), web_content_after=web_content_pids(after))
+        ctx.expect([tab.get("id") for tab in after.get("tabs") or []] == tabs_before, f"the tab id changed: {after.get('tabs')}")
+        ctx.expect(not (after.get("idle") or {}).get("store_released"), f"status still shows the store released: {after.get('idle')}")
+        ctx.expect(len(web_content_pids(after)) == 1, f"the restored page has no web content process: {after.get('browser')}")
+        ctx.expect(page_cookies(ctx, helper).get(COOKIE_NAME) is None, "a test session's cookie came back after tier 3")
+        back = Reply(helper.call("navigate", {"action": "back"}, timeout=60))
+        ctx.expect(not back.is_error and back.url == first, f"back after the restore did not reach the first page: {back.text[:300]}")
+    finally:
+        ctx.scenarios.dev_idle(helper.session, "default")
+
+
+def idle_unload_now(ctx):
+    """ofs-3jg.10: `--dev-idle unload` (the menu's Unload Now) takes an idle session to tier 3 at once and answers its state;
+    it is refused while a call runs; the next read restores the tab, its note saying the person chose Unload Now."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    page = f"{ORIGIN}/nav-target.html"
+    opened = Reply(helper.call("navigate", {"url": page}, timeout=60))
+    ctx.expect(not opened.is_error and opened.title == TARGET_TITLE, f"the fixture did not load: {opened.text[:300]}")
+    tabs_before = [tab.get("id") for tab in session_status(ctx, helper.session).get("tabs") or []]
+
+    # Refused while a call runs: a fixed wait holds the session busy.
+    request_id = helper.start_request("tools/call", {"name": "wait", "arguments": {"timeMs": HELD_SECONDS * 1000}})
+    deadline = time.monotonic() + 10
+    while "call" not in (idle_status(ctx, helper.session).get("paused_because") or []):
+        ctx.expect(time.monotonic() < deadline, "the clock never showed the call")
+        time.sleep(0.1)
+    refused = ctx.scenarios.dev_idle(helper.session, "unload")
+    if "dev hooks are disabled" in refused.get("error", ""):
+        ctx.skip("the app is not signed for development, so the idle hook is off")
+    ctx.record(refused_during_call=refused)
+    ctx.expect("refused" in refused.get("error", ""), f"Unload Now ran while a call was running: {refused}")
+    ctx.expect(session_status(ctx, helper.session).get("browser"), "the session lost its browser during the call")
+    reply = Reply(helper.wait_for_response(request_id, timeout=60))
+    ctx.expect(not reply.is_error, f"the wait failed: {reply.text[:300]}")
+
+    answer = ctx.scenarios.dev_idle(helper.session, "unload")
+    ctx.record(unload_answer=answer)
+    idle = answer.get("idle") or {}
+    last = idle.get("last_tier3") or {}
+    ctx.expect("error" not in answer and idle.get("store_released") is True, f"--dev-idle unload answered {answer}")
+    ctx.expect(last.get("cause") == "unload_now" and last.get("released_now") == tabs_before, f"Unload Now's pass: {last}")
+    record = session_status(ctx, helper.session)
+    ctx.expect(not web_content_pids(record), f"a web content process still serves the session: {record.get('browser')}")
+    again = ctx.scenarios.dev_idle(helper.session, "unload")
+    ctx.expect("refused" in again.get("error", ""), f"a second Unload Now with nothing loaded was not refused: {again}")
+
+    read = ReadReply(helper.call("read", {"mode": "text"}, timeout=60))
+    ctx.expect(not read.is_error and read.url == page, f"the read after Unload Now failed or moved: {read.text[:400]}")
+    note = restore_note(ctx, read)
+    ctx.expect("because the person chose Unload Now" in note, f"the note does not say why: {note}")
+    ctx.expect([tab.get("id") for tab in session_status(ctx, helper.session).get("tabs") or []] == tabs_before, "the tab id changed")
+
+
+def floor_ceiling():
+    """The floor's ceiling in MB (`floor_total_footprint_mb` in harness/thresholds.json: the M1 host cold footprint + 100 MB)."""
+    metrics = json.loads(THRESHOLDS.read_text()).get("metrics") or []
+    return next((m.get("ceiling") for m in metrics if m.get("id") == "floor_total_footprint_mb"), None)
+
+
+def idle_unload_floor(ctx):
+    """ofs-3jg.10, the M8 floor: with the case's session the only one with a browser, Unload Now takes it to tier 3; 8 s later
+    no web content process runs, no network process (at most one when the app cannot end it: tier 3's pass says
+    `left_to_webkit`), the app's total footprint is at most the floor's ceiling, and the app-wide `idle_unload` counts a
+    session with its store released. Skipped when another session has a browser, whose processes the floor would count."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    opened = Reply(helper.call("navigate", {"url": f"{ORIGIN}/nav-target.html"}, timeout=60))
+    ctx.expect(not opened.is_error and opened.title == TARGET_TITLE, f"the fixture did not load: {opened.text[:300]}")
+    report = ctx.scenarios.status_report(windows=False) or {}
+    others = [s.get("claude_session_id") for s in report.get("sessions", [])
+              if s.get("claude_session_id") != helper.session and s.get("browser")]
+    if others:
+        ctx.skip(f"{len(others)} other session(s) have a browser, so the app cannot reach its floor")
+    answer = ctx.scenarios.dev_idle(helper.session, "unload")
+    if "dev hooks are disabled" in answer.get("error", ""):
+        ctx.skip("the app is not signed for development, so the idle hook is off")
+    last = (answer.get("idle") or {}).get("last_tier3") or {}
+    ctx.expect(last.get("store_released") is True, f"--dev-idle unload answered {answer}")
+    time.sleep(FLOOR_SECONDS)  # from the hook's answer, which comes once the store is released
+    report = ctx.scenarios.status_report(windows=False) or {}
+    app = report.get("app") or {}
+    shared = app.get("shared_processes") or []
+    networking = [p.get("pid") for p in shared if p.get("role") == "networking"]
+    web_content = [p.get("pid") for s in report.get("sessions", []) for p in ((s.get("browser") or {}).get("processes") or [])
+                   if p.get("role") == "web-content"]
+    total = (app.get("footprint") or {}).get("total_footprint_mb")
+    ceiling = floor_ceiling()
+    unload = report.get("idle_unload") or {}
+    ctx.record(network_process_at_release=last.get("network_process"), networking_at_8s=len(networking),
+               web_content_at_8s=len(web_content), total_footprint_mb_at_8s=total, ceiling_mb=ceiling, idle_unload=unload)
+    ctx.expect((unload.get("store_released_sessions") or 0) >= 1, f"idle_unload does not count the unloaded session: {unload}")
+    ctx.expect(not web_content, f"web content processes 8 s after the unload: {web_content}")
+    allowed = 1 if last.get("network_process") == "left_to_webkit" else 0
+    ctx.expect(len(networking) <= allowed, f"{len(networking)} network process(es) 8 s after the unload (at most {allowed})")
+    ctx.expect(isinstance(total, (int, float)) and ceiling is not None and total <= ceiling,
+               f"the app's footprint 8 s after the unload is {total} MB, over the floor's {ceiling} MB")
+
+
+def idle_relaunch_restore(ctx):
+    """ofs-3jg.19: a named session on a run-made profile with saved logins, detached when the app quits, comes back at the
+    next launch from its record: listed in status with its name and its tab, its store released, nothing loaded. When the
+    same Claude session calls again it restores in a new browser, same tab at the same address, the note saying the app quit;
+    the persistent cookie set before the quit is sent and the session-only one is not. Leaves no store and no entry in
+    profile-stores.json behind (login-survives-relaunch's cleanup)."""
+    scenarios = ctx.scenarios
+    ensure_fixture_server()
+    tag = f"{int(time.time() * 1000) % 10**9}"
+    profile, name = f"e2e-relaunch-{tag}", f"E2E relaunch {tag}"
+    kept, lost = f"idle_kept_{tag}", f"idle_lost_{tag}"
+    page = f"{ORIGIN}/states.html"
+
+    probe = ctx.helper(persistent=True, arguments=("--profile", profile))
+    first = scenarios.dev_forget_profile_store(probe.session)
+    probe.stop()
+    if isinstance(first, dict) and "dev hooks are disabled" in first.get("error", ""):
+        ctx.skip("the app is not signed for development, so the store and quit hooks are off")
+    ctx.expect(first is None, "the run's new profile already had saved logins" if isinstance(first, str)
+               else f"--dev-forget-profile-store failed: {first}")
+
+    session = None
+    try:
+        writer = ctx.helper(persistent=True, arguments=("--profile", profile))
+        session = writer.session
+        opened = Reply(writer.call("navigate", {"url": page, "session_name": name}, timeout=60))
+        ctx.expect(not opened.is_error and opened.title == STATES_TITLE, f"the fixture did not load: {opened.text[:300]}")
+        set_cookie(ctx, writer, kept, "1", persistent=True)
+        set_cookie(ctx, writer, lost, "1")
+        sent = page_cookies(ctx, writer)
+        ctx.expect(sent.get(kept) == "1" and sent.get(lost) == "1", f"the cookies were not sent before the quit: {sent}")
+        before = session_status(ctx, session)
+        tabs_before = [tab.get("id") for tab in before.get("tabs") or []]
+        ctx.expect(before.get("session_name") == name and len(tabs_before) == 1, f"the session before the quit: {before}")
+
+        writer.stop()  # detached at the quit, as a Claude Code that went away
+        ctx.app_will_quit()
+        answer, exited = scenarios.dev_quit_and_wait()
+        ctx.expect(exited, f"the app did not exit after --dev-quit: {answer}")
+
+        starter = ctx.helper()  # launchd starts the app on demand
+        record = session_status(ctx, session)
+        idle = record.get("idle") or {}
+        ctx.record(after_relaunch={k: record.get(k) for k in ("state", "session_name", "tabs", "browser")},
+                   idle_after_relaunch=idle)
+        ctx.expect(record.get("session_name") == name, f"the name did not come back: {record.get('session_name')}")
+        ctx.expect([tab.get("id") for tab in record.get("tabs") or []] == tabs_before, f"the tab did not come back: {record.get('tabs')}")
+        ctx.expect(not record.get("browser"), f"a browser was loaded at launch: {record.get('browser')}")
+        ctx.expect(idle.get("store_released") is True and (idle.get("last_tier3") or {}).get("cause") == "relaunch",
+                   f"status does not show the session unloaded by the relaunch: {idle}")
+        starter.stop()
+
+        reader = ctx.helper(session=session, persistent=True, arguments=("--profile", profile))
+        read = ReadReply(reader.call("read", {"mode": "text"}, timeout=60))
+        ctx.expect(not read.is_error and read.url == page, f"the reattach's read failed or moved: {read.text[:400]}")
+        note = restore_note(ctx, read)
+        ctx.expect("when Offstage quit" in note and SESSION_ONLY_NOTE in note, f"the note does not say what was lost: {note}")
+        after = page_cookies(ctx, reader)
+        ctx.record(cookies_after_relaunch=sorted(after))
+        ctx.expect(after.get(kept) == "1", "the persistent cookie did not survive the relaunch")
+        ctx.expect(lost not in after, "the session-only cookie survived the relaunch")
+        restored = session_status(ctx, session)
+        ctx.expect(restored.get("session_name") == name and [t.get("id") for t in restored.get("tabs") or []] == tabs_before,
+                   f"the restored session: {restored}")
+    finally:
+        for helper in ctx.helpers:
+            helper.stop()
+        # The profile's entry goes through a fresh session on it (the case's own, ended by the hook); the app holds the store
+        # until it quits, so it is deleted after the quit.
+        cleaner = ctx.helper(session=session, persistent=True, arguments=("--profile", profile)) if session else \
+            ctx.helper(persistent=True, arguments=("--profile", profile))
+        store = scenarios.dev_forget_profile_store(cleaner.session)
+        cleaner.stop()
+        ctx.app_will_quit()
+        _, exited = scenarios.dev_quit_and_wait()
+        if exited and isinstance(store, str):
+            scenarios.delete_store(store)
+        ctx.record(store_deleted=exited and not (isinstance(store, str) and scenarios.store_folders(store)))
+
+
 CASES = {"idle-suspend": idle_suspend, "idle-unload-restore": idle_unload_restore, "idle-hosting-switch": idle_hosting_switch,
          "idle-paused-by-call": idle_paused_by_call, "idle-paused-by-handoff": idle_paused_by_handoff,
-         "idle-loaded-cap": idle_loaded_cap}
+         "idle-loaded-cap": idle_loaded_cap, "idle-tier3-restore": idle_tier_three_restore, "idle-unload-now": idle_unload_now,
+         "idle-unload-floor": idle_unload_floor, "idle-relaunch-restore": idle_relaunch_restore}
 
 # How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
 # the pages of the sessions it starts, "app-global: <why>" when it must run alone.
@@ -539,4 +807,11 @@ SCOPES = {
     "idle-unload-restore": "session-local",
     "idle-loaded-cap": ("app-global: sets the app's loaded-session cap, which applies to every session, and reads the "
                         "app-wide idle_unload section"),
+    # Tier 3 and Unload Now act on the case's own session; another session's network process only changes the pass's
+    # network_process, which the cases accept in any of its values.
+    "idle-tier3-restore": "session-local",
+    "idle-unload-now": "session-local",
+    "idle-unload-floor": ("app-global: reads the app's footprint and process counts 8 s after the unload, which any other "
+                          "session's browser would change, and the app-wide idle_unload section"),
+    "idle-relaunch-restore": "app-global: quits the app and lets launchd start it again",
 }

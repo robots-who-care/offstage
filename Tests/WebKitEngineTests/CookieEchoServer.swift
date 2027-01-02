@@ -8,7 +8,8 @@ import Synchronization
 ///
 /// Routes: `/page/<n>` (title `Page <n>`, the request's cookies in `#cookies`, a text field `#field` and a button `#confirm`
 /// that asks `confirm('tier2-confirm')`), and `/set-session-cookie/<name>` (title `Set`, sets `<name>=1` with no expiry: a
-/// session-only cookie, gone when the store's network process ends).
+/// session-only cookie, gone when the store's network process ends), and `/set-persistent-cookie/<name>` (the same with a
+/// day's `Max-Age`: kept on disk, for idle tier 3, ofs-3jg.10).
 final class CookieEchoServer: Sendable {
     struct Request: Sendable, Equatable {
         var path: String
@@ -85,6 +86,11 @@ final class CookieEchoServer: Sendable {
         if path.hasPrefix("/set-session-cookie/") {
             let name = String(path.dropFirst("/set-session-cookie/".count)).filter { $0.isLetter || $0.isNumber }
             return page(title: "Set", body: "<p>set</p>", headers: "Set-Cookie: \(name)=1; Path=/; SameSite=Lax\r\n")
+        }
+        if path.hasPrefix("/set-persistent-cookie/") {
+            // A cookie kept for a day: on disk once the network process writes its jar (idle tier 3, ofs-3jg.10).
+            let name = String(path.dropFirst("/set-persistent-cookie/".count)).filter { $0.isLetter || $0.isNumber }
+            return page(title: "Set", body: "<p>set</p>", headers: "Set-Cookie: \(name)=1; Path=/; Max-Age=86400; SameSite=Lax\r\n")
         }
         return "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
     }

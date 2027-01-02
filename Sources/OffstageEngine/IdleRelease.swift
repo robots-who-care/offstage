@@ -124,3 +124,67 @@ public protocol SessionIdleUnloading: BrowserEngine {
     /// reopened tab keeps its `historyHoldsSecret` for the rest of its life: a later release reports it again.
     func restoreReleasedTabs(_ tabs: [ReleasedTab], in session: SessionID) async throws(EngineError) -> TabRestore
 }
+
+// Idle tier 3 (ofs-3jg.10; docs/architecture.md, "Idle tier 3, Unload Now and the relaunch restore"): the engine's half. The
+// session's pages go as at tier 2 if still loaded, its cookies are written, and the engine lets go of the session and of its
+// data store object, so the store's network session ends once nothing else holds it. Persistent cookies and site storage stay
+// on disk for a new store object; session-only cookies go with the old one, as after a browser restart.
+
+/// What became of the shared network process at a store release.
+public enum NetworkProcessOutcome: String, Sendable, Equatable, Codable {
+    /// No session of any engine in the process had a page loaded or released tabs waiting, so it was ended (a hard unload).
+    case ended
+    /// Another session has a page loaded, or released tabs whose store holds session-only cookies in it, so it keeps running.
+    case keptForOtherSessions = "kept_for_other_sessions"
+    /// Nothing else needs it, but the engine cannot end it (the private call is missing); it ends once the last store object
+    /// of the process is gone.
+    case leftToWebKit = "left_to_webkit"
+}
+
+/// What one store release did (`SessionStoreReleasing.releaseStoreWhenIdle`).
+public struct StoreRelease: Sendable, Equatable {
+    /// The tabs this pass released first, as tier 2 releases them (the ones tier 2 had left loaded, or all of them when the
+    /// session went straight from loaded to tier 3).
+    public var released: [ReleasedTab]
+    /// Tabs that had to stay loaded, with why: while one does, the store stays too.
+    public var kept: [KeptTab]
+    /// Whether the engine let go of the session and its store object. False when a tab stayed loaded, or the session stopped
+    /// being idle after its pages were released (`problem` says which).
+    public var storeReleased: Bool
+    /// True when another session of the engine uses the same store object (a profile's store shared by two sessions), which
+    /// therefore stays open for it; the released session lets go of it all the same.
+    public var storeShared: Bool
+    /// What became of the network process; nil when the store was not released.
+    public var networkProcess: NetworkProcessOutcome?
+    public var elapsedMilliseconds: Double
+    /// Why the store stayed, in Offstage's words; nil when it was released.
+    public var problem: String?
+
+    public init(released: [ReleasedTab], kept: [KeptTab], storeReleased: Bool, storeShared: Bool = false,
+                networkProcess: NetworkProcessOutcome? = nil, elapsedMilliseconds: Double, problem: String? = nil) {
+        self.released = released
+        self.kept = kept
+        self.storeReleased = storeReleased
+        self.storeShared = storeShared
+        self.networkProcess = networkProcess
+        self.elapsedMilliseconds = elapsedMilliseconds
+        self.problem = problem
+    }
+}
+
+/// Idle tier 3 and Unload Now, for engines that can let go of a session's store. Its own protocol, like
+/// `SessionIdleUnloading`: for an engine without it, tier 3 only logs.
+public protocol SessionStoreReleasing: SessionIdleUnloading {
+    /// Releases the session's pages as `releaseViewsWhenIdle` does if any are still loaded, writes its persistent cookies, then
+    /// forgets the session and lets go of its data store object: no cookie is exported or imported, so what comes back is what
+    /// the store keeps on disk. A store object another session of the engine uses stays open for it. With no session of any
+    /// engine in the process loaded (no page, no released tabs), the shared network process is ended where the engine can end
+    /// it. The session id is unknown afterward; a later call makes a new session on the same storage and reopens the released
+    /// tabs in it with `restoreReleasedTabs`.
+    ///
+    /// `stillIdle` is asked as `releaseViewsWhenIdle` asks it, and once more right before the store goes, with nothing awaited
+    /// between that check and the release: false before any page was released answers nil; false after the pages went keeps
+    /// the store (`storeReleased` false). A tab that must stay loaded keeps the store too. Refused (`invalidRequest`) while
+    /// the person has the session revealed.
+    func releaseStoreWhenIdle(_ session: SessionID, stillIdle: @escaping @Sendable () -> Bool) async throws(EngineError) -> StoreRelease?
+}

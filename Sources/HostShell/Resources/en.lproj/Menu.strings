@@ -66,6 +66,16 @@
 "menu.turnOffReadOnly" = "Turn Off Read-Only";
 /* Tooltip of Turn Off Read-Only. POST, PUT, PATCH and DELETE are web request methods; keep them as they are. */
 "menu.turnOffReadOnly.toolTip" = "Let this session's pages write again (POST, PUT, PATCH, DELETE). Only you can turn read-only off.";
+/* Item that opens a submenu of how long to keep a session whose Claude session ended. */
+"menu.keep" = "Keep";
+/* VoiceOver help of the Keep item: the session stays open longer than the usual keep time; the row shows when it ends. */
+"menu.keep.help" = "Keep this session open longer than usual. The row shows when it ends.";
+/* Keep submenu item: keep the session open one more day. */
+"menu.keep.day" = "For a Day";
+/* Keep submenu item: keep the session open one more week. */
+"menu.keep.week" = "For a Week";
+/* Keep submenu item: keep the session open one more month (30 days). */
+"menu.keep.month" = "For a Month";
 /* Check-mark item: new sessions in this project folder keep no saved logins. */
 "menu.savedLogins.folder" = "Don't Save Logins for This Folder";
 /* Check-mark item: new sessions on this named profile keep no saved logins. */
@@ -82,6 +92,12 @@
 "menu.endSession" = "End Session";
 /* Tooltip of End Session. */
 "menu.endSession.toolTip" = "Close this session's browser and forget its tabs. The agent's next call is told you ended it. A profile's saved logins stay.";
+/* Item that unloads the session's pages and closes its browser to free memory, keeping its tabs and logins for the agent's next call. */
+"menu.unloadNow" = "Unload Now";
+/* Tooltip of Unload Now while it can be chosen. */
+"menu.unloadNow.toolTip" = "Free this session's memory now: its pages close and its browser lets go of them. The agent's next call reopens the same tabs. Saved logins stay; logins kept only for the browser session are lost.";
+/* Tooltip of Unload Now while it is dimmed because the session is busy or shown. */
+"menu.unloadNow.busyToolTip" = "Available when the agent is not working in this session, nothing waits for you, and you are not viewing or holding its page.";
 /* VoiceOver label of a session's identity line. %1$@ is the session's whole title, %2$@ its folder, short id and profile. */
 "menu.identity.accessibility" = "%1$@, %2$@";
 

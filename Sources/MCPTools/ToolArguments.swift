@@ -22,6 +22,12 @@ struct ToolArguments {
         return flag
     }
 
+    func wholeNumber(_ name: String) throws(EngineError) -> Int? {
+        guard let value = values[name], value != .null else { return nil }
+        guard let count = value.intValue else { throw .invalidRequest("\(name) must be a whole number") }
+        return count
+    }
+
     func milliseconds(_ name: String) throws(EngineError) -> Int? {
         guard let value = values[name], value != .null else { return nil }
         guard let count = value.intValue, count >= 0 else { throw .invalidRequest("\(name) must be a whole number of milliseconds") }
