@@ -92,6 +92,8 @@ public enum PasskeyOutcome: String, Sendable, Equatable {
     case noSession = "no-session"
     /// The page gave up, or the question ended with the session.
     case canceled
+    /// The Mac was locked when the key was to be made or used (ofs-ub8): the store works only while it is unlocked.
+    case locked
     /// The key store failed after the person approved.
     case failed
 }
@@ -152,6 +154,10 @@ public struct PasskeyAssertion: Equatable, Sendable {
 /// - **Sign count** starts at 0 and the store advances it by one per signature.
 /// - **Choice.** A sign-in with several matching passkeys uses the most recently used one.
 /// - **A security key** (`authenticatorAttachment` `cross-platform`) is refused with `NotAllowedError`: there is none.
+/// - **A locked Mac** (ofs-ub8): a store that refuses because the Mac is locked (`PasskeyStoreError.locked`) gives the page
+///   `NotAllowedError` with `lockedMessage`, the observer `locked`, and the log the store's line ("the Mac is locked;
+///   Offstage's passkeys sign only while it is unlocked"). Any other store failure is logged with its reason, which
+///   names no site and no key material, and after approval the observer hears `failed`.
 public struct PasskeyAuthenticator: Sendable {
     /// COSE ES256: ECDSA over P-256 with SHA-256.
     public static let es256 = -7
@@ -161,19 +167,26 @@ public struct PasskeyAuthenticator: Sendable {
     /// as browsers bound it.
     public static let defaultTimeout: Duration = .seconds(300)
     public static let timeoutRange: ClosedRange<Duration> = .seconds(15) ... .seconds(600)
+    /// What the page's `NotAllowedError` says when the store refused because the Mac is locked.
+    public static let lockedMessage = "The Mac is locked; Offstage's passkeys sign only while it is unlocked."
 
     public let store: any PasskeyKeyStore
     public let approval: any PasskeyApproving
     private let suffixList: PublicSuffixList
+    private let log: @Sendable (String) -> Void
 
-    public init(store: any PasskeyKeyStore, approval: any PasskeyApproving) {
-        self.init(store: store, approval: approval, suffixList: .bundled)
+    /// `log` gets one line when a store call refuses or fails (the app's credentials log), naming the kind of request and
+    /// the reason, never the site.
+    public init(store: any PasskeyKeyStore, approval: any PasskeyApproving, log: @escaping @Sendable (String) -> Void = { _ in }) {
+        self.init(store: store, approval: approval, suffixList: .bundled, log: log)
     }
 
-    init(store: any PasskeyKeyStore, approval: any PasskeyApproving, suffixList: PublicSuffixList) {
+    init(store: any PasskeyKeyStore, approval: any PasskeyApproving, suffixList: PublicSuffixList,
+         log: @escaping @Sendable (String) -> Void = { _ in }) {
         self.store = store
         self.approval = approval
         self.suffixList = suffixList
+        self.log = log
     }
 
     // MARK: Create
@@ -195,11 +208,7 @@ public struct PasskeyAuthenticator: Sendable {
             observer?(.finished(.create, relyingPartyID: relyingPartyID, .created))
             return registration
         } catch {
-            if case .aborted = error {
-                observer?(.finished(.create, relyingPartyID: relyingPartyID, .canceled))
-            } else {
-                observer?(.finished(.create, relyingPartyID: relyingPartyID, .failed))
-            }
+            observer?(.finished(.create, relyingPartyID: relyingPartyID, Self.outcome(after: error)))
             throw error
         }
     }
@@ -207,11 +216,11 @@ public struct PasskeyAuthenticator: Sendable {
     private func createApproved(_ options: PasskeyCreationOptions, relyingPartyID: String,
                                 caller: PasskeyCaller) async throws(PasskeyError) -> PasskeyRegistration {
         // After the approval, as an authenticator asks for consent before it reveals that it holds an excluded credential.
-        let existing = try await storeCall { () async throws(PasskeyStoreError) in try await store.credentials(relyingPartyID: relyingPartyID) }
+        let existing = try await storeCall(.create) { () async throws(PasskeyStoreError) in try await store.credentials(relyingPartyID: relyingPartyID) }
         if existing.contains(where: { options.excludedCredentials.contains($0.credentialID) }) {
             throw .invalidState("A passkey this request excludes is already registered for \(relyingPartyID).")
         }
-        let record = try await storeCall { () async throws(PasskeyStoreError) in
+        let record = try await storeCall(.create) { () async throws(PasskeyStoreError) in
             try await store.createCredential(relyingPartyID: relyingPartyID, account: options.account)
         }
         guard let publicKey = try? P256.Signing.PublicKey(x963Representation: record.publicKey) else {
@@ -237,7 +246,7 @@ public struct PasskeyAuthenticator: Sendable {
     public func authenticate(_ options: PasskeyRequestOptions, caller: PasskeyCaller,
                              observer: PasskeyObserver? = nil) async throws(PasskeyError) -> PasskeyAssertion {
         let relyingPartyID = try RelyingPartyID.resolve(options.relyingPartyID, for: caller.origin, suffixList: suffixList)
-        let stored = try await storeCall { () async throws(PasskeyStoreError) in try await store.credentials(relyingPartyID: relyingPartyID) }
+        let stored = try await storeCall(.signIn) { () async throws(PasskeyStoreError) in try await store.credentials(relyingPartyID: relyingPartyID) }
         let candidates = options.allowedCredentials.isEmpty ? stored : stored.filter { options.allowedCredentials.contains($0.credentialID) }
         guard let record = candidates.first else {
             observer?(.finished(.signIn, relyingPartyID: relyingPartyID, .noPasskey))
@@ -250,11 +259,7 @@ public struct PasskeyAuthenticator: Sendable {
             observer?(.finished(.signIn, relyingPartyID: relyingPartyID, .signedIn))
             return assertion
         } catch {
-            if case .aborted = error {
-                observer?(.finished(.signIn, relyingPartyID: relyingPartyID, .canceled))
-            } else {
-                observer?(.finished(.signIn, relyingPartyID: relyingPartyID, .failed))
-            }
+            observer?(.finished(.signIn, relyingPartyID: relyingPartyID, Self.outcome(after: error)))
             throw error
         }
     }
@@ -264,7 +269,7 @@ public struct PasskeyAuthenticator: Sendable {
         let clientDataJSON = clientData(type: "webauthn.get", challenge: options.challenge, caller: caller)
         let clientDataHash = Data(SHA256.hash(data: clientDataJSON))
         let flags = Self.getFlags
-        let signature = try await storeCall { () async throws(PasskeyStoreError) in
+        let signature = try await storeCall(.signIn) { () async throws(PasskeyStoreError) in
             try await store.sign(credentialID: record.credentialID, relyingPartyID: relyingPartyID) { count in
                 Self.authenticatorData(relyingPartyID: relyingPartyID, flags: flags, signCount: count) + clientDataHash
             }
@@ -364,13 +369,32 @@ public struct PasskeyAuthenticator: Sendable {
         throw .notAllowed("The passkey request was not approved.")
     }
 
-    private func storeCall<Value>(_ body: () async throws(PasskeyStoreError) -> Value) async throws(PasskeyError) -> Value {
+    /// What a request that failed after the person's approval came to: the page's abort, the Mac's lock, or a failure.
+    static func outcome(after error: PasskeyError) -> PasskeyOutcome {
+        switch error {
+        case .aborted: .canceled
+        case .notAllowed(lockedMessage): .locked
+        default: .failed
+        }
+    }
+
+    /// A store call, its failure as the page's error; each failure is logged by `kind`, with the store's reason.
+    private func storeCall<Value>(_ kind: PasskeyProgress.Kind,
+                                  _ body: () async throws(PasskeyStoreError) -> Value) async throws(PasskeyError) -> Value {
         do {
             return try await body()
         } catch {
+            let request = kind == .create ? "a creation" : "a sign-in"
             switch error {
-            case .unknownCredential: throw .notAllowed("The passkey is no longer stored.")
-            case .unavailable(let reason): throw .notAllowed("The passkey store is unavailable: \(reason).")
+            case .locked:
+                log("passkey: \(request) was refused: \(error)")
+                throw .notAllowed(Self.lockedMessage)
+            case .unknownCredential:
+                log("passkey: \(request) could not be completed: \(error)")
+                throw .notAllowed("The passkey is no longer stored.")
+            case .unavailable(let reason):
+                log("passkey: \(request) could not be completed: \(reason)")
+                throw .notAllowed("The passkey store is unavailable: \(reason).")
             }
         }
     }

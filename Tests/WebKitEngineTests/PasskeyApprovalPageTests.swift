@@ -17,6 +17,11 @@ private final class PasskeyPauseSwitch: Sendable {
     func set(_ on: Bool) { paused.withLock { $0 = on } }
 }
 
+/// Never locked: the session's own lock state is not read, since the Mac may be locked while tests run.
+private struct Unlocked: ScreenLockChecking {
+    func isScreenLocked() -> Bool { false }
+}
+
 /// Agent-owned passkeys with the persistent store and the person's approval (ofs-0y0.19), in hidden product tabs fenced to
 /// loopback: the vault over in-memory items and software keys (no test touches the Keychain or the Secure Enclave), the
 /// app's `PersonApprovals` behind `PasskeyPersonApproval`, answered here as the menu would. A page registers and signs in
@@ -109,7 +114,7 @@ struct PasskeyApprovalPageTests {
         let server = try await FixtureServer.start()
         FixtureServer.inlinePages.withLock { $0[PasskeyShimTests.mainPage] = PasskeyShimTests.mainHTML }
         do {
-            let vault = PasskeyVault(items: items, keys: PasskeyKeys.software)
+            let vault = PasskeyVault(items: items, keys: PasskeyKeys.software, screenLock: Unlocked())
             let engine = WebKitEngine()
             engine.passkeys = { _, _ in
                 PasskeyAuthenticator(store: vault.store(scope: Self.scope),

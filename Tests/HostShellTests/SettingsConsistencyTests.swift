@@ -64,7 +64,8 @@ struct SettingsPaneGroupTests {
         #expect(!pane.toolsTable.isDescendant(of: pane.foldersGroup.box))
         #expect(pane.foldersGroup.rows[0].noteLabel?.stringValue == ProfilesSettingsPane.foldersNote)
         #expect(pane.toolsGroup.rows[0].noteLabel?.stringValue == ProfilesSettingsPane.toolsNote)
-        #expect(pane.view.subviews.first === pane.foldersGroup.view)
+        // The Moved Folders holder sits above, hidden while no offer of a moved folder's saved logins waits (ofs-507).
+        #expect(pane.offersContainer.isHidden && pane.view.subviews.first { !$0.isHidden } === pane.foldersGroup.view)
     }
 
     @Test("Profiles: each group's gray line sits directly under its table and buttons; the notice and problems follow it")

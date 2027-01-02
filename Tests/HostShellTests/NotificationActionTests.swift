@@ -5,8 +5,8 @@ import UserNotifications
 
 @testable import HostShell
 
-private func question(_ number: Int, kind: PersonWait.Kind = .loginApproval, session: String = "claude-a", itemTitle: String? = "Ubiquiti",
-                      site: String? = "account.ui.com", topSite: String? = nil) -> PersonWait {
+private func question(_ number: Int, kind: PersonWait.Kind = .loginApproval, session: String = "claude-a", itemTitle: String? = "Router",
+                      site: String? = "site.example", topSite: String? = nil) -> PersonWait {
     PersonWait(id: "offstage.approval.\(number)", claudeSessionID: session, sessionTitle: "Wi-Fi check", kind: kind,
                itemTitle: itemTitle, site: site, topSite: topSite, approvalID: kind == .handoff ? nil : number)
 }
@@ -45,7 +45,7 @@ private final class ShellStandIn {
 struct ApprovalNotificationContentTests {
     @Test("a first fill names the login's title and the site's host; a passkey names the site")
     func bodiesNameWhatIsApproved() {
-        #expect(question(1).notification.body == "Use \u{201C}Ubiquiti\u{201D} on account.ui.com?")
+        #expect(question(1).notification.body == "Use \u{201C}Router\u{201D} on site.example?")
         #expect(question(2, kind: .passkeyCreation, itemTitle: nil, site: "localhost").notification.body == "Create a passkey for localhost?")
         #expect(question(3, kind: .passkeySignIn, itemTitle: nil, site: "localhost").notification.body
             == "Sign in to localhost with the agent's passkey?")
@@ -58,7 +58,7 @@ struct ApprovalNotificationContentTests {
             == "Sign in to bank.example inside news.example with the agent's passkey?")
         #expect(question(2, kind: .passkeyCreation, itemTitle: nil, site: "bank.example", topSite: "news.example").notification.body
             == "Create a passkey for bank.example inside news.example?")
-        #expect(question(3, topSite: "news.example").notification.body == "Use \u{201C}Ubiquiti\u{201D} on account.ui.com inside news.example?")
+        #expect(question(3, topSite: "news.example").notification.body == "Use \u{201C}Router\u{201D} on site.example inside news.example?")
         let messy = question(4, kind: .passkeySignIn, itemTitle: nil, site: "bank.example", topSite: "news\n\u{202E}.example").notification.body
         #expect(messy == "Sign in to bank.example inside news .example with the agent's passkey?", "\(messy)")
         let long = question(5, kind: .passkeyCreation, itemTitle: nil, site: "bank.example", topSite: String(repeating: "c", count: 200))
@@ -108,7 +108,8 @@ struct ApprovalNotificationContentTests {
         let categories = Dictionary(uniqueKeysWithValues: PersonNotificationCategory.all.map { ($0.identifier, $0) })
         #expect(Set(categories.keys) == ["offstage.wait.login_approval", "offstage.wait.passkey_creation", "offstage.wait.passkey_sign_in",
                                          "offstage.wait.approval", "offstage.wait.login_approval.framed",
-                                         "offstage.wait.passkey_creation.framed", "offstage.wait.passkey_sign_in.framed"])
+                                         "offstage.wait.passkey_creation.framed", "offstage.wait.passkey_sign_in.framed",
+                                         "offstage.wait.login_offer"])
         #expect(PersonNotificationCategory.all.count == categories.count, "a category is registered twice")
         for framed in categories.values where framed.identifier.hasSuffix(".framed") {
             #expect(framed.actions.map(\.title) == ["Show in Menu"], "\(framed.identifier) offers an answer")
@@ -120,7 +121,8 @@ struct ApprovalNotificationContentTests {
         #expect(categories["offstage.wait.passkey_creation"]?.actions.map(\.title) == ["Allow Once", "Deny", "Show in Menu"])
         #expect(categories["offstage.wait.passkey_sign_in"]?.actions.map(\.title) == ["Allow Once", "Allow for This Session", "Deny", "Show in Menu"])
         #expect(categories["offstage.wait.approval"]?.actions.map(\.title) == ["Show in Menu"], "a question it cannot name offers no answer")
-        for category in categories.values {
+        // An offer of a moved folder's saved logins has answers of its own (its suite checks them, ofs-507).
+        for category in categories.values where category.identifier != "offstage.wait.login_offer" {
             for action in category.actions {
                 // An answer never brings Offstage forward; only Show in Menu does, as a click does. An allow needs the Mac unlocked.
                 #expect(action.opensApp == (action.response == .showInMenu), "\(category.identifier) \(action.title)")
@@ -361,7 +363,7 @@ struct NotificationHighlightTests {
         let creation = SessionApprovalRow(id: 4, prompt: "Create?", choices: [.allowOnce, .deny])
         let signIn = SessionApprovalRow(id: 5, prompt: "Sign in?", choices: [.allowOnce, .allowForSession, .deny])
         let items = SessionMenuItems.approvalItems(for: login, answer: { _, _ in })
-        #expect(items.map(\.identifier?.rawValue) == [nil, "offstage.approval.3.allow_for_session", "offstage.approval.3.deny"])
+        #expect(items.map(\.identifier?.rawValue) == [nil, nil, "offstage.approval.3.allow_for_session", "offstage.approval.3.deny"])
         let rows = [row(session: "claude-a", approvals: [login, creation]), row(session: "claude-b", approvals: [signIn])]
         #expect(SessionMenuItems.highlightChoice(in: rows, approvalID: 3) == .allowForSession)
         #expect(SessionMenuItems.highlightChoice(in: rows, approvalID: 4) == .allowOnce)
@@ -510,6 +512,12 @@ struct SystemNotificationCategoryTests {
                         #expect(action.options == .authenticationRequired, "\(model.identifier) \(action.title): \(action.options.rawValue)")
                     case .showInMenu?:
                         #expect(action.options == .foreground, "\(model.identifier) Show in Menu: \(action.options.rawValue)")
+                    case .loginOffer(.carryOver)?:
+                        #expect(action.options == .authenticationRequired, "\(model.identifier) Carry Over: \(action.options.rawValue)")
+                    case .loginOffer(.notNow)?:
+                        #expect(action.options.isEmpty, "\(model.identifier) Not Now: \(action.options.rawValue)")
+                    case .openSettings?:
+                        #expect(action.options == .foreground, "\(model.identifier) Open Settings: \(action.options.rawValue)")
                     case .click?, nil:
                         Issue.record("\(model.identifier) has an action Offstage does not name: \(action.identifier)")
                     }

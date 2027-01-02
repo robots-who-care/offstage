@@ -74,7 +74,7 @@ public struct StepsToolHandler: ToolHandling {
         do {
             // While every session is paused (ofs-ml8.13) the call is refused whole, before its plan is read.
             if handler.pause?.refuses(call) == true { throw SessionRefusal(message: SessionPause.refusal) }
-            if handler.reveals?.refuses(call) == true { throw SessionRefusal(message: SessionReveals.refusal) }
+            if await handler.reveals?.refusesAfterLease(call) == true { throw SessionRefusal(message: SessionReveals.refusal) }
             // The gate admits the steps call here and then each step, as a call alone, so a session refused while the call
             // runs starts no further step. Admitting one request several times is harmless: `admit` only checks
             // (`SessionCallGate`), and notices are taken once, by the reply they land in.

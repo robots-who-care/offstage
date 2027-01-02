@@ -22,9 +22,17 @@ import OffstageEngine
 /// their start), the engine makes the tab live in place and reads it again when going live on demand is on (ofs-57v.15),
 /// and the session's notices say so. Otherwise, or when the switch could not be made, the reply's last detail says so
 /// (`RenderingWaitReply`, ofs-od0): what the page adds after them is not in the read.
+///
+/// Before it reads, the tool waits for the page's data requests to finish (ofs-78w, `dataRequestsWait`): no request open by
+/// WebKit's count or the page's own fetch and XMLHttpRequest count for 500 ms, requests older than 4 s left out, capped at
+/// 5 s. A page already quiet is read at once. The reply says when the read waited, and when the cap came first
+/// (`dataRequestsLine`); a read on a document known to poll does not wait. The wait and the read together stay within
+/// `defaultTimeout`.
 public struct ReadTool: ToolRunning {
-    /// How long a read may take when the call gives no `timeoutMs`.
+    /// How long a read may take when the call gives no `timeoutMs`: the network-quiet wait before it included.
     public static let defaultTimeout: Duration = .seconds(15)
+    /// The wait for the page's data requests before the read (ofs-78w).
+    public static let dataRequestsWait = NetworkQuietRequest.standard
 
     private let engine: any BrowserEngine
     private let tabs: any TabResolving
@@ -38,25 +46,30 @@ public struct ReadTool: ToolRunning {
         let arguments = ToolArguments(call.arguments)
         let mode = try Self.mode(from: arguments)
         let tab = try await tabs.resolveTab(for: call.caller, requested: arguments.string("tab"))
+        let started = ContinuousClock.now
+        // The page's data requests first (ofs-78w); an engine error here leaves the read to say what it finds.
+        let quiet = try? await engine.waitForNetworkQuiet(in: tab.tab, Self.dataRequestsWait)
+        let waitLine = Self.dataRequestsLine(quiet)
+        let timeout = max(Self.defaultTimeout - started.duration(to: .now), .seconds(1))
         let reply: ToolReply
         do throws(EngineError) {
             switch mode {
             case .snapshot:
-                let content = try await engine.read(tab.tab, as: .snapshot, timeout: Self.defaultTimeout)
+                let content = try await engine.read(tab.tab, as: .snapshot, timeout: timeout)
                 guard let snapshot = content.snapshot else { throw EngineError.capabilityUnavailable("this engine returned no snapshot") }
                 reply = SnapshotReply.make(content, snapshot: snapshot).readAgain(content.readAgainAfterNavigation)
-                    .withRenderingWait(content.renderingWait)
+                    .waitedFor(waitLine).withRenderingWait(content.renderingWait)
             case .markdown:
-                let content = try await engine.read(tab.tab, as: .markdown, timeout: Self.defaultTimeout)
+                let content = try await engine.read(tab.tab, as: .markdown, timeout: timeout)
                 var markdown = ToolReply.content(Self.sentence(for: content.body, as: "markdown"), url: content.url?.absoluteString,
                                                  title: content.title, body: content.body)
                 if !content.body.isEmpty { markdown.details = [Self.linkTargetsLine] }
-                reply = markdown.readAgain(content.readAgainAfterNavigation).withRenderingWait(content.renderingWait)
+                reply = markdown.readAgain(content.readAgainAfterNavigation).waitedFor(waitLine).withRenderingWait(content.renderingWait)
             case .text:
-                let content = try await engine.read(tab.tab, as: .text, timeout: Self.defaultTimeout)
+                let content = try await engine.read(tab.tab, as: .text, timeout: timeout)
                 reply = ToolReply.content(Self.sentence(for: content.body), url: content.url?.absoluteString,
                                           title: content.title, body: content.body).readAgain(content.readAgainAfterNavigation)
-                    .withRenderingWait(content.renderingWait)
+                    .waitedFor(waitLine).withRenderingWait(content.renderingWait)
             }
         } catch {
             reply = .failure(EngineToolCall.message(for: error))
@@ -88,9 +101,40 @@ public struct ReadTool: ToolRunning {
     /// The line every mode's reply puts first among its details when the engine read the page a second time, because the
     /// page loaded another document during the first read (`PageContent.readAgainAfterNavigation`, ofs-5uz.4).
     public static let readAgainLine = "retried: the page loaded another document during the read, so it was read again in the new one"
+
+    /// What the wait before the read found (ofs-78w), in Offstage's words (times, counts and request kinds only): nil when it
+    /// did not wait (the page was quiet, or its requests were set aside because it polls), or ended on a dialog or a closed
+    /// tab, which the read itself reports.
+    static func dataRequestsLine(_ outcome: NetworkQuietOutcome?) -> String? {
+        guard let outcome, outcome.polling != .setAside else { return nil }
+        switch outcome.end {
+        case .quiet:
+            guard outcome.waited else { return nil }
+            return "waited \(SettleAfterAction.time(outcome.elapsed)) for the page's data requests to finish, then read it"
+                + (SettleAfterAction.leftOutPart(outcome).map { "; \($0)" } ?? "")
+        case .cap:
+            let cap = SettleAfterAction.time(outcome.request.cap)
+            if outcome.polling == .found {
+                return "read as it stood: the page kept sending requests for \(cap) (it polls), so later reads and actions on this page "
+                    + "do not wait for its requests"
+            }
+            return "read as it stood: " + SettleAfterAction.dataRequestsStillOpen(outcome, after: cap)
+                + ". If something is missing, wait with loaded, then read again."
+        case .heldDialog, .tabClosed:
+            return nil
+        }
+    }
 }
 
 private extension ToolReply {
+    /// The reply with the network-quiet line (`ReadTool.dataRequestsLine`) after its other details, when there is one.
+    func waitedFor(_ line: String?) -> ToolReply {
+        guard let line else { return self }
+        var reply = self
+        reply.details.append(line)
+        return reply
+    }
+
     /// The reply with `ReadTool.readAgainLine` first among its details when `readAgain` is true.
     func readAgain(_ readAgain: Bool) -> ToolReply {
         guard readAgain else { return self }

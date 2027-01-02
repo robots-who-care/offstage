@@ -26,8 +26,23 @@ struct PasskeyVaultTests {
         func advance(_ by: TimeInterval) { seconds.withLock { $0 += by } }
     }
 
-    static func vault(_ items: InMemoryPasskeyItems, clock: Clock = Clock()) -> PasskeyVault {
-        PasskeyVault(items: items, keys: PasskeyKeys.software, now: { clock.now })
+    /// A lock state the test sets, never the session's own: the Mac may be locked while tests run. Each answer in
+    /// `script` is given once, in order, before the steady `locked` value.
+    final class Lock: ScreenLockChecking, Sendable {
+        private let state: Mutex<(locked: Bool, script: [Bool], reads: Int)>
+        init(locked: Bool = false, script: [Bool] = []) { state = Mutex((locked, script, 0)) }
+        func isScreenLocked() -> Bool {
+            state.withLock { state in
+                state.reads += 1
+                return state.script.isEmpty ? state.locked : state.script.removeFirst()
+            }
+        }
+        func set(_ locked: Bool) { state.withLock { $0.locked = locked } }
+        var reads: Int { state.withLock { $0.reads } }
+    }
+
+    static func vault(_ items: InMemoryPasskeyItems, clock: Clock = Clock(), lock: Lock = Lock()) -> PasskeyVault {
+        PasskeyVault(items: items, keys: PasskeyKeys.software, screenLock: lock, now: { clock.now })
     }
 
     /// Every byte string a stored key could show up as, for scans: the raw scalar, its base64 and base64url.
@@ -158,6 +173,78 @@ struct PasskeyVaultTests {
             try await store.createCredential(relyingPartyID: "example.com", account: Self.account())
         }
         #expect(try await store.credentials(relyingPartyID: "example.com") == [first])
+    }
+
+    // MARK: A locked Mac (ofs-ub8)
+
+    @Test("while the Mac is locked a create and a signature are locked before any item or key is touched; listing still works; unlocked, it signs")
+    func lockedRefusesBeforeTouching() async throws {
+        let items = InMemoryPasskeyItems()
+        let lock = Lock()
+        let vault = Self.vault(items, lock: lock)
+        let store = vault.store(scope: Self.work)
+        let record = try await store.createCredential(relyingPartyID: "example.com", account: Self.account())
+        let before = items.items
+
+        lock.set(true)
+        await #expect(throws: PasskeyStoreError.locked) {
+            try await store.createCredential(relyingPartyID: "example.com", account: Self.account(2))
+        }
+        await #expect(throws: PasskeyStoreError.locked) {
+            try await store.sign(credentialID: record.credentialID, relyingPartyID: "example.com") { _ in Data([1]) }
+        }
+        #expect(items.secretReads == 0, "no key read while locked")
+        #expect(items.items == before, "nothing added or written while locked")
+        #expect(try await store.credentials(relyingPartyID: "example.com") == [record], "listing reads no key, so it works while locked")
+        #expect(try vault.sites().count == 1)
+
+        lock.set(false)
+        let signature = try await store.sign(credentialID: record.credentialID, relyingPartyID: "example.com") { _ in Data([1]) }
+        #expect(signature.signCount == 1)
+    }
+
+    @Test("a key step that fails while the check says locked is locked, whatever the store answered; unlocked, the failure stands")
+    func failureWhileLockedIsLocked() async throws {
+        let items = InMemoryPasskeyItems()
+        let store = Self.vault(items).store(scope: Self.work)
+        let record = try await store.createCredential(relyingPartyID: "example.com", account: Self.account())
+        items.setFailure(.unavailable("the Keychain could not read a passkey's key: -25293"), for: .secret)
+        // Unlocked when the step starts, locked by the time it failed: the lock is why.
+        let lockedDuring = Self.vault(items, lock: Lock(script: [false, true])).store(scope: Self.work)
+        await #expect(throws: PasskeyStoreError.locked) {
+            try await lockedDuring.sign(credentialID: record.credentialID, relyingPartyID: "example.com") { _ in Data() }
+        }
+        await #expect(throws: PasskeyStoreError.unavailable("the Keychain could not read a passkey's key: -25293")) {
+            try await store.sign(credentialID: record.credentialID, relyingPartyID: "example.com") { _ in Data() }
+        }
+        items.setFailure(nil, for: .secret)
+        await #expect(throws: PasskeyStoreError.unknownCredential, "an unknown passkey is not blamed on the lock") {
+            try await Self.vault(items, lock: Lock(script: [false, true])).store(scope: Self.work)
+                .sign(credentialID: Data([9]), relyingPartyID: "example.com") { _ in Data() }
+        }
+    }
+
+    @Test("the authenticator over a locked vault: NotAllowedError naming the lock, the observer hears locked, the log has the lock line")
+    func authenticatorWhileLocked() async throws {
+        let items = InMemoryPasskeyItems()
+        let lock = Lock()
+        let lines = Mutex<[String]>([])
+        let heard = Mutex<[PasskeyProgress]>([])
+        let authenticator = PasskeyAuthenticator(store: Self.vault(items, lock: lock).store(scope: Self.work), approval: AutomaticPasskeyApproval(),
+                                                 log: { line in lines.withLock { $0.append(line) } })
+        let caller = PasskeyCaller(origin: Self.origin)
+        _ = try await authenticator.register(PasskeyAuthenticatorTests.creation(), caller: caller)
+        lock.set(true)
+        await #expect(throws: PasskeyError.notAllowed("The Mac is locked; Offstage's passkeys sign only while it is unlocked.")) {
+            try await authenticator.authenticate(PasskeyAuthenticatorTests.request(), caller: caller) { step in heard.withLock { $0.append(step) } }
+        }
+        #expect(heard.withLock { $0 }.last == .finished(.signIn, relyingPartyID: "example.com", .locked))
+        #expect(lines.withLock { $0 } == ["passkey: a sign-in was refused: the Mac is locked; Offstage's passkeys sign only while it is unlocked"])
+        await #expect(throws: PasskeyError.notAllowed(PasskeyAuthenticator.lockedMessage)) {
+            try await authenticator.register(PasskeyAuthenticatorTests.creation(), caller: caller)
+        }
+        #expect(lines.withLock { $0 }.allSatisfy { !$0.contains("example.com") }, "the log names no site")
+        #expect(items.secretReads == 0)
     }
 
     // MARK: Removal
@@ -304,7 +391,29 @@ struct PasskeyVaultTests {
         if case .unavailable(let reason)? = error {
             #expect(!reason.contains("AQI") && !reason.contains("0102"), "\(reason)")
         }
-        #expect(PasskeyKeys.reason(NSError(domain: NSOSStatusErrorDomain, code: Int(errSecInteractionNotAllowed))).contains("locked"))
+    }
+
+    @Test("a key refused while the Mac is locked is locked: errSecInteractionNotAllowed as the Secure Enclave answers it, under another error, or in CryptoKit's wrapping (ofs-ub8)")
+    func keyLockRefusal() {
+        let interaction = Int(errSecInteractionNotAllowed)
+        // As the Secure Enclave answered a key made while this Mac's screen was locked (macOS 27).
+        let enclave = NSError(domain: NSOSStatusErrorDomain, code: interaction,
+                              userInfo: [NSDebugDescriptionErrorKey: "unable to generate key", "AKSError": -536_870_174])
+        let wrapped = NSError(domain: "CryptoTokenKit", code: -9, userInfo: [NSUnderlyingErrorKey: enclave])
+        for error in [enclave as any Error, wrapped, CryptoKitError.underlyingCoreCryptoError(error: errSecInteractionNotAllowed)] {
+            #expect(PasskeyKeys.isLockRefusal(error), "\(error)")
+            #expect(PasskeyKeys.failure(error, "the Secure Enclave key could not sign") == .locked)
+        }
+        for error in [NSError(domain: NSOSStatusErrorDomain, code: Int(errSecItemNotFound)) as any Error, NSError(domain: "CryptoTokenKit", code: -3),
+                      CryptoKitError.incorrectKeySize, CryptoKitError.underlyingCoreCryptoError(error: -1)] {
+            #expect(!PasskeyKeys.isLockRefusal(error), "\(error)")
+            guard case .unavailable(let reason) = PasskeyKeys.failure(error, "the Secure Enclave key could not sign") else {
+                Issue.record("\(error) is not unavailable")
+                continue
+            }
+            #expect(reason.hasPrefix("the Secure Enclave key could not sign (") && !reason.contains("locked"), "\(reason)")
+        }
+        #expect(PasskeyStoreError.locked.description == "the Mac is locked; Offstage's passkeys sign only while it is unlocked")
     }
 
     // MARK: Through the authenticator
@@ -356,6 +465,19 @@ struct KeychainPasskeyQueryTests {
         #expect(secret[kSecReturnData as String] as? Bool == true)
         #expect(secret[kSecMatchLimit as String] as? String == kSecMatchLimitOne as String)
         #expect(secret[kSecReturnAttributes as String] == nil)
+    }
+
+    @Test("errSecInteractionNotAllowed from a request's add, key read or count write is locked; from the list it says the Keychain is locked (ofs-ub8)")
+    func interactionNotAllowed() {
+        #expect(KeychainPasskeyItems.requestFailure(errSecInteractionNotAllowed, "read a passkey's key") == .locked)
+        #expect(KeychainPasskeyItems.requestFailure(errSecInteractionNotAllowed, "add a passkey") == .locked)
+        guard case .unavailable(let listing) = KeychainPasskeyItems.failure(errSecInteractionNotAllowed, "list the passkeys"),
+              case .unavailable(let other) = KeychainPasskeyItems.requestFailure(errSecDuplicateItem, "add a passkey") else {
+            Issue.record("not unavailable")
+            return
+        }
+        #expect(listing.hasPrefix("the Keychain is locked, so Offstage could not list the passkeys without asking"))
+        #expect(other.hasPrefix("the Keychain could not add a passkey:") && other.hasSuffix("(\(errSecDuplicateItem))"))
     }
 
     @Test("an added item carries its label, metadata and secret where they belong, and is never synchronizable")

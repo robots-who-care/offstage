@@ -18,11 +18,13 @@ public struct ToolRouter: ToolRunning {
     /// The session registry is `tabs`: it finds tabs, names sessions and resolves each caller's profile policy. `approvals`
     /// asks the person before a login's first fill in each Claude session (ofs-ml8.8; the app's `PersonApprovals`); without
     /// it the credential tools fill without asking. `redaction` is the set the response contract redacts with, which the
-    /// requests tool's address filter applies before it matches, so it never finds a value the reply hides.
+    /// requests tool's address filter applies before it matches, so it never finds a value the reply hides. `handoffs` are the
+    /// app's handoffs to the person (ofs-ml8.6): with them `request_human` runs; without, it is not implemented.
     public static func standard(engine: any BrowserEngine, tabs: any TabManaging & SessionNaming & ProfilePolicyResolving,
                                 credentials: (any CredentialProvider)? = nil, approvals: (any PersonApproving)? = nil,
                                 redaction: RedactionSet = .shared,
-                                extraUploadRoots: @escaping @Sendable (SessionID) -> [String] = { _ in [] }) -> ToolRouter {
+                                extraUploadRoots: @escaping @Sendable (SessionID) -> [String] = { _ in [] },
+                                handoffs: HumanHandoffs? = nil) -> ToolRouter {
         // One secret fill at a time per session, across sign_in, fill_totp and the fill tool's secret fields (ofs-5uz.12).
         let secretFills = SecretFillGate()
         var runners: [V1Tool: any ToolRunning] = [
@@ -42,6 +44,7 @@ public struct ToolRouter: ToolRunning {
             .fetch: FetchTool(engine: engine, tabs: tabs),
             .requests: RequestsTool(engine: engine, tabs: tabs, redaction: redaction),
         ]
+        if let handoffs { runners[.requestHuman] = RequestHumanTool(tabs: tabs, handoffs: handoffs) }
         if let credentials {
             runners[.signIn] = SignInTool(engine: engine, tabs: tabs, provider: credentials, approvals: approvals, gate: secretFills)
             runners[.fillTotp] = TotpTool(engine: engine, tabs: tabs, provider: credentials, approvals: approvals, gate: secretFills)

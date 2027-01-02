@@ -25,6 +25,7 @@ dialog-tool-prompt
 dialog-tool-submit
 dialog-tool-nothing-held
 settle-fetch-after-load
+settle-fetched-list
 settle-never-quiet
 settle-polling-page
 pause-all-sessions

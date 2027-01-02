@@ -17,9 +17,16 @@ import WebKitEngine
 /// - **Edit keys.** An Edit menu key the person pressed in the page and the page left unhandled (the window answers it,
 ///   `RevealRequest.performEdit`) goes to the engine for the shown session (`WebKitEngine.performRevealedEdit`, ofs-ml8.14),
 ///   which edits the page and lends the person's clipboard for a paste. Nothing but the window sends it.
-/// - **Hide.** Closing the window (its close button or ⌘W) gives the pages back to the parked session window, then unmarks
-///   the session, so agent calls work again on the same tab with its page state; the shell remembers the window's frame.
-///   `hide(_:)` does the same from code (the hand-back of ofs-ml8.4 will call it).
+/// - **Hide.** Closing the window (its close button, ⌘W, Hand Back or Couldn't Do It) gives the pages back to the parked
+///   session window; the window then says how it was closed, the session's handoff ends with that result (`Seams.handedBack`,
+///   `couldNotDoIt`: `AppHandoff`, ofs-ml8.6), and only then is the session unmarked, so agent calls work again on the same
+///   tab with its page state, and Couldn't Do It is never taken for the hand-back that the reveal's end makes. The shell
+///   remembers the window's frame. `hide(_:)` does the same from code, and finishes a close whose result is being handled
+///   (the hand-back's own hide).
+/// - **The handoff in the window** (ofs-ml8.6, ofs-ml8.4): the card of the session's pending handoff (`Seams.handoff`, kept
+///   current by the menu row), another of the session's tabs shown on the person's choice (`Seams.showTab`; a failure is
+///   logged and the window stays as it was), the held note from the reveal's lease (`Seams.heldPage`), and the window's
+///   focus for the held-page reminder (`Seams.focusChanged`).
 /// - **The page goes away.** When the engine ends a reveal itself (the tab closed, the session unloaded), the window is
 ///   taken down and the session unmarked; when that happens before the engine's reveal has returned, no window is shown.
 /// - **Only the person.** Nothing calls `show` but the status menu's row (`HostShell.setRevealHandler`): no tool, no host
@@ -50,6 +57,30 @@ final class AppReveal {
         var edit: @MainActor (_ session: SessionID, _ command: PersonEditingCommand) -> Void = { _, _ in }
         /// Runs `body` once after `delay`: it ends a "could not show" note. One timer at a time, only while a note shows.
         var after: @MainActor (_ delay: Duration, _ body: @escaping @MainActor () -> Void) -> Void = AppReveal.sleepThen
+        /// The person answered one of the session's questions in its window (ofs-0rs).
+        var answer: @MainActor (_ approvalID: Int, _ choice: SessionApprovalRow.Choice) -> Void = { _, _ in }
+        /// The person chose Turn Off Read-Only in the session's window (ofs-0rs).
+        var turnOffReadOnly: @MainActor (_ claudeSessionID: String) -> Void = { _ in }
+        /// The session's tabs for the window's Tabs list, a popup's opener included (ofs-0rs); empty lists the pages on the
+        /// stage.
+        var tabs: @MainActor (_ session: SessionID) -> [RevealTab] = { _ in [] }
+        /// The session's pending handoff as its window opens, for the handoff card (ofs-ml8.6); the menu row keeps it
+        /// current from then on. Nil when none waits.
+        var handoff: @MainActor (_ claudeSessionID: String) -> RevealHandoff? = { _ in nil }
+        /// The person closed the window any way but Couldn't Do It (`AppHandoff.handBack`): after the pages went back and
+        /// before the session is unmarked.
+        var handedBack: @MainActor (_ claudeSessionID: String) -> Void = { _ in }
+        /// The person chose Couldn't Do It (`AppHandoff.couldntDoIt`), at the same point; nil leaves the button out.
+        var couldNotDoIt: (@MainActor (_ claudeSessionID: String) -> Void)?
+        /// Shows another of the session's tabs in the window on the person's choice (`AppHandoff.showTab`); nil leaves the
+        /// tabs outside the window dimmed.
+        var showTab: (@MainActor (_ claudeSessionID: String, _ tab: TabID) async throws(EngineError) -> Void)?
+        /// The human lease while the person holds the page (`AppHandoff.heldPage`), for the window's held note.
+        var heldPage: @MainActor (_ claudeSessionID: String) -> HeldPage? = { _ in nil }
+        /// The window became key or stopped being key (`AppHandoff.windowFocusChanged`, the held-page reminder).
+        var focusChanged: @MainActor (_ claudeSessionID: String, _ isFocused: Bool) -> Void = { _, _ in }
+        /// The person closed the window, before its pages go back (`AppHandoff.personClosing`: the tab in front).
+        var closing: @MainActor (_ claudeSessionID: String) -> Void = { _ in }
     }
 
     /// How long the row says a reveal could not happen (ofs-2wl).
@@ -71,6 +102,9 @@ final class AppReveal {
     private var shown: [String: SessionID] = [:]
     /// Reveals asked for and not finished yet, so a second click while the engine works does not start another.
     private var starting: Set<String> = []
+    /// Sessions the person closed whose window has not said how yet: their pages went back, and they stay marked until it
+    /// does, so the handoff ends with the person's result before the reveal's end hands the page back.
+    private var closing: Set<String> = []
     /// What each session's row says about its reveal (ofs-2wl), with the number it was set under, so an older failure
     /// note's expiry does not end a newer one. A session's entry goes when its note does (a shown window, a new attempt, the
     /// expiry), so a session that ended leaves none behind once its last note expires.
@@ -113,6 +147,7 @@ final class AppReveal {
     /// Shows the session's current tab to the person, or brings its window forward when it is shown already. Only the
     /// status menu's row calls it.
     func show(_ claudeSessionID: String) async {
+        finishClose(claudeSessionID)
         if shown[claudeSessionID] != nil {
             if seams.bringForward(claudeSessionID) { return }
         }
@@ -159,11 +194,30 @@ final class AppReveal {
         }
         shown[claudeSessionID] = pages.session
         log("reveal: showing a session to the person", false)
-        seams.present(RevealRequest(
+        var request = RevealRequest(
             claudeSessionID: claudeSessionID, title: seams.title(claudeSessionID), content: pages.content,
             contentSize: pages.contentSize, address: pages.address,
             onClose: { [weak self] in self?.personClosed(claudeSessionID) },
-            performEdit: { [weak self] command in self?.edit(command, in: claudeSessionID) }))
+            performEdit: { [weak self] command in self?.edit(command, in: claudeSessionID) })
+        // The session window (ofs-0rs): its questions answered there, read-only turned off there, and the session's tabs.
+        let seams = seams
+        request.answer = { id, choice in seams.answer(id, choice) }
+        request.turnOffReadOnly = { seams.turnOffReadOnly(claudeSessionID) }
+        let session = pages.session
+        request.tabs = { seams.tabs(session) }
+        // The handoff (ofs-ml8.6, ofs-ml8.4): its card, how the person closed the window, another tab shown, the held note
+        // and the window's focus.
+        request.handoff = seams.handoff(claudeSessionID)
+        request.handedBack = { [weak self] in self?.personEnded(claudeSessionID, couldNotDoIt: false) }
+        if seams.couldNotDoIt != nil {
+            request.couldNotDoIt = { [weak self] in self?.personEnded(claudeSessionID, couldNotDoIt: true) }
+        }
+        if seams.showTab != nil {
+            request.showTab = { [weak self] tab in self?.showTab(TabID(tab), in: claudeSessionID) }
+        }
+        request.heldFacts = { seams.heldPage(claudeSessionID).map(RevealHeldFacts.init) }
+        request.focusChanged = { isFocused in seams.focusChanged(claudeSessionID, isFocused) }
+        seams.present(request)
         seams.refresh()
     }
 
@@ -171,6 +225,12 @@ final class AppReveal {
     /// work again. Returns false when the session was not shown.
     @discardableResult
     func hide(_ claudeSessionID: String) -> Bool {
+        // A close of the person's whose result is being handled (the hand-back's own hide): the pages went back and the
+        // window is down already; only the mark is left.
+        if closing.contains(claudeSessionID) {
+            finishClose(claudeSessionID)
+            return true
+        }
         guard shown[claudeSessionID] != nil else { return false }
         concealPages(claudeSessionID)
         seams.close(claudeSessionID)
@@ -184,11 +244,52 @@ final class AppReveal {
         seams.edit(session, command)
     }
 
-    /// The person closed the window: its pages are still in it, and go back first.
+    /// The person closed the window: its pages are still in it, and go back first. The session stays marked until the
+    /// window says how it was closed (`personEnded`), right after; should it not, the close finishes on the main actor's
+    /// next turn, so the agent is never kept out.
     private func personClosed(_ claudeSessionID: String) {
-        guard shown[claudeSessionID] != nil else { return }
+        guard let session = shown[claudeSessionID] else { return }
         log("reveal: the person hid the session", false)
-        concealPages(claudeSessionID)
+        // While the pages are still shown: the handoff notes the tab in front.
+        seams.closing(claudeSessionID)
+        shown[claudeSessionID] = nil
+        seams.conceal(session)
+        closing.insert(claudeSessionID)
+        Task { @MainActor [weak self] in self?.finishClose(claudeSessionID) }
+    }
+
+    /// How the person closed the window, which it says once the pages went back and it is down: the session's handoff ends
+    /// with that result while the session is still marked, so Couldn't Do It is not taken for the hand-back the reveal's
+    /// end makes and the page given back names the handoff. Then the session is unmarked (the hand-back's own hide may have
+    /// done it already). Nothing for a close that did not follow the person's (the engine's end, a hide from code).
+    private func personEnded(_ claudeSessionID: String, couldNotDoIt: Bool) {
+        guard closing.contains(claudeSessionID) else { return }
+        if couldNotDoIt, let end = seams.couldNotDoIt {
+            end(claudeSessionID)
+        } else {
+            seams.handedBack(claudeSessionID)
+        }
+        finishClose(claudeSessionID)
+    }
+
+    /// Unmarks a session the person closed, once: agent calls work again.
+    private func finishClose(_ claudeSessionID: String) {
+        guard closing.remove(claudeSessionID) != nil else { return }
+        reveals.set(false, claudeSession: claudeSessionID)
+        seams.refresh()
+    }
+
+    /// The person chose a tab outside the window: the app shows it, and a failure leaves the window as it was, logged.
+    private func showTab(_ tab: TabID, in claudeSessionID: String) {
+        guard let showTab = seams.showTab else { return }
+        let log = log
+        Task { @MainActor in
+            do throws(EngineError) {
+                try await showTab(claudeSessionID, tab)
+            } catch {
+                log("reveal: another of the session's tabs could not be shown: \(error.description)", true)
+            }
+        }
     }
 
     private func concealPages(_ claudeSessionID: String) {
@@ -251,6 +352,11 @@ extension AppReveal {
             edit: { session, command in
                 guard let edit = RevealedEdit(rawValue: command.rawValue) else { return }
                 engine.performRevealedEdit(edit, in: session)
+            },
+            tabs: { session in
+                engine.revealTabs(in: session).map { tab in
+                    RevealTab(id: tab.tab.rawValue, title: tab.title, url: tab.url, openedBy: tab.openedBy?.rawValue, viewID: tab.view)
+                }
             })
     }
 }

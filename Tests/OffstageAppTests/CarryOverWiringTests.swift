@@ -6,10 +6,11 @@ import Testing
 
 @testable import Offstage
 
-/// The app's side of the offers to carry a moved folder's saved logins over (ofs-bkw): the menu's rows (one profile's offer
-/// under its first session), the status rows with no path, and the dev hook that answers as the menu does.
+/// The app's side of the offers to carry a moved folder's saved logins over (ofs-bkw, ofs-507): the rows the offer's
+/// notification and Settings show (one per candidate, whatever sessions are attached), the notification's status with no
+/// path, and the dev hook that answers as Settings does.
 @MainActor
-@Suite("Carry-over wiring: the menu's offers and the dev hook (ofs-bkw)")
+@Suite("Carry-over wiring: the offers' rows, their notifications and the dev hook (ofs-bkw, ofs-507)")
 struct CarryOverWiringTests {
     nonisolated private static let newKey = "folder:/private/tmp/offstage-fixture/new/site"
     private static let first = SavedLoginsOffer.Candidate(
@@ -18,33 +19,36 @@ struct CarryOverWiringTests {
     private static let second = SavedLoginsOffer.Candidate(
         storeKey: "folder:/private/tmp/offstage-fixture/b/site", profile: "site~bbbbbbbbbbbb", folderName: "site",
         location: "/private/tmp/offstage-fixture/b/site", store: UUID())
-    private static let offer = SavedLoginsOffer(storeKey: newKey, profile: "site~0a1b2c3d4e5f", candidates: [first, second])
+    private static let offer = SavedLoginsOffer(storeKey: newKey, profile: "site~0a1b2c3d4e5f", candidates: [first, second],
+                                                location: "/private/tmp/offstage-fixture/new/site")
 
-    private func summary(_ id: String, offer: SavedLoginsOffer?, detached: Bool = false) -> HostSessionSummary {
-        HostSessionSummary(claudeSessionID: id, projectFolder: "site", profile: "site~0a1b2c3d4e5f", isDetached: detached,
-                           profileStoreKey: Self.newKey, savedLoginsOffer: offer)
-    }
-
-    @Test("a profile's offer is shown once, under its first session's row, one row per candidate; other sessions show none")
-    func rowsBySession() {
-        let rows = CarryOverWiring.rowsBySession([summary("claude-a", offer: Self.offer), summary("claude-b", offer: Self.offer),
-                                                  summary("claude-c", offer: nil)])
-        #expect(Array(rows.keys) == ["claude-a"])
-        #expect(rows["claude-a"]?.map(\.candidateProfile) == ["site~aaaaaaaaaaaa", "site~bbbbbbbbbbbb"])
-        #expect(rows["claude-a"]?.allSatisfy { $0.storeKey == Self.newKey && $0.folderName == "site" } == true)
-        #expect(rows["claude-a"]?.first?.location == Self.first.location, "the person's menu shows where the folder was")
+    @Test("every offer's candidates are rows, the offers in the order of their new folders, whatever sessions are attached")
+    func rows() {
+        let other = SavedLoginsOffer(storeKey: "folder:/private/tmp/offstage-fixture/another/app", profile: "app~0a0a0a0a0a0a",
+                                     candidates: [Self.first], location: nil)
+        let rows = CarryOverWiring.rows(of: [Self.offer, other])
+        #expect(rows.map(\.candidateProfile) == ["site~aaaaaaaaaaaa", "site~aaaaaaaaaaaa", "site~bbbbbbbbbbbb"])
+        #expect(rows.map(\.storeKey) == [other.storeKey, Self.newKey, Self.newKey], "ordered by the new folder's identity")
+        #expect(rows[1].location == Self.first.location, "the person sees where the folder was")
+        #expect(rows[1].newLocation == "/private/tmp/offstage-fixture/new/site", "and where it is now, which titles its row in Settings")
+        #expect(CarryOverWiring.rows(of: []).isEmpty)
         #expect(CarryOverWiring.offerChoice(.carryOver) == .carryOver && CarryOverWiring.offerChoice(.notNow) == .notNow)
     }
 
-    @Test("status --json's menu rows name the folder by its last component and its profile, never where it was")
-    func status() throws {
-        let rows = CarryOverWiring.rows(Self.offer)
-        let status = try #require(CarryOverWiring.status(of: rows))
-        #expect(status == [MenuLoginOfferStatus(folder: "site", profile: "site~aaaaaaaaaaaa", choices: ["Carry Over", "Not Now"]),
-                           MenuLoginOfferStatus(folder: "site", profile: "site~bbbbbbbbbbbb", choices: ["Carry Over", "Not Now"])])
+    @Test("each candidate is one notification; status reports it with the old folder's name and its reason, never where it was")
+    func notificationStatus() throws {
+        let waits = CarryOverWiring.rows(of: [Self.offer]).map(PersonWait.loginOffer)
+        #expect(waits.count == 2 && Set(waits.map(\.id)).count == 2 && waits.allSatisfy { $0.kind == .loginOffer })
+        let notifier = PersonWaitNotifier()
+        notifier.setOptedOutForTests(true)
+        notifier.update(waits, isMenuShowing: true)
+        let status = NotificationWiring.status(of: notifier.snapshot())
+        #expect(status.waits.map(\.kind) == ["login_offer", "login_offer"])
+        #expect(status.waits.map(\.state) == ["withheld_for_tests", "withheld_for_tests"], "withheld in a test run, not skipped for the open menu")
+        #expect(status.waits.allSatisfy { $0.title == "\u{201C}site\u{201D} moved" && $0.body == PersonWait.Kind.loginOffer.reason })
+        #expect(status.waits.allSatisfy { $0.actions == ["Carry Over", "Not Now", "Open Settings"] })
         let json = String(decoding: try JSONEncoder().encode(status), as: UTF8.self)
-        #expect(!json.contains("offstage-fixture"))
-        #expect(CarryOverWiring.status(of: []) == nil)
+        #expect(!json.contains("offstage-fixture") && !json.contains("/private/"), "\(json)")
     }
 
     @Test("the dev hook's argument: action, optional candidate, then the session id, which may hold a colon")
@@ -82,7 +86,7 @@ struct CarryOverWiringTests {
                 }))
     }
 
-    @Test("dev-login-offer lists, and answers as the menu does, the named candidate; names no path; refused without dev hooks")
+    @Test("dev-login-offer lists, and answers as Settings does, the named candidate; names no path; refused without dev hooks")
     func devHook() throws {
         let routed = Routed()
         let target = commands(offer: Self.offer, routed: routed)

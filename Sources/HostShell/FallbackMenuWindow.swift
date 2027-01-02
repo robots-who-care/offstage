@@ -4,12 +4,12 @@ import AppKit
 /// this small window shows the status menu's items, with a note on bringing the icon back.
 ///
 /// It is built from the live status menu: one control per item that has a `StatusMenuEntry`, in order. Text items
-/// ("No sessions", and the session rows while the app has set no reveal) are labels, with a session's subtitle and badge;
-/// an item with an action (Settings… and Quit Offstage, the items hidden behind the menu's icon row, and each session row
-/// once the app has set its reveal, ofs-ml8.3, dimmed while its session has no page) is a labeled button that sends the
-/// item's own action, with its key equivalent (⌘, and ⌘Q); an item with a submenu would be a pull-down button holding copies of the
-/// submenu's items (the status menu has none since ofs-ml8.19). The icon row itself, a view, gets no control of its own
-/// (ofs-ml8.29). `update(menu:)` follows the menu while the window is open. `shownEntries()` reads back what the
+/// (the section headers, the card's question and frame line, "No sessions") are labels, with their subtitle; an item with
+/// an action (an answer on the card, Pause Agents, and Settings… and Quit Offstage, the items hidden behind the menu's icon
+/// row) is a labeled button that sends the item's own action, with its key equivalent (⌘, and ⌘Q) and the item's
+/// VoiceOver label; an item with a submenu (a session's row, More Sessions, an offer, Recent Sessions, ofs-l9d) is a
+/// pull-down button holding copies of the submenu's items. The icon row itself, a view, gets no control of its own
+/// (ofs-ml8.29); the card's views are not copied, only their items' words and actions. `update(menu:)` follows the menu while the window is open. `shownEntries()` reads back what the
 /// controls show, so a test can compare the window with the menu without showing either. Building the window shows
 /// nothing; `PersonWindowCoordinator` presents it.
 @MainActor
@@ -65,7 +65,8 @@ final class FallbackMenuWindowController: NSObject, NSWindowDelegate {
             case let popUp as NSPopUpButton:
                 let items = popUp.menu?.items ?? []
                 return StatusMenuEntry(
-                    kind: .submenu, title: items.first?.title ?? "", toolTip: popUp.toolTip, isEnabled: popUp.isEnabled,
+                    kind: .submenu, title: items.first?.title ?? "", subtitle: items.first?.subtitle.flatMap { $0.isEmpty ? nil : $0 },
+                    toolTip: popUp.toolTip, isEnabled: popUp.isEnabled,
                     children: items.dropFirst().map { child in
                         var entry = StatusMenuEntry.entry(for: child)
                         // The pop-up gives an item with no action of its own the cell's selection action.
@@ -108,20 +109,24 @@ final class FallbackMenuWindowController: NSObject, NSWindowDelegate {
             button.keyEquivalentModifierMask = item.keyEquivalentModifierMask
             button.isEnabled = item.isEnabled
             button.toolTip = item.toolTip
+            // An answer's label names its question ("Allow for This Session: Use the login …?").
+            if let label = item.accessibilityLabel(), !label.isEmpty { button.setAccessibilityLabel(label) }
             return button
         case .submenu:
             let popUp = NSPopUpButton(frame: .zero, pullsDown: true)
             let pullDown = NSMenu(title: item.title)
             pullDown.autoenablesItems = false
-            // A pull-down shows its first item as the button's title and never lists it.
-            pullDown.addItem(withTitle: item.title, action: nil, keyEquivalent: "")
+            // A pull-down shows its first item as the button's title and never lists it. The item keeps the row's line
+            // (a session's state), which VoiceOver reads with the title.
+            let titleItem = pullDown.addItem(withTitle: item.title, action: nil, keyEquivalent: "")
+            titleItem.subtitle = item.subtitle
             for child in item.submenu.map(StatusMenuEntry.mirroredItems(of:)) ?? [] {
-                if let copy = child.copy() as? NSMenuItem { pullDown.addItem(copy) }
+                pullDown.addItem(StatusMenuEntry.viewlessCopy(of: child))
             }
             popUp.menu = pullDown
             popUp.toolTip = item.toolTip
             popUp.isEnabled = item.isEnabled
-            popUp.setAccessibilityLabel(item.title)
+            popUp.setAccessibilityLabel(item.accessibilityLabel() ?? item.title)
             return popUp
         }
     }

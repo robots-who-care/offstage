@@ -2,7 +2,7 @@ import Foundation
 import MCPTools
 import OffstageEngine
 
-/// The person's answer to an offer of a moved folder's saved logins (ofs-bkw), from the status menu.
+/// The person's answer to an offer of a moved folder's saved logins (ofs-bkw), on its notification or in Settings (ofs-507).
 public enum SavedLoginsOfferChoice: String, Sendable, Equatable, CaseIterable {
     /// The new folder's profile takes over the old folder's store.
     case carryOver = "carry_over"
@@ -68,19 +68,25 @@ extension AttachmentLedger.SessionRecord {
     /// What a session whose browser an answer closed is told once (ofs-bkw): Offstage's own words, with no folder or store.
     static func carryOverNotice(tabCount: Int) -> String {
         let tabs = tabCount == 1 ? "Its 1 tab is gone" : "Its \(tabCount) tabs are gone"
-        return "saved logins: the person using this Mac changed which saved logins this session's profile uses, from Offstage's "
-            + "status menu, so Offstage closed this session's browser. \(tabs); the next call that needs a page opens a new browser."
+        return "saved logins: the person using this Mac changed which saved logins this session's profile uses, in Offstage's "
+            + "Settings, so Offstage closed this session's browser. \(tabs); the next call that needs a page opens a new browser."
     }
 }
 
-/// Offers of a moved folder's saved logins at the registry (ofs-bkw): the agent hears only that an offer waits in the menu,
-/// and the person's answer, a person action in the status menu, carries the store over or declines it.
+/// Offers of a moved folder's saved logins at the registry (ofs-bkw): the agent hears only that an offer waits in Offstage's
+/// Settings, and the person's answer, a person action on the offer's notification or in Settings (ofs-507), carries the
+/// store over or declines it.
 extension SessionRegistry {
-    /// What a session on a profile with a pending offer is told once: that it waits in the menu, nothing more.
+    /// What a session on a profile with a pending offer is told once: that it waits in Offstage's Settings, nothing more.
     public static let savedLoginsOfferNotice = "saved logins: an offer about this profile's saved logins is waiting for the "
-        + "person using this Mac in Offstage's status menu, under this session; only they can answer it there."
+        + "person using this Mac in Offstage's Settings, under Profiles; only they can answer it there."
 
-    /// The pending offer for the session's profile, if any (the menu and the dev hook read it).
+    /// Every pending offer, by no order (the offers' notifications and Settings' Profiles pane read them, ofs-507).
+    public nonisolated func savedLoginsOffers() -> [SavedLoginsOffer] {
+        ledger.carryOver.map { Array($0.offers().values) } ?? []
+    }
+
+    /// The pending offer for the session's profile, if any (the dev hook reads it).
     public nonisolated func savedLoginsOffer(ofClaudeSession claudeSessionID: String) -> SavedLoginsOffer? {
         guard let storeKey = ledger.record(for: claudeSessionID)?.profileChoice?.resolution.profile?.identity.storeKey else {
             return nil
@@ -99,7 +105,7 @@ extension SessionRegistry {
     }
 
     /// Answers the offer for the profile identity `storeKey` about the candidate named `profile` (its old folder's profile
-    /// name), as the person's Carry Over or Not Now in the status menu.
+    /// name), as the person's Carry Over or Not Now on the offer's notification or in Settings.
     ///
     /// - Carry Over checks the candidate again (its folder is still gone, and its identity still maps to the offered store),
     ///   then, in one write of `profile-stores.json`, points `storeKey` at the old store and removes the old identity's

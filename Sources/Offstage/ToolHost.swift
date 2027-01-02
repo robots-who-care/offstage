@@ -49,6 +49,8 @@ struct ToolHost {
     ///     resolves for redaction (`AppCredentials.provider`). Without one, sign_in is not implemented.
     ///   - approvals: The person's approvals (ofs-ml8.8): sign_in and fill_totp ask before a login's first fill in each
     ///     Claude session, and a session that ends forgets its allows.
+    ///   - handoffs: The handoffs to the person (ofs-ml8.6): `request_human` waits here, and a session that ends ends its
+    ///     handoff. Nil (tests of other tools) leaves `request_human` not implemented.
     ///   - sessionNamed: Called (off the main actor) when a session gets a new name, so the menu
     ///     can show it at once.
     ///   - home, bundleIdentifier: where the app's WebKit stores are, so an offer of a moved folder's saved logins (ofs-bkw)
@@ -58,6 +60,7 @@ struct ToolHost {
         engine: any BrowserEngine & SessionAudioControl & SessionHostingControl, stateDirectory: StateDirectory,
         settings: SettingsStore, pause: SessionPause = SessionPause(), reveals: SessionReveals = SessionReveals(),
         credentials: (any CredentialProvider)? = nil, approvals: PersonApprovals = PersonApprovals(),
+        handoffs: HumanHandoffs? = nil,
         sessionNamed: @escaping @Sendable () -> Void = {}, home: URL? = nil, bundleIdentifier: String? = nil
     ) {
         // Each session's profile is chosen when its helper attaches: --profile, OFFSTAGE_PROFILE, the state folder's
@@ -70,7 +73,10 @@ struct ToolHost {
         let carryOver = Self.carryOver(in: stateDirectory, stores: stores, home: home, bundleIdentifier: bundleIdentifier)
         let registry = Self.makeRegistry(engine: engine, profiles: profiles, settings: settings, stores: stores,
                                          storeRecord: storeRecord, spill: spillPruner, carryOver: carryOver,
-                                         sessionNamed: sessionNamed, sessionEnded: { approvals.endSession($0) })
+                                         sessionNamed: sessionNamed, sessionEnded: { session in
+                                             approvals.endSession(session)
+                                             handoffs?.endSession(session)
+                                         })
         let contract = ResponseContract(spillStore: StateSpillStore(state: stateDirectory))
         self.registry = registry
         self.profiles = profiles
@@ -82,7 +88,8 @@ struct ToolHost {
         // A file the session downloaded can go back out through the upload tool (ofs-xqd.6, ofs-xqd.7).
         let router = ToolRouter.standard(engine: engine, tabs: registry, credentials: credentials, approvals: approvals,
                                          redaction: contract.redaction,
-                                         extraUploadRoots: Self.uploadRoots(downloadsRoot: stateDirectory.downloadsRoot))
+                                         extraUploadRoots: Self.uploadRoots(downloadsRoot: stateDirectory.downloadsRoot),
+                                         handoffs: handoffs)
         handler = StepsToolHandler(around: ContractToolHandler(runner: router,
                                                                contract: contract, gate: registry, pause: pause,
                                                                reveals: reveals))

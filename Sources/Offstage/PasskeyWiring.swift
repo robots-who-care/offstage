@@ -19,13 +19,14 @@ import WebKitEngine
 ///   registry when the page asks; while the person has every session paused, every request is refused unasked.
 /// - **Listing**: the vault's sites, each profile named through the store map; counts and dates only.
 enum PasskeyWiring {
-    /// The app's vault: Offstage's passkey items in the login keychain, keys in the Secure Enclave when the Mac has one.
-    /// Making it touches nothing. The items sit behind a marker in the state folder (`MarkedPasskeyItems`), so until the
-    /// agent has made a passkey on this Mac, nothing (a page's sign-in, Settings, `status`) queries the Keychain.
+    /// The app's vault: Offstage's passkey items in the login keychain, keys in the Secure Enclave when the Mac has one,
+    /// made and used only while the session's screen is unlocked (`SessionScreenLock`, ofs-ub8). Making it touches nothing.
+    /// The items sit behind a marker in the state folder (`MarkedPasskeyItems`), so until the agent has made a passkey on
+    /// this Mac, nothing (a page's sign-in, Settings, `status`) queries the Keychain.
     static func appVault(stateFolder: URL) -> PasskeyVault {
         let items = MarkedPasskeyItems(wrapping: KeychainPasskeyItems(service: OffstageIdentity.passkeyKeychainService),
                                        marker: stateFolder.appending(path: markerName))
-        return PasskeyVault(items: items, keys: PasskeyKeys.system)
+        return PasskeyVault(items: items, keys: PasskeyKeys.system, screenLock: SessionScreenLock())
     }
 
     /// The marker's name in the state folder: present once a passkey has been made.
@@ -48,7 +49,7 @@ enum PasskeyWiring {
             }
             let approval = PasskeyPersonApproval(approver: approvals, session: { claudeSession(session) }, isPaused: isPaused,
                                                  log: log)
-            return PasskeyAuthenticator(store: store, approval: approval)
+            return PasskeyAuthenticator(store: store, approval: approval, log: log)
         }
     }
 

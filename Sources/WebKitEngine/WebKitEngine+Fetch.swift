@@ -20,7 +20,7 @@ extension WebKitEngine {
         let (session, page) = try lookup(tab)
         if session.readOnly.isOn, WriteRefusal.isWrite(request.method) { throw .readOnly(.writeFetch) }
         // Fetch sends a request with the person's login: an action, refused while the person uses the session's window.
-        if session.isRevealed { throw .humanActive }
+        if await session.isHeldByPersonAfterLease() { throw .humanActive }
         if let lock = await session.fillLock(blocking: page, liftingSpentWithin: min(timeout, Self.filledFieldCheckLimit)) {
             throw .fillLocked(lock)
         }

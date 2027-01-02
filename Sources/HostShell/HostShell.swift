@@ -35,6 +35,8 @@ public final class HostShell {
     /// The session a notification's click opened the menu at (ofs-ml8.5): its rows come first until the menu closes or the
     /// person's span ends.
     private var menuFocusSession: String?
+    /// The question that click was about: the menu's card while the focus holds (ofs-l9d); nil for a handoff.
+    private var menuFocusApproval: Int?
     /// The highlight a notification's click asked the status menu for, until the menu reports whether it took (ofs-4hx).
     private var highlightWatch = MenuHighlightWatch()
     private var quitSessions: @MainActor () -> [QuitWarningSession] = { [] }
@@ -167,6 +169,12 @@ public final class HostShell {
             self?.answerFromNotification(approvalID, with: choice, rehearsal: rehearsal)
                 ?? NotificationAnswerOutcome(isPending: false, answered: false, personSpan: false)
         }
+        notifications.answerLoginOffer = { [weak self] offer, choice in self?.answerLoginOffer(offer, choice) ?? false }
+        notifications.openSettingsForOffer = { [weak self] offer in self?.showSettings(atLoginOffer: offer) }
+        notifications.acknowledgeOfferClick = { [weak self] in self?.personWindows?.beginPersonAction()() }
+        notifications.openProfilesSettings = { [weak self] in self?.showSettings(pane: .profiles) }
+        notifications.announced = AnnouncedNotifications(stateDirectory: stateProblem == nil ? stateDirectory : nil,
+                                                         log: { HostLog.host.notice("\($0, privacy: .public)") })
         startIconTimer()
         HostLog.host.info("host shell started, version \(self.version, privacy: .public)")
     }
@@ -192,7 +200,6 @@ public final class HostShell {
         statusItem?.onEndSession = endSessionHandler
         statusItem?.onAnswerApproval = approvalHandler.map(Self.menuAnswer)
         statusItem?.onHighlightResult = { [weak self] identifier, applied in self?.highlightReported(identifier, applied: applied) }
-        statusItem?.onAnswerLoginOffer = loginOfferHandler
         statusItem?.onQuit = { [weak self] in self?.requestQuit() }
         statusItem?.onSetPaused = { [weak self] paused in self?.setAllSessionsPaused(paused) }
         refreshStatusIcon()
@@ -331,12 +338,28 @@ public final class HostShell {
         { handler($0, $1, .statusMenu) }
     }
 
-    /// Tells the shell what choosing Carry Over or Not Now under an offer of a moved folder's saved logins does (ofs-bkw):
-    /// the app's answer, with the offer and the choice. Only the person's choice in the menu calls it, inside the press's
-    /// person span; the span ends when the handler returns, so work the handler starts for later runs outside it.
+    /// Tells the shell what choosing Carry Over or Not Now for an offer of a moved folder's saved logins does (ofs-bkw,
+    /// ofs-507): the app's answer, with the offer and the choice. Only the person's choice calls it, on the offer's
+    /// notification (`answerLoginOffer`, inside a person span of its own) or in Settings' Profiles pane (inside the Settings
+    /// window's span); the span ends when the handler returns, so work the handler starts for later runs outside it.
     public func setLoginOfferHandler(_ handler: @escaping @MainActor (SessionLoginOfferRow, SessionLoginOfferRow.Choice) -> Void) {
         loginOfferHandler = handler
-        statusItem?.onAnswerLoginOffer = handler
+    }
+
+    /// Answers an offer for the person's Carry Over or Not Now on its notification (ofs-507), inside the person's span as a
+    /// press in Settings is; nothing is opened or brought forward. False before `start()` or without a handler.
+    func answerLoginOffer(_ offer: SessionLoginOfferRow, _ choice: SessionLoginOfferRow.Choice) -> Bool {
+        guard let loginOfferHandler, let personWindows else { return false }
+        let end = personWindows.beginPersonAction()
+        loginOfferHandler(offer, choice)
+        end()
+        return true
+    }
+
+    /// Opens Settings at the Profiles pane with `offer`'s row selected, for the person's Open Settings on its notification
+    /// (ofs-507). Settings never opens at an offer by itself.
+    func showSettings(atLoginOffer offer: SessionLoginOfferRow) {
+        personWindows?.showSettings(pane: .profiles, loginOffer: offer)
     }
 
     /// Shows a session's page in its reveal window (`PersonWindowCoordinator.showReveal`), or brings the open one forward.
@@ -395,26 +418,50 @@ public final class HostShell {
     /// window, the rows' order is all. With `rehearsal` (the dev hook's simulated click) the same is decided without opening
     /// anything or holding the person's span, and the rows go back to their order at once. Nil before `start()`.
     ///
-    /// The answer's `highlightResult` says what became of the highlight, as the status menu reports it: known when the menu
-    /// reported during this call, otherwise pending until it does (then `PersonWaitNotifier.highlightResolved`).
+    /// The answer's `highlightResult` says what became of the highlight, as the status menu reports it once the highlight
+    /// held until the pointer's first real move or did not (ofs-g0q): known when the menu reported during this call,
+    /// otherwise pending until it does (then `PersonWaitNotifier.highlightResolved`).
+    ///
+    /// The clicked question is the menu's card (ofs-l9d) while the focus holds. A click on a handoff's notification (no
+    /// question) makes the session's handoff the card, and its Show Session is highlighted.
     @discardableResult
     public func openMenu(atSession claudeSessionID: String?, highlightingApproval approvalID: Int? = nil, rehearsal: Bool = false)
         -> MenuAtSession? {
         guard let personWindows else { return nil }
         menuFocusSession = claudeSessionID
+        menuFocusApproval = approvalID
         refreshStatusIcon()
-        let rows = statusItem?.shownSessionRows ?? Self.ordered(sessionRows(), focus: claudeSessionID)
-        let choice = approvalID.flatMap { SessionMenuItems.highlightChoice(in: rows, approvalID: $0) }
-        let target = approvalID.flatMap { id in choice.map { SessionMenuItems.approvalChoiceIdentifier(approvalID: id, choice: $0) } }
+        let rows = statusItem?.shownSessionRows ?? StatusMenuLayout(rows: sessionRows(), focus: menuFocus).allRows
+        let (choice, target, showSession) = Self.notificationHighlight(in: rows, session: claudeSessionID, approvalID: approvalID)
         highlightWatch.begin(rehearsal ? nil : target)
         let (response, personSpan) = personWindows.openMenuForNotification(rehearsal: rehearsal, highlighting: target)
         if rehearsal { clearMenuFocus() }
-        let route: MenuAtSession.HighlightRoute? = choice.map { _ in
+        let route: MenuAtSession.HighlightRoute? = target.map { _ in
             response == .statusMenu && MenuHighlight.isUsable() ? .menuHighlight : .rowsFirst
         }
         let result = highlightWatch.finish(attempted: route == .menuHighlight)
         return MenuAtSession(response: response.rawValue, personSpan: personSpan, firstRowSession: rows.first?.claudeSessionID,
-                             highlightChoice: choice, highlightRoute: route, highlightResult: result)
+                             highlightChoice: choice, highlightRoute: route, highlightResult: result, highlightShowSession: showSession)
+    }
+
+    /// The item a click on a notification highlights in the menu whose rows are `rows`: question `approvalID`'s Allow for
+    /// This Session (Allow Once for a question without it), or, for a click with no question on a session with a handoff,
+    /// the handoff card's Show Session (`showSession` true). Nil `target` when the rows hold neither.
+    static func notificationHighlight(in rows: [SessionMenuRow], session claudeSessionID: String?, approvalID: Int?)
+        -> (choice: SessionApprovalRow.Choice?, target: NSUserInterfaceItemIdentifier?, showSession: Bool) {
+        let choice = approvalID.flatMap { SessionMenuItems.highlightChoice(in: rows, approvalID: $0) }
+        let target = approvalID.flatMap { id in choice.map { SessionMenuItems.approvalChoiceIdentifier(approvalID: id, choice: $0) } }
+        if approvalID == nil, let claudeSessionID,
+           rows.contains(where: { $0.claudeSessionID == claudeSessionID && $0.handoff != nil }) {
+            return (choice, SessionMenuItems.handoffShowIdentifier(claudeSessionID: claudeSessionID), true)
+        }
+        return (choice, target, false)
+    }
+
+    /// What a notification's click brought to the front of the menu, nil when nothing did.
+    private var menuFocus: StatusMenuFocus? {
+        menuFocusSession == nil && menuFocusApproval == nil ? nil
+            : StatusMenuFocus(claudeSessionID: menuFocusSession, approvalID: menuFocusApproval)
     }
 
     /// The status item tried the highlight a click asked for (ofs-4hx): a click already recorded as pending is settled.
@@ -463,14 +510,17 @@ public final class HostShell {
     }
 
     private func clearMenuFocus() {
-        guard menuFocusSession != nil else { return }
+        guard menuFocusSession != nil || menuFocusApproval != nil else { return }
         menuFocusSession = nil
+        menuFocusApproval = nil
         refreshStatusIcon()
     }
 
-    /// Whether the person is looking at the menu's items now: the status menu or the fallback window is open.
+    /// Whether the person is looking at the menu's items now: the fallback window is open, or the status menu is open and
+    /// shows the current rows. The open status menu holds its items still (ofs-l9d), so a wait that begins while it is open
+    /// is not in it, and its notification is posted.
     private var isMenuShowing: Bool {
-        (statusItem?.isMenuOpen ?? false) || personWindows?.fallbackWindow != nil
+        (statusItem?.isMenuShowingCurrentRows ?? false) || personWindows?.fallbackWindow != nil
     }
 
     /// Tells the shell where the quit warning reads the sessions from, attached and detached (it counts the attached).
@@ -534,6 +584,17 @@ public final class HostShell {
         statusItem?.shownSessionRows
     }
 
+    /// How the status menu's card is drawn now (ofs-l9d), for `status --json`; nil without a status item.
+    public func statusMenuDrawing() -> MenuCardDrawing? {
+        statusItem?.menuDrawing
+    }
+
+    /// How many sessions wait on a decision as the status menu's Waiting for You header says, and what the person's last
+    /// answer in the menu did to it (ofs-ly1), for `status --json`; nil without a status item.
+    public func statusMenuFlow() -> (waitingSessions: Int, lastSwap: StatusMenuSwap?)? {
+        statusItem.map { ($0.menuWaitingSessions, $0.lastMenuSwap) }
+    }
+
     /// The icon state and why, as the registry and the capability report say now.
     public func iconAssessment() -> StatusIconAssessment {
         // The clipboard and DOM paste gates' problems are read live: either backstop can act at any time (ofs-vhe.32,
@@ -559,8 +620,9 @@ public final class HostShell {
     public func refreshStatusIcon() {
         statusItem?.show(iconAssessment().state, immediately: iconOverride != nil)
         statusItem?.showPaused(pauseSwitch?.isPaused() ?? false)
-        statusItem?.showSessions(Self.ordered(sessionRows(), focus: menuFocusSession))
-        personWindows?.refresh()
+        let rows = sessionRows()
+        statusItem?.showSessions(Self.ordered(rows, focus: menuFocusSession), focus: menuFocus)
+        personWindows?.refresh(sessionRows: rows)
         notifications.update(personWaits(), isMenuShowing: isMenuShowing)
     }
 

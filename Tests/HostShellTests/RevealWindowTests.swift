@@ -72,8 +72,9 @@ private final class PageStandIn {
         return RevealRequest(claudeSessionID: id, title: title, content: content, contentSize: content.frame.size,
                              address: { [weak self] in self?.address }, onClose: { [weak self] in
                                  self?.closes.append(content.window != nil)
-                                 // The app takes its pages back, leaving an empty view, as the engine's conceal does.
-                                 if let window = content.window, window.contentView === content { window.contentView = NSView() }
+                                 // The app takes its pages back, as the engine's conceal does: the stage becomes the parked
+                                 // window's content again, which takes it out of the person's window.
+                                 content.removeFromSuperview()
                              }, performEdit: { [weak self] command in self?.edits.append(command) })
     }
 }
@@ -90,24 +91,29 @@ private func key(_ characters: String, _ flags: NSEvent.ModifierFlags = .command
 @MainActor
 @Suite("Reveal window, with a stand-in presenter (ofs-ml8.3)", .serialized)
 struct RevealWindowTests {
-    @Test("the panel is titled after the session, closable and resizable with no minimize, out of the Window menu, kept when inactive")
+    @Test("the panel is titled after the page's host and the session, its title hidden, closable and resizable with no minimize, out of the Window menu, kept when inactive")
     func panelChrome() throws {
         _ = NSApplication.shared
         let rig = try RevealRig()
         let page = PageStandIn()
         rig.coordinator.showReveal(page.request())
         let panel = try #require(rig.coordinator.revealPanel(for: "claude-a"))
-        #expect(panel.title == "Checkout bug")
-        #expect(panel.subtitle == "checkout.example:8443", "the host of an https page, with its port")
+        let controller = try #require(rig.coordinator.revealController(for: "claude-a"))
+        #expect(panel.title == "checkout.example:8443, Session: Checkout bug", "the host of an https page, with its port, then the session")
+        #expect(panel.accessibilityTitle() == panel.title)
+        #expect(panel.titleVisibility == .hidden && panel.subtitle.isEmpty, "the origin field says where the page is, once")
+        #expect(panel.defaultButtonCell == nil, "no default button: Return is the page's")
         #expect(panel.styleMask.contains(.titled) && panel.styleMask.contains(.closable) && panel.styleMask.contains(.resizable))
         #expect(!panel.styleMask.contains(.miniaturizable), "no minimize button")
         #expect(panel.isExcludedFromWindowsMenu)
         #expect(!panel.hidesOnDeactivate, "a person switching to another app for a code keeps the window")
         #expect(!panel.isReleasedWhenClosed && !panel.isFloatingPanel)
-        #expect(panel.toolbar != nil && panel.toolbarStyle == .unified && panel.toolbar?.items.isEmpty == true)
+        #expect(panel.toolbar === controller.toolbar.toolbar && panel.toolbarStyle == .unified)
+        #expect(panel.toolbar?.allowsUserCustomization == false)
         #expect(panel.collectionBehavior.contains(.moveToActiveSpace) && panel.collectionBehavior.contains(.fullScreenAuxiliary))
         #expect(panel.canBecomeKey && panel.canBecomeMain)
-        #expect(panel.contentView === page.content, "the page is the content, with nothing drawn around it")
+        #expect(page.content.superview === controller.pageContainer && panel.contentViewController === controller.split,
+                "the page fills the window's page side, with nothing drawn around it")
         #expect(!(panel is PersonWindow), "the Edit keys are the page's (ofs-ml8.14), not a person field editor's")
         rig.expectNothingShown()
     }
@@ -148,7 +154,38 @@ struct RevealWindowTests {
         #expect(rig.presenter.yields == 1, "activation goes back (the seam for ofs-ml8.15)")
         rig.presenter.runScheduled()
         #expect(!rig.counters.scopes.isOpen(.humanReveal), "the span closes after the grace")
-        #expect(!(panel.contentView === page.content))
+        #expect(page.content.window !== panel)
+        rig.expectNothingShown()
+    }
+
+    @Test("a handoff the session's row brings while the window is open shows its card through the shell's refresh, with Couldn't Do It; the row dropping it ends it")
+    func handoffThroughTheRefresh() throws {
+        _ = NSApplication.shared
+        let rig = try RevealRig()
+        let page = PageStandIn()
+        var request = page.request()
+        request.couldNotDoIt = {}
+        rig.coordinator.showReveal(request)
+        let controller = try #require(rig.coordinator.revealController(for: "claude-a"))
+        func row(_ handoff: SessionHandoffRow?) -> SessionMenuRow {
+            SessionMenuRow(title: "Checkout bug", subtitle: nil, badge: .shown, claudeSessionID: "claude-a", handoff: handoff)
+        }
+        rig.coordinator.refresh(sessionRows: [row(nil)])
+        #expect(controller.items.isEmpty, "a reveal the person started has no handoff card")
+        rig.coordinator.refresh(sessionRows: [row(SessionHandoffRow(reason: "Solve the captcha"))])
+        guard case .handoff(let handoff, let endedAt)? = controller.items.first else {
+            Issue.record("no handoff card: \(controller.items)")
+            return
+        }
+        #expect(handoff == RevealHandoff(reason: "Solve the captcha") && endedAt == nil)
+        let card = try #require(controller.sidebar.cardsStack.arrangedSubviews.first as? RevealCardView)
+        #expect(card.content.answers.map(\.title) == ["Couldn't Do It", "Hand Back"])
+        rig.coordinator.refresh(sessionRows: [row(nil)])
+        guard case .handoff(_, let ended)? = controller.items.first else {
+            Issue.record("the ended card went: \(controller.items)")
+            return
+        }
+        #expect(ended != nil, "the row no longer carries it: it ended")
         rig.expectNothingShown()
     }
 
@@ -162,7 +199,7 @@ struct RevealWindowTests {
         panel.setFrame(NSRect(x: 200, y: 150, width: 800, height: 600), display: false)
         #expect(rig.coordinator.closeReveal("claude-a") && !rig.coordinator.closeReveal("claude-a"))
         #expect(page.closes.isEmpty, "the app hid it, so its close handler does not run")
-        #expect(!(panel.contentView === page.content), "the page's view is given back")
+        #expect(page.content.superview == nil, "the page's view is given back")
         rig.coordinator.showReveal(page.request())
         let reopened = try #require(rig.coordinator.revealPanel(for: "claude-a"))
         #expect(reopened !== panel)
@@ -189,7 +226,8 @@ struct RevealWindowTests {
             #expect(panel.performKeyEquivalent(with: try key(characters)), "\(characters) answered")
         }
         #expect(page.edits == [.selectAll, .copy, .paste])
-        #expect(!panel.performKeyEquivalent(with: try key("l")), "not an Edit key")
+        #expect(panel.performKeyEquivalent(with: try key("l")), "⌘L is the window's: the full address")
+        #expect(page.edits == [.selectAll, .copy, .paste], "not an Edit key")
         let elsewhere = 987_654
         for characters in ["w", "q", ",", "a", "c", "v"] {
             #expect(!panel.performKeyEquivalent(with: try key(characters, windowNumber: elsewhere)), "\(characters) for another window")
@@ -213,7 +251,7 @@ struct RevealWindowTests {
         let page = PageStandIn(content: content)
         rig.coordinator.showReveal(page.request())
         let panel = try #require(rig.coordinator.revealPanel(for: "claude-a"))
-        #expect(panel.contentView === content)
+        #expect(content.superview === rig.coordinator.revealController(for: "claude-a")?.pageContainer)
 
         let cases: [(String, NSEvent.ModifierFlags, PersonEditingCommand)] = [
             ("z", .command, .undo), ("z", [.command, .shift], .redo), ("x", .command, .cut),
@@ -249,19 +287,23 @@ struct RevealWindowTests {
         rig.expectNothingShown()
     }
 
-    @Test("the subtitle follows the page in front at the once-a-second refresh; a page with no host has none")
-    func subtitleFollows() throws {
+    @Test("the origin field and the title follow the page's address at the refresh; a page with no host says Empty Page")
+    func originFollows() throws {
         _ = NSApplication.shared
         let rig = try RevealRig()
         let page = PageStandIn()
         rig.coordinator.showReveal(page.request())
         let panel = try #require(rig.coordinator.revealPanel(for: "claude-a"))
+        let controller = try #require(rig.coordinator.revealController(for: "claude-a"))
+        #expect(controller.origin.security == .secure && controller.origin.site == "checkout.example")
         page.address = URL(string: "http://127.0.0.1:18461/handoff.html")
         rig.coordinator.refresh()
-        #expect(panel.subtitle == "http://127.0.0.1:18461", "a page that is not encrypted says so")
+        #expect(controller.origin.security == .notSecure && controller.origin.site == "127.0.0.1", "a page that is not encrypted says so")
+        #expect(controller.toolbar.originField.origin == controller.origin)
+        #expect(panel.title == "127.0.0.1:18461, Session: Checkout bug" && panel.subtitle.isEmpty)
         page.address = URL(string: "about:blank")
         rig.coordinator.refresh()
-        #expect(panel.subtitle == "")
+        #expect(controller.origin.words == .emptyPage && panel.title == "Empty Page, Session: Checkout bug")
         rig.expectNothingShown()
     }
 
@@ -307,15 +349,6 @@ struct RevealPlacementTests {
         let gone = NSRect(x: 4000, y: 100, width: 800, height: 600)
         #expect(RevealPlacement.frame(saved: gone, defaultSize: CGSize(width: 800, height: 600), screens: [main, side])
             == NSRect(x: 320, y: 138, width: 800, height: 600), "the display it was on is gone: centered on the main one")
-    }
-
-    @Test("the subtitle is the host for https, scheme and host otherwise, nothing without a host")
-    func subtitles() {
-        #expect(RevealPlacement.subtitle(for: URL(string: "https://example.com/a")) == "example.com")
-        #expect(RevealPlacement.subtitle(for: URL(string: "https://example.com:8443/a")) == "example.com:8443")
-        #expect(RevealPlacement.subtitle(for: URL(string: "http://example.com/a")) == "http://example.com")
-        #expect(RevealPlacement.subtitle(for: URL(string: "about:blank")) == nil)
-        #expect(RevealPlacement.subtitle(for: nil) == nil)
     }
 
     @Test("frames are kept per session in reveal-frames.json (0600), survive a new memory, and the oldest go past the limit")

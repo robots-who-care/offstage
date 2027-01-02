@@ -3,35 +3,27 @@ import HostShell
 import MCPHost
 import RelayWire
 
-/// The app's side of the offers to carry a moved folder's saved logins over (ofs-bkw): the registry's pending offers as the
-/// status menu shows them, and the person's answers back. The shell imports no tool layer, so every crossing goes
-/// through here.
+/// The app's side of the offers to carry a moved folder's saved logins over (ofs-bkw, ofs-507): the registry's pending
+/// offers as the offer's notification and Settings' Profiles pane show them, and the person's answers back. The shell
+/// imports no tool layer, so every crossing goes through here.
 ///
-/// - An offer belongs to a profile, not a session, so it is shown once: under the first row of a session on that profile
-///   in the menu's order (the order the sessions first attached), with one prompt per candidate folder and Carry Over and
-///   Not Now under each.
-/// - The row's badge and the icon do not change, and no system notification is posted: nothing waits on the answer, and
-///   the agent works on meanwhile (its reply says once that an offer waits in the menu).
+/// - An offer belongs to a profile, not a session: one row per candidate folder, whatever sessions are attached, in the
+///   order of the new folders' identities.
+/// - The status menu does not show it. One system notification announces each candidate (`PersonWait.loginOffer`), and
+///   Settings shows it on the new folder's row until it is answered; nothing waits on the answer, and the agent works on
+///   meanwhile (its reply says once that an offer waits in Offstage's Settings).
 /// - An answer goes to `SessionRegistry.answerSavedLoginsOffer`; one for an offer that has gone changes nothing.
 enum CarryOverWiring {
-    /// The menu's offers by Claude session id: each profile's offer under its first session's row.
-    static func rowsBySession(_ sessions: [HostSessionSummary]) -> [String: [SessionLoginOfferRow]] {
-        var shown: Set<String> = []
-        var rows: [String: [SessionLoginOfferRow]] = [:]
-        for summary in sessions {
-            guard let offer = summary.savedLoginsOffer, !offer.candidates.isEmpty, shown.insert(offer.storeKey).inserted else {
-                continue
-            }
-            rows[summary.claudeSessionID] = self.rows(offer)
-        }
-        return rows
+    /// One row per candidate of each offer, the offers in the order of their new folders' identities.
+    static func rows(of offers: [SavedLoginsOffer]) -> [SessionLoginOfferRow] {
+        offers.sorted { $0.storeKey < $1.storeKey }.flatMap(rows)
     }
 
-    /// One row per candidate of an offer.
+    /// One row per candidate of an offer, with where the new folder is, which titles its row in Settings.
     static func rows(_ offer: SavedLoginsOffer) -> [SessionLoginOfferRow] {
         offer.candidates.map {
             SessionLoginOfferRow(storeKey: offer.storeKey, candidateProfile: $0.profile, folderName: $0.folderName,
-                                 location: $0.location)
+                                 location: $0.location, newLocation: offer.location)
         }
     }
 
@@ -42,20 +34,21 @@ enum CarryOverWiring {
         }
     }
 
-    /// Answers an offer as the person chose in the menu.
+    /// Answers an offer as the person chose on its notification or in Settings.
     static func answer(_ offer: SessionLoginOfferRow, _ choice: SessionLoginOfferRow.Choice, registry: SessionRegistry) async
         -> SavedLoginsOfferOutcome
     {
         await registry.answerSavedLoginsOffer(offerChoice(choice), storeKey: offer.storeKey, candidate: offer.candidateProfile)
     }
 
-    /// The offers as `status --json` reports them in a menu row (`MenuSessionStatus.loginOffers`): the folder's last
-    /// component, its profile's name and the answers, never where the folder was. Nil when there are none.
-    static func status(of offers: [SessionLoginOfferRow]) -> [MenuLoginOfferStatus]? {
-        guard !offers.isEmpty else { return nil }
-        return offers.map {
-            MenuLoginOfferStatus(folder: $0.folderName, profile: $0.candidateProfile,
-                                 choices: SessionLoginOfferRow.Choice.allCases.map(\.title))
+    /// Answers in a task, after the person's span that chose it has ended (it opens no window and needs none), then
+    /// refreshes the shell, so the notification is withdrawn and Settings drops the row.
+    @MainActor
+    static func answerLater(_ offer: SessionLoginOfferRow, _ choice: SessionLoginOfferRow.Choice, registry: SessionRegistry,
+                            shell: HostShell?) {
+        Task { @MainActor [weak shell] in
+            _ = await answer(offer, choice, registry: registry)
+            shell?.refreshStatusIcon()
         }
     }
 }

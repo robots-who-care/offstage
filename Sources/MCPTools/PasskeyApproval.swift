@@ -72,10 +72,12 @@ public struct PasskeyPersonApproval: PasskeyApproving {
         }
     }
 
-    /// The question the person reads in the menu.
+    /// The question the person reads in the menu. A frame embedded in another site is named in the question's frame line,
+    /// which the menu shows on its own line above the answers.
     public static func question(for request: PasskeyApprovalRequest, session: String) -> ApprovalRequest {
         let site = ApprovalText.shown(request.relyingPartyID, limit: siteLimit)
-        var detail: String
+        let detail: String
+        var frameLine: String?
         let prompt: String
         let choices: [ApprovalChoice]
         switch request.action {
@@ -91,11 +93,12 @@ public struct PasskeyPersonApproval: PasskeyApproving {
         if request.caller.isCrossOrigin {
             let frame = ApprovalText.shown(PasskeyCaller.serialized(request.caller.origin), limit: siteLimit)
             let top = ApprovalText.shown(PasskeyCaller.serialized(request.caller.topOrigin), limit: siteLimit)
-            detail += " It comes from a frame of \(frame) inside \(top)."
+            frameLine = "It comes from a frame of \(frame) inside \(top)."
         }
         // A cross-origin frame's question carries the top page's host to its notification, which names it and offers no
-        // answer: the person answers in the menu, where the line above says where the request comes from.
+        // answer: the person answers in the menu, where the frame line says where the request comes from.
         return ApprovalRequest(session: session, subject: subject(for: request), prompt: prompt, detail: detail, choices: choices,
-                               site: request.relyingPartyID, topSite: request.caller.isCrossOrigin ? request.caller.topOrigin.host : nil)
+                               site: request.relyingPartyID, topSite: request.caller.isCrossOrigin ? request.caller.topOrigin.host : nil,
+                               frameLine: frameLine)
     }
 }

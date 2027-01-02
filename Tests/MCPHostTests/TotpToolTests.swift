@@ -185,6 +185,37 @@ struct TotpToolTests {
     private static func cleared() -> ActionOutcome { ActionOutcome(summary: ActionOutcome.filledSummary, route: .spi) }
     private static func codeNow(_ epoch: TimeInterval) -> String { StandInProvider.code(at: Date(timeIntervalSince1970: epoch)) }
 
+    // MARK: The person's hand-back (ofs-ml8.4)
+
+    @Test("a code that finds the person holding the page waits for the hand-back within the field's limit, then is typed, and the reply says it waited")
+    func waitsForHandBack() async throws {
+        let (rig, tab) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        await rig.engine.personHoldsPage(for: .seconds(70))
+        await rig.engine.queueFillLocks([FillLock(tab: tab)])
+        await rig.engine.script([PageEngine.ScriptedAction(result: .success(Self.pressed()), load: next.url)])
+        let reply = try await rig.call()
+        #expect(!reply.isError, "\(reply)")
+        #expect(reply.details.last == "Waited 1 min 10 s for the person to hand the page back before filling.", "\(reply.details)")
+        #expect(await rig.engine.handBackLimits == [TotpTool.fieldTimeout])
+        #expect(rig.provider.codeAsks == 1)
+    }
+
+    @Test("a code refused after the hand-back wait tells the lease once; one that goes in tells it nothing")
+    func refusalCountsInTheLease() async throws {
+        let (rig, tab) = try await makeRig([Self.item("stand-in/a", title: "Login A")])
+        let refusals = Mutex(0)
+        await rig.engine.personHoldsPage(for: TotpTool.fieldTimeout + .seconds(1))
+        let refused = try await LeaseRefusals.$counter.withValue({ refusals.withLock { $0 += 1 } }) { try await rig.call() }
+        #expect(refused.isError, "\(refused)")
+        #expect(refusals.withLock { $0 } == 1)
+        await rig.engine.personHoldsPage(for: nil)
+        await rig.engine.queueFillLocks([FillLock(tab: tab)])
+        await rig.engine.script([PageEngine.ScriptedAction(result: .success(Self.pressed()), load: next.url)])
+        let typed = try await LeaseRefusals.$counter.withValue({ refusals.withLock { $0 += 1 } }) { try await rig.call() }
+        #expect(!typed.isError, "\(typed)")
+        #expect(refusals.withLock { $0 } == 1)
+    }
+
     // MARK: One match
 
     @Test("one matching login: the code is asked for the frame's origin, typed per key into the ref, Enter submits, and the next page loads")

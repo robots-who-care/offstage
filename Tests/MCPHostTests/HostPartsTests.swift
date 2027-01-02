@@ -214,15 +214,17 @@ struct ToolSurfaceTests {
         #expect(definition.annotations.readOnlyHint != true)
     }
 
-    /// The wait tool (ofs-vhe.20): the frozen conditions, `timeMs`, `timeoutMs` and `tab`, nothing required (the tool
-    /// checks that a condition or `timeMs` is given); read-only, since it sends no input.
-    @Test("wait takes text, textGone, urlMatches, timeMs, timeoutMs and tab, nothing required; read-only and closed-world")
+    /// The wait tool (ofs-vhe.20): the frozen conditions, `loaded` (ofs-78w), `timeMs`, `timeoutMs` and `tab`, nothing
+    /// required (the tool checks that a condition or `timeMs` is given); read-only, since it sends no input.
+    @Test("wait takes text, textGone, urlMatches, loaded, timeMs, timeoutMs and tab, nothing required; read-only and closed-world")
     func waitDefinition() throws {
         let definition = V1Tool.wait.definition
         let schema = try #require(definition.inputSchema.objectValue)
         let properties = try #require(schema["properties"]?.objectValue)
-        #expect(Set(properties.keys) == ["text", "textGone", "urlMatches", "timeMs", "timeoutMs", "tab"])
+        #expect(Set(properties.keys) == ["text", "textGone", "urlMatches", "loaded", "timeMs", "timeoutMs", "tab"])
         #expect(schema["required"] == nil)
+        let loaded = try #require(properties["loaded"]?.objectValue)
+        #expect(loaded["type"]?.stringValue == "boolean" && loaded["description"]?.stringValue?.contains("500 ms") == true, "\(loaded)")
         #expect(schema["additionalProperties"] == .bool(false))
         for name in ["timeMs", "timeoutMs"] {
             let property = try #require(properties[name]?.objectValue)
@@ -234,6 +236,9 @@ struct ToolSurfaceTests {
         #expect(properties["tab"] == V1Tool.read.definition.inputSchema.objectValue?["properties"]?.objectValue?["tab"])
         let description = try #require(definition.description)
         #expect(description.contains("all must hold at once") && description.contains("timeMs alone"))
+        // ofs-78w: loaded comes first, and a fixed time reads as the last resort after loaded and text.
+        #expect(description.hasPrefix("Wait until the page's data has loaded (loaded)") && description.contains("a last resort"), "\(description)")
+        #expect(properties["timeMs"]?.objectValue?["description"]?.stringValue?.contains("Prefer loaded or text") == true)
         #expect(definition.annotations.readOnlyHint == true)
         #expect(definition.annotations.openWorldHint == false)
     }
@@ -301,16 +306,18 @@ struct ToolSurfaceTests {
     /// (ofs-57v.8), and to 16,000 for the console, pdf and upload tools (ofs-5uz.30, ofs-xqd.12, ofs-xqd.6: upload is 1,270
     /// bytes, 558 of them the target fragment it shares with click), for the same reason; and to 16,500 for navigate's
     /// `read_only` (ofs-5uz.32, about 160 bytes), and to 16,750 for its `saved_logins` (ofs-5mq.3, about 190 bytes), and to
-    /// 17,750 for the requests tool (ofs-xqd.3, about 960 bytes), for the same reason.
-    static let definitionsBudget = 17_750
+    /// 17,750 for the requests tool (ofs-xqd.3, about 960 bytes), and to 17,900 for wait's `loaded` and its rewritten
+    /// description (ofs-78w, about 120 bytes), for the same reason.
+    static let definitionsBudget = 17_900
     /// The dialog definition's budget.
     static let dialogBudget = 750
     /// The fill definition's budget: its fields carry the target fragment, as click does.
     static let fillBudget = 1_700
     /// The press definition's budget (ofs-vhe.20).
     static let pressBudget = 750
-    /// The wait definition's budget (ofs-vhe.20): six arguments, each said in a few words.
-    static let waitBudget = 1_150
+    /// The wait definition's budget (ofs-vhe.20): seven arguments, each said in a few words. Raised from 1,150 to 1,200 for
+    /// `loaded` (ofs-78w).
+    static let waitBudget = 1_200
     /// The steps definition's budget (ofs-5uz.10): the step list with its tool options, a tab, and a three-sentence
     /// description.
     static let stepsBudget = 1_000

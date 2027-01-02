@@ -70,7 +70,7 @@ public struct PasskeyKeys: PasskeyKeyMaking {
         } catch let error as PasskeyStoreError {
             throw error
         } catch {
-            throw .unavailable("the Secure Enclave could not make a key (\(Self.reason(error)))")
+            throw Self.failure(error, "the Secure Enclave could not make a key")
         }
     }
 
@@ -83,16 +83,34 @@ public struct PasskeyKeys: PasskeyKeyMaking {
                 return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: secret).signature(for: message).derRepresentation
             }
         } catch {
-            throw .unavailable("the \(kind == .secureEnclave ? "Secure Enclave" : "software") key could not sign (\(Self.reason(error)))")
+            throw Self.failure(error, "the \(kind == .secureEnclave ? "Secure Enclave" : "software") key could not sign")
         }
     }
 
-    /// An error in words that name no key material: the domain and code, and what -25308 means here.
+    /// A key error as the store's (ofs-ub8): `locked` when the Secure Enclave refused because the Mac is locked, else
+    /// `unavailable`, `what` failed, with the error's domain and code, which name no key material.
+    static func failure(_ error: any Error, _ what: String) -> PasskeyStoreError {
+        isLockRefusal(error) ? .locked : .unavailable("\(what) (\(reason(error)))")
+    }
+
+    /// Whether `error` is the refusal of a key whose access control allows it only while the Mac is unlocked:
+    /// `errSecInteractionNotAllowed` (-25308) in the OSStatus domain, as the error itself or one under it, which is what
+    /// the Secure Enclave answers while the screen is locked (on macOS 27, with an `AKSError` in the user info), or
+    /// CryptoKit's wrapping of that status.
+    static func isLockRefusal(_ error: any Error) -> Bool {
+        if case .underlyingCoreCryptoError(let status)? = error as? CryptoKitError, status == errSecInteractionNotAllowed { return true }
+        var next: NSError? = error as NSError
+        for _ in 0..<8 {
+            guard let current = next else { break }
+            if current.domain == NSOSStatusErrorDomain, current.code == Int(errSecInteractionNotAllowed) { return true }
+            next = current.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+
+    /// An error in words that name no key material: its domain and code.
     static func reason(_ error: any Error) -> String {
         let error = error as NSError
-        if error.domain == NSOSStatusErrorDomain, error.code == Int(errSecInteractionNotAllowed) {
-            return "the Mac is locked; Offstage's passkeys sign only while it is unlocked"
-        }
         return "\(error.domain) \(error.code)"
     }
 }

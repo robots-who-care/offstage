@@ -5,8 +5,8 @@ What it keeps:
 - helpers/<session>/: each relay helper's scratch folder: every line the helper sent the runner (received-*.jsonl, the tool
   responses as Claude Code would get them, unredacted), its OFFSTAGE_MCP_TRACE (trace-*.jsonl) and its event log
   (helper-*.jsonl).
-- spill/<session>/: a copy of each session's spill folder, taken when each case ends, before its helpers stop (the app
-  deletes the folder once the session ends for good), and again at the end of the run.
+- spill/<session>/: a copy of each session's spill folder, taken when each case ends, before its helpers stop and the
+  runner ends its sessions (the app deletes the folder once the session ends for good), and again at the end of the run.
 - downloads/<folder>/: a copy of every downloads folder a reply named.
 - run.json: the run's window, its sessions, the app's process ids and the WebKit processes it used (from the status report
   after each case, read only while the app runs, since reading starts it), each case's window, the state folder's paths,
@@ -129,8 +129,8 @@ class RunRecorder:
         return self.state_folder / "downloads"
 
     def case_ending(self, sessions):
-        """Called when a case's checks are done and before its helpers stop: copies each session's spill folder and notes
-        the processes the app reports."""
+        """Called when a case's checks are done and before its helpers stop and its sessions end: copies each session's
+        spill folder and notes the processes the app reports."""
         for session in sessions:
             self.sessions.add(session)
             self.copy_spill(session)

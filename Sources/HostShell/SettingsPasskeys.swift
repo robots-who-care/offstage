@@ -52,14 +52,52 @@ public struct SettingsPasskeysSource {
     }
 }
 
+/// How the Last used column words a date (ofs-0gn): short enough to fit the column whole. A date today or yesterday
+/// reads "Today, 6:32 PM" or "Yesterday, 6:32 PM" (the time in the person's format); an older one reads as a short date
+/// ("12/29/26"). The cell's tooltip has the full date and time ("December 29, 2026 at 6:32 PM").
+@MainActor
+struct PasskeyLastUsedText {
+    let calendar: Calendar
+    private let time = DateFormatter()
+    private let day = DateFormatter()
+    private let whole = DateFormatter()
+
+    /// `calendar` decides the days, in its time zone; tests pass a fixed one and a fixed locale.
+    init(calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) {
+        self.calendar = calendar
+        let styles: [(DateFormatter, DateFormatter.Style, DateFormatter.Style)] = [(time, .none, .short), (day, .short, .none), (whole, .long, .short)]
+        for (formatter, dateStyle, timeStyle) in styles {
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            formatter.locale = locale
+            formatter.dateStyle = dateStyle
+            formatter.timeStyle = timeStyle
+        }
+    }
+
+    /// What the cell shows for `date`, as of `now`.
+    func short(_ date: Date, now: Date) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return "Today, " + time.string(from: date) }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return "Yesterday, " + time.string(from: date)
+        }
+        return day.string(from: date)
+    }
+
+    /// The cell's tooltip: the full date and time.
+    func full(_ date: Date) -> String {
+        whole.string(from: date)
+    }
+}
+
 /// The General pane's "Agent passkeys" group (ofs-0y0.19): a table of the agent's passkeys (Site, Profile, Passkeys,
-/// Last used) with Remove at its trailing end below, a note, and the group's help. Remove takes every passkey of the
-/// selected row's site in its profile, at once (Offstage asks the person before each new passkey and at the first sign-in
-/// per session, so a removed passkey is easy to make again, and the site keeps only its public half).
+/// Last used) with Remove at its trailing end below, the outcome of the last removal, and the group's help; no note, as
+/// the heading and the help say what agent passkeys are. Remove takes every passkey of the selected row's site in its
+/// profile, at once (Offstage asks the person before each new passkey and at the first sign-in per session, so a removed
+/// passkey is easy to make again, and the site keeps only its public half).
 @MainActor
 final class PasskeysSettingsGroup: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     static let heading = "Agent passkeys"
-    static let note = "Made only after you allow it. Kept on this Mac."
     static let helpTopic = "agent passkeys"
     static let helpHeading = "Agent passkeys"
     static let helpParagraphs = [
@@ -79,9 +117,12 @@ final class PasskeysSettingsGroup: NSObject, NSTableViewDataSource, NSTableViewD
     static let unavailableText = "Passkeys are not available in this run."
     static let unknownProfile = "No profile"
     static let removeTitle = "Remove"
-    static let siteWidth: CGFloat = 190
-    static let profileWidth: CGFloat = 140
-    static let countWidth: CGFloat = 70
+    /// Site and Profile truncate a long name in the middle; Passkeys holds a count; Last used takes the rest of the
+    /// table's width, which fits the widest value ("Yesterday, 10:44 AM") whole, even beside a scroller that does not
+    /// overlay the table (ofs-0gn).
+    static let siteWidth: CGFloat = 140
+    static let profileWidth: CGFloat = 100
+    static let countWidth: CGFloat = 60
     static let tableHeight: CGFloat = 120
 
     enum Column {
@@ -104,26 +145,29 @@ final class PasskeysSettingsGroup: NSObject, NSTableViewDataSource, NSTableViewD
     private(set) var isRemoving = false
     private let source: SettingsPasskeysSource?
     private let log: @MainActor (String) -> Void
-    private let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        formatter.doesRelativeDateFormatting = true
-        return formatter
-    }()
+    private let dates: PasskeyLastUsedText
+    private let now: @MainActor () -> Date
 
-    init(source: SettingsPasskeysSource?, log: @escaping @MainActor (String) -> Void) {
+    /// `dates` and `now` word the Last used column; tests pass a fixed calendar, locale and time.
+    init(source: SettingsPasskeysSource?, log: @escaping @MainActor (String) -> Void, dates: PasskeyLastUsedText = PasskeyLastUsedText(),
+         now: @escaping @MainActor () -> Date = { Date() }) {
         self.source = source
         self.log = log
+        self.dates = dates
+        self.now = now
         let width = SettingsGroup.contentWidth()
         table = SettingsLayout.table(columns: [
             (Column.site, Self.siteColumn, Self.siteWidth),
             (Column.profile, Self.profileColumn, Self.profileWidth),
             (Column.count, Self.countColumn, Self.countWidth),
-            (Column.lastUsed, Self.lastUsedColumn, width - Self.siteWidth - Self.profileWidth - Self.countWidth - 20),
+            (Column.lastUsed, Self.lastUsedColumn, width - Self.siteWidth - Self.profileWidth - Self.countWidth),
         ])
         tableScroll = SettingsLayout.scrolled(table, height: Self.tableHeight, width: width)
         tableScroll.autohidesScrollers = true
+        // Tiled once at its width now, so Last used has its final width (the rest of the table's) before any row shows.
+        tableScroll.frame = NSRect(x: 0, y: 0, width: width, height: Self.tableHeight)
+        tableScroll.tile()
+        table.sizeLastColumnToFit()
         let tableArea = NSView()
         tableArea.translatesAutoresizingMaskIntoConstraints = false
         tableArea.addSubview(tableScroll)
@@ -152,7 +196,7 @@ final class PasskeysSettingsGroup: NSObject, NSTableViewDataSource, NSTableViewD
         content.alignment = .leading
         content.spacing = 6
         help = SettingsHelpButton(topic: Self.helpTopic, heading: Self.helpHeading, paragraphs: Self.helpParagraphs)
-        group = SettingsGroup(title: Self.heading, help: help, rows: [SettingsRow(content: content, note: Self.note, status: [status])])
+        group = SettingsGroup(title: Self.heading, help: help, rows: [SettingsRow(content: content, status: [status])])
         view = group.view
         super.init()
         table.setAccessibilityLabel("Agent passkeys")
@@ -203,8 +247,13 @@ final class PasskeysSettingsGroup: NSObject, NSTableViewDataSource, NSTableViewD
         case Column.site: return site.site
         case Column.profile: return site.profile ?? Self.unknownProfile
         case Column.count: return String(site.count)
-        default: return dateFormatter.string(from: site.lastUsed)
+        default: return dates.short(site.lastUsed, now: now())
         }
+    }
+
+    /// The tooltip of a row's cell in `column`: the full date and time for Last used, none elsewhere.
+    func toolTip(row: Int, column: String) -> String? {
+        column == Column.lastUsed ? dates.full(rows[row].lastUsed) : nil
     }
 
     @objc func removeClicked(_ sender: Any?) {
@@ -245,7 +294,7 @@ final class PasskeysSettingsGroup: NSObject, NSTableViewDataSource, NSTableViewD
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let column = tableColumn?.identifier.rawValue else { return nil }
         let cell = NSTableCellView()
-        let label = SettingsLayout.label(text(row: row, column: column))
+        let label = SettingsLayout.label(text(row: row, column: column), toolTip: toolTip(row: row, column: column))
         label.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(label)
         cell.textField = label

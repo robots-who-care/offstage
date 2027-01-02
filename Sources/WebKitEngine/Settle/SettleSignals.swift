@@ -83,9 +83,30 @@ final class SettleSignals {
         if endsPolling { changes.notify() }
     }
 
-    /// A capped wait showed the current document polls (`SettleWait`): later waits that remember polling set the request
-    /// count aside until the document ends.
-    fileprivate func noteDocumentPolls() { documentPolls = true }
+    /// A capped wait showed the current document polls (`SettleWait`, or a network-quiet wait, `NetworkQuietWait`): later
+    /// waits that remember polling set the request count aside until the document ends.
+    func noteDocumentPolls() { documentPolls = true }
+
+    /// One DOM-quiet read of every frame (which also carries the page's own request count, ofs-78w), or nil as soon as the
+    /// tab closes or the calling task is canceled, so neither waits out a read that can take up to its timeout (a page that
+    /// stopped answering). The read itself runs on to its own end.
+    func readDOM(from webView: WKWebView, within timeout: Duration) async -> DOMQuietReading? {
+        let race = DOMReadRace()
+        let signals = self
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<DOMQuietReading?, Never>) in
+                race.continuation = continuation
+                guard !Task.isCancelled, !signals.isClosed else { return race.finish(nil) }
+                Task { @MainActor in race.finish(await DOMQuietReader(webView: webView).read(within: timeout)) }
+                race.closeWatch = Task { @MainActor in
+                    while !signals.isClosed, !Task.isCancelled { await signals.changes.wait(until: .now + timeout + .seconds(1)) }
+                    if signals.isClosed { race.finish(nil) }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in race.finish(nil) }
+        }
+    }
 
     /// The tab is closing: waits end with `.tabClosed`, the observers come off the web view, and the request log drops
     /// the headers it held (ofs-5uz.35).
@@ -101,6 +122,11 @@ final class SettleSignals {
     /// A wait for `request`. Run it with `SettleWait.run()`; `outcome(endingWith:)` describes it at any moment.
     func makeWait(_ request: SettleRequest) -> SettleWait {
         SettleWait(signals: self, request: request, webView: webView, preferences: preferences)
+    }
+
+    /// A network-quiet wait for `request` (ofs-78w). Run it with `NetworkQuietWait.run()`.
+    func makeNetworkQuietWait(_ request: NetworkQuietRequest) -> NetworkQuietWait {
+        NetworkQuietWait(signals: self, request: request, webView: webView, preferences: preferences)
     }
 
     /// Why `signal` cannot be observed on this tab, or nil when it can.
@@ -252,24 +278,9 @@ final class SettleWait {
         polling = nil
     }
 
-    /// One DOM read, or nil as soon as the tab closes or the wait is canceled, so neither waits out a read that
-    /// can take up to its timeout (a page that stopped answering). The read itself runs on to its own end.
+    /// One DOM read, or nil as soon as the tab closes or the wait is canceled (`SettleSignals.readDOM`).
     private func readDOM(from webView: WKWebView, within timeout: Duration) async -> DOMQuietReading? {
-        let race = DOMReadRace()
-        let signals = self.signals
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<DOMQuietReading?, Never>) in
-                race.continuation = continuation
-                guard !Task.isCancelled, !signals.isClosed else { return race.finish(nil) }
-                Task { @MainActor in race.finish(await DOMQuietReader(webView: webView).read(within: timeout)) }
-                race.closeWatch = Task { @MainActor in
-                    while !signals.isClosed, !Task.isCancelled { await signals.changes.wait(until: .now + timeout + .seconds(1)) }
-                    if signals.isClosed { race.finish(nil) }
-                }
-            }
-        } onCancel: {
-            Task { @MainActor in race.finish(nil) }
-        }
+        await signals.readDOM(from: webView, within: timeout)
     }
 
     // MARK: State

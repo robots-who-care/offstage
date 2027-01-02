@@ -21,9 +21,12 @@ public protocol ToolRunning: Sendable {
 /// session, before the gate or any tool runs, so nothing reaches a page: the reply is `SessionPause.refusal` and the
 /// gate's notices.
 ///
-/// With `reveals` (ofs-ml8.3), such a call is refused the same way while the person is looking at the caller's session in a
-/// window they opened from the status menu, with `SessionReveals.refusal`, and checked again once the gate has admitted it,
-/// since the person may open the window while the call waits there; reads still run.
+/// With `reveals` (ofs-ml8.3), such a call is held while the person is looking at the caller's session in a window they
+/// opened from the status menu: it waits for the human lease (ofs-ml8.4, `SessionReveals.refusesAfterLease`: up to
+/// `leaseWait` for the person to hand the page back), goes on if they do, and is otherwise refused with
+/// `SessionReveals.refusal`; it is checked again once the gate has admitted it, since the person may open the window while
+/// the call waits there; reads still run. A `humanActive` refusal from the engine is counted in the reveal's lease too,
+/// whether the tool throws it or turns it into its reply (`LeaseRefusals`).
 public struct ContractToolHandler: ToolHandling {
     // Internal, not private: the steps tool (`StepsToolHandler`) runs each step through a handler of the same runner,
     // contract and gate, and checks the pause itself between steps.
@@ -46,12 +49,16 @@ public struct ContractToolHandler: ToolHandling {
         var reply: ToolReply
         do {
             if pause?.refuses(call) == true { throw SessionRefusal(message: SessionPause.refusal) }
-            if reveals?.refuses(call) == true { throw SessionRefusal(message: SessionReveals.refusal) }
+            if await reveals?.refusesAfterLease(call) == true { throw SessionRefusal(message: SessionReveals.refusal) }
             try await gate?.admit(call.caller)
             // The gate may have held the call while the person opened the session's window.
-            if reveals?.refuses(call) == true { throw SessionRefusal(message: SessionReveals.refusal) }
-            reply = try await runner.run(call)
+            if await reveals?.refusesAfterLease(call) == true { throw SessionRefusal(message: SessionReveals.refusal) }
+            // A `humanActive` refusal the tool turns into its reply is counted in the reveal's lease as a thrown one is.
+            var countRefusal: (@Sendable () -> Void)?
+            if let reveals { countRefusal = { reveals.noteEngineRefusal(call) } }
+            reply = try await LeaseRefusals.$counter.withValue(countRefusal) { try await runner.run(call) }
         } catch let error as EngineError {
+            if case .humanActive = error { reveals?.noteEngineRefusal(call) }
             reply = .failure(EngineToolCall.message(for: error))
         } catch let refusal as ProfilePolicyRefusal {
             reply = .failure(refusal.description)

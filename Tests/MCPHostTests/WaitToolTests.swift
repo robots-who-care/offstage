@@ -85,9 +85,9 @@ struct WaitToolTests {
         let (rig, _) = try await rig()
         let takes = await rig.engine.noticeTakes
         let refusals: [([String: Value], String)] = [
-            ([:], "give a condition to wait for: text, textGone or urlMatches, alone or together, or timeMs alone for a fixed time (a condition is better: it ends as soon as the page is ready)"),
-            (["tab": "tab-1", "timeoutMs": 100], "give a condition to wait for: text, textGone or urlMatches, alone or together, or timeMs alone for a fixed time (a condition is better: it ends as soon as the page is ready)"),
-            (["timeMs": 500, "text": "x"], "timeMs waits a fixed time and takes no condition: give text, textGone or urlMatches (with timeoutMs to change how long), or timeMs alone"),
+            ([:], "give a condition to wait for: loaded, text, textGone or urlMatches, alone or together, or timeMs alone for a fixed time (a condition is better: it ends as soon as the page is ready)"),
+            (["tab": "tab-1", "timeoutMs": 100], "give a condition to wait for: loaded, text, textGone or urlMatches, alone or together, or timeMs alone for a fixed time (a condition is better: it ends as soon as the page is ready)"),
+            (["timeMs": 500, "text": "x"], "timeMs waits a fixed time and takes no condition: give loaded, text, textGone or urlMatches (with timeoutMs to change how long), or timeMs alone"),
             (["timeMs": 500, "timeoutMs": 900], "timeMs waits a fixed time, so it takes no timeoutMs: timeMs is how long it waits"),
             (["text": "  \n "], "text must hold more than white space"),
             (["textGone": ""], "textGone must hold more than white space"),
@@ -97,13 +97,29 @@ struct WaitToolTests {
             (["timeMs": -1], "timeMs must be a whole number of milliseconds"),
             (["timeMs": "500"], "timeMs must be a whole number of milliseconds"),
             (["text": 5], "text must be a string"),
-            (["text": "x", "state": "visible"], "wait takes text, textGone, urlMatches, timeMs, timeoutMs and tab, not state"),
+            (["text": "x", "state": "visible"], "wait takes text, textGone, urlMatches, loaded, timeMs, timeoutMs and tab, not state"),
         ]
         for (arguments, message) in refusals {
             await #expect(throws: EngineError.invalidRequest(message), "\(arguments)") { try await rig.call(arguments) }
         }
         #expect(await rig.engine.conditionWaits.isEmpty)
         #expect(await rig.engine.noticeTakes == takes, "a refused request takes no notices")
+    }
+
+    @Test("loaded: alone it is the whole condition, with text it joins it; false is no condition; it takes no timeMs and must be true or false")
+    func parsingLoaded() throws {
+        let alone = try WaitTool.parse(["loaded": true])
+        #expect(alone.kind == .condition(PageCondition(), timeout: .seconds(10)) && alone.loaded)
+        let both = try WaitTool.parse(["loaded": true, "text": "Lab", "timeoutMs": 3_000])
+        #expect(both.kind == .condition(PageCondition(text: "Lab"), timeout: .seconds(3)) && both.loaded)
+        #expect(try !WaitTool.parse(["text": "Lab", "loaded": false]).loaded)
+        #expect(throws: EngineError.invalidRequest("give a condition to wait for: loaded, text, textGone or urlMatches, alone or together, or timeMs alone for a fixed time (a condition is better: it ends as soon as the page is ready)")) {
+            try WaitTool.parse(["loaded": false])
+        }
+        #expect(throws: EngineError.invalidRequest("timeMs waits a fixed time and takes no condition: give loaded, text, textGone or urlMatches (with timeoutMs to change how long), or timeMs alone")) {
+            try WaitTool.parse(["loaded": true, "timeMs": 500])
+        }
+        #expect(throws: EngineError.invalidRequest("loaded must be true or false")) { try WaitTool.parse(["loaded": "yes"]) }
     }
 
     @Test("urlMatches: /regex/ searched anywhere, a glob over the whole address, otherwise a substring")
@@ -260,6 +276,96 @@ struct WaitToolTests {
 
     // MARK: Status
 
+    // MARK: loaded (ofs-78w)
+
+    private func quiet(_ end: NetworkQuietOutcome.End = .quiet, after milliseconds: Int = 0, waited: Bool = true,
+                       observed: Set<NetworkQuietOutcome.Source> = [.requestCount, .pageRequests], open: [NetworkQuietOutcome.OpenKind] = [],
+                       leftOut: [NetworkQuietOutcome.OpenKind] = [], isLoading: Bool = false, polling: SettlePolling? = nil) -> Result<NetworkQuietOutcome, EngineError> {
+        .success(NetworkQuietOutcome(end: end, request: .standard, elapsed: .milliseconds(milliseconds), waited: waited, isLoading: isLoading,
+                                     observed: observed, openRequests: open, leftOut: leftOut, polling: polling))
+    }
+
+    @Test("loaded alone: one network-quiet wait with the timeout as its cap; met says the page has finished loading its data; no condition wait, no input, no settle")
+    func loadedAlone() async throws {
+        let (rig, tab) = try await rig()
+        let before = await rig.engine.networkQuiets.count
+        let settlesBefore = await rig.engine.settles.count
+        await rig.engine.queueNetworkQuiets([quiet(after: 1_480)])
+        let reply = try await rig.call(["loaded": true, "timeoutMs": 4_000])
+        #expect(!reply.isError && reply.outcome.hasPrefix("condition met after ") && reply.outcome.hasSuffix(": the page has finished loading its data"), "\(reply)")
+        let waits = await rig.engine.networkQuiets.dropFirst(before)
+        #expect(waits.count == 1 && waits.first?.tab == tab, "\(waits)")
+        let cap = try #require(waits.first?.request.cap)
+        #expect(cap <= .seconds(4) && cap > .milliseconds(3_900), "the cap is what is left of the timeout: \(cap)")
+        #expect(waits.first?.request.quietWindow == .milliseconds(500) && waits.first?.request.longRequestLimit == .seconds(4))
+        let conditionWaits = await rig.engine.conditionWaits
+        let performs = await rig.engine.performs
+        let settles = await rig.engine.settles
+        #expect(conditionWaits.isEmpty && performs.isEmpty && settles.count == settlesBefore)
+
+        // What it could not wait for says so in its met line.
+        await rig.engine.queueNetworkQuiets([quiet(polling: .setAside), quiet(observed: []),
+                                             quiet(after: 4_100, leftOut: [.init(kind: "fetch", count: 1)])])
+        #expect(try await rig.call(["loaded": true]).outcome.hasSuffix(": the page has loaded (its requests were not waited for: this page polls)"))
+        #expect(try await rig.call(["loaded": true]).outcome.hasSuffix(": the page has loaded (Offstage cannot see its requests)"))
+        #expect(try await rig.call(["loaded": true]).outcome.hasSuffix(
+            ": the page has finished loading its data, except 1 fetch open longer than 4 s (a long poll, or a slow request: wait for text you expect)"))
+    }
+
+    @Test("loaded with text: the requests, then the text, then the requests again at that moment; met names both, with the page in the block")
+    func loadedWithText() async throws {
+        let (rig, _) = try await rig()
+        let before = await rig.engine.networkQuiets.count
+        await rig.engine.queueNetworkQuiets([quiet(after: 900), quiet(waited: false)])
+        await rig.engine.queueConditions([.success(outcome(.met, after: 40, text: true))])
+        let (text, isError) = try await rig.rendered(["loaded": true, "text": "Lab"])
+        #expect(!isError)
+        let (outside, inside) = split(text)
+        #expect(outside.count == 1 && outside[0].hasPrefix("condition met after ")
+                && outside[0].hasSuffix(": the page has finished loading its data and the text is on the page"), "\(outside)")
+        #expect(inside.contains("title: Fixture wait conditions"))
+        let waits = await rig.engine.networkQuiets.dropFirst(before)
+        #expect(waits.map(\.request.cap).last == .zero, "the second look is at that moment: \(waits.map(\.request.cap))")
+        #expect(await rig.engine.conditionWaits.map(\.condition) == [PageCondition(text: "Lab")])
+
+        // Requests open again once the text held: it waits for them again, then for the text.
+        await rig.engine.queueNetworkQuiets([quiet(), quiet(.cap, waited: false, open: [.init(kind: "xhr", count: 1)]), quiet(after: 600), quiet()])
+        await rig.engine.queueConditions([.success(outcome(.met, after: 10, text: true)), .success(outcome(.met, after: 10, text: true))])
+        let again = try await rig.call(["loaded": true, "text": "Lab"])
+        #expect(!again.isError && again.outcome.hasSuffix(": the page has finished loading its data and the text is on the page"), "\(again)")
+        #expect(await rig.engine.conditionWaits.count == 3)
+
+        // The text never came: the condition's own reply.
+        await rig.engine.queueNetworkQuiets([quiet()])
+        await rig.engine.queueConditions([.success(outcome(.timedOut, after: 1_000, text: false))])
+        let unmet = try await rig.call(["loaded": true, "text": "Never", "timeoutMs": 1_000])
+        #expect(unmet.isError && unmet.outcome.hasPrefix("condition not met after ") && unmet.outcome.hasSuffix(": the text is not on the page"), "\(unmet)")
+    }
+
+    @Test("loaded not met: the requests still open at the timeout by kind, a page still loading, a page found to poll, a dialog and a closed tab")
+    func loadedUnmet() async throws {
+        let (rig, tab) = try await rig()
+        await rig.engine.queueNetworkQuiets([quiet(.cap, open: [.init(kind: "fetch", count: 2), .init(kind: "xhr", count: 1)]),
+                                             quiet(.cap, isLoading: true), quiet(.cap, polling: .found), quiet(.tabClosed)])
+        let open = try await rig.call(["loaded": true, "timeoutMs": 1_000])
+        #expect(open.isError && open.outcome.hasPrefix("condition not met after ")
+                && open.outcome.hasSuffix(": the page's data requests were still open (2 fetch, 1 xhr)"), "\(open)")
+        #expect(open.details == ["Read the page to see what it shows, or wait again with a longer timeoutMs."])
+        #expect(try await rig.call(["loaded": true]).outcome.hasSuffix(": the page was still loading"))
+        let polls = try await rig.call(["loaded": true])
+        #expect(polls.outcome.hasSuffix(": the page kept sending requests (it polls), so a wait for loaded on this page no longer waits for them"))
+        #expect(polls.details == ["Wait for loaded again, or for text you expect."])
+        #expect(try await rig.call(["loaded": true]).outcome.hasSuffix(": the tab closed during the wait"))
+
+        let dialog = PageDialog(id: 7, tab: tab, kind: .alert, message: "fx-hello", defaultText: nil, origin: Self.origin, isMainFrame: true)
+        await rig.engine.hold(dialog)
+        let (text, isError) = try await rig.rendered(["loaded": true])
+        let (outside, inside) = split(text)
+        #expect(isError && outside.first == "condition not met after 0 ms: dialog 7 paused the page during the wait (see its line below)", "\(outside)")
+        #expect(inside.contains("dialog 7 (alert, from \(Self.origin)): fx-hello"))
+        #expect(!outside.joined().contains("fx-hello"))
+    }
+
     @Test("a fixed-time wait is counted as wait_fixed instead of wait; a condition wait, and every other tool, under its own name")
     func statusKey() {
         let caller = CallerIdentity(claudeSessionID: "claude-wait", projectDirectory: "/work", connectionID: 1)
@@ -272,6 +378,8 @@ struct WaitToolTests {
         #expect(key(.wait, ["timeMs": 500, "text": "x"]) == "wait", "refused, so not a fixed wait")
         #expect(key(.wait, ["timeMs": .null, "urlMatches": "x"]) == "wait")
         #expect(key(.wait, [:]) == "wait")
+        #expect(key(.wait, ["loaded": true]) == "wait" && key(.wait, ["loaded": true, "text": "x"]) == "wait")
+        #expect(key(.wait, ["timeMs": 500, "loaded": true]) == "wait", "refused, so not a fixed wait")
         #expect(key(.press, ["key": "Enter"]) == "press" && key(.navigate, ["timeMs": 5]) == "navigate")
         #expect(ToolCallCount.fixedWaitKey == "wait_fixed", "the dogfood harness reads WAIT_FIXED_KEY")
     }

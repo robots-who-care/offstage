@@ -38,7 +38,19 @@
 # route's lines or, with js, the script route's (per key and the submit's Enter refused); the press-chord case
 # (ofs-vhe.20) expects the SPI route and, with js, the script route's refusal. With nsevent (ofs-5uz.25) the act suite
 # makes each page live after it loads (the hosting dev hook, the window parked at alpha 0 off every display) and expects
-# the NSEvent route's lines: per-key text, the chord sent, a select refused as the route's gap.
+# the NSEvent route's lines: per-key text, the chord sent, a select refused as the route's gap. So does the credentials
+# suite (ofs-781), whose sign_in and fill_totp then type per key by the NSEvent route; the sessions its leak-gate fault
+# cases pin to the SPI route stay hidden.
+#
+# Sessions (ofs-8d4): a helper that stops only detaches its session, which the app would keep in the person's menu until
+# its keep time runs out, so when each case ends (passed, failed, skipped or crashed) the runner stops its helpers and then
+# ends every session the case started, its context's helpers' and any a suite started itself (each helper tells the runner
+# its session as it starts), through `offstage-mcp --dev-end-session` (dev-signed apps only, as every run needs). A case
+# that tests detaching or reconnecting checks that first; its sessions end after its checks. A session that will not end
+# is in the case's result (sessions) and does not fail the case. After the last case, `status --json` must list no session
+# the run started: one still listed fails the run, named by count only (the person's own sessions are never named), and
+# the runner ends it then (sessions_check, sessions_problem). Nothing is asked of an app that is not running: it keeps
+# sessions in memory only, and asking would start it.
 #
 # --provider picks the app's credential provider for the run (ofs-57v.3; harness/e2e/provider.py). fixture, the default,
 # switches the app to the fixture provider (harness/fixtures/creds.json: fake, deterministic items for loopback pages,
@@ -87,7 +99,8 @@
 #   unimplemented   required ids of a suite with no scenario file yet: reported, never passing
 #   missing   required ids absent from an existing scenario file: fails the run
 #
-# Exit 0 only if every required case passed and no invariant was violated without attribution.
+# Exit 0 only if every required case passed, no invariant was violated without attribution and no session of the run
+# was left.
 # Exit 1 otherwise. Exit 2: usage (an unknown suite, --parallel outside 1 to 8, an unreadable --durations report), the
 # bundle or probe could not be set up, the running app is
 # older than the bundle's executable (ofs-ueh), the app would not switch to the --provider asked for, or the app stays

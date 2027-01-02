@@ -59,12 +59,14 @@ struct MarkedPasskeyItemsTests {
     func vaultOverMarkedItems() async throws {
         let inner = InMemoryPasskeyItems()
         let marker = try Self.scratchMarker()
-        let vault = PasskeyVault(items: MarkedPasskeyItems(wrapping: inner, marker: marker), keys: PasskeyKeys.software)
+        let vault = PasskeyVault(items: MarkedPasskeyItems(wrapping: inner, marker: marker), keys: PasskeyKeys.software,
+                                 screenLock: PasskeyVaultTests.Lock())
         #expect(try vault.sites().isEmpty)
         vault.reload()
         let account = PasskeyAccount(userHandle: Data([1]), name: "agent@example.com", displayName: "Agent")
         _ = try await vault.store(scope: "0f6b2c8e-1111-4a5b-9c3d-000000000001").createCredential(relyingPartyID: "example.com", account: account)
-        let relaunched = PasskeyVault(items: MarkedPasskeyItems(wrapping: inner, marker: marker), keys: PasskeyKeys.software)
+        let relaunched = PasskeyVault(items: MarkedPasskeyItems(wrapping: inner, marker: marker), keys: PasskeyKeys.software,
+                                      screenLock: PasskeyVaultTests.Lock())
         #expect(try relaunched.sites().map(\.relyingPartyID) == ["example.com"])
     }
 }

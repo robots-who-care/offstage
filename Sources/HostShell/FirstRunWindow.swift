@@ -8,22 +8,18 @@ import AppKit
 /// presents it.
 @MainActor
 final class FirstRunWindowController: NSObject, NSWindowDelegate {
-    static let windowTitle = "Welcome to Offstage"
-    static let statesHeading = "What the icon shows"
-    static let restoreHeading = "If you can't find the icon"
-    static let restore = [MenuBarIconHelp.restoreSteps, MenuBarIconHelp.crowdedBar, MenuBarIconHelp.hiddenMenuBar,
-                          MenuBarIconHelp.reopen].joined(separator: " ")
-    static let skipTitle = "Skip"
-    static let showMenuTitle = "Show Menu"
+    static var windowTitle: String { FirstRunText(.standard).windowTitle }
+    static var statesHeading: String { FirstRunText(.standard).statesHeading }
+    static var restoreHeading: String { FirstRunText(.standard).restoreHeading }
+    static var restore: String { FirstRunText(.standard).restore }
+    static var skipTitle: String { FirstRunText(.standard).skipTitle }
+    static var showMenuTitle: String { FirstRunText(.standard).showMenuTitle }
 
     /// What each state looks like and means, in words, so no state is told by color alone.
-    static let stateLines: [(state: StatusIconState, text: String)] = [
-        (.noSessions, "Dimmed outline: no sessions"),
-        (.waiting, "Outline: sessions are waiting offstage"),
-        (.acting, "Filled: an agent is acting"),
-        (.needsYou, "Filled with an orange dot: a session needs you"),
-        (.pausedOrError, "Slashed: paused, or something needs attention"),
-    ]
+    static var stateLines: [(state: StatusIconState, text: String)] { FirstRunText(.standard).stateLines }
+
+    /// Every person-facing string of the window, read through the localizer the window was built with.
+    let text: FirstRunText
 
     let window: NSWindow
     let skipButton: NSButton
@@ -43,18 +39,21 @@ final class FirstRunWindowController: NSObject, NSWindowDelegate {
     private let onOutcome: @MainActor (FirstRunRecord.Outcome) -> Void
 
     /// `renderer` draws the state icons; nil (no bundled glyphs) leaves the rows as words only.
-    init(renderer: StatusIconRenderer?, onOutcome: @escaping @MainActor (FirstRunRecord.Outcome) -> Void) {
+    init(renderer: StatusIconRenderer?, localizer: Localizer = .standard,
+         onOutcome: @escaping @MainActor (FirstRunRecord.Outcome) -> Void) {
         self.onOutcome = onOutcome
-        window = PersonWindowLayout.makeWindow(title: Self.windowTitle)
-        skipButton = NSButton(title: Self.skipTitle, target: nil, action: nil)
-        showMenuButton = NSButton(title: Self.showMenuTitle, target: nil, action: nil)
+        let strings = FirstRunText(localizer)
+        text = strings
+        window = PersonWindowLayout.makeWindow(title: strings.windowTitle)
+        skipButton = NSButton(title: strings.skipTitle, target: nil, action: nil)
+        showMenuButton = NSButton(title: strings.showMenuTitle, target: nil, action: nil)
         helpButton = NSButton(title: "", target: nil, action: nil)
         super.init()
         helpButton.bezelStyle = .helpButton
         helpButton.target = self
         helpButton.action = #selector(showHelp(_:))
-        helpButton.toolTip = Self.restoreHeading
-        helpButton.setAccessibilityLabel(Self.restoreHeading)
+        helpButton.toolTip = text.restoreHeading
+        helpButton.setAccessibilityLabel(text.restoreHeading)
         window.delegate = self
         skipButton.target = self
         skipButton.action = #selector(skip(_:))
@@ -62,8 +61,8 @@ final class FirstRunWindowController: NSObject, NSWindowDelegate {
         showMenuButton.target = self
         showMenuButton.action = #selector(showMenu(_:))
         showMenuButton.keyEquivalent = "\r"
-        var rows: [NSView] = [PersonWindowLayout.heading(Self.statesHeading)]
-        rows += Self.stateLines.map { stateRow($0.state, text: $0.text, renderer: renderer) }
+        var rows: [NSView] = [PersonWindowLayout.heading(text.statesHeading)]
+        rows += text.stateLines.map { stateRow($0.state, text: $0.text, renderer: renderer) }
         let buttons = PersonWindowLayout.buttonRow([skipButton, showMenuButton])
         // The help button goes at the left edge, as macOS places it, before the row's spacer.
         buttons.insertArrangedSubview(helpButton, at: 0)
@@ -86,7 +85,7 @@ final class FirstRunWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makeHelpPopover() -> NSPopover {
-        let stack = NSStackView(views: [PersonWindowLayout.heading(Self.restoreHeading), Self.helpBody(Self.restore)])
+        let stack = NSStackView(views: [PersonWindowLayout.heading(text.restoreHeading), Self.helpBody(text.restore)])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
@@ -139,7 +138,10 @@ final class FirstRunWindowController: NSObject, NSWindowDelegate {
     }
 
     private func stateRow(_ state: StatusIconState, text: String, renderer: StatusIconRenderer?) -> NSView {
-        let label = NSTextField(labelWithString: text)
+        // Wrapping, so a longer translation runs onto a second line instead of being clipped.
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: NSFont.systemFontSize)
+        label.preferredMaxLayoutWidth = PersonWindowLayout.contentWidth
         guard let renderer else { return label }
         let icon = renderer.icon(for: state)
         icon.image.accessibilityDescription = state.accessibilityDescription
@@ -155,6 +157,49 @@ final class FirstRunWindowController: NSObject, NSWindowDelegate {
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
+        label.preferredMaxLayoutWidth = PersonWindowLayout.contentWidth - StatusIconRenderer.pointSize.width - row.spacing
         return row
+    }
+}
+
+/// The window's strings, one place for the keys and the translator comments (table FirstRun).
+struct FirstRunText {
+    static let table = "FirstRun" // l10n-ok: the table name
+    let localizer: Localizer
+
+    init(_ localizer: Localizer) {
+        self.localizer = localizer
+    }
+
+    private func string(_ key: String, _ comment: StaticString) -> String {
+        localizer.string(key, table: Self.table, comment: comment)
+    }
+
+    var windowTitle: String { string("firstRun.windowTitle", "Title of the welcome window shown on first launch.") }
+    var statesHeading: String {
+        string("firstRun.statesHeading", "Heading above the list that explains the five looks of the menu bar icon.")
+    }
+    var restoreHeading: String {
+        string("firstRun.restoreHeading", "Heading of the help popover, and the help button's tooltip and VoiceOver label.")
+    }
+    var skipTitle: String { string("firstRun.skip", "Button that closes the welcome window without opening the menu.") }
+    var showMenuTitle: String {
+        string("firstRun.showMenu", "Button that closes the welcome window and opens the status menu.")
+    }
+
+    /// The four help steps, as one paragraph in the popover.
+    var restore: String {
+        [MenuBarIconHelp.restoreSteps(in: localizer), MenuBarIconHelp.crowdedBar(in: localizer),
+         MenuBarIconHelp.hiddenMenuBar(in: localizer), MenuBarIconHelp.reopen(in: localizer)].joined(separator: " ") // l10n-ok: a space between sentences
+    }
+
+    var stateLines: [(state: StatusIconState, text: String)] {
+        [
+            (.noSessions, string("firstRun.state.noSessions", "Icon state: no sessions exist; the icon is a dimmed outline.")),
+            (.waiting, string("firstRun.state.waiting", "Icon state: sessions wait in the background; the icon is an outline.")),
+            (.acting, string("firstRun.state.acting", "Icon state: an AI agent is working in a session; the icon is filled.")),
+            (.needsYou, string("firstRun.state.needsYou", "Icon state: a session needs the person; the icon is filled with an orange dot.")),
+            (.pausedOrError, string("firstRun.state.pausedOrError", "Icon state: paused, or something is wrong; the icon has a slash through it.")),
+        ]
     }
 }

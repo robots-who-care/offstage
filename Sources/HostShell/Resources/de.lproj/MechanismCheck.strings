@@ -1,0 +1,2 @@
+/* The mechanism check's sample string; a test reads it in English and in German. */
+"check.hello" = "Hallo";

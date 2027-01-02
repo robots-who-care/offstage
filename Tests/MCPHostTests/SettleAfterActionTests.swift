@@ -72,6 +72,113 @@ struct SettleAfterActionTests {
         #expect(line(cappedFallback) == "not settled after 10 s: the page's content kept changing; the request count is unavailable" + Self.tail)
     }
 
+    // MARK: The page's data requests (ofs-78w)
+
+    private func settledOutcome(_ milliseconds: Int, skipped: [SettleSignal: String] = [:], polling: SettlePolling? = nil,
+                                data: NetworkQuietOutcome? = nil) -> SettleOutcome {
+        SettleOutcome(reason: nil, request: Self.request, met: Self.request.signals.subtracting(skipped.keys), skipped: skipped,
+                      elapsed: .milliseconds(milliseconds), polling: polling, dataRequests: data)
+    }
+
+    private func quiet(_ end: NetworkQuietOutcome.End = .quiet, after milliseconds: Int, waited: Bool = true, cap: Duration = .seconds(5),
+                       observed: Set<NetworkQuietOutcome.Source> = [.requestCount, .pageRequests], open: [NetworkQuietOutcome.OpenKind] = [],
+                       leftOut: [NetworkQuietOutcome.OpenKind] = [], isLoading: Bool = false, polling: SettlePolling? = nil) -> NetworkQuietOutcome {
+        var request = NetworkQuietRequest.standard
+        request.cap = cap
+        return NetworkQuietOutcome(end: end, request: request, elapsed: .milliseconds(milliseconds), waited: waited, isLoading: isLoading,
+                                   observed: observed, openRequests: open, leftOut: leftOut, polling: polling)
+    }
+
+    @Test("the wait for the page's data requests: 500 ms of quiet by both counts, requests over 4 s left out, a 5 s cap, the polling memory used")
+    func dataRequestsRequest() {
+        let request = SettleAfterAction.dataRequestsWait
+        #expect(request == .standard)
+        #expect(request.quietWindow == .milliseconds(500) && request.cap == .seconds(5) && request.longRequestLimit == .seconds(4))
+        #expect(request.remembersPolling)
+        #expect(SettleAfterAction.longestWait == .seconds(11), "it fits inside the settle's own cap")
+    }
+
+    @Test("after a settle that settled the wait runs with what is left of the settle's cap, at most 5 s; after a capped settle, a set-aside one or one that used the whole cap it does not run")
+    func dataRequestsWhenRun() async throws {
+        let engine = PageEngine()
+        let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
+        let tab = try await engine.openTab(in: session)
+        // The scripted settle takes 600 ms: 5 s of the 9.4 s left.
+        let settled = try await SettleAfterAction.wait(in: tab, using: engine).get()
+        #expect(await engine.networkQuiets.map(\.request.cap) == [.seconds(5)])
+        #expect(await engine.networkQuiets.map(\.tab) == [tab])
+        #expect(settled.dataRequests?.isQuiet == true && line(settled) == "settled in 600 ms", "\(settled)")
+
+        // Late in the cap: what is left of it.
+        await engine.queueSettles([.success(settledOutcome(8_200))])
+        _ = await SettleAfterAction.wait(in: tab, using: engine)
+        #expect(await engine.networkQuiets.last?.request.cap == .milliseconds(1_800))
+
+        // Not run: capped, set aside, or no time left.
+        await engine.queueSettles([.success(capped(met: [.navigation, .dom], inFlight: 1)), .success(settledOutcome(600, polling: .setAside)),
+                                   .success(settledOutcome(10_200))])
+        for _ in 0..<3 {
+            let outcome = try await SettleAfterAction.wait(in: tab, using: engine).get()
+            #expect(outcome.dataRequests == nil, "\(outcome)")
+        }
+        #expect(await engine.networkQuiets.count == 2)
+    }
+
+    @Test("settled, then the data requests: nothing added when the page was already quiet, the time they took when the wait waited, and what was left out as long")
+    func dataRequestsLines() {
+        #expect(line(settledOutcome(640, data: quiet(after: 3, waited: false))) == "settled in 643 ms")
+        #expect(line(settledOutcome(640, data: quiet(after: 1_480))) == "settled in 2.1 s, including 1.5 s for the page's data requests to finish")
+        #expect(line(settledOutcome(640, data: quiet(after: 4_020, leftOut: [.init(kind: "fetch", count: 1)])))
+            == "settled in 4.7 s, including 4 s for the page's data requests to finish; 1 fetch open longer than 4 s was not waited for")
+        #expect(line(settledOutcome(640, data: quiet(after: 4_020, leftOut: [.init(kind: "fetch", count: 2), .init(kind: "xhr", count: 1)])))
+            == "settled in 4.7 s, including 4 s for the page's data requests to finish; 3 requests (2 fetch, 1 xhr) open longer than 4 s were not waited for")
+    }
+
+    @Test("the data requests still open at the wait's cap: the settled time, then what was open after how much more, and what to do; a page found to poll says so")
+    func dataRequestsCapped() {
+        let open = quiet(.cap, after: 5_010, open: [.init(kind: "fetch", count: 2), .init(kind: "xhr", count: 1)])
+        #expect(line(settledOutcome(640, data: open)) == "settled in 640 ms, but the page's data requests were still open after 5 s more (2 fetch, 1 xhr). "
+            + "The action itself went through; read the page, or wait with loaded for its data.")
+        let short = quiet(.cap, after: 1_810, cap: .milliseconds(1_800), open: [.init(kind: "fetch", count: 1)])
+        #expect(line(settledOutcome(8_200, data: short)) == "settled in 8.2 s, but the page's data requests were still open after 1.8 s more (1 fetch). "
+            + "The action itself went through; read the page, or wait with loaded for its data.")
+        let loading = quiet(.cap, after: 5_010, isLoading: true)
+        #expect(line(settledOutcome(640, data: loading)).hasPrefix("settled in 640 ms, but the page was still loading after 5 s more. "))
+        let polls = quiet(.cap, after: 5_010, polling: .found)
+        #expect(line(settledOutcome(640, data: polls))
+            == "settled in 640 ms, but the page kept sending requests for 5 s more (it polls), so later actions on this page settle without the request count")
+    }
+
+    @Test("without WebKit's request count: the page's own fetch and XHR count stands in, and the line says so; with neither count the old line stays")
+    func dataRequestsWithoutRequestCount() {
+        let skipped: [SettleSignal: String] = [.network: "the resource-load observer is unavailable"]
+        let own = quiet(after: 1_520, observed: [.pageRequests])
+        #expect(line(settledOutcome(520, skipped: skipped, data: own)) == "settled in 2 s, on the page's load, DOM quiet and its own fetch and XHR calls: "
+            + "the request count is unavailable, including 1.5 s for the page's data requests to finish")
+        let quick = quiet(after: 2, waited: false, observed: [.pageRequests])
+        #expect(line(settledOutcome(520, skipped: skipped, data: quick))
+            == "settled in 522 ms, on the page's load, DOM quiet and its own fetch and XHR calls: the request count is unavailable")
+        let neither = quiet(after: 0, waited: false, observed: [])
+        #expect(line(settledOutcome(520, skipped: skipped, data: neither)) == "settled in 520 ms, on the page's load and DOM quiet alone: the request count is unavailable")
+    }
+
+    @Test("a dialog or a closed tab during the wait for the data requests ends the settle as it would have; an engine error leaves the settle as it was")
+    func dataRequestsEndedEarly() async throws {
+        let engine = PageEngine()
+        let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
+        let tab = try await engine.openTab(in: session)
+        let dialog = PageDialog(id: 3, tab: tab, kind: .confirm, message: "Leave?", origin: "http://127.0.0.1:18461", isMainFrame: true)
+        await engine.queueNetworkQuiets([.success(NetworkQuietOutcome(end: .heldDialog(dialog), request: .standard)),
+                                         .success(NetworkQuietOutcome(end: .tabClosed, request: .standard)),
+                                         .failure(.timedOut(operation: "a test"))])
+        let held = try await SettleAfterAction.wait(in: tab, using: engine).get()
+        #expect(held.reason == .heldDialog(dialog) && line(held) == "not settled: dialog 3 paused the page during the wait (see its line below)")
+        let closed = try await SettleAfterAction.wait(in: tab, using: engine).get()
+        #expect(closed.reason == .tabClosed && line(closed) == "not settled: the tab closed during the wait")
+        let failed = try await SettleAfterAction.wait(in: tab, using: engine).get()
+        #expect(failed.isSettled && failed.dataRequests == nil && line(failed) == "settled in 600 ms")
+    }
+
     // MARK: Capped
 
     @Test("capped by navigation: the page was still loading")

@@ -17,8 +17,8 @@ private func pendingApproval(_ id: Int, session: String, subject: String, itemTi
 }
 
 private func summary(_ id: String, name: String? = nil, detached: Bool = false, handoffs: Int = 0) -> HostSessionSummary {
-    HostSessionSummary(claudeSessionID: id, sessionName: name, projectFolder: "unifi", profile: "home",
-                       tabTitle: "UniFi Network - Secret Page Title", isDetached: detached, callsWaitingForHuman: handoffs,
+    HostSessionSummary(claudeSessionID: id, sessionName: name, projectFolder: "router-site", profile: "home",
+                       tabTitle: "Router Network - Secret Page Title", isDetached: detached, callsWaitingForHuman: handoffs,
                        callsWaitingForHandoff: handoffs)
 }
 
@@ -46,7 +46,7 @@ struct NotificationWiringTests {
         #expect(waits.map(\.kind) == [.loginApproval, .passkeyCreation, .passkeySignIn, .approval])
         #expect(waits.map(\.claudeSessionID) == ["aaaaaa-1", "bbbbbb-2", "bbbbbb-2", "aaaaaa-1"])
         #expect(waits[0].sessionTitle == "Wi-Fi check")
-        #expect(waits[1].sessionTitle == "unifi \u{00B7} bbbbbb \u{00B7} home")
+        #expect(waits[1].sessionTitle == "router-site", "an unnamed session is titled by its project folder (ofs-4jv)")
         #expect(waits.map(\.isSessionRevealed) == [false, true, true, false])
         #expect(waits.map(\.approvalID) == [2, 4, 5, 6], "each carries its question's id, which an answer in its notification answers")
         #expect(waits[0].itemTitle == "Router admin" && waits[0].site == "198.51.100.7")
@@ -60,6 +60,18 @@ struct NotificationWiringTests {
         #expect(waits.first?.notification.body == "Waiting for you to take over")
     }
 
+    @Test("once the person has taken the handoff over, its session is no wait, so a posted notification is withdrawn")
+    func takenOverHandoff() {
+        let sessions = [summary("aaaaaa-1", name: "Captcha", handoffs: 1), summary("bbbbbb-2", name: "Approve", handoffs: 1)]
+        let waits = NotificationWiring.waits(sessions: sessions, pending: [], title: rowTitle, isRevealed: { $0 == "aaaaaa-1" },
+                                             isTakenOver: { $0 == "aaaaaa-1" })
+        #expect(waits.map(\.id) == ["offstage.handoff.bbbbbb-2"])
+        // A question of the same session still waits while the person holds its page.
+        let question = NotificationWiring.waits(sessions: sessions, pending: [pendingApproval(3, session: "aaaaaa-1", subject: "login:fixture/a")],
+                                                title: rowTitle, isRevealed: { _ in true }, isTakenOver: { _ in true })
+        #expect(question.map(\.id) == ["offstage.approval.3"])
+    }
+
     @Test("a question's notification names the login's title and the site's host (ofs-ab4), never the prompt's scheme, port, path, query, item id or the page title")
     func noPageContent() {
         let sessions = [summary("aaaaaa-1"), summary("bbbbbb-2", name: "Wi-Fi check")]
@@ -68,7 +80,7 @@ struct NotificationWiringTests {
         for wait in NotificationWiring.waits(sessions: sessions, pending: pending, title: rowTitle, isRevealed: { _ in false }) {
             let shown = wait.notification.title + "\n" + wait.notification.body
             #expect(wait.notification.body == "Use \u{201C}Router admin\u{201D} on 198.51.100.7?")
-            for fragment in ["https", ":8443", "/admin", "?x", "router-admin", "fixture", "Secret Page Title", "UniFi Network"] {
+            for fragment in ["https", ":8443", "/admin", "?x", "router-admin", "fixture", "Secret Page Title", "Router Network"] {
                 #expect(!shown.contains(fragment), "\(fragment) in \(shown)")
             }
         }
@@ -107,8 +119,8 @@ struct NotificationWiringTests {
             for: PasskeyApprovalRequest(action: .signIn(record), relyingPartyID: "bank.example", caller: PasskeyCaller(origin: frame)),
             session: "aaaaaa-1")
         #expect(signIn.topSite == "news.example" && create.topSite == "news.example" && sameOrigin.topSite == nil)
-        #expect(signIn.detail?.hasSuffix("It comes from a frame of https://login.bank.example inside https://news.example:8443.") == true,
-                "the menu's second line still names both origins")
+        #expect(signIn.frameLine == "It comes from a frame of https://login.bank.example inside https://news.example:8443.",
+                "the menu's frame line still names both origins")
         #expect(signIn.subject == sameOrigin.subject, "an allow for the session covers the site, framed or not")
 
         let pending = [signIn, create, sameOrigin].enumerated().map { index, request in

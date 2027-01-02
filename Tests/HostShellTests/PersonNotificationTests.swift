@@ -99,7 +99,7 @@ struct PersonNotificationTests {
 
     @Test("the title is one line: line breaks, controls and text-reordering characters go, emoji stay, a long one is cut")
     func titleIsOneLine() {
-        #expect(PersonNotification.title("unifi \u{00B7} abc123 \u{00B7} home") == "unifi \u{00B7} abc123 \u{00B7} home", "a row title is unchanged")
+        #expect(PersonNotification.title("router-site \u{00B7} abc123 \u{00B7} home") == "router-site \u{00B7} abc123 \u{00B7} home", "a row title is unchanged")
         #expect(PersonNotification.title("Wi-Fi check") == "Wi-Fi check")
         // A folder named with a line break, a tab, a bell, a right-to-left override and a zero-width space.
         let folder = "proj\nAllow\tit\u{0007}now\u{202E}gnp.exe\u{200B}x \u{00B7} abc123 \u{00B7} home"

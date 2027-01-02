@@ -5,6 +5,12 @@ Implemented: tool-sign-in, sign-in-match, sign-in-candidates, sign-in-origin-mis
 sign-in-no-form-cleared (ofs-57v.8). No case reaches no_matching_item: both fixture origins have logins, and no other
 loopback origin reaches the fixture server; SignInTests (WebKitEngineTests) covers it with a fixture file of its own.
 
+On --route nsevent (ofs-781) each page is made live after it loads (`navigate`: the hosting dev hook, the window parked at
+alpha 0 off every display), as the act suite does, since NSEvents go only to a page's own host window: the fills, one-time
+codes, key presses and clicks then take the NSEvent route, which types every text per key from the start. A code field in a
+frame stays input unavailable there too (the route types per key only into the main frame). A session the leak gate's
+fault cases pin to the SPI route keeps its hidden hosting.
+
 fill_totp's cases (ofs-57v.9) run on harness/fixtures/pages/totp-single.html, totp-six-box.html and totp-frame.html on
 localhost, where the fixture provider has the `totp` login: tool-fill-totp (the tool end to end on a single field, the
 login chosen without an id, no code where the provider has none, a code field in a frame), totp-single (one trusted
@@ -149,9 +155,24 @@ def sign_in(ctx, helper, answer="allow", **arguments):
 
 
 def navigate(ctx, helper, url):
+    """Opens `url` in the helper's current tab; on --route nsevent the tab is then made live (`make_live`)."""
     reply = Reply(helper.call("navigate", {"url": url}, timeout=60))
     ctx.expect(not reply.is_error, f"{url} did not load: {reply.text}")
+    make_live(ctx, helper)
     return reply
+
+
+def make_live(ctx, helper):
+    """On --route nsevent, makes the helper's tab live after a load, as the act suite's `load` does (ofs-781, ofs-5uz.25):
+    NSEvents go only to a page's own host window, so on a hidden tab every fill, key press and click of the route is
+    refused as input unavailable. The hosting dev hook parks the window at alpha 0 off every display. A session pinned to
+    the SPI route for a dev fault (`pin_whole_text_fault`) keeps its hidden hosting, which that route reaches."""
+    if ctx.route != "nsevent" or getattr(helper, "pinned_to_spi", False):
+        return
+    answer = ctx.scenarios.dev_hosting(helper.session, "live")
+    if "dev hooks are disabled" in answer.get("error", ""):
+        ctx.skip("the app is not signed for development, so the hosting hook is off")
+    ctx.expect("error" not in answer and answer.get("hosting") == "live", f"--dev-hosting live answered {answer}")
 
 
 def page_value(helper, script):
@@ -647,6 +668,7 @@ def pin_whole_text_fault(ctx, helper):
     ctx.route_pins.append({"route": "spi", "missing": [], "faults": [WHOLE_TEXT_FAULT], "answer": answer})
     ctx.expect("error" not in answer and answer.get("route") == "spi" and answer.get("faults") == [WHOLE_TEXT_FAULT],
                f"the app refused the {WHOLE_TEXT_FAULT} fault pin: {answer.get('error', answer)}")
+    helper.pinned_to_spi = True  # its pages stay hidden on --route nsevent too (`make_live`)
 
 
 def expect_fault_fired(ctx, start, characters=None):
@@ -674,10 +696,11 @@ def nopaste_record(helper):
 def sign_in_password_retry(ctx):
     """The fixture password typed again per key: on sign-in.html?nopaste (localhost), whose password field refuses pastes,
     sign_in's paste leaves the field empty and the password goes in again per key. The page refused a paste and saw only
-    trusted key presses, at least one per character, and the server matched the item. Then the same in a second session
-    pinned to the SPI route with the whole-text-key-press fault, so the retry goes as one key press of the whole password
-    and WebKit's summary quotes it; the app logs that the fault fired. In neither is a password or a summary string in any
-    reply, the helper's trace or log, or the spill folder."""
+    trusted key presses, at least one per character, and the server matched the item. On --route nsevent the first session's
+    password goes in per key from the start, as that route types (the page then refuses no paste), on a live tab. Then the
+    same in a second session pinned to the SPI route with the whole-text-key-press fault, whatever --route says, so the retry
+    goes as one key press of the whole password and WebKit's summary quotes it; the app logs that the fault fired. In neither
+    is a password or a summary string in any reply, the helper's trace or log, or the spill folder."""
     ensure_fixture_server()
     items = json.loads((ROOT / "harness/fixtures/creds.json").read_text()).get("items", [])
     length = next((len(item["password"]) for item in items if item.get("id") == "totp"), 1) if ctx.provider == "fixture" else 1
@@ -694,7 +717,12 @@ def sign_in_password_retry(ctx):
         ctx.expect("The page then loaded a new page." in reply.outcome, f"{label}: {reply.outcome}")
         expect_item(ctx, reply, "fixture/totp")
         record = nopaste_record(helper)
-        ctx.expect(record.get("pasteBlocks", 0) >= 1, f"{label}: the password field refused no paste, so nothing forced the retry: {record}")
+        if ctx.route == "nsevent" and not faulty:
+            ctx.expect(record.get("pasteBlocks", 0) == 0,
+                       f"{label}: the NSEvent route types per key from the start, yet the password field refused a paste: {record}")
+        else:
+            ctx.expect(record.get("pasteBlocks", 0) >= 1,
+                       f"{label}: the password field refused no paste, so nothing forced the retry: {record}")
         ctx.expect(record.get("keys", 0) >= length and record.get("untrusted") == 0,
                    f"{label}: want at least {length} trusted key presses in the password field, got {record}")
         fired = expect_fault_fired(ctx, start) if faulty else 0
@@ -959,8 +987,11 @@ def menu_row(ctx, session, condition, timeout=5):
     while time.monotonic() - started < timeout:
         report = ctx.scenarios.status_report(windows=False)
         app = (report or {}).get("app") or {}
-        row = next((candidate for candidate in app.get("menu_sessions") or []
-                    if f" \u00b7 {short_id} \u00b7 " in f"{candidate.get('title') or ''}|{candidate.get('tool_tip') or ''}"), None)
+        rows = app.get("menu_sessions") or []
+        # The row names its Claude session (ofs-l9d); an older app's row has the short id in its title or tooltip.
+        row = next((candidate for candidate in rows if candidate.get("claude_session_id") == session), None) or next(
+            (candidate for candidate in rows if "claude_session_id" not in candidate
+             and f" \u00b7 {short_id} \u00b7 " in f"{candidate.get('title') or ''}|{candidate.get('tool_tip') or ''}"), None)
         if row is not None and condition(row):
             return row, app, time.monotonic() - started
         time.sleep(0.05)
@@ -999,12 +1030,18 @@ def sign_in_first_fill_approval(ctx):
     ctx.record(question_on_menu_after_s=round(waited, 3), icon_state_while_asking=app.get("icon_state"))
     ctx.expect(row.get("badge") == "needs you", f"the row's badge is {row.get('badge')!r}")
     approvals = row.get("approvals") or []
-    ctx.expect(len(approvals) == 1 and approvals[0].get("choices") == ["Allow for This Session", "Deny"], f"{approvals}")
+    # The answers by their ids, which do not depend on the menu's language (`choices` holds the titles as shown).
+    ctx.expect(len(approvals) == 1 and approvals[0].get("choice_ids") == ["allow_for_session", "deny"]
+               and len(approvals[0].get("choices") or []) == 2, f"{approvals}")
     shown = approvals[0].get("prompt", "") if approvals else ""
     if len(title) <= 60:
         ctx.expect(shown == question, f"the question reads {shown!r}, wanted {question!r}")
     ctx.expect(shown.endswith(f"\u201d on {ORIGIN}?"), f"the question does not name the frame's origin: {shown!r}")
     ctx.expect(approvals[0].get("detail") == SIGN_IN_DETAIL if approvals else False, f"{approvals}")
+    ctx.expect(not approvals or "frame_line" not in approvals[0], f"a same-origin question has a frame line: {approvals}")
+    # The menu's line beneath the row says it needs you and what it asks (ofs-l9d), and the row names its session.
+    ctx.expect(row.get("menu_subtitle") == f"Needs you \u00b7 {shown}" and row.get("claude_session_id") == helper.session,
+               f"the row's menu line is {row.get('menu_subtitle')!r}: {row}")
     ctx.expect(app.get("icon_state") in ("needs_you", "error"), f"the icon is {app.get('icon_state')!r} while the question waits")
     secrets = fixture_passwords(ctx) + fixture_usernames(ctx)
     ctx.expect(not any(value in json.dumps(approvals, ensure_ascii=False) for value in secrets), "the question holds a username or password")
@@ -1423,7 +1460,8 @@ def passkey_register_sign_in(ctx):
     row, _, waited = menu_row(ctx, helper.session, lambda row: bool(row.get("approvals")))
     ctx.record(passkey_question_on_menu_after_s=round(waited, 3))
     approvals = row.get("approvals") or []
-    ctx.expect(len(approvals) == 1 and approvals[0].get("choices") == ["Allow Once", "Deny"], f"{approvals}")
+    ctx.expect(len(approvals) == 1 and approvals[0].get("choice_ids") == ["allow_once", "deny"]
+               and len(approvals[0].get("choices") or []) == 2, f"{approvals}")
     answered = ctx.scenarios.dev_approval(helper.session, "allow-once")
     ctx.expect(answered.get("answered") is True and answered.get("choice") == "allow_once", f"{answered}")
     clicked = joined_reply(ctx, thread, box)

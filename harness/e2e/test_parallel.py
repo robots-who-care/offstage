@@ -104,6 +104,7 @@ class StandInSession(runner.Session):
         self.provider = types.SimpleNamespace(before_case=lambda: "")
         self.notifications = types.SimpleNamespace(before_case=lambda: "")
         self.setup_groups(parallel)
+        self.setup_sessions()
 
     def read_counters(self):
         with self.app.lock:

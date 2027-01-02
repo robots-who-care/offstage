@@ -53,7 +53,7 @@ struct SettingsPasskeysTests {
         PasskeysSettingsGroup(source: stand.source, log: log)
     }
 
-    @Test("a heading, a help button, a table of site, profile, count and last use, and Remove dimmed until a row is chosen")
+    @Test("a heading, a help button, a table of site, profile, count and last use, no note, and Remove dimmed until a row is chosen")
     func rows() {
         let stand = StandInPasskeys()
         stand.listing.rows = [StandInPasskeys.orphan, StandInPasskeys.work]
@@ -67,12 +67,73 @@ struct SettingsPasskeysTests {
         #expect((0..<2).map { group.text(row: $0, column: PasskeysSettingsGroup.Column.count) } == ["1", "2"])
         #expect(!group.text(row: 1, column: PasskeysSettingsGroup.Column.lastUsed).isEmpty)
         #expect(group.noPasskeysLabel.isHidden)
+        #expect(group.group.rows.allSatisfy { $0.noteLabel == nil }, "no note under the table (ofs-b4r)")
         #expect(!group.removeButton.isEnabled)
         group.table.selectRowIndexes([1], byExtendingSelection: false)
         #expect(group.removeButton.isEnabled)
         #expect(group.removeButton.accessibilityLabel() == "Remove the agent's passkeys for example.com")
         #expect(group.table.accessibilityLabel() == "Agent passkeys")
         #expect(group.help.accessibilityLabel() == "Help for agent passkeys")
+    }
+
+    /// US English in Pacific time, so the words and times are fixed wherever the test runs.
+    private static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        return calendar
+    }()
+    private static let dates = PasskeyLastUsedText(calendar: calendar, locale: Locale(identifier: "en_US"))
+
+    private static func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+    }
+
+    @Test("Last used reads Today, Yesterday or a short date, each whole in its column at the pane's width, the full date in the tooltip (ofs-0gn)")
+    func lastUsedFits() throws {
+        let now = Self.date(2026, 12, 31, 23, 59)
+        let used = [Self.date(2026, 12, 31, 22, 58), Self.date(2026, 12, 30, 22, 58), Self.date(2025, 12, 31, 18, 32)]
+        let stand = StandInPasskeys()
+        stand.listing.rows = used.enumerated().map { index, date in
+            SettingsPasskeys.Site(site: "site\(index).example.com", profile: "work", count: 1, lastUsed: date, scope: "scope-\(index)")
+        }
+        let group = PasskeysSettingsGroup(source: stand.source, log: { _ in }, dates: Self.dates, now: { now })
+        let column = PasskeysSettingsGroup.Column.lastUsed
+        let texts = (0..<3).map { group.text(row: $0, column: column) }
+        // The formatter puts a narrow no-break space before AM and PM.
+        func plain(_ text: String?) -> String? { text?.replacingOccurrences(of: "\u{202F}", with: " ") }
+        #expect(texts.map(plain) == ["Today, 10:58 PM", "Yesterday, 10:58 PM", "12/31/25"])
+        #expect(plain(group.toolTip(row: 1, column: column)) == "December 30, 2026 at 10:58 PM")
+        #expect(group.toolTip(row: 1, column: PasskeysSettingsGroup.Column.site) == nil)
+
+        // Laid out at the pane's width, with no window.
+        let view = group.view
+        view.frame = NSRect(origin: .zero, size: view.fittingSize)
+        view.layoutSubtreeIfNeeded()
+        let table = group.table
+        #expect(abs(group.tableScroll.frame.width - SettingsGroup.contentWidth()) < 0.5)
+        #expect(table.frame.width <= group.tableScroll.contentView.bounds.width + 0.5, "the columns fit the table's width")
+        let index = table.column(withIdentifier: NSUserInterfaceItemIdentifier(column))
+        var cellWidth: CGFloat = 0
+        var font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        for row in 0..<3 {
+            let cell = try #require(table.view(atColumn: index, row: row, makeIfNecessary: true) as? NSTableCellView)
+            cell.layoutSubtreeIfNeeded()
+            let label = try #require(cell.textField)
+            #expect(label.stringValue == texts[row])
+            #expect(label.toolTip == Self.dates.full(used[row]))
+            #expect(label.frame.width >= label.intrinsicContentSize.width - 0.5, "\(texts[row]) is cut off")
+            cellWidth = label.frame.width
+            font = label.font ?? font
+        }
+        // The widest value there can be: yesterday at any minute of the day, with room left for a scroller that does not
+        // overlay the table.
+        let widths = (0..<(24 * 60)).map { minute in
+            let text = Self.dates.short(now.addingTimeInterval(-86_400 - Double(minute * 60)), now: now)
+            return (text, (text as NSString).size(withAttributes: [.font: font]).width)
+        }
+        let widest = try #require(widths.max { $0.1 < $1.1 })
+        #expect(widest.0.hasPrefix("Yesterday, "))
+        #expect(widest.1 + 4 + NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) <= cellWidth, "\(widest.0) fits")
     }
 
     @Test("Remove takes the chosen site's passkeys in its profile, says how many went, and reads the list again")

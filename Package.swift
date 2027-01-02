@@ -17,6 +17,7 @@ let opbridgeArchiveDirectory = Context.packageDirectory + "/build/opbridge"
 
 let package = Package(
     name: "offstage",
+    defaultLocalization: "en",
     platforms: [.macOS("27.0")],
     products: [
         .executable(name: "Offstage", targets: ["Offstage"]),
@@ -274,10 +275,12 @@ let package = Package(
             linkerSettings: [.linkedFramework("ServiceManagement")]
         ),
 
-        /// The menubar shell: the private state folder, loggers, status item and invisibility counters.
+        /// The menubar shell: the private state folder, loggers, status item and invisibility counters. Credentials gives
+        /// the session window's origin field the public suffix list (ofs-0rs).
         .target(
             name: "HostShell",
-            dependencies: ["OffstageIdentity", "SPIGuard"]
+            dependencies: ["OffstageIdentity", "SPIGuard", "Credentials"],
+            resources: [.process("Resources")]
         ),
 
         /// Keeps spilled tool output under the state folder (the response contract's 8,000-character rule).

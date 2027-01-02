@@ -28,11 +28,21 @@
 //     left out: nothing waits for their end.
 // While the document is visible both counts are 0 and nothing is requested.
 //
+// Page requests (ofs-78w, version 3): the page's own fetch and XMLHttpRequest calls in flight, for network quiet. The page
+// world's half (PageRequestsScript, a Proxy over fetch and over XMLHttpRequest's open and send, installed at document start
+// in every frame) announces each call's start and end as a DOM event on the window whose name is random for the process
+// (EVENTS below is replaced before install), with a number as its only detail; the counter lives here, in
+// Offstage's world. The page can send the same events, so the count is a signal only: it can make a wait end early or run
+// to its cap, never read or change anything. Each start names a new id; an end for an id not open is ignored; at most
+// MAX_OPEN ids are held (the oldest dropped past that). `read()` gives the open requests' ages (oldest first), when the last
+// start or end was, and the last finished requests' lengths; null until the page half has said it is there (a frame that
+// missed it, or a document it cannot wrap). EventSource and WebSocket are not wrapped, so they never count.
+//
 // Loading: one expression statement, like the reader script; it installs `offstageDOMQuiet` on this world's global
 // object and evaluates to the version. The same version is kept, any other replaced.
 (() => {
   'use strict';
-  const VERSION = 2;
+  const VERSION = 3;
   const installed = globalThis.offstageDOMQuiet;
   if (installed && installed.version === VERSION) return VERSION;
 
@@ -123,6 +133,64 @@
     return held;
   };
 
+  // Page requests (version 3).
+  const EVENTS = '__OFFSTAGE_REQUEST_EVENTS__';
+  const MAX_OPEN = 512;
+  const MAX_FINISHED = 64;
+  const MAX_LISTED = 32;
+  const KINDS = { fetch: 'fetch', xhr: 'xhr' };
+  const requests = { live: false, open: new Map(), last: null, started: 0, ended: 0, finished: [] };
+  const idOf = event => {
+    const id = event.detail;
+    return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : 0;
+  };
+  const begin = kind => event => {
+    const id = idOf(event);
+    requests.live = true;
+    if (!id || requests.open.has(id)) return;
+    if (requests.open.size >= MAX_OPEN) requests.open.delete(requests.open.keys().next().value);
+    const t = now();
+    requests.open.set(id, { start: t, kind });
+    requests.last = t;
+    requests.started += 1;
+  };
+  window.addEventListener(EVENTS + '-fetch', begin(KINDS.fetch), true);
+  window.addEventListener(EVENTS + '-xhr', begin(KINDS.xhr), true);
+  window.addEventListener(EVENTS + '-end', event => {
+    const id = idOf(event);
+    const entry = id ? requests.open.get(id) : undefined;
+    if (!entry) return;
+    requests.open.delete(id);
+    const t = now();
+    requests.last = t;
+    requests.ended += 1;
+    requests.finished.push([entry.start, t]);
+    if (requests.finished.length > MAX_FINISHED) requests.finished.shift();
+  }, true);
+  window.addEventListener(EVENTS + '-hello', () => { requests.live = true; }, true);
+  // The page half may have run first: it answers this with hello.
+  try { window.dispatchEvent(new CustomEvent(EVENTS + '-probe')); } catch (_) {}
+
+  /**
+   * `{open, openCount, sinceMs, finished, started, ended}`: the open requests as `[ageMs, kind]`, oldest first (at most
+   * MAX_LISTED; the rest are younger), how many are open, milliseconds since the last start or end (null for none), the
+   * last finished requests as `[lengthMs, endedAgoMs]` (at most MAX_LISTED), and the starts and ends counted; null while
+   * the page half has not been heard from.
+   */
+  const requestReading = t => {
+    if (!requests.live) return null;
+    const open = [];
+    for (const entry of requests.open.values()) {
+      if (open.length >= MAX_LISTED) break;
+      open.push([t - entry.start, entry.kind]);
+    }
+    const finished = requests.finished.slice(-MAX_LISTED).map(([start, end]) => [end - start, t - end]);
+    return {
+      open, openCount: requests.open.size, sinceMs: requests.last === null ? null : t - requests.last,
+      finished, started: requests.started, ended: requests.ended,
+    };
+  };
+
   const api = {
     version: VERSION,
     /**
@@ -136,12 +204,14 @@
       return { hidden, framesAsked: Math.max(0, pageFrameRequests() - frameRequests.before), heldAnimations: heldAnimations() };
     },
     /**
-     * `{sinceMs, changes, roots, ageMs}`: milliseconds since the last change (since installation when there was
-     * none), the changes counted, the roots watched, and how long ago this script was installed in this document.
+     * `{sinceMs, changes, roots, ageMs, requests}`: milliseconds since the last change (since installation when there was
+     * none), the changes counted, the roots watched, how long ago this script was installed in this document, and the
+     * page's own requests (`requestReading`, null when the page half is not there).
      */
     read: () => {
       const t = now();
-      return { sinceMs: t - state.last, changes: state.changes, roots: state.roots, ageMs: t - state.installedAt };
+      return { sinceMs: t - state.last, changes: state.changes, roots: state.roots, ageMs: t - state.installedAt,
+               requests: requestReading(t) };
     },
   };
   Object.defineProperty(globalThis, 'offstageDOMQuiet', { value: Object.freeze(api), configurable: true, enumerable: false, writable: false });

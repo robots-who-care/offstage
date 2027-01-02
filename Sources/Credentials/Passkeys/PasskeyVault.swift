@@ -96,18 +96,26 @@ public struct PasskeySite: Equatable, Sendable {
 ///   the kept list, loading it first if needed); only a signature reads an item's secret.
 /// - **No key leaves**: records, sites, errors and logs carry no private key or wrapped key; the secret goes from the key
 ///   maker into the item and back into the key maker only.
+/// - **Only while unlocked** (ofs-ub8): a create or a signature first asks the screen lock check (`SessionScreenLock` in
+///   the app) and is `locked` without touching an item or a key while the Mac is locked; a step that then fails while
+///   the check says locked is `locked` too, whatever the Keychain or the Secure Enclave answered. Listing and removal
+///   work while locked: they read no key.
 public final class PasskeyVault: Sendable {
     private let items: any PasskeyItemStorage
     private let keys: any PasskeyKeyMaking
+    private let screenLock: any ScreenLockChecking
     private let now: @Sendable () -> Date
     private let queue = DispatchQueue(label: "io.github.robots-who-care.Offstage.passkeys")
     /// The items' metadata by account, once read; nil before the first read and after `reload()`.
     private let index = Mutex<[String: StoredPasskey]?>(nil)
 
-    /// `now` dates new passkeys and signatures; tests pass a clock of their own.
-    public init(items: any PasskeyItemStorage, keys: any PasskeyKeyMaking, now: @escaping @Sendable () -> Date = { Date() }) {
+    /// `screenLock` tells whether the Mac is locked, read before each create and signature; `now` dates new passkeys and
+    /// signatures. Tests pass a lock state and a clock of their own.
+    public init(items: any PasskeyItemStorage, keys: any PasskeyKeyMaking, screenLock: any ScreenLockChecking = SessionScreenLock(),
+                now: @escaping @Sendable () -> Date = { Date() }) {
         self.items = items
         self.keys = keys
+        self.screenLock = screenLock
         self.now = now
     }
 
@@ -170,7 +178,7 @@ public final class PasskeyVault: Sendable {
     // MARK: One scope's store
 
     func create(scope: String, relyingPartyID: String, account: PasskeyAccount) async throws(PasskeyStoreError) -> PasskeyRecord {
-        try await run { () throws(PasskeyStoreError) in
+        try await runUnlocked { () throws(PasskeyStoreError) in
             let made = try self.keys.makeKey()
             var generator = SystemRandomNumberGenerator()
             let credentialID = Data((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
@@ -204,7 +212,7 @@ public final class PasskeyVault: Sendable {
 
     func sign(scope: String, credentialID: Data, relyingPartyID: String,
               message: @escaping @Sendable (UInt32) -> Data) async throws(PasskeyStoreError) -> PasskeySignature {
-        try await run { () throws(PasskeyStoreError) in
+        try await runUnlocked { () throws(PasskeyStoreError) in
             let itemAccount = Self.account(scope: scope, credentialID: credentialID)
             guard var stored = try self.loadedIndex()[itemAccount], stored.relyingPartyID == relyingPartyID else {
                 throw .unknownCredential
@@ -254,6 +262,23 @@ public final class PasskeyVault: Sendable {
             if let kept { return kept }
             kept = read
             return read
+        }
+    }
+
+    /// `run` for a step that makes or uses a key, only while the Mac is unlocked (`whileUnlocked`).
+    private func runUnlocked<Value: Sendable>(_ body: @escaping @Sendable () throws(PasskeyStoreError) -> Value) async throws(PasskeyStoreError) -> Value {
+        try await run { () throws(PasskeyStoreError) in try self.whileUnlocked(body) }
+    }
+
+    /// Runs a step that makes or uses a key only while the Mac is unlocked: locked, it is `locked` before anything is
+    /// touched; a step that fails (`unavailable`) while the check says locked is `locked` too, since the lock is why.
+    private func whileUnlocked<Value>(_ body: () throws(PasskeyStoreError) -> Value) throws(PasskeyStoreError) -> Value {
+        if screenLock.isScreenLocked() { throw .locked }
+        do throws(PasskeyStoreError) {
+            return try body()
+        } catch {
+            if case .unavailable = error, screenLock.isScreenLocked() { throw .locked }
+            throw error
         }
     }
 

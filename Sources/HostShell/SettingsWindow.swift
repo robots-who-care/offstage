@@ -87,6 +87,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
             guard let self, self.pane == .about else { return }
             self.fitWindow()
         }
+        profiles.onLayoutChange = { [weak self] in
+            guard let self, self.pane == .profiles else { return }
+            self.fitWindow()
+        }
         // Quitting need not close the window, so a typed value is also written when the app is about to end.
         NotificationCenter.default.addObserver(self, selector: #selector(appWillTerminate(_:)),
                                                name: NSApplication.willTerminateNotification, object: nil)

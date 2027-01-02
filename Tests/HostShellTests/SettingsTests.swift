@@ -277,7 +277,7 @@ struct SettingsMenuTests {
     @Test("the menu has no submenu, and Settings… with ⌘, sits before Quit, after a separator and the icon row")
     func menuItems() throws {
         let menu = StatusMenu()
-        #expect(menu.titles == ["No sessions", "-", "Pause Agents", "-", StatusMenuActionRow.itemTitle, "Settings…", "Quit Offstage"])
+        #expect(menu.titles == ["No sessions", "-", StatusMenuActionRow.itemTitle, "Pause Agents", "Settings…", "Quit Offstage"])
         #expect(!menu.menu.items.contains { $0.hasSubmenu })
         let settings = try #require(menu.menu.items.first { $0.title == "Settings…" })
         #expect(settings.keyEquivalent == "," && settings.keyEquivalentModifierMask == .command)
@@ -297,7 +297,7 @@ struct SettingsMenuTests {
         let index = try #require(menu.menu.items.firstIndex { $0.title == "Settings…" })
         menu.menu.performActionForItem(at: index)
         #expect(chosen == 1)
-        #expect(menu.titles == ["Checkout", "-", "Pause Agents", "-", StatusMenuActionRow.itemTitle, "Settings…", "Quit Offstage"])
+        #expect(menu.titles == ["Sessions", "Checkout", "-", StatusMenuActionRow.itemTitle, "Pause Agents", "Settings…", "Quit Offstage"])
     }
 
     @Test("the fallback window's entries are the new menu's: Settings… and Quit as buttons, no pull-down")

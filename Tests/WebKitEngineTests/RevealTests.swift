@@ -173,6 +173,8 @@ struct RevealTests {
         let server = try await FixtureServer.start()
         let engine = WebKitEngine()
         engine.actionabilityCap = .zero
+        // Refused at once while revealed, as these tests expect; `humanLease` gives the lease its wait.
+        engine.humanLeaseWait = .zero
         _ = WebViewFactory.agentWorld
         return Rig(base: SessionWindowTests.Rig(engine: engine, server: server, sentinel: sentinel, guardian: SessionWindowTests.Guardian()))
     }
@@ -321,6 +323,138 @@ struct RevealTests {
         _ = try await rig.engine.navigate(tab, to: .url(rig.base.server.url("reveal-input.html?after=1")), timeout: .seconds(30))
         let afterHide = (main: try await rig.guardEnabled(tab), frames: try await rig.frameGuards(tab))
         #expect(afterHide.main == true && afterHide.frames == [true], "a document after the hide has the guard: \(afterHide)")
+        await rig.stop()
+    }
+
+    // MARK: The human lease (ofs-ml8.4)
+
+    @Test("the human lease: an action waits briefly for the hand-back, then is refused; a hand-back during the wait lets it land once; a call that bound the hand-back limit waits up to it and reports the wait",
+          .runLimit(.minutes(2)), .runsAlone)
+    func humanLease() async throws {
+        let rig = try await rig("reveal-lease")
+        let session = try await rig.base.session()
+        _ = try await rig.engine.pinInputRoute(.spi, treatingAsMissing: [], for: session)
+        try rig.engine.session(session).humanLeaseWait = .milliseconds(400)
+        let tab = try await rig.base.tab(in: session, page: "handoff.html?s=lease")
+        try await rig.base.prepare(tab, sentinel: "sentinel-lease", clicks: 1, scrollY: 0)
+        let ref = try await countRef(rig, tab)
+        let before = try await rig.base.state(tab)
+
+        let revealed = try await rig.engine.reveal(tab) {}
+        rig.panel.show(revealed.content)
+        var started = ContinuousClock.now
+        await #expect(throws: EngineError.humanActive) { try await rig.engine.perform(.click(.ref(ref)), in: tab, timeout: .seconds(15)) }
+        #expect(ContinuousClock.now - started >= .milliseconds(400), "the click waited the lease before its refusal")
+        started = ContinuousClock.now
+        await #expect(throws: EngineError.humanActive) { try await rig.engine.closeTab(tab) }
+        #expect(ContinuousClock.now - started >= .milliseconds(400), "a close waits the lease too")
+        #expect(try await rig.base.state(tab).count == before.count, "nothing reached the page")
+        rig.checkUnseen("refused after the lease")
+
+        // The person hands the page back while the click waits: it lands, once.
+        let click = Task { @MainActor in try await rig.engine.perform(.click(.ref(ref)), in: tab, timeout: .seconds(15)) }
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(rig.engine.conceal(session))
+        let landed = try await click.value
+        #expect(landed.route == .spi, "\(landed)")
+        #expect(try await rig.base.state(tab).count == String((Int(before.count) ?? -100) + 1), "the click landed once")
+
+        // A credential fill the person approved while the window is open binds its own limit: it waits past the lease for
+        // the hand-back, and hears how long.
+        let again = try await rig.engine.reveal(tab) {}
+        rig.panel.show(again.content)
+        let waits = WaitsSeen()
+        let script = Task { @MainActor in
+            try await PersonHandBack.$limit.withValue(.seconds(10)) {
+                try await PersonHandBack.$waited.withValue({ waited in Task { @MainActor in waits.seen.append(waited) } }) {
+                    try await rig.engine.evaluate("return 7", arguments: [:], world: .page, in: tab, timeout: .seconds(10))
+                }
+            }
+        }
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(rig.engine.conceal(session), "the person hands back after the lease would have run out")
+        let value = try await script.value
+        #expect("\(value)".contains("7"), "\(value)")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(waits.seen.count == 1 && (waits.seen.first ?? .zero) >= .milliseconds(800), "\(waits.seen)")
+
+        // Past its own limit it is refused as any action is.
+        let third = try await rig.engine.reveal(tab) {}
+        rig.panel.show(third.content)
+        started = ContinuousClock.now
+        await #expect(throws: EngineError.humanActive) {
+            try await PersonHandBack.$limit.withValue(.milliseconds(600)) {
+                _ = try await rig.engine.evaluate("return 1", arguments: [:], world: .page, in: tab, timeout: .seconds(10))
+            }
+        }
+        #expect(ContinuousClock.now - started >= .milliseconds(600))
+        await rig.stop()
+    }
+
+    @MainActor
+    final class WaitsSeen {
+        var seen: [Duration] = []
+    }
+
+    // MARK: The person shows another tab (ofs-ml8.4)
+
+    @Test("the person shows another tab while revealed: a hidden tab is brought live into the window with its page kept, a live one is reordered to the front, the agent cannot reach it, and after the hand-back both go back parked",
+          .runLimit(.minutes(2)), .runsAlone)
+    func personShowsAnotherTab() async throws {
+        let rig = try await rig("reveal-show-tab")
+        let session = try await rig.base.session()
+        let first = try await rig.base.tab(in: session, page: "handoff.html?s=first")
+        let second = try await rig.base.tab(in: session, page: "handoff.html?s=second")
+        try await rig.base.prepare(second, sentinel: "sentinel-second", clicks: 2, scrollY: 600)
+        let secondBefore = try await rig.base.state(second)
+        let commits = rig.base.page(second).mainFrameCommits
+        #expect(try await rig.engine.hostingMode(ofTab: second) == .hidden)
+        await #expect(throws: EngineError.self) { try await rig.engine.showRevealedTab(second) }
+        #expect(rig.engine.revealedTabs(of: session).isEmpty, "no list while not revealed")
+
+        let revealed = try await rig.engine.reveal(first) {}
+        rig.panel.show(revealed.content)
+        var tabs = rig.engine.revealedTabs(of: session)
+        #expect(tabs.map(\.tab) == [first, second])
+        #expect(tabs.first?.isLive == true && tabs.first?.isShown == true && tabs.last?.isLive == false && tabs.last?.isShown == false)
+
+        // A hidden tab: brought live in place into the person's window, its page kept, its guard off.
+        let report = try await rig.engine.showRevealedTab(second)
+        #expect(report?.from == .hidden && report?.to == .live, "\(String(describing: report))")
+        let secondView = rig.base.view(second)
+        #expect(secondView.window === rig.panel.window && rig.base.page(second).isShownInSessionWindow)
+        #expect(NativePopupSuppression.isRevealed(secondView) && !NativePopupSuppression.isHidden(secondView))
+        #expect(try await rig.guardEnabled(second) == false, "the guard is off in the shown tab")
+        let secondShown = try await rig.base.state(second)
+        #expect(secondShown.isSamePage(as: secondBefore) && secondShown.count == secondBefore.count, "\(secondShown) vs \(secondBefore)")
+        #expect(rig.base.page(second).mainFrameCommits == commits, "no navigation or reload")
+        #expect(rig.engine.revealedAddress(of: session) == secondView.url && revealed.address() == secondView.url,
+                "the window's address follows the page in front")
+        tabs = rig.engine.revealedTabs(of: session)
+        #expect(tabs.allSatisfy(\.isLive) && tabs.last?.isShown == true && tabs.first?.isShown == false)
+        rig.checkUnseen("a hidden tab shown")
+
+        // A live tab: a reorder, no switch.
+        #expect(try await rig.engine.showRevealedTab(first) == nil)
+        #expect(rig.base.page(first).isShownInSessionWindow && !rig.base.page(second).isShownInSessionWindow)
+        #expect(rig.base.view(first).window === rig.panel.window && secondView.window === rig.panel.window)
+        #expect(revealed.address() == rig.base.view(first).url)
+
+        // The agent's actions in either are still the person's to refuse.
+        await #expect(throws: EngineError.humanActive) {
+            _ = try await rig.engine.evaluate("return 1", arguments: [:], world: .page, in: second, timeout: .seconds(10))
+        }
+        rig.checkUnseen("a live tab reordered")
+
+        // The hand-back takes both pages back to the parked window; the tab the person brought live stays live.
+        #expect(rig.engine.conceal(session))
+        let parked = try #require(rig.base.window(of: session))
+        #expect(secondView.window === parked && rig.base.view(first).window === parked)
+        #expect(NativePopupSuppression.isHidden(secondView) && !NativePopupSuppression.isRevealed(secondView))
+        #expect(try await rig.guardEnabled(second) == true, "the guard is back on")
+        #expect(try await rig.engine.hostingMode(ofTab: second) == .live)
+        await #expect(throws: EngineError.self) { try await rig.engine.showRevealedTab(first) }
+        #expect(try await rig.base.state(second).isSamePage(as: secondBefore))
         await rig.stop()
     }
 

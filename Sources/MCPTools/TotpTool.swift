@@ -162,6 +162,14 @@ public struct TotpTool: ToolRunning {
             if case .success(let settle)? = settle, case .heldDialog(let dialog)? = settle.reason { return dialog }
             return nil
         }
+
+        /// The errors the run met: the code's, the submit's and the settle's.
+        var errors: [EngineError] {
+            var errors = [failed].compactMap { $0 }
+            if case .failed(let error, _)? = submit { errors.append(error) }
+            if case .failure(let error)? = settle { errors.append(error) }
+            return errors
+        }
     }
 
     private func fillCode(_ request: Request, on tab: TabTarget, caller: CallerIdentity, recorder: CodeProvider) async -> ToolReply {
@@ -241,16 +249,25 @@ public struct TotpTool: ToolRunning {
         // 4. Type, submit and settle, inside one load watch.
         let engine = self.engine
         var run: Run
+        // A code the person approved while they had the session's window open waits for them to hand it back (ofs-ml8.4).
+        let handBack = HandBackWaits()
         do {
-            let watched = try await engine.watchingNextLoad(in: tab.tab) { () async throws(EngineError) -> Run in
-                await Self.typeAndSubmit(item: item, request: request, in: tab.tab, using: engine, provider: recorder)
+            let watched = try await handBack.allowing(limit: Self.fieldTimeout) { () async throws(EngineError) in
+                try await engine.watchingNextLoad(in: tab.tab) { () async throws(EngineError) -> Run in
+                    await Self.typeAndSubmit(item: item, request: request, in: tab.tab, using: engine, provider: recorder)
+                }
             }
             run = watched.value
             run.load = watched.load
         } catch {
+            LeaseRefusals.note([error])
             return .failure(EngineToolCall.message(for: error))
         }
-        return await finish(run, item: item, candidate: candidate, request: request, details: details, tab: tab, recorder: recorder)
+        // A fill refused because the person still held the page after the wait counts in the reveal's lease.
+        LeaseRefusals.note(run.errors)
+        var reply = await finish(run, item: item, candidate: candidate, request: request, details: details, tab: tab, recorder: recorder)
+        if let line = handBack.line { reply.details.append(line) }
+        return reply
     }
 
     /// The code, then the submit, then the settle.

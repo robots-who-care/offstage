@@ -137,19 +137,20 @@ struct StatusReportTests {
         #expect(!kept.jsonString().contains("saved_logins_off") && !StatusRenderer.render(kept).contains("saved logins: none"))
     }
 
-    @Test("a pending offer of a moved folder's saved logins round-trips as saved_logins_offers, shows in the listing, and is left out when none (ofs-bkw)")
+    @Test("a pending offer of a moved folder's saved logins round-trips as saved_logins_offers, shows in the listing, and is left out when none (ofs-bkw, ofs-507)")
     func savedLoginsOffers() throws {
         var report = sampleReport()
         report.sessions[0].savedLoginsOffers = [SavedLoginsOfferStatus(folder: "site", profile: "site~3f9a2c1d5e6b")]
-        report.app.menuSessions = [MenuSessionStatus(
-            title: "site · 9f3c1a · site~0a1b2c3d4e5f", subtitle: nil, badge: "idle", toolTip: nil,
-            loginOffers: [MenuLoginOfferStatus(folder: "site", profile: "site~3f9a2c1d5e6b", choices: ["Carry Over", "Not Now"])])]
+        report.app.menuSessions = [MenuSessionStatus(title: "site · 9f3c1a · site~0a1b2c3d4e5f", subtitle: nil, badge: "idle", toolTip: nil)]
         let json = report.jsonString()
         #expect(json.contains(#""saved_logins_offers":[{"folder":"site","profile":"site~3f9a2c1d5e6b"}]"#))
-        #expect(json.contains(#""login_offers":[{"choices":["Carry Over","Not Now"],"folder":"site","profile":"site~3f9a2c1d5e6b"}]"#), "\(json)")
+        #expect(!json.contains("login_offers"), "the status menu's rows carry no offer: it left the menu")
         #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
         #expect(StatusRenderer.render(report).contains(
-            "  saved logins offer: from site (site~3f9a2c1d5e6b), waiting for the person in the status menu"))
+            "  saved logins offer: from site (site~3f9a2c1d5e6b), waiting for the person in Offstage's Settings"))
+        // An app that predates the move still decodes: the rows' old key is ignored.
+        let old = #"{"badge":"idle","title":"site","tool_tip":null,"login_offers":[{"choices":["Carry Over"],"folder":"site","profile":"p"}]}"#
+        #expect(try StatusJSON.decode(MenuSessionStatus.self, from: old).title == "site")
 
         let none = sampleReport()
         #expect(!none.jsonString().contains("saved_logins_offers") && !StatusRenderer.render(none).contains("saved logins offer"))
@@ -219,6 +220,53 @@ struct StatusReportTests {
         #expect(json.components(separatedBy: #""approvals":"#).count == 2, "only the row with a question carries them")
         #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
         #expect(!sampleReport().jsonString().contains("approvals"))
+    }
+
+    @Test("a question's answers also come as ids that do not depend on the menu's language, left out by an app that predates them (ofs-aoz)")
+    func approvalChoiceIDs() throws {
+        let status = MenuApprovalStatus(prompt: "Sign in?", detail: nil, choices: ["Autoriser une fois", "Refuser"], choiceIDs: ["allow_once", "deny"])
+        let json = StatusJSON.string(from: status)
+        #expect(json.contains(#""choice_ids":["allow_once","deny"]"#) && json.contains(#""choices":["Autoriser une fois","Refuser"]"#), "\(json)")
+        #expect(try StatusJSON.decode(MenuApprovalStatus.self, from: json) == status)
+        let old = #"{"choices":["Allow Once","Deny"],"prompt":"Sign in?"}"#
+        #expect(try StatusJSON.decode(MenuApprovalStatus.self, from: old).choiceIDs == nil)
+        #expect(!StatusJSON.string(from: MenuApprovalStatus(prompt: "p", detail: nil, choices: [])).contains("choice_ids"))
+    }
+
+    @Test("the redesigned menu's fields round-trip under snake_case keys and are left out when absent (ofs-l9d)")
+    func menuRedesignFields() throws {
+        var report = sampleReport()
+        report.app.menuSessions = [
+            MenuSessionStatus(title: "shop", subtitle: "Sign in", badge: "needs you", toolTip: "shop · 9f3c1a · shop", approvals: [MenuApprovalStatus(
+                prompt: "Sign in to login.example.net with the agent's passkey?", detail: "A page asks. It comes from a frame of a inside b.",
+                choices: ["Allow Once", "Deny"], frameLine: "It comes from a frame of a inside b.")],
+                claudeSessionID: "9f3c1a7e-0000", menuSubtitle: "Needs you · Sign in to login.example.net with the agent's passkey?"),
+        ]
+        report.app.statusItem = StatusItemStatus(mode: "auto", shown: true, realShown: true, realReasons: [], menuDrawing: "cards")
+        let json = report.jsonString()
+        #expect(json.contains(#""claude_session_id":"9f3c1a7e-0000""#), "\(json)")
+        #expect(json.contains(#""menu_subtitle":"Needs you · Sign in"#), "\(json)")
+        #expect(json.contains(#""frame_line":"It comes from a frame of a inside b.""#), "\(json)")
+        #expect(json.contains(#""menu_drawing":"cards""#), "\(json)")
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+        let old = #"{"badge":"idle","title":"shop","tool_tip":null}"#
+        let decoded = try StatusJSON.decode(MenuSessionStatus.self, from: old)
+        #expect(decoded.claudeSessionID == nil && decoded.menuSubtitle == nil, "an app that predates them reports none")
+        #expect(!StatusJSON.string(from: StatusItemStatus(mode: "auto", shown: true, realShown: true, realReasons: [])).contains("menu_drawing"))
+    }
+
+    @Test("the status item reports how many sessions wait on a decision and the person's last answer in the menu (ofs-ly1)")
+    func menuFlowFields() throws {
+        var report = sampleReport()
+        report.app.statusItem = StatusItemStatus(
+            mode: "auto", shown: true, realShown: true, realReasons: [], menuDrawing: "cards", waitingSessions: 2,
+            lastSwap: MenuSwapStatus(route: "in_place", from: "card", next: "question", motion: "drop", waitingSessions: 2))
+        let json = report.jsonString()
+        #expect(json.contains(#""waiting_sessions":2"#), "\(json)")
+        #expect(json.contains(#""last_swap":{"from":"card","motion":"drop","next":"question","route":"in_place","waiting_sessions":2}"#), "\(json)")
+        #expect(try StatusJSON.decode(StatusReport.self, from: json) == report)
+        let bare = StatusJSON.string(from: StatusItemStatus(mode: "auto", shown: true, realShown: true, realReasons: []))
+        #expect(!bare.contains("waiting_sessions") && !bare.contains("last_swap"), "left out without a status item's menu")
     }
 
     @Test("the status item's presence and dev switch round-trip under snake_case keys, show in the listing, and are left out when absent (ofs-wfs)")

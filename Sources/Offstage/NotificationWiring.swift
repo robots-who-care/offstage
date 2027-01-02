@@ -24,10 +24,11 @@ enum NotificationWiring {
     static func handoffID(_ claudeSessionID: String) -> String { "offstage.handoff.\(claudeSessionID)" }
 
     /// The waits on the person now: each attached session's pending approvals, oldest first, then each attached session
-    /// with a call waiting for a handoff. `title` is the session's name as its menu row shows it; `isRevealed` whether the
-    /// person is looking at it.
+    /// with a call waiting for a handoff that the person has not taken over yet (once they have the page, nothing waits on
+    /// them to take it, so its notification is withdrawn). `title` is the session's name as its menu row shows it;
+    /// `isRevealed` whether the person is looking at it; `isTakenOver` whether the session's handoff is taken over.
     static func waits(sessions: [HostSessionSummary], pending: [PendingApproval], title: (HostSessionSummary) -> String,
-                      isRevealed: (String) -> Bool) -> [PersonWait] {
+                      isRevealed: (String) -> Bool, isTakenOver: (String) -> Bool = { _ in false }) -> [PersonWait] {
         let attached = Dictionary(sessions.filter { !$0.isDetached }.map { ($0.claudeSessionID, $0) }, uniquingKeysWith: { first, _ in first })
         var waits: [PersonWait] = []
         for approval in pending.sorted(by: { $0.id < $1.id }) {
@@ -37,7 +38,7 @@ enum NotificationWiring {
                                     itemTitle: approval.request.itemTitle, site: approval.request.site,
                                     topSite: approval.request.topSite, approvalID: approval.id))
         }
-        for session in sessions where !session.isDetached && session.callsWaitingForHandoff > 0 {
+        for session in sessions where !session.isDetached && session.callsWaitingForHandoff > 0 && !isTakenOver(session.claudeSessionID) {
             waits.append(PersonWait(id: handoffID(session.claudeSessionID), claudeSessionID: session.claudeSessionID,
                                     sessionTitle: title(session), kind: .handoff, isSessionRevealed: isRevealed(session.claudeSessionID)))
         }
@@ -61,8 +62,10 @@ enum NotificationWiring {
             posting: snapshot.posting.rawValue,
             waits: snapshot.waits.map {
                 let notification = $0.wait.notification
+                // An offer's body says where the old folder was; status names no path, so it reports what waits instead.
+                let body = $0.wait.kind == .loginOffer ? $0.wait.kind.reason : notification.body
                 return NotificationWaitStatus(id: notification.id, session: notification.claudeSessionID, kind: $0.wait.kind.rawValue,
-                                              title: notification.title, body: notification.body, state: $0.state.rawValue,
+                                              title: notification.title, body: body, state: $0.state.rawValue,
                                               actions: $0.wait.category?.actions.map(\.title))
             },
             began: snapshot.began, posted: snapshot.posted, withdrawn: snapshot.withdrawn, withheldForTests: snapshot.withheldForTests,
@@ -74,7 +77,7 @@ enum NotificationWiring {
         NotificationClickStatus(id: click.id, session: click.claudeSessionID, response: click.opening.response, rehearsal: click.rehearsal,
                                 personSpan: click.opening.personSpan, firstRowSession: click.opening.firstRowSession,
                                 action: click.response == .click ? nil : click.response.name,
-                                highlight: click.opening.highlightChoice?.rawValue, highlightRoute: click.opening.highlightRoute?.rawValue,
+                                highlight: click.opening.highlightName, highlightRoute: click.opening.highlightRoute?.rawValue,
                                 highlightResult: click.opening.highlightResult?.rawValue)
     }
 

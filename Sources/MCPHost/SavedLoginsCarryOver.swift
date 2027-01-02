@@ -3,7 +3,8 @@ import Darwin
 import Foundation
 import Synchronization
 
-/// An offer to the person, in Offstage's own menu, to carry the saved logins of a folder that looks moved over to a new
+/// An offer to the person, in Offstage's own UI (one notification, then Settings' Profiles pane), to carry the saved logins
+/// of a folder that looks moved over to a new
 /// folder's profile (ofs-bkw). A moved or renamed folder is a new profile identity, so its saved logins would not follow it.
 public struct SavedLoginsOffer: Sendable, Equatable {
     /// A profile whose folder is gone and whose logins the new folder's profile could take over.
@@ -16,7 +17,7 @@ public struct SavedLoginsOffer: Sendable, Equatable {
         public let profile: String
         /// The old folder's last component, as its key spells it (lowercase where the volume ignores case).
         public let folderName: String
-        /// Where the folder was, for the person's menu only: the key with the home folder shown as `~`.
+        /// Where the folder was, for the person's eyes only: the key with the home folder shown as `~`.
         public let location: String
         /// The store the old identity mapped to when the offer was made; an answer checks it still does.
         let store: UUID
@@ -36,11 +37,14 @@ public struct SavedLoginsOffer: Sendable, Equatable {
     public let profile: String
     /// Every candidate, in the order of their locations.
     public internal(set) var candidates: [Candidate]
+    /// Where the new folder is, the home folder shown as `~`, for the person's eyes only (ofs-l9d); nil when unknown.
+    public let location: String?
 
-    public init(storeKey: String, profile: String, candidates: [Candidate]) {
+    public init(storeKey: String, profile: String, candidates: [Candidate], location: String? = nil) {
         self.storeKey = storeKey
         self.profile = profile
         self.candidates = candidates
+        self.location = location
     }
 }
 
@@ -140,7 +144,7 @@ public final class SavedLoginsCarryOver: Sendable {
     ///   - declinesFile: `carry-over-declines.json` in the state folder; nil keeps declines in memory only.
     ///   - writeDeclines: writes the whole declines file (the app's is `StateDirectory.write`, 0600 and atomic).
     ///   - pathPresence: whether anything is at a path, nothing is, or that cannot be told; the default asks `lstat`.
-    ///   - home: the home folder, shown as `~` in the menu's locations.
+    ///   - home: the home folder, shown as `~` in the locations the person sees.
     ///   - log: one line per offer made and per answer, with profile names only.
     public init(stores: ProfileStoreMap, contents: any SavedStoreContents, declinesFile: URL?,
                 writeDeclines: @escaping @Sendable (Data) throws -> Void = { _ in },
@@ -206,7 +210,7 @@ public final class SavedLoginsCarryOver: Sendable {
         }
         guard !candidates.isEmpty else { return false }
         candidates.sort { ($0.location, $0.profile) < ($1.location, $1.profile) }
-        let offer = SavedLoginsOffer(storeKey: newStoreKey, profile: profile.name, candidates: candidates)
+        let offer = SavedLoginsOffer(storeKey: newStoreKey, profile: profile.name, candidates: candidates, location: location(of: newKey))
         let made = state.withLock { state -> Bool in
             guard state.offers[newStoreKey] == nil else { return false }
             state.offers[newStoreKey] = offer
@@ -214,7 +218,7 @@ public final class SavedLoginsCarryOver: Sendable {
         }
         if made {
             log("saved logins: offering profile \(profile.name) the saved logins of \(candidates.count) folder(s) that look moved "
-                + "(\(candidates.map(\.profile).joined(separator: ", "))); waiting for the person's answer in the menu")
+                + "(\(candidates.map(\.profile).joined(separator: ", "))); waiting for the person's answer in Offstage's Settings")
         }
         return made
     }
@@ -230,7 +234,7 @@ public final class SavedLoginsCarryOver: Sendable {
         return true
     }
 
-    /// The key with the home folder as `~`, for the person's menu.
+    /// The key with the home folder as `~`, for the person's eyes.
     private func location(of key: String) -> String {
         guard let home, !home.isEmpty else { return key }
         let foldedHome = home.folding(options: [.caseInsensitive], locale: nil).precomposedStringWithCanonicalMapping

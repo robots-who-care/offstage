@@ -442,8 +442,12 @@ def menu_session_badges(ctx):
     short_id = helper.session[:6]
 
     def row_of(app):
+        # The row names its Claude session (ofs-l9d); an older app's row has the short id in its title or tooltip.
         for row in app.get("menu_sessions") or []:
-            if f" \u00b7 {short_id} \u00b7 " in f"{row.get('title') or ''}|{row.get('tool_tip') or ''}":
+            if row.get("claude_session_id") == helper.session:
+                return row
+        for row in app.get("menu_sessions") or []:
+            if "claude_session_id" not in row and f" \u00b7 {short_id} \u00b7 " in f"{row.get('title') or ''}|{row.get('tool_tip') or ''}":
                 return row
         return None
 
@@ -460,11 +464,27 @@ def menu_session_badges(ctx):
             time.sleep(0.05)
         ctx.expect(False, f"the row never showed {badge!r} within {timeout} s; last row {row_of(status())}")
 
+    # The line the menu shows beneath the row's title says the state in words (ofs-l9d).
+    state_words = {"idle": "Idle", "driving": "Acting", "detached": "Claude session ended"}
+
     def measure(badge, event_time, timeout):
         started, returned = wait_for(badge, event_time, timeout)
         ctx.record(**{f"{badge}_latency_to_status_start_s": round(started, 3),
                       f"{badge}_latency_to_status_returned_s": round(returned, 3)})
         ctx.expect(returned < 1.0, f"the {badge!r} badge showed {returned:.3f} s after the event (limit 1.0 s)")
+        app = status()
+        row = row_of(app) or {}
+        line = str(row.get("menu_subtitle") or "")
+        ctx.expect(row.get("badge") != badge or line.startswith(state_words[badge]),
+                   f"the menu's line for {badge!r} reads {line!r}, wanted it to start with {state_words[badge]!r}")
+        # An unnamed session's title is its project folder (the helper's scratch folder, named after its session); neither
+        # it nor the tooltip shows a profile's id (ofs-4jv).
+        title, tip = str(row.get("title") or ""), str(row.get("tool_tip") or "")
+        ctx.expect(row.get("claude_session_id") == helper.session and title == helper.project.name and "~" not in title + tip,
+                   f"the row's title {title!r} or tooltip {tip!r} is not the folder's, or the row does not name its session")
+        drawing = (app.get("status_item") or {}).get("menu_drawing")
+        ctx.record(menu_drawing=drawing)
+        ctx.expect(drawing in ("cards", "plain"), f"status --json's status_item.menu_drawing is {drawing!r}")
 
     before = status()["counters"]
     target = f"{ORIGIN}/nav-target.html"

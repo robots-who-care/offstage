@@ -116,8 +116,10 @@ public final class PersonWindowCoordinator {
     private var quitWarning: QuitWarningAlertController?
     /// The open reveal windows, by Claude session id (ofs-ml8.3).
     private var reveals: [String: RevealWindowController] = [:]
-    /// Where each session's reveal window was last.
+    /// Where each session's reveal window was last, and the session window's sidebar.
     private let revealFrames: RevealFrameMemory
+    /// The session rows at the last refresh, for the reveal windows (ofs-0rs).
+    private var lastSessionRows: [SessionMenuRow] = []
     /// The displays' visible frames, the main display first, for placing a reveal window.
     private let screens: @MainActor () -> [NSRect]
     private var isFirstRunPending = false
@@ -305,11 +307,14 @@ public final class PersonWindowCoordinator {
         return true
     }
 
-    /// Keeps the fallback window's items in step with the menu, and each reveal window's subtitle with the address of its
-    /// page (the shell's once-a-second refresh).
-    public func refresh() {
+    /// Keeps the fallback window's items in step with the menu, and each reveal window with its session's row (the shell's
+    /// once-a-second refresh, and each change of the rows). Nil rows keep the last ones.
+    public func refresh(sessionRows: [SessionMenuRow]? = nil) {
         fallback?.update(menu: statusMenu.menu())
-        for reveal in reveals.values { reveal.refreshSubtitle() }
+        if let sessionRows { lastSessionRows = sessionRows }
+        for (id, reveal) in reveals { reveal.refresh(row: lastSessionRows.first { $0.claudeSessionID == id }) }
+        // An offer of a moved folder's saved logins made or answered meanwhile shows or goes in an open Settings (ofs-507).
+        settings?.profiles.refreshLoginOffers()
     }
 
     private func showFallbackWindow() {
@@ -353,11 +358,13 @@ public final class PersonWindowCoordinator {
     /// `offstage://settings?pane=` link, ofs-ml8.28; it is then stored as the last pane, as a click on its toolbar item
     /// would store it) and otherwise the last pane. Only a person gets here: Settings… in the status menu or the fallback
     /// window, ⌘, in a window of Offstage's while it is the key window, or an `offstage://settings` link. The window is
-    /// attributed and holds the person-initiated span like the others; closing it gives activation back.
-    public func showSettings(pane: SettingsPane? = nil) {
+    /// attributed and holds the person-initiated span like the others; closing it gives activation back. With `loginOffer`
+    /// (the person's Open Settings on an offer's notification, ofs-507) the Profiles pane selects the offer's row.
+    public func showSettings(pane: SettingsPane? = nil, loginOffer: SessionLoginOfferRow? = nil) {
         if let settings {
             log("settings: bringing the open window forward")
             if let pane { settings.show(pane) }
+            if let loginOffer { settings.profiles.select(loginOffer: loginOffer) }
             presenter.bringForward(settings.window)
             return
         }
@@ -370,6 +377,7 @@ public final class PersonWindowCoordinator {
             self?.settingsDidClose()
         }
         if let pane { controller.show(pane) }
+        if let loginOffer { controller.profiles.select(loginOffer: loginOffer) }
         settings = controller
         present(controller.window)
     }
@@ -397,9 +405,14 @@ public final class PersonWindowCoordinator {
             presenter.bringForward(open.panel)
             return
         }
-        let controller = RevealWindowController(request: request, frame: revealFrames.frame(for: id), screens: screens()) { [weak self] in
+        var environment = RevealEnvironment()
+        environment.schedule = { [weak presenter] delay, body in presenter?.schedule(after: delay, body) }
+        environment.sidebarMemory = revealFrames
+        let controller = RevealWindowController(request: request, frame: revealFrames.frame(for: id), screens: screens(),
+                                                environment: environment) { [weak self] in
             self?.revealCloseRequested(id)
         }
+        controller.refresh(row: lastSessionRows.first { $0.claudeSessionID == id })
         reveals[id] = controller
         log("reveal: showing a session (\(reveals.count) open)")
         hold()
@@ -432,12 +445,18 @@ public final class PersonWindowCoordinator {
     /// The session's reveal window, while it is open.
     func revealPanel(for claudeSessionID: String) -> RevealPanel? { reveals[claudeSessionID]?.panel }
 
+    /// The session's reveal window's controller, while it is open.
+    func revealController(for claudeSessionID: String) -> RevealWindowController? { reveals[claudeSessionID] }
+
+    /// The person closed the window (its close button, ⌘W, Hand Back or Couldn't Do It): the pages go back first, then
+    /// the window, then the app hears how it was handed back.
     private func revealCloseRequested(_ claudeSessionID: String) {
         guard let controller = reveals[claudeSessionID] else { return }
         log("reveal: the person closed the window")
         controller.endSheet()
         controller.request.onClose()
         finishReveal(claudeSessionID)
+        controller.reportCloseResult()
     }
 
     private func finishReveal(_ claudeSessionID: String) {

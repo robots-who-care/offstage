@@ -64,11 +64,16 @@ public enum PasskeyStoreError: Error, Equatable, Sendable, CustomStringConvertib
     case unknownCredential
     /// The store could not be read or written; the text says why and names no key material.
     case unavailable(String)
+    /// The Mac is locked: the persistent store makes and uses keys only while it is unlocked (ofs-ub8). Its own check
+    /// says so before a key is touched, and the Keychain's and the Secure Enclave's refusal while locked
+    /// (`errSecInteractionNotAllowed`) reads the same.
+    case locked
 
     public var description: String {
         switch self {
         case .unknownCredential: "no such passkey is stored"
         case .unavailable(let reason): reason
+        case .locked: "the Mac is locked; Offstage's passkeys sign only while it is unlocked"
         }
     }
 }

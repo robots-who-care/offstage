@@ -1,0 +1,174 @@
+/* The status menu: its items, tooltips, VoiceOver labels and announcements, and the lines of the session rows. Counted phrases are in Menu.stringsdict. */
+
+/* Two parts of one menu line side by side, separated by a middle dot (for example a session's state and its tab title). %1$@ is the first part, %2$@ the second. */
+"menu.join" = "%1$@ · %2$@";
+/* Two phrases of one VoiceOver label, read one after the other with a short pause. %1$@ is the first phrase, %2$@ the second. */
+"menu.accessibility.phrases" = "%1$@. %2$@";
+/* Two whole sentences VoiceOver announces one after the other. %1$@ is the first sentence, %2$@ the second. */
+"menu.accessibility.sentences" = "%1$@ %2$@";
+
+/* Menu item and icon button that opens the Settings window. The ellipsis says a window opens. */
+"menu.settings" = "Settings…";
+/* Tooltip of the gear button in the menu's bottom row; names the keyboard shortcut Command-Comma. */
+"menu.settings.toolTip" = "Settings… (⌘,)";
+/* Menu item and icon button that quits the app. "Offstage" is the app's name. */
+"menu.quit" = "Quit Offstage";
+/* Tooltip of the quit button in the menu's bottom row; names the keyboard shortcut Command-Q. "Offstage" is the app's name. */
+"menu.quit.toolTip" = "Quit Offstage (⌘Q)";
+/* Menu item and icon button that stops every AI agent from acting on web pages until the person resumes. */
+"menu.pause" = "Pause Agents";
+/* Tooltip of the pause button in the menu's bottom row: what pausing does. Agents can still read pages while paused. */
+"menu.pause.toolTip" = "Pause Agents (actions are refused until you resume; reading still works)";
+/* Menu item and icon button shown while agents are paused; lets them act on web pages again. */
+"menu.resume" = "Resume Agents";
+/* Tooltip of the resume button in the menu's bottom row. */
+"menu.resume.toolTip" = "Resume Agents";
+/* What VoiceOver calls the menu's bottom row of three icon buttons: pause, settings and quit. */
+"menu.iconRow" = "Pause, Settings and Quit";
+/* What VoiceOver calls the menu's bottom row of three icon buttons while agents are paused: resume, settings and quit. */
+"menu.iconRow.paused" = "Resume, Settings and Quit";
+/* Short gray note at the start of the menu's bottom row, beside the resume button, while AI agents are paused. */
+"menu.iconRow.agentsPaused" = "Agents paused";
+
+/* Shown in the menu when no browser session exists. */
+"menu.empty.title" = "No sessions";
+/* Second line under "No sessions": when sessions show up. "Claude Code" is a product name; "Offstage" is the app's name. */
+"menu.empty.hint" = "Sessions appear when Claude Code uses Offstage's browser tools.";
+/* What VoiceOver reads for the empty menu: the title and the hint as one label. */
+"menu.empty.accessibility" = "No sessions. Sessions appear when Claude Code uses Offstage's browser tools.";
+/* Shown in the menu when no session exists and AI agents are paused. */
+"menu.empty.paused.title" = "Agents are paused";
+/* Second line under "Agents are paused": agents can still read web pages; anything else they try is refused until the person resumes. */
+"menu.empty.paused.hint" = "They can still read pages. Other calls are refused until you resume.";
+/* What VoiceOver reads for the empty menu while agents are paused: every line as one label. */
+"menu.empty.paused.accessibility" = "No sessions. Agents are paused. They can still read pages. Other calls are refused until you resume.";
+
+/* Section header above what waits on the person's decision. */
+"menu.header.waiting" = "Waiting for You";
+/* Section header above the list of browser sessions. */
+"menu.header.sessions" = "Sessions";
+/* Menu item that opens a submenu holding the sessions that did not fit in the menu. */
+"menu.moreSessions" = "More Sessions";
+/* Menu item that opens a submenu of sessions whose Claude session ended. */
+"menu.recentSessions" = "Recent Sessions";
+/* Last item of the Recent Sessions submenu: ends every session listed there. */
+"menu.endAllRecent" = "End All Recent Sessions";
+/* Tooltip of End All Recent Sessions. */
+"menu.endAllRecent.toolTip" = "Close the browsers of every session whose Claude session ended, and forget their tabs. A profile's saved logins stay.";
+
+/* Item that shows the session's web page in a window. */
+"menu.showSession" = "Show Session";
+/* Tooltip of Show Session. */
+"menu.showSession.toolTip" = "Show this session's page in a window.";
+/* Tooltip of Show Session while the AI agent waits for the person to take the page over; closing the window gives the page back. */
+"menu.showSession.handoffToolTip" = "Show this session's page in a window. Closing the window hands the page back to the agent.";
+/* Item in a read-only session's submenu that lets its pages send data again. */
+"menu.turnOffReadOnly" = "Turn Off Read-Only";
+/* Tooltip of Turn Off Read-Only. POST, PUT, PATCH and DELETE are web request methods; keep them as they are. */
+"menu.turnOffReadOnly.toolTip" = "Let this session's pages write again (POST, PUT, PATCH, DELETE). Only you can turn read-only off.";
+/* Check-mark item: new sessions in this project folder keep no saved logins. */
+"menu.savedLogins.folder" = "Don't Save Logins for This Folder";
+/* Check-mark item: new sessions on this named profile keep no saved logins. */
+"menu.savedLogins.profile" = "Don't Save Logins for This Profile";
+/* Tooltip of the checked Don't Save Logins for This Folder. %@ is the project folder's name. */
+"menu.savedLogins.toolTip.folder.on" = "New sessions in the “%@” project folder start signed out and save nothing. Choose this again to let new sessions save logins. This session keeps working as it is, and logins already saved aren't deleted.";
+/* Tooltip of the unchecked Don't Save Logins for This Folder. %@ is the project folder's name. */
+"menu.savedLogins.toolTip.folder.off" = "New sessions in the “%@” project folder will start signed out and save nothing. This session keeps working as it is, and logins already saved aren't deleted.";
+/* Tooltip of the checked Don't Save Logins for This Profile. %@ is the profile's name. */
+"menu.savedLogins.toolTip.profile.on" = "New sessions on the “%@” profile start signed out and save nothing. Choose this again to let new sessions save logins. This session keeps working as it is, and logins already saved aren't deleted.";
+/* Tooltip of the unchecked Don't Save Logins for This Profile. %@ is the profile's name. */
+"menu.savedLogins.toolTip.profile.off" = "New sessions on the “%@” profile will start signed out and save nothing. This session keeps working as it is, and logins already saved aren't deleted.";
+/* Item that ends the session and closes its browser. */
+"menu.endSession" = "End Session";
+/* Tooltip of End Session. */
+"menu.endSession.toolTip" = "Close this session's browser and forget its tabs. The agent's next call is told you ended it. A profile's saved logins stay.";
+/* VoiceOver label of a session's identity line. %1$@ is the session's whole title, %2$@ its folder, short id and profile. */
+"menu.identity.accessibility" = "%1$@, %2$@";
+
+/* After the session's name at the top of a question: when the question gives up. Starts in lowercase in English because it follows a middle dot. %@ is a time of day. */
+"menu.card.answerBy" = "answer by %@";
+/* After the session's name at the top of a request to take over a web page: when the request gives up. Starts in lowercase in English because it follows a middle dot. %@ is a time of day. */
+"menu.card.takeOverBy" = "take over by %@";
+/* A line of its own: when a question gives up. %@ is a time of day. */
+"menu.card.answerByLine" = "Answer by %@";
+/* A line of its own: when a request to take over a web page gives up. %@ is a time of day. */
+"menu.card.takeOverByLine" = "Take over by %@";
+/* A question's text item: %1$@ is the session's name, %2$@ the question (for example: Use the login "GitHub" on github.com?). */
+"menu.card.questionTitle" = "%1$@: %2$@";
+/* Replaces a question's top line when it ended while the menu was open (answered elsewhere or timed out). */
+"menu.card.questionEnded" = "This question ended";
+/* Replaces the top line of a request to take over a web page when it ended while the menu was open. */
+"menu.card.handoffEnded" = "This handoff ended";
+/* The AI agent's own words for why it needs the person. %@ is what the agent wrote, in its language. */
+"menu.card.handoffReason" = "The agent says: “%@”";
+/* Under a request to take over a web page: closing the window gives the page back to the AI agent. */
+"menu.card.handBack" = "Close the window to hand the page back.";
+/* The AI agent waits for the person to take over its web page; a question's title and a session's state line. */
+"menu.handoff.prompt" = "Waiting for you to take over";
+/* VoiceOver value of a session's row while it waits on the person. */
+"menu.row.waitingValue" = "waiting for your answer";
+/* VoiceOver description of the warning triangle beside a question asked by a frame of another website. */
+"menu.warning" = "Warning";
+/* VoiceOver label of an answer: %1$@ is the answer (for example Allow Once), %2$@ the question it answers. */
+"menu.answer.accessibility" = "%1$@: %2$@";
+/* VoiceOver label of an answer to a question asked by a frame of another website: %1$@ is the answer, %2$@ the question, %3$@ the sentence saying where the frame is. */
+"menu.answer.accessibilityFramed" = "%1$@: %2$@ %3$@";
+/* VoiceOver label of Show Session on a request to take over a web page. %@ is the session's name. */
+"menu.handoff.show.accessibility" = "Show Session: %@ is waiting for you to take over";
+
+/* Answer to a question: allow this one request only. */
+"menu.answer.allowOnce" = "Allow Once";
+/* Answer to a question: allow this request and the same one again until the Claude session ends. */
+"menu.answer.allowForSession" = "Allow for This Session";
+/* Answer to a question: refuse the request. */
+"menu.answer.deny" = "Deny";
+/* Tooltip of Allow Once. */
+"menu.answer.allowOnce.toolTip" = "Allow this request only. Offstage asks again the next time.";
+/* Tooltip of Allow for This Session. "Claude session" is a conversation in Claude Code. */
+"menu.answer.allowForSession.toolTip" = "Allow this, and the same request again until this Claude session ends.";
+/* Tooltip of Deny: the AI agent's call fails. */
+"menu.answer.deny.toolTip" = "Refuse. The agent's call fails and nothing is done.";
+
+/* State word of a session's row: it waits on the person. */
+"menu.state.needsYou" = "Needs you";
+/* State word of a session's row: an AI agent is acting on its pages. */
+"menu.state.acting" = "Acting";
+/* State word of a session's row: nothing is happening. */
+"menu.state.idle" = "Idle";
+/* State word of a session's row: the person paused every AI agent. */
+"menu.state.paused" = "Paused";
+/* State word of a session's row: its page is shown in a window. */
+"menu.state.shown" = "Shown";
+/* State word of a session's row: its pages cannot send data. */
+"menu.state.readOnly" = "Read-only";
+/* Line of a row in Recent Sessions: the Claude session that used it ended. "Claude session" is a conversation in Claude Code. */
+"menu.state.ended" = "Claude session ended";
+/* Line of a row in Recent Sessions: the Claude session ended, and the browser is kept until a time. %@ is a time of day, or a date and time. */
+"menu.state.endedKeptUntil" = "Claude session ended · kept until %@";
+/* VoiceOver label of a session's row: %1$@ is the session's name, %2$@ the line beneath it (its state and tab title). */
+"menu.row.accessibility" = "%1$@, %2$@";
+/* A session's row line while showing its page waits for the AI agent's running step to finish. */
+"menu.reveal.waiting" = "Waiting for the agent's current step…";
+/* A session's row line when its page could not be shown. %@ is the reason, in lowercase (for example: the agent's step is still running). */
+"menu.reveal.couldNotShow" = "Could not show: %@";
+/* The reason a page could not be shown: the AI agent's step is still running. Follows "Could not show:", in lowercase. */
+"menu.reveal.stepStillRunning" = "the agent's step is still running";
+
+/* Announced by VoiceOver when the menu opens with a question: %1$@ is the session's name, %2$@ the question. */
+"menu.voiceOver.asks" = "%1$@ asks: %2$@";
+/* Announced by VoiceOver after a question: when it gives up. %@ is a time of day. */
+"menu.voiceOver.answerBy" = "Answer by %@.";
+/* Announced by VoiceOver when the menu opens with a request to take over a web page. %@ is the session's name. */
+"menu.voiceOver.handoff" = "%@ is waiting for you to take over.";
+/* Announced by VoiceOver after a request to take over a web page: when it gives up. %@ is a time of day. */
+"menu.voiceOver.takeOverBy" = "Take over by %@.";
+/* Announced by VoiceOver when the menu opens with an answer highlighted. %@ is the answer (for example Allow for This Session). */
+"menu.voiceOver.highlighted" = "%@ is highlighted.";
+/* Announced by VoiceOver when a question ends while the menu is open. %1$@ is "This question ended" or "This handoff ended", %2$@ the session's name, %3$@ the question. */
+"menu.voiceOver.ended" = "%1$@: %2$@, %3$@";
+/* Announced by VoiceOver after the person answers in the menu. %@ is the answer they chose. */
+"menu.voiceOver.chose" = "You chose %@.";
+/* Announced by VoiceOver after the last answer: nothing else waits on the person. */
+"menu.voiceOver.nothingWaiting" = "Nothing else is waiting for you.";
+/* Announced by VoiceOver when a press came just as the menu changed under it, so it was ignored. */
+"menu.voiceOver.ignored" = "Nothing was chosen. The menu had just changed.";

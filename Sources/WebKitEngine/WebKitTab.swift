@@ -163,6 +163,7 @@ final class WebKitTab {
     /// network has none), or at the next commit.
     private func noteMainFrameCommit() {
         mainFrameCommits += 1
+        lastCommittedURL = webView.url
         defer { onDocumentCommit?(self) }
         // After the reader's commit counter moved on (`onMainFrameCommit` calls the reader first).
         let broughtBackSecretDocument = noteDocumentChange()
@@ -352,6 +353,15 @@ final class WebKitTab {
     /// A main-frame load WebKit began for a navigation has not committed yet (`NavigationTracker.hasUncommittedLoad`): the
     /// view's `url` is then the address being loaded, not the document's. The condition wait reads it (ofs-vhe.20).
     var hasUncommittedLoad: Bool { navigationTracker.hasUncommittedLoad }
+
+    /// The address of the document on screen, for the person's session window (ofs-0rs): the view's `url`, except while a
+    /// main-frame load has not committed (`hasUncommittedLoad`), when that is already the address being loaded and this
+    /// stays the address the current document committed at (nil before the first commit). A page that navigates to a
+    /// server that never answers so never shows under the address it asked for.
+    var committedURL: URL? { hasUncommittedLoad ? lastCommittedURL : webView.url }
+
+    /// The view's `url` at the last main-frame commit (`committedURL`).
+    private var lastCommittedURL: URL?
 
     // MARK: Navigation
 

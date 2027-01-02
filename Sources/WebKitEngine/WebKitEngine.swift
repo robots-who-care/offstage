@@ -61,6 +61,11 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// one engine; `.zero` runs every check once and fails at the first finding, with no wait.
     var actionabilityCap = ActionabilityLoop.defaultCap
 
+    /// How long an action of a session whose pages are in the person's window waits for them to hand the page back before it
+    /// is refused (the human lease, ofs-ml8.4), for sessions created after it is set: 2 s in the product
+    /// (`WebKitSession.defaultHumanLeaseWait`); tests shorten it for one engine.
+    var humanLeaseWait = WebKitSession.defaultHumanLeaseWait
+
     /// Whether the clipboard gate is in place (ofs-vhe.32), for sessions created after it is set. The product installs
     /// `PasteboardGate` and reads its status; tests report it failed for one engine, to see every page call refused.
     var clipboardGate: @MainActor () -> PasteboardGate.Status = { ClipboardCapture.shared.ensureInstalled() }
@@ -140,6 +145,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
                                      downloadsFolder: downloadsRoot.map { DownloadPolicy.sessionFolder(in: $0, for: id) },
                                      downloadByteLimit: downloadByteLimit, passkeys: passkeys?(id, options.storage))
         if goesLiveOnDemand { sessions[id]?.liveOnDemand = stallingHosts }
+        sessions[id]?.humanLeaseWait = humanLeaseWait
         return id
     }
 
@@ -148,11 +154,11 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         try await self.session(session).openTabFollowingHosting().id
     }
 
-    /// Refused (`humanActive`) while the session's pages are in the person's window (ofs-ml8.3): closing a tab is an action,
-    /// and the tab may be the one they are looking at.
+    /// Refused (`humanActive`) while the session's pages are in the person's window (ofs-ml8.3), once the human lease's brief
+    /// wait for the hand-back has passed (ofs-ml8.4): closing a tab is an action, and the tab may be the one they are looking at.
     public func closeTab(_ tab: TabID) async throws(EngineError) {
         let session = try owner(of: tab)
-        guard !session.isRevealed else { throw .humanActive }
+        if await session.isHeldByPersonAfterLease() { throw .humanActive }
         session.closeTab(tab)
     }
 
@@ -530,11 +536,11 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         try self.tab(tab).dialogs.openDialogs
     }
 
-    /// Refused (`humanActive`) while the session's pages are in the person's window (ofs-ml8.3), as every call that acts on
-    /// a page is.
+    /// Refused (`humanActive`) while the session's pages are in the person's window (ofs-ml8.3), once the human lease's brief
+    /// wait for the hand-back has passed (ofs-ml8.4), as every call that acts on a page is.
     public func answerDialog(_ answer: DialogAnswer, in tab: TabID) async throws(EngineError) -> PageDialog {
         let (session, page) = try lookup(tab)
-        guard !session.isRevealed else { throw .humanActive }
+        if await session.isHeldByPersonAfterLease() { throw .humanActive }
         guard let dialog = page.dialogs.answer(answer) else {
             throw .invalidRequest("no confirm or prompt is open on tab \(tab)")
         }
@@ -545,11 +551,11 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         try self.tab(tab).fileChoosers.openChoosers
     }
 
-    /// Refused (`humanActive`) while the session's pages are in the person's window (ofs-ml8.3): the person's own panel
-    /// answers there.
+    /// Refused (`humanActive`) while the session's pages are in the person's window (ofs-ml8.3), once the human lease's brief
+    /// wait for the hand-back has passed (ofs-ml8.4): the person's own panel answers there.
     public func answerFileChooser(_ answer: FileChooserAnswer, in tab: TabID) async throws(EngineError) -> HeldFileChooser {
         let (session, page) = try lookup(tab)
-        guard !session.isRevealed else { throw .humanActive }
+        if await session.isHeldByPersonAfterLease() { throw .humanActive }
         guard let chooser = page.fileChoosers.answer(answer.files) else {
             throw .invalidRequest("no file chooser is open on tab \(tab)")
         }
@@ -652,6 +658,26 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
 
     /// The least cap the settle after a tab went live on demand gets (ofs-57v.15).
     static let settleAfterGoingLive: Duration = .seconds(2)
+
+    /// Network quiet (ofs-78w, `NetworkQuietWait`): inside a page call like the settle, so a dialog that pauses the page ends
+    /// it at once, with the timer lease given back there and then.
+    public func waitForNetworkQuiet(in tab: TabID, _ request: NetworkQuietRequest) async throws(EngineError) -> NetworkQuietOutcome {
+        let (session, page) = try lookup(tab)
+        let wait = page.settle.makeNetworkQuietWait(request)
+        if let dialog = session.blockingDialog(for: page) { return wait.outcome(.heldDialog(dialog)) }
+        do {
+            return try await session.whileUnblocked(page, observesOnly: true, ifDialogOpens: { dialog in
+                wait.endTimerLease()
+                return .success(wait.outcome(.heldDialog(dialog)))
+            }) { () async throws(EngineError) in
+                await wait.run()
+            }
+        } catch .blockedByDialog(let dialog) {
+            return wait.outcome(.heldDialog(dialog))
+        } catch .unknownTab {
+            return wait.outcome(.tabClosed)
+        }
+    }
 
     /// One settle wait; with `readingRendering`, a wait that settled or reached its cap on a hidden tab also reads what the
     /// page waits on (`SettleOutcome.renderingWait`).

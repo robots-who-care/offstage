@@ -7,8 +7,8 @@ import Testing
 @testable import MCPTools
 
 /// A session the person has open in a reveal window (ofs-ml8.3), through the real registry, router, contract handler and
-/// steps handler over a scripted engine: its agent's actions are refused at once with "human active" and nothing reaching a
-/// page, reads still run, other sessions are not touched, a steps call is refused whole or at its next action step, and
+/// steps handler over a scripted engine: its agent's actions are refused with "human active" and nothing reaching a page (at
+/// once here: the rig's human lease has no wait; `HumanLeaseTests` covers the wait), reads still run, other sessions are not touched, a steps call is refused whole or at its next action step, and
 /// after the hide everything works again on the same tab.
 @Suite("Reveal: the tools")
 struct RevealToolTests {
@@ -98,7 +98,7 @@ struct RevealToolTests {
         let registry: SessionRegistry
         let caller: CallerIdentity
         let other: CallerIdentity
-        let reveals = SessionReveals()
+        let reveals = SessionReveals(leaseWait: .zero)
         let pause = SessionPause()
         let gate: ParkingGate
         let handler: StepsToolHandler

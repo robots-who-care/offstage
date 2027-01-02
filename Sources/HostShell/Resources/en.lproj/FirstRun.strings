@@ -1,0 +1,31 @@
+/* The first-run window and the menu bar icon help it shares with the fallback menu window. */
+
+/* Title of the welcome window shown on first launch. */
+"firstRun.windowTitle" = "Welcome to Offstage";
+/* Heading above the list that explains the five looks of the menu bar icon. */
+"firstRun.statesHeading" = "What the icon shows";
+/* Heading of the help popover, and the help button's tooltip and VoiceOver label. */
+"firstRun.restoreHeading" = "If you can't find the icon";
+/* Button that closes the welcome window without opening the menu. */
+"firstRun.skip" = "Skip";
+/* Button that closes the welcome window and opens the status menu, so the person sees where Offstage lives. */
+"firstRun.showMenu" = "Show Menu";
+/* Icon state: no sessions exist. The icon is a dimmed outline. */
+"firstRun.state.noSessions" = "Dimmed outline: no sessions";
+/* Icon state: sessions exist and wait in the background. The icon is an outline. */
+"firstRun.state.waiting" = "Outline: sessions are waiting offstage";
+/* Icon state: an AI agent is working in a session. The icon is filled. */
+"firstRun.state.acting" = "Filled: an agent is acting";
+/* Icon state: a session needs the person to act. The icon is filled with an orange dot. */
+"firstRun.state.needsYou" = "Filled with an orange dot: a session needs you";
+/* Icon state: agents are paused, or something is wrong. The icon has a slash through it. */
+"firstRun.state.pausedOrError" = "Slashed: paused, or something needs attention";
+
+/* Help step: how to turn the menu bar icon back on. "System Settings", "Menu Bar" and "Menu Bar Controls…" are macOS's own names; use the names macOS shows in the target language. */
+"menuBarHelp.restoreSteps" = "To turn the icon back on, open System Settings, choose Menu Bar, click Menu Bar Controls…, and turn on Offstage if it is listed.";
+/* Help: why the icon can be missing even when it is on (the menu bar is full and macOS hides some icons behind an arrow). */
+"menuBarHelp.crowdedBar" = "When the menu bar is full, macOS hides some icons behind an arrow in the menu bar; click the arrow to show them.";
+/* Help: what to do when the whole menu bar is hidden, for example in a full-screen app. */
+"menuBarHelp.hiddenMenuBar" = "If the menu bar itself is hidden, as in a full-screen app, move the pointer to the top of the screen.";
+/* Help: the second way in, opening the app again from Finder or Spotlight. "Finder" and "Spotlight" are macOS names. */
+"menuBarHelp.reopen" = "You can always open Offstage again from Finder or Spotlight to reach its menu.";

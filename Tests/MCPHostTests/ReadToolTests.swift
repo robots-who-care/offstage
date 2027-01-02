@@ -1,6 +1,6 @@
 import Foundation
 import MCP
-import MCPTools
+@testable import MCPTools
 import OffstageEngine
 import Testing
 @testable import MCPHost
@@ -187,6 +187,78 @@ struct ReadToolTests {
         await rig.engine.serve(PageEngine.Page(url: URL(string: "https://a.test/two")!, title: "Two", text: "plain"))
         try await rig.open("https://a.test/two")
         #expect(try await rig.read().details.isEmpty, "a page that waits on nothing has no rendering line")
+    }
+
+    // MARK: The page's data requests (ofs-78w)
+
+    @Test("before it reads, the tool waits for the page's data requests (500 ms of quiet, 5 s cap), so a list that arrives during the wait is in the read; a page already quiet adds nothing")
+    func waitsForDataRequests() async throws {
+        let rig = Rig()
+        await rig.engine.serve(PageEngine.Page(url: page.url, title: "One", text: "Networks"))
+        try await rig.open("https://a.test/one")
+        let before = await rig.engine.networkQuiets.count
+        await rig.engine.retextDuringNextNetworkQuiet("Networks Home Guest IoT")
+        await rig.engine.queueNetworkQuiets([.success(NetworkQuietOutcome(end: .quiet, request: .standard, elapsed: .milliseconds(1_480),
+                                                                          waited: true, observed: [.requestCount, .pageRequests]))])
+        let reply = try await rig.read()
+        #expect(reply.page?.body == "Networks Home Guest IoT")
+        #expect(reply.details == ["waited 1.5 s for the page's data requests to finish, then read it"])
+        let waits = await rig.engine.networkQuiets.dropFirst(before)
+        #expect(waits.map(\.request) == [ReadTool.dataRequestsWait] && ReadTool.dataRequestsWait == .standard)
+        #expect(ReadTool.defaultTimeout == .seconds(15), "the wait and the read share it")
+
+        // Already quiet: nothing said.
+        #expect(try await rig.read().details.isEmpty)
+    }
+
+    @Test("the data-request line in every mode, after the other details and before the rendering line: waited, left out as long, capped, polling found; nothing for a set-aside, dialog or closed-tab wait")
+    func dataRequestsLines() async throws {
+        let rig = Rig()
+        let snapshot = PageSnapshot(lines: [PageSnapshot.Line(depth: 0, role: "heading", name: "Networks", ref: nil,
+                                                              box: PageSnapshot.Box(x: 10, y: 10, width: 80, height: 20))],
+                                    frames: [PageSnapshot.Frame(url: page.url, path: [], isCrossOrigin: false)],
+                                    viewport: PageSnapshot.Box(x: 0, y: 0, width: 1280, height: 800))
+        await rig.engine.serve(PageEngine.Page(url: page.url, title: "One", text: "Networks", snapshot: snapshot, readAgainAfterNavigation: true,
+                                               renderingWait: RenderingWait(framesAsked: 1, heldAnimations: 0)))
+        try await rig.open("https://a.test/one")
+        let capped = NetworkQuietOutcome(end: .cap, request: .standard, elapsed: .milliseconds(5_010), waited: true,
+                                         observed: [.requestCount], openRequests: [.init(kind: "fetch", count: 1)])
+        let line = "read as it stood: the page's data requests were still open after 5 s (1 fetch). If something is missing, wait with loaded, then read again."
+        for mode in ["text", "markdown", "snapshot"] {
+            await rig.engine.queueNetworkQuiets([.success(capped)])
+            let reply = try await rig.read(["mode": .string(mode)])
+            // After the mode's own line (markdown's links line, the snapshot's omitted line), before the rendering line.
+            #expect(reply.details.first == ReadTool.readAgainLine && reply.details.dropLast().last == line, "\(mode): \(reply.details)")
+            #expect(reply.details.last?.hasPrefix("rendering: ") == true, "\(mode)")
+        }
+
+        func said(_ outcome: NetworkQuietOutcome) -> String? { ReadTool.dataRequestsLine(outcome) }
+        let leftOut = NetworkQuietOutcome(end: .quiet, request: .standard, elapsed: .milliseconds(4_020), waited: true, observed: [.requestCount],
+                                          leftOut: [.init(kind: "fetch", count: 1)])
+        #expect(said(leftOut) == "waited 4 s for the page's data requests to finish, then read it; 1 fetch open longer than 4 s was not waited for")
+        let polls = NetworkQuietOutcome(end: .cap, request: .standard, elapsed: .milliseconds(5_010), waited: true, observed: [.requestCount],
+                                        polling: .found)
+        #expect(said(polls) == "read as it stood: the page kept sending requests for 5 s (it polls), so later reads and actions on this page do not wait for its requests")
+        let loading = NetworkQuietOutcome(end: .cap, request: .standard, elapsed: .milliseconds(5_010), waited: true, isLoading: true)
+        #expect(said(loading) == "read as it stood: the page was still loading after 5 s. If something is missing, wait with loaded, then read again.")
+        let dialog = PageDialog(id: 2, tab: TabID("tab-1"), kind: .alert, message: "fx-hi", origin: nil, isMainFrame: true)
+        for quiet in [NetworkQuietOutcome(end: .quiet, request: .standard, elapsed: .milliseconds(2), observed: [.requestCount]),
+                      NetworkQuietOutcome(end: .quiet, request: .standard, polling: .setAside),
+                      NetworkQuietOutcome(end: .heldDialog(dialog), request: .standard),
+                      NetworkQuietOutcome(end: .tabClosed, request: .standard)] {
+            #expect(said(quiet) == nil, "\(quiet)")
+        }
+        #expect(ReadTool.dataRequestsLine(nil) == nil, "an engine error before the read says nothing; the read says what it finds")
+    }
+
+    @Test("an engine error from the wait leaves the read as it was, with no line")
+    func dataRequestsWaitErrors() async throws {
+        let rig = Rig()
+        await rig.engine.serve(page)
+        try await rig.open("https://a.test/one")
+        await rig.engine.queueNetworkQuiets([.failure(.timedOut(operation: "a test"))])
+        let reply = try await rig.read()
+        #expect(!reply.isError && reply.page?.body == "hello world" && reply.details.isEmpty, "\(reply)")
     }
 
     @Test("a page that kept navigating fails the read with Offstage's line and what to do")

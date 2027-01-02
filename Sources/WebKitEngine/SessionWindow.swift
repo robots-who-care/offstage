@@ -37,7 +37,23 @@ final class SessionWindow {
     static let parkedOrigin = NSPoint(x: -30_000, y: -30_000)
 
     /// The window's content view: the session's live web views, each filling it, the frontmost shown.
-    final class Stage: NSView {}
+    ///
+    /// A view entering or leaving it (`addSubview`, `removeFromSuperview`) is reported as a change of `subviews`, which
+    /// AppKit reports only for the setter: the person's window observes `subviews` and so sees a popup the page opens the
+    /// moment it enters, not at the next event or refresh.
+    final class Stage: NSView {
+        override func didAddSubview(_ subview: NSView) {
+            super.didAddSubview(subview)
+            willChangeValue(for: \.subviews)
+            didChangeValue(for: \.subviews)
+        }
+
+        override func willRemoveSubview(_ subview: NSView) {
+            super.willRemoveSubview(subview)
+            willChangeValue(for: \.subviews)
+            didChangeValue(for: \.subviews)
+        }
+    }
 
     private(set) var window: NativePopupSuppression.HostWindow?
     private var stage: Stage?

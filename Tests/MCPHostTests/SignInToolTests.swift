@@ -162,6 +162,68 @@ struct SignInToolTests {
         #expect(!text.contains(Self.password), "the password is in the reply", sourceLocation: sourceLocation)
     }
 
+    // MARK: The person's hand-back (ofs-ml8.4)
+
+    @Test("a fill that finds the person holding the page waits for the hand-back within the field's limit, then fills, and the reply says it waited")
+    func waitsForHandBack() async throws {
+        let (rig, _) = try await rig([Self.item("stand-in/a", title: "Login A")])
+        await rig.engine.personHoldsPage(for: .seconds(12))
+        await rig.engine.script([PageEngine.ScriptedAction(result: .success(Self.pressed()), load: next.url)])
+        let reply = try await rig.call()
+        #expect(!reply.isError, "\(reply)")
+        #expect(reply.details.last == "Waited 12 s for the person to hand the page back before filling.", "\(reply.details)")
+        #expect(await rig.engine.handBackLimits == [SignInTool.fieldTimeout, SignInTool.fieldTimeout], "each fill may wait up to its limit")
+        #expect(rig.provider.resolved == [.username, .password])
+
+        // With nobody holding the page nothing waits, and the reply says nothing of a wait.
+        await rig.engine.script([PageEngine.ScriptedAction(result: .success(Self.pressed()), load: next.url)])
+        let plain = try await rig.call()
+        #expect(!plain.isError && !plain.details.contains { $0.hasPrefix("Waited") }, "\(plain.details)")
+    }
+
+    @Test("a hold past the field's limit is refused as human active, with nothing resolved or filled")
+    func holdPastTheLimit() async throws {
+        let (rig, _) = try await rig([Self.item("stand-in/a", title: "Login A")])
+        await rig.engine.personHoldsPage(for: SignInTool.fieldTimeout + .seconds(1))
+        let reply = try await rig.call()
+        #expect(reply.isError, "\(reply)")
+        #expect(rig.provider.resolved.isEmpty && !reply.details.contains { $0.hasPrefix("Waited") }, "\(reply.details)")
+        #expect(await rig.engine.performs.isEmpty, "nothing was submitted")
+    }
+
+    /// Runs `inner` with the caller's session marked revealed first: the person opened the window after the handler's lease
+    /// check let the call through, as when they approve a login's first fill and then open the session's window.
+    private struct RevealingFirst: ToolRunning {
+        let inner: any ToolRunning
+        let reveals: SessionReveals
+
+        func run(_ call: ToolCall) async throws -> ToolReply {
+            reveals.set(true, claudeSession: call.caller.claudeSessionID ?? "")
+            return try await inner.run(call)
+        }
+    }
+
+    @Test("a fill refused after the hand-back wait counts in the reveal's lease, once, though the tool answers it instead of throwing")
+    func refusalCountsInTheLease() async throws {
+        let (rig, _) = try await rig([Self.item("stand-in/a", title: "Login A")])
+        let reveals = SessionReveals(leaseWait: .zero)
+        let handler = ContractToolHandler(runner: RevealingFirst(inner: rig.router, reveals: reveals),
+                                          contract: ResponseContract(redaction: rig.redaction), reveals: reveals)
+        await rig.engine.personHoldsPage(for: SignInTool.fieldTimeout + .seconds(1))
+        let result = try await handler.handle(ToolCall(tool: .signIn, arguments: [:], caller: rig.caller))
+        #expect(result.isError == true)
+        #expect(reveals.lease(of: "claude-sign-in")?.refusedActions == 1, "\(String(describing: reveals.lease(of: "claude-sign-in")))")
+        #expect(reveals.snapshot.refusedByTool == ["sign_in": 1])
+
+        // A fill that goes in counts nothing.
+        reveals.set(false, claudeSession: "claude-sign-in")
+        await rig.engine.personHoldsPage(for: nil)
+        await rig.engine.script([PageEngine.ScriptedAction(result: .success(Self.pressed()), load: next.url)])
+        let plain = try await handler.handle(ToolCall(tool: .signIn, arguments: [:], caller: rig.caller))
+        #expect(plain.isError != true)
+        #expect(reveals.lease(of: "claude-sign-in")?.refusedActions == 0 && reveals.snapshot.refusedCalls == 1)
+    }
+
     // MARK: One match
 
     @Test("one matching login: the username and the password go in from it, Enter in the password field submits, and the next page loads")

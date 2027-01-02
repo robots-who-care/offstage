@@ -10,9 +10,11 @@ import WebKit
 @MainActor
 enum DOMQuietScript {
     /// The script's `VERSION`. A test checks that the two agree.
-    static let version = 2
+    static let version = 3
     static let globalName = "offstageDOMQuiet"
-    static var source: String { DOMQuietScriptSource.text }
+    /// The script with the page requests' event names in place (`PageRequestsScript.eventStem`, ofs-78w).
+    static let source: String = DOMQuietScriptSource.text.replacingOccurrences(of: PageRequestsScript.placeholder,
+                                                                             with: PageRequestsScript.eventStem)
 
     /// The script as a document-start user script for every frame of the agent world.
     static func userScript(in world: WKContentWorld = WebViewFactory.agentWorld) -> WKUserScript {
@@ -26,7 +28,7 @@ enum DOMQuietScript {
         (() => {
           const quietWasPresent = !!globalThis.\(globalName) && globalThis.\(globalName).version === \(version);
           if (!quietWasPresent) {
-        \(DOMQuietScriptSource.text)
+        \(source)
           }
           return Object.assign({ quietWasPresent, frames: offstageReader.frames() }, \(globalName).read());
         })()
@@ -38,7 +40,7 @@ enum DOMQuietScript {
     static let renderingExpression = """
         (() => {
           if (!globalThis.\(globalName) || globalThis.\(globalName).version !== \(version)) {
-        \(DOMQuietScriptSource.text)
+        \(source)
           }
           const quiet = globalThis.\(globalName);
           const counts = typeof quiet.rendering === 'function' ? quiet.rendering() : {};
@@ -80,6 +82,8 @@ struct DOMQuietReading {
     let framesOmitted: Int
     /// Why the main frame could not be read, when it could not.
     let failure: EngineError?
+    /// The page's own fetch and XMLHttpRequest calls in the frames read (ofs-78w); nil when no frame had the page half.
+    var requests: PageRequestsReading? = nil
 
     /// Whether this reading by itself shows the DOM quiet for `window`: every frame read reported at least the window
     /// since its last change, and, when quiet must count from `start`, the read began at least the window after it
@@ -155,6 +159,8 @@ struct DOMQuietReader {
         }
         var lastChange = main.lastChange
         var leastQuiet = main.quiet
+        var requests = PageRequestsReading()
+        var heard = requests.add(main.requests, arrivedAt: main.arrived)
         var read = 1
         var omitted = 0
         var queue: [(depth: Int, children: [WKJSHandle?])] = [(0, main.children)]
@@ -171,11 +177,12 @@ struct DOMQuietReader {
                 read += 1
                 lastChange = max(lastChange, reply.lastChange)
                 leastQuiet = min(leastQuiet, reply.quiet)
+                if requests.add(reply.requests, arrivedAt: reply.arrived) { heard = true }
                 queue.append((depth + 1, reply.children))
             }
         }
         return DOMQuietReading(began: began, at: .now, lastChange: lastChange, leastQuiet: leastQuiet, framesRead: read,
-                               framesOmitted: omitted, failure: nil)
+                               framesOmitted: omitted, failure: nil, requests: heard ? requests : nil)
     }
 
     private struct FrameReply {
@@ -183,6 +190,9 @@ struct DOMQuietReader {
         /// The frame's own `sinceMs`.
         let quiet: Duration
         let children: [WKJSHandle?]
+        /// The frame's `requests` value, and when its answer arrived (ofs-78w).
+        let requests: Any?
+        let arrived: ContinuousClock.Instant
     }
 
     private func describe(_ frame: WKFrameInfo?, deadline: ContinuousClock.Instant) async throws(EngineError) -> FrameReply {
@@ -196,7 +206,7 @@ struct DOMQuietReader {
         }
         let children = (reply["frames"] as? [Any] ?? []).map { $0 as? WKJSHandle }
         let quiet = Duration.milliseconds(max(0, since))
-        return FrameReply(lastChange: arrived - quiet, quiet: quiet, children: children)
+        return FrameReply(lastChange: arrived - quiet, quiet: quiet, children: children, requests: reply["requests"], arrived: arrived)
     }
 
     private static func frameInfo(for handle: WKJSHandle) async -> WKFrameInfo? {

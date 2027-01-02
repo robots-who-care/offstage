@@ -392,10 +392,10 @@ struct PageNoticeTests {
         func step(_ phase: PasskeyNotice.Phase, action: PasskeyNotice.Action = .signIn, tab: TabID? = nil, site: String = "example.com") -> PageNotice {
             .passkey(PasskeyNotice(tab: tab ?? here, request: "r1", relyingPartyID: site, action: action, phase: phase))
         }
-        let results: [PasskeyNotice.Result] = [.created, .signedIn, .denied, .timedOut, .paused, .noPasskey, .noSession, .canceled, .failed]
+        let results: [PasskeyNotice.Result] = [.created, .signedIn, .denied, .timedOut, .paused, .noPasskey, .noSession, .canceled, .locked, .failed]
         let notices = PageNotices(events: [step(.waiting, action: .create), step(.waiting, tab: there)] + results.map { step(.ended($0)) })
         let lines = PageNoticeText.notices(for: notices, actingOn: here)
-        #expect(lines.count == 11)
+        #expect(lines.count == 12)
         #expect(lines[0].line.hasPrefix("A passkey request from the page (the site is in the page block) is waiting for the person's approval in Offstage's menu bar menu;"))
         #expect(lines[0].pageText == "passkey create request, site example.com")
         #expect(lines[1].line.hasPrefix("A passkey request from the page on tab tab-b "))
@@ -406,6 +406,9 @@ struct PageNoticeTests {
         #expect(ended.contains { $0.hasSuffix("the agent has no passkey for that site.") })
         #expect(ended.contains { $0.hasSuffix("Offstage made the agent's passkey.") })
         #expect(ended.contains { $0.hasSuffix("Offstage signed the page in with the agent's passkey.") })
+        #expect(ended.contains {
+            $0.hasSuffix("ended: it was refused because the Mac is locked; Offstage's passkeys sign only while it is unlocked.")
+        }, "a lock names the lock, not a store failure (ofs-ub8)")
         #expect(lines.allSatisfy { !$0.line.contains("example.com") }, "the site is page-derived: block only")
         // A hostile site name cannot close the block.
         let text = try await render(ToolReply(outcome: "Done.", notices: PageNoticeText.notices(

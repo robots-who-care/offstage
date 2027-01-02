@@ -65,6 +65,10 @@ final class WebKitSession: TabLifecycleHandling {
     /// The read-only switch (ofs-5uz.32, `ReadOnly.swift`): off from creation. Its layers go on every view the session
     /// makes while it is on, popups and replacement views included, before their first load.
     let readOnly = ReadOnlyMode()
+    /// How long an action of this session waits for the person to hand its page back before the engine refuses it while the
+    /// pages are in their window (the human lease, ofs-ml8.4): `defaultHumanLeaseWait` in the product; the engine sets it as
+    /// it makes the session (`WebKitEngine.humanLeaseWait`), and tests shorten it.
+    var humanLeaseWait = WebKitSession.defaultHumanLeaseWait
 
     /// `dataStore` is the engine's (`WebKitEngine.dataStore(for:)`): a fresh non-persistent store, or the one object the
     /// engine keeps for a persistent identifier and shares with every session on it. `redactor` is the engine's: the
@@ -468,9 +472,12 @@ final class WebKitSession: TabLifecycleHandling {
     /// sending scripts once the dialog is answered).
     ///
     /// `observesOnly` marks a call that only reads or watches the page (a read, a wait, a screenshot): it runs while the
-    /// session's pages are in the person's window (ofs-ml8.3). Every other call is refused then with `humanActive`, before
-    /// anything reaches the page and after the hosting switch or reveal it waited for, so a call that arrived while a reveal
-    /// was moving its page never acts in the person's window.
+    /// session's pages are in the person's window (ofs-ml8.3). Every other call waits there for the person to hand the page
+    /// back (the human lease, ofs-ml8.4): `humanLeaseWait`, or the call's own limit when its tool bound one
+    /// (`PersonHandBack.limit`: a credential fill the person approved while the window was open). It goes on if the window
+    /// closes meanwhile and is otherwise refused with `humanActive`, before anything reaches the page and after the hosting
+    /// switch or reveal it waited for, so a call that arrived while a reveal was moving its page never acts in the person's
+    /// window.
     ///
     /// A hosting change a main-frame commit asked for while the call ran (going live on demand on a listed host, or back to
     /// hidden: ofs-57v.15) is made once the call has ended, before this returns. So is one that waited on this call from a
@@ -514,10 +521,18 @@ final class WebKitSession: TabLifecycleHandling {
         ifDialogOpens resolve: @escaping @MainActor (PageDialog) -> Result<Value, EngineError>,
         _ operation: @escaping @MainActor () async throws(EngineError) -> Value
     ) async throws(EngineError) -> Value {
-        // A hosting switch moving this tab finishes first (ofs-3jg.3); the call then runs on the tab's view as it is.
-        if await hostingSwitches.waitUntilSettled(tab.id), self.tab(tab.id) !== tab { throw .unknownTab(tab.id) }
-        // Checked after the wait, with nothing awaited before the call is counted as running, which a reveal waits for.
-        if isRevealed, !observesOnly { throw .humanActive }
+        var handBackStarted: ContinuousClock.Instant?
+        while true {
+            // A hosting switch moving this tab finishes first (ofs-3jg.3); the call then runs on the tab's view as it is.
+            if await hostingSwitches.waitUntilSettled(tab.id), self.tab(tab.id) !== tab { throw .unknownTab(tab.id) }
+            // Checked after the wait, with nothing awaited before the call is counted as running, which a reveal waits for.
+            guard isRevealed, !observesOnly else { break }
+            // The human lease (ofs-ml8.4): the call waits for the person to hand the page back, then settles again.
+            let started = handBackStarted ?? ContinuousClock.now
+            handBackStarted = started
+            guard await awaitHandBack(until: started + (PersonHandBack.limit ?? humanLeaseWait)) else { throw .humanActive }
+        }
+        if let handBackStarted, PersonHandBack.limit != nil { PersonHandBack.waited?(ContinuousClock.now - handBackStarted) }
         if let dialog = blockingDialog(for: tab) { throw .blockedByDialog(dialog) }
         try requireClipboardGate()
         // A network process that ended since leaves the store unobserved until it is observed again (ofs-9q7).

@@ -199,7 +199,10 @@ struct PasskeyApprovalTests {
         let top = CredentialOrigin(scheme: "https", host: "news.test", port: nil)!
         let caller = PasskeyCaller(origin: Self.origin, isCrossOrigin: true, topOrigin: top)
         let question = PasskeyPersonApproval.question(for: Self.signIn(caller: caller), session: "claude-a")
-        #expect(question.detail?.hasSuffix(" It comes from a frame of https://login.example.com inside https://news.test.") == true, "\(question.detail ?? "")")
+        #expect(question.frameLine == "It comes from a frame of https://login.example.com inside https://news.test.", "\(question.frameLine ?? "")")
+        #expect(question.detail?.contains("frame") == false, "the frame line is its own line in the menu (ofs-l9d)")
+        #expect(question.fullDetail?.hasSuffix(" It comes from a frame of https://login.example.com inside https://news.test.") == true)
+        #expect(PasskeyPersonApproval.question(for: Self.signIn(), session: "s").frameLine == nil)
         let created = PasskeyPersonApproval.question(for: Self.create(caller: caller), session: "claude-a")
         // Its notification names the top-level host and offers no answer (ofs-ab4); a same-origin question carries none.
         #expect(question.topSite == "news.test" && created.topSite == "news.test")
@@ -207,7 +210,7 @@ struct PasskeyApprovalTests {
         let forbidden = ["agent@example.com", "Agent Smith", WebAuthnEncoding.base64URL(Self.record.credentialID),
                          WebAuthnEncoding.base64URL(Self.record.publicKey), WebAuthnEncoding.base64URL(Self.account.userHandle)]
         for asked in [question, created, PasskeyPersonApproval.question(for: Self.signIn(), session: "s")] {
-            let text = [asked.prompt, asked.detail ?? "", asked.subject].joined(separator: "\n")
+            let text = [asked.prompt, asked.fullDetail ?? "", asked.subject].joined(separator: "\n")
             #expect(!forbidden.contains { text.contains($0) }, "\(text)")
         }
     }

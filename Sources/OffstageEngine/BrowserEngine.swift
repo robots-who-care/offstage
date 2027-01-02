@@ -251,6 +251,13 @@ public protocol BrowserEngine: AnyObject, Sendable {
     /// (ofs-1t4.5) through MCPTools' `SettleAfterAction` (ofs-vhe.15).
     func waitForSettle(in tab: TabID, _ request: SettleRequest) async throws(EngineError) -> SettleOutcome
 
+    /// Waits until the page's data requests have finished (`NetworkQuietRequest`, ofs-78w): the main frame not loading, no
+    /// fetch or XMLHttpRequest open by WebKit's count or the page's own count, and the quiet window passed since the page's
+    /// last request activity, requests older than the long-request limit left out; or the cap. Never throws for a busy page: that is `.cap`. A held dialog
+    /// returns `.heldDialog` at once, a closed tab `.tabClosed`. Throws `unknownTab` for a tab that does not exist. The
+    /// action tools run it after a settle that settled, the read tool before it reads, the wait tool for `loaded`.
+    func waitForNetworkQuiet(in tab: TabID, _ request: NetworkQuietRequest) async throws(EngineError) -> NetworkQuietOutcome
+
     // MARK: Loads an action starts (ofs-vhe.15)
 
     /// Runs `body` and reports the tab's first main-frame load that began while it ran, as that load stood

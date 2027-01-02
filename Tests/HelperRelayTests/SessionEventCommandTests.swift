@@ -319,3 +319,24 @@ struct DevLoginOfferFlagTests {
         #expect(HelperCommands.loginOfferForTests("maybe", environment: ["CLAUDE_CODE_SESSION_ID": "claude-a"]) == 64)
     }
 }
+
+@Suite("offstage-mcp --dev-handback (ofs-ml8.6)")
+struct DevHandBackFlagTests {
+    @Test("handed-back, couldnt and status each become the app's dev-handback command for the named Claude session")
+    func buildsCommand() {
+        #expect(HelperCommands.handBackCommand(session: "claude-a", result: "handed-back") == "dev-handback=handed-back:claude-a")
+        #expect(HelperCommands.handBackCommand(session: "claude-a", result: "couldnt") == "dev-handback=couldnt:claude-a")
+        #expect(HelperCommands.handBackCommand(session: "claude-a", result: "status") == "dev-handback=status:claude-a")
+    }
+
+    @Test("another result, an empty session or a flag in its place builds nothing, and the command exits 64 without asking the app")
+    func refusesBadInput() {
+        for result in ["", "handed_back", "Couldnt", "couldnt_do_it", "cancel", "timed-out"] {
+            #expect(HelperCommands.handBackCommand(session: "claude-a", result: result) == nil, "\(result)")
+        }
+        #expect(HelperCommands.handBackCommand(session: "", result: "handed-back") == nil)
+        #expect(HelperCommands.handBackCommand(session: "--result", result: "couldnt") == nil)
+        #expect(HelperCommands.handBackForTests(session: "claude-a", result: "done") == 64)
+        #expect(HelperCommands.handBackForTests(session: "") == 64)
+    }
+}

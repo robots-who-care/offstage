@@ -22,11 +22,21 @@ import OffstageEngine
 ///   frames, animation ends) takes the tab live in place and settles again, in the engine (ofs-57v.15,
 ///   `BrowserEngine.waitForSettle`); the line then times both waits, and the session's notices say the tab went live. When
 ///   the engine could not make it live, the rendering line follows the settle line, with why (`RenderingWaitReply`).
+/// - **The page's data requests** (ofs-78w). A settle that settled is followed by a network-quiet wait
+///   (`BrowserEngine.waitForNetworkQuiet`, `dataRequests`): no request open by WebKit's count or by the page's own fetch and
+///   XMLHttpRequest count for 500 ms, requests older than 4 s left out, capped at 5 s and never past the settle's own cap. A
+///   page already quiet costs one read. The line says when it had to wait, and when its cap came first. It is skipped after
+///   a settle that did not settle, and on a document known to poll (the request count set aside).
 /// - **Timing.** The wait runs at least one quiet window and at most the cap plus one last DOM read
-///   (`longestWait`), so a tool's call takes its action's own timeout plus up to `longestWait`.
+///   (`longestWait`), so a tool's call takes its action's own timeout plus up to `longestWait`. The network-quiet wait fits
+///   inside the same cap.
 public enum SettleAfterAction {
     /// What every action waits for: `SettleRequest.decided` (ofs-1t4.5).
     public static let request = SettleRequest.decided
+
+    /// The network-quiet wait after a settle that settled (ofs-78w): `NetworkQuietRequest.standard`, its cap cut to what is
+    /// left of the settle's.
+    public static let dataRequestsWait = NetworkQuietRequest.standard
 
     /// The longest a settle can take: the cap, plus the 1 s the engine gives its last DOM read even at the cap
     /// (`SettleWait.minimumReadTime`, kept at 1 s with ofs-1t4.5).
@@ -37,7 +47,9 @@ public enum SettleAfterAction {
     /// line, never thrown, because the action before it has already happened.
     public static func wait(in tab: TabID, using engine: any BrowserEngine) async -> Result<SettleOutcome, EngineError> {
         do {
-            return .success(try await engine.waitForSettle(in: tab, request))
+            var outcome = try await engine.waitForSettle(in: tab, request)
+            await waitForDataRequests(after: &outcome, in: tab, using: engine)
+            return .success(outcome)
         } catch .unknownTab, .unknownSession {
             return .success(SettleOutcome(reason: .tabClosed, request: request))
         } catch .blockedByDialog(let dialog) {
@@ -45,6 +57,24 @@ public enum SettleAfterAction {
         } catch {
             return .failure(error)
         }
+    }
+
+    /// After a settle that settled (and did not set the request count aside), waits for the page's data requests
+    /// (ofs-78w), within what is left of the settle's cap, and keeps the outcome in `dataRequests`. A dialog or a closed tab
+    /// during it ends the settle as it would have ended the settle itself; any other error leaves the settle as it was.
+    static func waitForDataRequests(after outcome: inout SettleOutcome, in tab: TabID, using engine: any BrowserEngine) async {
+        guard outcome.isSettled, outcome.polling != .setAside else { return }
+        let left = outcome.request.cap - outcome.elapsed
+        guard left > .zero else { return }
+        var quiet = dataRequestsWait
+        quiet.cap = min(quiet.cap, left)
+        guard let found = try? await engine.waitForNetworkQuiet(in: tab, quiet) else { return }
+        switch found.end {
+        case .heldDialog(let dialog): outcome.reason = .heldDialog(dialog)
+        case .tabClosed: outcome.reason = .tabClosed
+        case .quiet, .cap: break
+        }
+        outcome.dataRequests = found
     }
 
     // MARK: The reply's line
@@ -68,8 +98,16 @@ public enum SettleAfterAction {
         let setAside = outcome.polling == .setAside
         switch outcome.reason {
         case nil:
+            let data = outcome.dataRequests
+            // Until the page's data requests finished, when they did; the capped part says how long it went on.
+            let settled = "settled in \(time(outcome.elapsed + (data?.isQuiet == true ? data?.elapsed ?? .zero : .zero)))"
+            // The page's own fetch and XMLHttpRequest count stood in for WebKit's (ofs-78w).
+            if withoutCount, !setAside, data?.observed.contains(.pageRequests) == true {
+                return settled + ", on the page's load, DOM quiet and its own fetch and XHR calls: the request count is unavailable"
+                    + dataRequestsPart(data)
+            }
             let alone = setAside ? setAsideReason : withoutCount ? "the request count is unavailable" : nil
-            return "settled in \(time(outcome.elapsed))" + (alone.map { ", on the page's load and DOM quiet alone: \($0)" } ?? "")
+            return settled + (alone.map { ", on the page's load and DOM quiet alone: \($0)" } ?? "") + dataRequestsPart(data)
         case .cap?:
             var parts: [String] = []
             let unmet = outcome.unmet
@@ -88,6 +126,45 @@ public enum SettleAfterAction {
         case .noSignals?:
             return "not settled: Offstage cannot observe this page, so it did not wait"
         }
+    }
+
+    /// What the network-quiet wait after the settle adds to the settled line (ofs-78w): nothing when the page was already
+    /// quiet, how long its data requests took when the wait waited for them, and that they were still open when its cap came.
+    static func dataRequestsPart(_ data: NetworkQuietOutcome?) -> String {
+        guard let data, data.waited || !data.isQuiet else { return "" }
+        if data.isQuiet {
+            return ", including \(time(data.elapsed)) for the page's data requests to finish" + (leftOutPart(data).map { "; \($0)" } ?? "")
+        }
+        if data.polling == .found {
+            return ", but the page kept sending requests for \(time(data.elapsed)) more (it polls), so later actions on this page "
+                + "settle without the request count"
+        }
+        return ", but " + dataRequestsStillOpen(data, after: "\(time(data.request.cap)) more")
+            + ". The action itself went through; read the page, or wait with loaded for its data."
+    }
+
+    /// `the page was still loading` or `the page's data requests were still open after 5 s more (1 fetch, 1 xhr)`: Offstage's
+    /// words for a network-quiet wait that reached its cap, with counts and WebKit's request kinds only.
+    static func dataRequestsStillOpen(_ data: NetworkQuietOutcome, after: String) -> String {
+        if data.openRequests.isEmpty {
+            return data.isLoading ? "the page was still loading after \(after)" : "the page kept sending data requests for \(after)"
+        }
+        return "the page's data requests were still open after \(after) (\(kinds(data.openRequests)))"
+    }
+
+    /// `1 fetch open longer than 4 s was not waited for`, or `3 requests (2 fetch, 1 xhr) open longer ... were ...`: the
+    /// requests a quiet network-quiet wait left out as long (a long poll, a streaming response or a slow request); nil when
+    /// there were none.
+    static func leftOutPart(_ data: NetworkQuietOutcome) -> String? {
+        guard !data.leftOut.isEmpty else { return nil }
+        let count = data.leftOut.reduce(0) { $0 + $1.count }
+        let what = data.leftOut.count == 1 ? kinds(data.leftOut) : "\(count) requests (\(kinds(data.leftOut)))"
+        return "\(what) open longer than \(time(data.request.longRequestLimit)) \(count == 1 ? "was" : "were") not waited for"
+    }
+
+    /// `2 fetch, 1 xhr`.
+    static func kinds(_ list: [NetworkQuietOutcome.OpenKind]) -> String {
+        list.map { "\($0.count) \($0.kind)" }.joined(separator: ", ")
     }
 
     /// Why the network signal stayed unmet: the requests still open, by kind, or a page that kept sending them.

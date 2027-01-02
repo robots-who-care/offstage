@@ -26,6 +26,7 @@ from context import CaseFailure, CaseSkipped, Context  # noqa: E402
 from notifications import NotificationOptOut  # noqa: E402
 from provider import ProviderSwitch  # noqa: E402
 from record import RunRecorder, folder_problem  # noqa: E402
+from sessions import SessionLedger, end_sessions, listed_in, run_check  # noqa: E402
 
 PASSING = "pass"
 STATUSES_NOT_RUN = ("unimplemented", "missing")
@@ -177,6 +178,7 @@ class Session:
         self.notifications = NotificationOptOut(send=lambda state: scenarios.dev_notifications(state),
                                                 pid=lambda: invariants.app_pid(self.agent_label))
         self.setup_groups(getattr(arguments, "parallel", 1))
+        self.setup_sessions()
 
     def setup_groups(self, parallel):
         """The state of --parallel: how many cases may run at once, the lock the group's threads share, and the groups run."""
@@ -184,6 +186,48 @@ class Session:
         self.lock = threading.RLock()  # app_pids, the recorder and a group's counter segments, across a group's threads
         self.groups = []  # every parallel group: its suite, cases, window and findings, and why it ran again alone
         self.group_members = {}  # group id -> [(case id, function)], to run them again alone
+
+    def setup_sessions(self):
+        """The ledger of the sessions the run's helpers start (ofs-8d4; harness/e2e/sessions.py), told of each helper as it
+        starts, so that each case's sessions end when the case does and the run can check after its last case that none
+        is left. Session.close stops the telling."""
+        self.ledger = SessionLedger()
+        self.stray_ends = []  # what became of the sessions started on a thread no case owned, ended after their window
+        observers = getattr(getattr(self.scenarios, "Helper", None), "session_observers", None)
+        self.session_observers = observers if isinstance(observers, list) else None
+        if self.session_observers is not None:
+            self.session_observers.append(self.ledger.observe)
+
+    # Ending sessions (ofs-8d4), through the scenarios module's dev hook and status (the runner's tests give a stand-in app).
+
+    def end_session(self, session):
+        """Ends `session` as `close` will, through the dev hook (dev-signed apps only, as every run needs). Returns the
+        app's answer."""
+        return self.scenarios.dev_session_hook(session, "--dev-end-session")
+
+    def listed_sessions(self):
+        """The Claude session ids `status --json` lists, or None when the app did not answer. Starts the app when it is not
+        running, so callers ask only while it runs."""
+        return listed_in(self.scenarios.status_report(windows=False))
+
+    def app_running(self):
+        return self.current_app_pid() is not None
+
+    def end_sessions(self, sessions):
+        """Ends `sessions` in the app, unless it is not running (harness/e2e/sessions.py, `end_sessions`)."""
+        return end_sessions(sessions, self.end_session, self.listed_sessions, self.app_running)
+
+    def end_strays(self):
+        """Ends the sessions started on a thread no case owned while a group ran (a thread a case made); none otherwise."""
+        strays = self.ledger.take_strays()
+        if strays:
+            outcome = self.end_sessions(strays)
+            with self.lock:
+                self.stray_ends.append(outcome)
+
+    def check_sessions(self):
+        """After the last case: (the check, the problem) of `run_check`, which ends any session of the run still listed."""
+        return run_check(self.ledger.started, self.listed_sessions, self.end_session, self.app_running)
 
     # The app, read around each window. A stand-in session for the runner's tests replaces these four.
 
@@ -244,30 +288,41 @@ class Session:
     def run_case(self, suite, case_id, function):
         window = self.open_window()
         outcome = self.run_function(function, on_quit=lambda: self.announce_quit(window.segments))
+        self.end_strays()
         findings = self.close_window(window)
         return self.result(suite, case_id, outcome, findings, [window.start, window.end])
 
     def run_function(self, function, on_quit):
-        """Runs one case's function with a context of its own and stops its helpers afterward. Never raises: a crash, in
-        the case or around it, is a failed outcome."""
+        """Runs one case's function with a context of its own, then stops its helpers and ends its sessions (ofs-8d4),
+        whatever its outcome. Never raises: a crash, in the case or around it, is a failed outcome. A session that would
+        not end does not fail the case (what it checks is its own); it is in the result, and the run's check after its
+        last case fails for it."""
         started_at, started = time.time(), time.monotonic()
         context, notes = None, {}
         try:
             context = Context(self.scenarios, route=self.arguments.route, provider=self.arguments.provider,
-                              on_app_will_quit=on_quit, ensure_provider=self.ensure_provider)
+                              on_app_will_quit=on_quit, ensure_provider=self.ensure_provider, end_sessions=self.end_sessions)
+            self.ledger.bind(context)
             status, detail = self.execute(context, function, notes)
         except Exception as error:  # noqa: BLE001 - only the context's creation can get here
             status, detail = "fail", f"{type(error).__name__}: {error}"
         seconds = round(time.monotonic() - started, 2)
         if context is not None:
-            if self.recorder:
-                with self.lock:
-                    self.recorder.case_ending([helper.session for helper in context.helpers])
             try:
-                context.close()
-            except Exception as error:  # noqa: BLE001 - a helper that would not stop fails its case, not the run
-                if status == PASSING:
-                    status, detail = "fail", f"stopping the case's helpers failed: {type(error).__name__}: {error}"
+                if self.recorder:
+                    with self.lock:
+                        # Before the sessions end: the app deletes a session's spill folder when it ends.
+                        self.recorder.case_ending(context.sessions)
+            finally:
+                try:
+                    context.close()
+                except Exception as error:  # noqa: BLE001 - a helper that would not stop fails its case, not the run
+                    if status == PASSING:
+                        status, detail = "fail", f"stopping the case's helpers failed: {type(error).__name__}: {error}"
+                finally:
+                    self.ledger.unbind(context)
+            if context.session_end is not None:
+                notes["sessions"] = context.session_end
         return Outcome(status, detail, seconds, [started_at, time.time()], context, notes)
 
     def ensure_provider(self):
@@ -320,6 +375,9 @@ class Session:
             result["route_pins"] = outcome.context.route_pins if outcome.context is not None else []
         if outcome.context is not None and outcome.context.measurements:
             result["measurements"] = outcome.context.measurements
+        if outcome.notes.get("sessions") is not None:
+            # The case's sessions, ended as it ended (ofs-8d4): started, ended, gone already, left, and the app's answers.
+            result["sessions"] = outcome.notes["sessions"]
         if self.recorder:
             with self.lock:
                 self.recorder.case_done(result)
@@ -357,6 +415,7 @@ class Session:
             thread.start()
         for thread in threads:
             thread.join()
+        self.end_strays()
         findings = self.close_window(window)
         group.update(window=[round(window.start, 3), round(window.end, 3)], seconds=round(window.end - window.start, 2),
                      findings=findings, rerun=None, rerun_cases=[])
@@ -432,6 +491,8 @@ class Session:
 
     def close(self):
         self.sampler.stop()
+        if self.session_observers is not None and self.ledger.observe in self.session_observers:
+            self.session_observers.remove(self.ledger.observe)
 
 
 def find_probe() -> Path:
@@ -596,7 +657,7 @@ def timing(results, suite_seconds=None, groups=(), run_seconds=None, slowest=SLO
 
 def summarize(results, requested_suite, arguments, sound_reading=None, sound_failures=(), provider_switches=(),
               provider_problem="", pause_reset=None, groups=(), suite_seconds=None, run_seconds=None, notification_opt_out=(),
-              notifications_problem=""):
+              notifications_problem="", sessions_check=None, sessions_problem=""):
     ran = [r for r in results if r["status"] not in STATUSES_NOT_RUN]
     findings = unique_findings(results)
     required_total = sum(1 for r in results if r["required"])
@@ -606,7 +667,7 @@ def summarize(results, requested_suite, arguments, sound_reading=None, sound_fai
     attributed = sum(1 for f in findings if f["status"] == "attributed")
     logged = sum(1 for f in findings if f["status"] == "logged")
     ok = (all(r["status"] == PASSING for r in results) and unattributed == 0 and not sound_failures and not provider_problem
-          and not notifications_problem)
+          and not notifications_problem and not sessions_problem)
     line = (f"cases={len(ran)} required={required_total} skipped={counts['skipped']} passed={counts[PASSING]} "
             f"failed={counts['fail']} unimplemented={counts['unimplemented']} missing={counts['missing']} "
             f"invariants_unattributed={unattributed} invariants_attributed={attributed} invariants_logged={logged}")
@@ -619,6 +680,9 @@ def summarize(results, requested_suite, arguments, sound_reading=None, sound_fai
             # Every send of the notification opt-out and the app's answer (ofs-ml8.5), and a failure to turn notifications
             # back on at the end, which fails the run: the app would otherwise stay silent until it quits.
             "notification_opt_out": list(notification_opt_out), "notifications_problem": notifications_problem,
+            # The run's sessions after its last case (ofs-8d4; sessions.run_check): how many it started, how many status --json
+            # still listed, ended then, and still listed after that; a session left fails the run. Counts only.
+            "sessions_check": sessions_check, "sessions_problem": sessions_problem,
             # Read by the persistence suite's cookie-quit alone, which stubs those symbols in the app that writes the
             # cookie (harness/suites/persistence.py); named here so a red demonstration run is labeled.
             "spi_disable": os.environ.get("OFFSTAGE_SPI_DISABLE", ""),
@@ -661,6 +725,17 @@ def print_timing(report):
         print(f"timing: the cases took {run_seconds:.1f} s from the first to the last, {mode}")
 
 
+def sessions_summary(check, problem):
+    """The text output's line about the run's sessions after its last case (ofs-8d4), or '' when it started none."""
+    if problem:
+        return f"sessions: {problem}"
+    if not check or not check.get("started"):
+        return ""
+    where = ("the app was not running after the last case, so it holds none of them" if check.get("app_running") is False
+             else "status --json lists none of them after the last case")
+    return f"sessions: the run started {check['started']} session(s), each ended with its case; {where}"
+
+
 def print_text(report, provider_line="", notifications_line=""):
     if report["route"]:
         print(f"route: {report['route']} (each case's sessions pinned through the app's dev-input-route hook)")
@@ -677,6 +752,10 @@ def print_text(report, provider_line="", notifications_line=""):
               + pinned + where_ran(result))
         if result.get("measurements"):
             print(f"             measurements: {json.dumps(result['measurements'], sort_keys=True)}")
+        ended = result.get("sessions") or {}
+        if ended.get("left"):
+            print(f"             sessions: {ended['left']} of the case's {ended['started']} would not end: "
+                  + "; ".join(ended.get("errors") or []))
         for finding in result["invariants"]:
             if finding["status"] != "ok":
                 print(f"             invariant {finding['name']}: {finding['status']}: {finding['detail']}")
@@ -700,6 +779,9 @@ def print_text(report, provider_line="", notifications_line=""):
         print(f"notifications: {report['notifications_problem']}")
     if (report.get("pause_reset") or {}).get("changed"):
         print("pause: every session was paused at the start of the run; the runner resumed them (--dev-pause off)")
+    sessions_line = sessions_summary(report.get("sessions_check"), report.get("sessions_problem"))
+    if sessions_line:
+        print(sessions_line)
     print_timing(report)
     print(report["summary"])
     if report.get("sound_requests") is not None:
@@ -754,6 +836,7 @@ def main(argv):
     results = []
     provider_problem = ""
     notifications_problem = ""
+    sessions_check, sessions_problem = None, ""
     pause_reset = None
     suite_seconds, cases_started, cases_ended = {}, None, None
     try:
@@ -789,6 +872,14 @@ def main(argv):
             session.rerun_groups_for_sound(results, sound_requests.collect(first_group, pids=session.app_pids))
         cases_ended = time.monotonic()
     finally:
+        # First, while the scratch folder the dev hooks run in is there: no session the run started may be left in the
+        # person's menu (ofs-8d4). Each case's ended with it; any still listed fails the run, and is ended now.
+        try:
+            sessions_check, sessions_problem = session.check_sessions()
+        except Exception as error:  # noqa: BLE001 - reported, and the run fails
+            sessions_problem = f"checking the run's sessions raised {type(error).__name__}: {error}"
+        if sessions_problem:
+            print(f"e2e.zsh: sessions: {sessions_problem}", file=sys.stderr)
         # Each is put back on its own: a provider switch that raises must not leave the app's notifications off.
         try:
             provider_problem = session.provider.finish()
@@ -812,7 +903,8 @@ def main(argv):
     run_seconds = round(cases_ended - cases_started, 2) if cases_started is not None and cases_ended is not None else None
     report = summarize(results, arguments.suite, arguments, sound_reading, sound_failures, session.provider.events, provider_problem,
                        pause_reset, groups=session.groups, suite_seconds=suite_seconds, run_seconds=run_seconds,
-                       notification_opt_out=session.notifications.events, notifications_problem=notifications_problem)
+                       notification_opt_out=session.notifications.events, notifications_problem=notifications_problem,
+                       sessions_check=sessions_check, sessions_problem=sessions_problem)
     if recorder:
         recorder.finish(report, session.app_pids)
     if arguments.json:

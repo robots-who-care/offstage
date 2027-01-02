@@ -82,6 +82,11 @@ public struct SettingsProfilesSource {
     /// Lets the person choose a folder (the app's is an open panel as a sheet on `window`), then calls back with its
     /// path, or nil when they cancel.
     public var chooseFolder: @MainActor (_ window: NSWindow, _ chosen: @escaping @MainActor (String?) -> Void) -> Void
+    /// The offers of a moved folder's saved logins waiting for the person (ofs-507), one per candidate folder: the pane
+    /// shows each on the new folder's row until it is answered.
+    public var loginOffers: @MainActor () -> [SessionLoginOfferRow]
+    /// Answers an offer as the person chose in the pane (the shell's handler, `HostShell.setLoginOfferHandler`).
+    public var answerLoginOffer: @MainActor (SessionLoginOfferRow, SessionLoginOfferRow.Choice) -> Void
 
     public init(
         map: @escaping @MainActor () -> SettingsProfiles.Map,
@@ -91,8 +96,12 @@ public struct SettingsProfilesSource {
         storeKey: @escaping @MainActor (String) -> String,
         savedStore: @escaping @MainActor (String) -> UUID? = { _ in nil },
         setSavedStores: @escaping @MainActor ([String: UUID?]) throws -> Void = { _ in },
-        chooseFolder: @escaping @MainActor (NSWindow, @escaping @MainActor (String?) -> Void) -> Void = SettingsProfilesSource.openPanel
+        chooseFolder: @escaping @MainActor (NSWindow, @escaping @MainActor (String?) -> Void) -> Void = SettingsProfilesSource.openPanel,
+        loginOffers: @escaping @MainActor () -> [SessionLoginOfferRow] = { [] },
+        answerLoginOffer: @escaping @MainActor (SessionLoginOfferRow, SessionLoginOfferRow.Choice) -> Void = { _, _ in }
     ) {
+        self.loginOffers = loginOffers
+        self.answerLoginOffer = answerLoginOffer
         self.map = map
         self.saveMap = saveMap
         self.profiles = profiles
@@ -357,8 +366,15 @@ final class GeneralSettingsPane: SettingsPaneContent {
 
 // MARK: Profiles
 
-/// The Profiles pane: which folders map to which profile (the profile map, with its problems), and each profile's tool
-/// switches.
+/// The Profiles pane: the offers of a moved folder's saved logins waiting for the person (ofs-507), which folders map to
+/// which profile (the profile map, with its problems), and each profile's tool switches.
+///
+/// **Moved Folders.** While an offer waits, a group above the folders shows one row per offer, titled with the new folder
+/// (home as `~`): the offer's line beneath ("Saved logins from ~/…/old/site. That folder is gone. Use its saved logins in
+/// this folder?"), then Carry Over and Not Now, each with its tooltip and a VoiceOver label naming the offer. A choice
+/// answers through the source inside the Settings window's person span, and the row goes; the group goes with its last
+/// row. The offer's notification's Open Settings selects its row (`select(loginOffer:)`). Settings never opens for an
+/// offer by itself.
 ///
 /// Every change is one step of the Settings window's undo manager (ofs-ml8.26; `ProfilesPaneChange`, applied by
 /// `apply(_:)` in SettingsProfilesEditing.swift), and folders dropped from the Finder onto the map table are added as + adds
@@ -388,6 +404,7 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
         "Evaluate lets the agent run its own JavaScript in a page of the profile. A change applies to the next call.",
     ]
     static let noProblems = "No problems in the map."
+    static let movedHeading = "Moved Folders"
     static let noProfiles = "A profile appears here once a session uses it or the map names it."
     static let unusedDetail = "Has switches set; no session uses it now"
 
@@ -412,6 +429,17 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
     let problem = SettingsLayout.problemLabel()
     /// The tables' context menu: Undo and Redo, each named for the step it takes.
     let editMenu = NSMenu(title: "Profiles")
+    /// Holds the Moved Folders group while an offer waits (ofs-507); hidden while none does.
+    let offersContainer = NSStackView()
+    /// The Moved Folders group shown now, nil while no offer waits.
+    private(set) var offersGroup: SettingsGroup?
+    /// The offers the group shows, in its order, and each row's Carry Over and Not Now.
+    private(set) var loginOffers: [SessionLoginOfferRow] = []
+    private(set) var offerButtons: [(carryOver: NSButton, notNow: NSButton)] = []
+    /// The offers answered in the pane, by their wait's identifier, kept out of the group until the source drops them.
+    private var answeredOffers: Set<String> = []
+    /// Asks the window to fit the pane again after the Moved Folders group came, changed or went.
+    var onLayoutChange: (@MainActor () -> Void)?
 
     /// What the tables show now.
     private(set) var map = SettingsProfiles.Map(rows: [], problems: [])
@@ -450,7 +478,10 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
             title: Self.toolsHeading,
             help: SettingsHelpButton(topic: Self.toolsHelpTopic, heading: Self.toolsHelpHeading, paragraphs: Self.toolsHelpParagraphs),
             rows: [SettingsRow(content: toolsScroll, note: Self.toolsNote, status: [noProfilesLabel])])
-        view = SettingsLayout.stack([foldersGroup.view, toolsGroup.view, problem])
+        offersContainer.orientation = .vertical
+        offersContainer.alignment = .leading
+        offersContainer.isHidden = true
+        view = SettingsLayout.stack([offersContainer, foldersGroup.view, toolsGroup.view, problem])
         super.init()
         if let stack = view as? NSStackView {
             stack.spacing = GeneralSettingsPane.groupSpacing
@@ -494,7 +525,97 @@ final class ProfilesSettingsPane: NSObject, SettingsPaneContent, NSTableViewData
         mapTable.reloadData()
         toolsTable.reloadData()
         updateControls()
+        refreshLoginOffers()
     }
+
+    // MARK: Moved Folders (ofs-507)
+
+    /// The offer's line in its row: where the logins come from, then the question.
+    static func offerLine(_ offer: SessionLoginOfferRow) -> String {
+        "Saved logins from \(MenuText.shortPath(offer.location, home: nil)). \(SessionLoginOfferRow.detail)"
+    }
+
+    /// The row's title: the new folder, home as `~` and shortened, or the folder's name when where it is is unknown.
+    static func offerTitle(_ offer: SessionLoginOfferRow) -> String {
+        offer.newLocation.map { MenuText.shortPath($0, home: nil) } ?? offer.folderName
+    }
+
+    /// Reads the offers again and rebuilds the Moved Folders group when they changed.
+    func refreshLoginOffers() {
+        let listed = source?.loginOffers() ?? []
+        let listedIDs = Set(listed.map(PersonWait.loginOfferID))
+        answeredOffers.formIntersection(listedIDs)
+        let offers = listed.filter { !answeredOffers.contains(PersonWait.loginOfferID($0)) }
+        guard offers != loginOffers else { return }
+        loginOffers = offers
+        offersGroup?.view.removeFromSuperview()
+        offersGroup = nil
+        offerButtons = []
+        selectedOffer = nil
+        if !offers.isEmpty {
+            let rows = offers.enumerated().map { index, offer in offerRow(offer, index: index) }
+            let group = SettingsGroup(title: Self.movedHeading, rows: rows)
+            offersContainer.addArrangedSubview(group.view)
+            offersGroup = group
+        }
+        offersContainer.isHidden = offers.isEmpty
+        onLayoutChange?()
+    }
+
+    private func offerRow(_ offer: SessionLoginOfferRow, index: Int) -> SettingsRow {
+        let buttons = SessionLoginOfferRow.Choice.allCases.map { choice in
+            let button = NSButton(title: choice.title, target: self, action: #selector(offerAnswered(_:)))
+            button.bezelStyle = .push
+            button.controlSize = .small
+            button.tag = index
+            button.identifier = NSUserInterfaceItemIdentifier(choice.rawValue)
+            button.toolTip = choice.toolTip(location: offer.location)
+            SettingsAccessibility.set("\(choice.title): \(offer.prompt)", help: button.toolTip, for: button)
+            return button
+        }
+        offerButtons.append((buttons[0], buttons[1]))
+        let controls = NSStackView(views: buttons)
+        controls.orientation = .horizontal
+        controls.spacing = 8
+        return SettingsRow(title: Self.offerTitle(offer), control: controls, note: Self.offerLine(offer))
+    }
+
+    @objc func offerAnswered(_ sender: NSButton) {
+        guard let raw = sender.identifier?.rawValue, let choice = SessionLoginOfferRow.Choice(rawValue: raw) else { return }
+        answer(offerAt: sender.tag, choice)
+    }
+
+    /// The person chose `choice` on row `index`: the offer is answered and its row goes.
+    func answer(offerAt index: Int, _ choice: SessionLoginOfferRow.Choice) {
+        guard let source, loginOffers.indices.contains(index) else { return }
+        let offer = loginOffers[index]
+        answeredOffers.insert(PersonWait.loginOfferID(offer))
+        log("settings: the person chose \(choice.rawValue) for an offer of a moved folder's saved logins")
+        source.answerLoginOffer(offer, choice)
+        refreshLoginOffers()
+    }
+
+    /// Selects `offer`'s row (the offer's notification's Open Settings): the row is tinted with the accent color and its
+    /// Carry Over takes the focus where the keyboard can reach buttons (Full Keyboard Access). Nothing happens for an
+    /// offer the pane does not show.
+    func select(loginOffer offer: SessionLoginOfferRow) {
+        refreshLoginOffers()
+        guard let index = loginOffers.firstIndex(of: offer) else { return }
+        selectedOffer = index
+        for (row, view) in (offersGroup?.rows ?? []).enumerated().map({ ($0.offset, $0.element.view) }) {
+            view.wantsLayer = true
+            view.layer?.cornerRadius = 6
+            view.layer?.backgroundColor = row == index ? NSColor.controlAccentColor.withAlphaComponent(0.14).cgColor : nil
+        }
+        let button = offerButtons[index].carryOver
+        window?.initialFirstResponder = button
+        if let window, button.acceptsFirstResponder, !window.makeFirstResponder(button) {
+            log("settings: the offer's row could not take the focus")
+        }
+    }
+
+    /// The row `select(loginOffer:)` selected last (nil before, and after the rows change).
+    private(set) var selectedOffer: Int?
 
     /// The source's profiles, then each profile with stored switches that the source did not list, by name.
     static func merge(_ listed: [SettingsProfiles.Profile], stored: [String: ProfileToolSettings]) -> [SettingsProfiles.Profile] {

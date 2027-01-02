@@ -1,0 +1,61 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=800"><script src="/fixture-config.js"></script><script src="/common.js"></script><style>body{font:16px -apple-system,sans-serif;margin:12px}</style><title>Fixture fetched list</title></head><body>
+
+<!--
+  Network quiet (ofs-78w): a single-page app's settings screen. The header "fx-list Networks" is there from the start;
+  the list of five networks is rendered only from a data request the page sends after its load event, which the server
+  answers <?ms=, default 1500> ms later (/api/delay?ms=&tag=fx-list, on harness/fixtures/server.py and the Swift tests'
+  FixtureServer alike). Then #status reads "fx-list ready (5 networks)" and __fixture state list_shown is true.
+  Options:
+    ?start=<ms>     wait that long after the load event before sending the request (default 0)
+    ?via=xhr        send it with XMLHttpRequest instead of fetch
+    ?longpoll=1     also keep a long poll open from the load event on (/api/delay?ms=60000&tag=fx-longpoll, sent again
+                    whenever it ends), as a page waiting for pushed updates does
+    ?events=<path>  also open an EventSource on <path> (/events on the Swift tests' FixtureServer)
+  Counts live in __fixture state only (list_requests, longpolls_sent), never in the DOM.
+  Used by Tests/WebKitEngineTests/NetworkQuietPageTests.swift and the act suite's settle-fetched-list case.
+-->
+<h1>fx-list Networks</h1>
+<p id="status">fx-list loading</p>
+<ul id="list"></ul>
+<script>
+const params = new URLSearchParams(location.search);
+const delay = params.get('ms') || '1500';
+const start = Number(params.get('start') || '0');
+const NETWORKS = ['Home', 'Guest', 'IoT', 'Office', 'Lab'];
+
+function render(body) {
+  const list = document.getElementById('list');
+  for (const name of NETWORKS) {
+    const item = document.createElement('li');
+    item.textContent = 'fx-list-item ' + name;
+    list.appendChild(item);
+  }
+  document.getElementById('status').textContent = 'fx-list ready (' + NETWORKS.length + ' networks, ' + body.tag + ')';
+  __fixture.set('list_shown', true);
+}
+
+function load() {
+  __fixture.count('list_requests');
+  const url = '/api/delay?ms=' + delay + '&tag=fx-list';
+  if (params.get('via') === 'xhr') {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', url);
+    xhr.onload = () => render(JSON.parse(xhr.responseText));
+    xhr.send();
+  } else {
+    fetch(url).then(r => r.json()).then(render);
+  }
+}
+
+function longPoll() {
+  __fixture.count('longpolls_sent');
+  fetch('/api/delay?ms=60000&tag=fx-longpoll').then(r => r.text()).then(longPoll, () => {});
+}
+
+window.addEventListener('load', () => {
+  if (params.get('longpoll') === '1') longPoll();
+  if (params.get('events')) new EventSource(params.get('events'));
+  if (start > 0) setTimeout(load, start); else load();
+});
+</script>
+</body></html>

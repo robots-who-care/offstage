@@ -17,7 +17,7 @@
 #
 # Contents of the bundle:
 #   Contents/MacOS/Offstage, Contents/MacOS/offstage-mcp   the app and the relay helper
-#   Contents/Info.plist                                    LSUIElement, NSLocalNetworkUsageDescription, NSAppTransportSecurity (web content may load http pages),
+#   Contents/Info.plist                                    CFBundleDevelopmentRegion, CFBundleLocalizations, LSUIElement, NSLocalNetworkUsageDescription, NSAppTransportSecurity (web content may load http pages),
 #                                                          CFBundleURLTypes (the offstage:// link scheme); from scripts/lib/info-plist.jq
 #   Contents/Library/LaunchAgents/<label>.plist            the agent with MachServices
 #   Contents/Resources/Acknowledgments.txt                ISC notices, the public suffix list's MPL-2.0 notice, dependency licenses
@@ -197,7 +197,8 @@ rm -rf $app
 mkdir -p $contents/MacOS $contents/Library/LaunchAgents $contents/Resources
 cp $release/Offstage $contents/MacOS/$app_executable
 cp $release/offstage-mcp $contents/MacOS/$helper_executable
-# SwiftPM resource bundles (swift-crypto's privacy manifest) sit where Bundle.module looks first.
+# SwiftPM resource bundles sit where Bundle.module looks first: swift-crypto's privacy manifest and HostShell's string
+# tables (its <language>.lproj folders, copied whole by cp -R; docs/architecture.md, "Localization").
 for resource_bundle in $release/*.bundle(N); do
   cp -R $resource_bundle $contents/Resources/
 done

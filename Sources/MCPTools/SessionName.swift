@@ -37,12 +37,19 @@ public struct SessionName: Sendable, Equatable {
 
     /// Sanitizes `raw`; nil when nothing visible is left.
     public init?(sanitizing raw: String) {
-        let joined = String(String.UnicodeScalarView(Self.spaced(Self.kept(Array(raw.unicodeScalars)))))
-        var cut = Array(joined.prefix(Self.maximumLength).unicodeScalars)
-        while let last = cut.last, last == " " || Self.joiners.contains(last) { cut.removeLast() }
-        guard cut.contains(where: Self.isVisible) else { return nil }
-        text = String(String.UnicodeScalarView(cut))
-        wasShortened = joined.count > Self.maximumLength
+        guard let sanitized = Self.sanitized(raw, limit: Self.maximumLength) else { return nil }
+        (text, wasShortened) = sanitized
+    }
+
+    /// Other one-line text an agent gives the person to read, made safe the same way, cut to `limit` characters instead of
+    /// `maximumLength` (a `request_human` reason, ofs-ml8.6): the text and whether it was cut, or nil when nothing visible is
+    /// left.
+    public static func sanitized(_ raw: String, limit: Int) -> (text: String, wasShortened: Bool)? {
+        let joined = String(String.UnicodeScalarView(spaced(kept(Array(raw.unicodeScalars)))))
+        var cut = Array(joined.prefix(limit).unicodeScalars)
+        while let last = cut.last, last == " " || joiners.contains(last) { cut.removeLast() }
+        guard cut.contains(where: isVisible) else { return nil }
+        return (String(String.UnicodeScalarView(cut)), joined.count > limit)
     }
 
     /// What uniqueness compares: the name without joiners and presentation selectors, case and

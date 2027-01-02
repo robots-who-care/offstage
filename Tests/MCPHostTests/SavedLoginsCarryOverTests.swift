@@ -166,7 +166,7 @@ private struct CarryOverRig {
 
 @Suite("Saved logins: the offer to carry a moved folder's logins over (ofs-bkw)")
 struct SavedLoginsCarryOverTests {
-    @Test("a folder moved on disk: its first session is offered the old folder's logins, in the menu's facts and status")
+    @Test("a folder moved on disk: its first session is offered the old folder's logins, in the pending offers, the facts and status")
     func movedFolderIsOffered() async throws {
         let scratch = try CarryOverScratch()
         let old = try scratch.folder("old/site")
@@ -184,10 +184,13 @@ struct SavedLoginsCarryOverTests {
         #expect(candidate.folderName == "site")
         #expect(candidate.profile == FolderProfileName.name(forKey: String(oldKey.dropFirst("folder:".count))))
         #expect(candidate.location.hasPrefix("~/") && candidate.location.hasSuffix("/old/site"), "home is shown as ~: \(candidate.location)")
+        #expect(offer.location?.hasPrefix("~/") == true && offer.location?.hasSuffix("/new/site") == true,
+                "the new folder, which titles its row in Settings (ofs-l9d, ofs-507): \(offer.location ?? "")")
         #expect(rig.scratch.lines.all.count == 1 && !rig.scratch.lines.all[0].contains("/"),
                 "one log line, with profile names only: \(rig.scratch.lines.all)")
 
-        // The menu's facts and status --json.
+        // Every pending offer, as the notification and Settings read them (ofs-507); the facts and status --json.
+        #expect(rig.registry.savedLoginsOffers() == [offer])
         let summary = try #require(MCPHostService.summaries(
             of: rig.registry.ledger.snapshot().sessions, calls: [:], offers: rig.carryOver.offers()).first)
         #expect(summary.savedLoginsOffer == offer)
@@ -344,7 +347,7 @@ struct SavedLoginsCarryOverTests {
         #expect(!offered.contains(volumeStore), "a folder on an unmounted volume is not a moved one")
     }
 
-    @Test("the agent hears once, per session, that an offer waits in the menu, with no folder or path; a test session hears nothing")
+    @Test("the agent hears once, per session, that an offer waits in Offstage's Settings, with no folder or path; a test session hears nothing")
     func agentNotice() async throws {
         let scratch = try CarryOverScratch()
         let old = try scratch.folder("old/site")
@@ -364,7 +367,7 @@ struct SavedLoginsCarryOverTests {
         #expect(!(await rig.registry.takeNotices(for: test)).contains(SessionRegistry.savedLoginsOfferNotice))
         let notice = SessionRegistry.savedLoginsOfferNotice
         #expect(!notice.contains("site") && !notice.contains("/"), "no folder name or path: \(notice)")
-        #expect(notice.contains("status menu"))
+        #expect(notice.contains("Offstage's Settings") && !notice.contains("menu"), "\(notice)")
     }
 
     @Test("Carry Over closes a browser already open on the new profile's empty store; the next opens on the carried one")

@@ -1,0 +1,127 @@
+/* The session window (ofs-0rs): the window a person opens from a session's row in the menu bar menu to see and use the
+   page an agent is working in. Keys are stable names; translator comments are in Sources/HostShell/RevealText.swift. */
+
+/* Window */
+"reveal.window.accessibilityTitle" = "%1$@, Session: %2$@";
+"reveal.window.closeHelp" = "Hands the page back to the agent.";
+
+/* Toolbar */
+"reveal.toolbar.backForward" = "Back and Forward";
+"reveal.toolbar.back" = "Back";
+"reveal.toolbar.back.tip" = "Back (⌘[)";
+"reveal.toolbar.forward" = "Forward";
+"reveal.toolbar.forward.tip" = "Forward (⌘])";
+"reveal.toolbar.reload" = "Reload";
+"reveal.toolbar.reload.tip" = "Reload (⌘R)";
+"reveal.toolbar.address" = "Address";
+"reveal.toolbar.sidebar" = "Sidebar";
+"reveal.toolbar.sidebar.hideTip" = "Hide Sidebar (⌥⌘I)";
+"reveal.toolbar.sidebar.showTip" = "Show Sidebar (⌥⌘I)";
+"reveal.toolbar.handBack" = "Hand Back";
+"reveal.toolbar.handBack.tip" = "Give the page back to the agent and close this window. Same as closing it (⌘W).";
+"reveal.toolbar.tabs" = "Tabs";
+"reveal.toolbar.tabs.tip" = "Show another tab (⌃Tab)";
+"reveal.toolbar.session" = "Session";
+"reveal.toolbar.session.tip" = "Session: %@";
+"reveal.toolbar.session.accessibility" = "Session: %1$@, %2$@. Show its name, folder and saved logins.";
+"reveal.state.needsYou" = "needs you";
+"reveal.state.shown" = "shown";
+
+/* Origin field */
+"reveal.origin.notSecure" = "Not Secure";
+"reveal.origin.emptyPage" = "Empty Page";
+"reveal.origin.dataPage" = "Data Page";
+"reveal.origin.popup" = "Popup";
+"reveal.origin.tip" = "Show the full address (⌘L)";
+"reveal.origin.tip.sidebar" = "Show the full address in This Page (⌘L)";
+"reveal.origin.tip.notSecure" = "This page isn't encrypted. Others on this network could see what you type. Show the full address (⌘L).";
+"reveal.origin.accessibility" = "Page address: %@";
+"reveal.origin.accessibility.encoded" = "Page address: %@, shown encoded because it mixes alphabets";
+"reveal.origin.accessibility.hostless" = "Page address: %1$@, %2$@";
+"reveal.origin.value.secure" = "Site: %@. Secure connection.";
+"reveal.origin.value.notSecure" = "Site: %@. Not Secure.";
+"reveal.origin.value.securePopup" = "Site: %1$@. Secure connection. A popup opened by %2$@.";
+"reveal.origin.value.notSecurePopup" = "Site: %1$@. Not Secure. A popup opened by %2$@.";
+"reveal.origin.value.noSite" = "No site.";
+"reveal.zoom.tip" = "Actual Size (⌘0)";
+"reveal.zoom.accessibility" = "Page zoom %@. Actual Size";
+
+/* Sidebar */
+"reveal.sidebar.accessibility" = "Sidebar for %@";
+"reveal.section.waiting" = "Waiting for You";
+"reveal.section.tabs" = "Tabs";
+"reveal.section.thisPage" = "This Page";
+"reveal.section.session" = "Session";
+"reveal.tabs.shown" = "Shown";
+"reveal.tabs.untitled" = "Untitled";
+"reveal.tabs.noAddress" = "No address";
+"reveal.tabs.row.tip" = "Show this tab in this window";
+"reveal.tabs.row.accessibility" = "%1$@, %2$@. Show it in this window.";
+"reveal.tabs.row.accessibilityShown" = "%1$@, %2$@, shown in this window";
+"reveal.tabs.list.accessibility" = "Tabs of %@";
+"reveal.tabs.footnote" = "Other tabs open after you hand the page back.";
+"reveal.page.copy" = "Copy";
+"reveal.page.copy.tip" = "Copy the full address";
+"reveal.page.copy.accessibility" = "Copy the page address";
+"reveal.page.address.accessibility" = "Full address, selectable: %@";
+"reveal.page.openedBy" = "Opened by %@";
+"reveal.page.showOpener" = "Show Opener";
+"reveal.page.showOpener.tip" = "Bring the page that opened this popup to the front. The popup stays open.";
+"reveal.page.showOpener.accessibility" = "Show Opener: %@";
+"reveal.page.notSecure" = "This page isn't encrypted. Others on this network could see what you type.";
+"reveal.page.popover.accessibility" = "Page address";
+"reveal.session.name" = "Name";
+"reveal.session.logins" = "Logins";
+"reveal.session.folderLogins" = "Saved logins from this folder";
+"reveal.session.profileLogins" = "Saved logins from this profile";
+"reveal.session.noProfile" = "No saved logins";
+
+/* Cards: what waits on the person */
+"reveal.card.needsYou" = "Needs you";
+"reveal.card.answerBy" = "%1$@ · answer by %2$@";
+"reveal.card.takeOverBy" = "%1$@ · take over by %2$@";
+"reveal.card.allowedAt" = "%1$@ · allowed at %2$@";
+"reveal.card.endedAt" = "%1$@ · ended at %2$@";
+"reveal.card.answerHelp" = "%1$@, answer by %2$@";
+"reveal.card.question.group" = "Question from %@";
+"reveal.card.handoff.group" = "Handoff from %@";
+"reveal.card.handoff.headline" = "Waiting for you to take over";
+"reveal.card.handoff.says" = "The agent says: “%@”";
+"reveal.card.handoff.ended" = "This handoff ended.";
+"reveal.card.handoff.endedDetail" = "The agent stopped waiting. Its actions wait until you close the window.";
+"reveal.card.handoff.endedGroup" = "%@: this handoff ended";
+"reveal.card.allowed.signIn" = "Allowed. The agent signs in after you hand the page back.";
+"reveal.card.allowed" = "Allowed.";
+"reveal.card.allowed.group" = "%@, allowed";
+"reveal.card.paused.title" = "The page is paused";
+"reveal.card.paused.text" = "A dialog waits for the agent. The page says: “%@” The agent answers it after you hand the page back.";
+"reveal.card.held.eyebrow" = "Acting · held since %@";
+"reveal.card.held.word" = "Acting";
+"reveal.card.held.text" = "The agent's actions wait while this window is open. It can still read the page.";
+"reveal.card.held.group" = "The agent is held";
+"reveal.card.readOnly" = "Read-only";
+"reveal.card.readOnly.byAgent" = "Read-only · turned on by the agent";
+"reveal.card.readOnly.byPerson" = "Read-only · turned on by you";
+"reveal.card.readOnly.stopped" = "Offstage stopped a form this page tried to send.";
+"reveal.card.readOnly.detail" = "This session can read pages but can't send forms or changes.";
+"reveal.card.readOnly.turnOff" = "Turn Off Read-Only";
+"reveal.card.readOnly.turnOff.tip" = "Let this session's pages write again (POST, PUT, PATCH, DELETE). Only you can turn read-only off.";
+"reveal.card.couldNotDoIt" = "Couldn't Do It";
+"reveal.card.couldNotDoIt.tip" = "Give the page back and tell the agent you couldn't do it.";
+"reveal.card.hide" = "Hide";
+"reveal.card.hide.note" = "Hide this note";
+"reveal.card.hide.held" = "Hide this note until the agent tries to act again";
+"reveal.card.hide.ended" = "Hide this note. Hand Back goes back to the toolbar.";
+"reveal.card.announce.question" = "%1$@ needs you. %2$@";
+"reveal.card.announce.handoff" = "%@ is waiting for you to take over.";
+"reveal.answer.allowOnce" = "Allow Once";
+"reveal.answer.allowOnce.tip" = "Allow this request only. Offstage asks again the next time.";
+"reveal.answer.allowForSession" = "Allow for This Session";
+"reveal.answer.allowForSession.tip" = "Allow this, and the same request again until this Claude session ends.";
+"reveal.answer.deny" = "Deny";
+"reveal.answer.deny.tip" = "Refuse. The agent's call fails and nothing is done.";
+"reveal.answer.accessibility" = "%1$@: %2$@";
+"reveal.bar.more.tip" = "Show the next question waiting for this session";
+
+/* Sentences */
+"reveal.sentences.two" = "%1$@ %2$@";

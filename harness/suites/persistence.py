@@ -47,10 +47,13 @@ login-survives-relaunch does. It needs a dev-signed app and skips when the app i
 
 moved-folder-carry-over signs in on the cookie login page in a session whose project folder was made for the run (with
 saved logins), ends it with `--dev-end-session`, renames the folder, and checks that the first session in the moved folder
-is offered the old folder's logins: `status --json` lists the offer by the folder's last component, the status menu's row
-shows it with Carry Over and Not Now (`app.menu_sessions[].login_offers`), the reply says only that an offer waits in the
-menu, and no run path appears in any of them. It answers Carry Over through `offstage-mcp --dev-login-offer carry <profile>`
-(the menu's handler, with no person span) and checks that the session's browser, closed by the answer, reopens signed in.
+is offered the old folder's logins: `status --json` lists the offer by the folder's last component, the app's notifications
+list its one notification (kind `login_offer`, withheld during the run, titled with the old folder's last component, with
+Carry Over, Not Now and Open Settings; `app.notifications.waits`), the status menu's row carries no offer (the offer left the
+menu, ofs-507), the reply says only that an offer waits in Offstage's Settings, and no run path appears in any of them. It
+answers Carry Over through `offstage-mcp --dev-login-offer carry <profile>` (the answer Settings and the notification use,
+with no person span) and checks that the notification goes and that the session's browser, closed by the answer, reopens
+signed in.
 A second moved folder declined with Not Now stays signed out and is not offered again; a folder whose same-named old folder
 still exists is offered nothing. Its cleanup forgets each run folder's store and deletes them after a quit. It needs a
 dev-signed app and skips when the app is not:
@@ -933,17 +936,25 @@ def reconnect_same_session(ctx):
     ctx.expect(not failed, f"{len(failed)} reconnect-same-session check(s) failed: " + "; ".join(failed))
 
 
-# Offstage's line in a reply when an offer of a moved folder's saved logins waits in its menu (ofs-bkw), and the one after
-# the person's answer closed the session's browser; both say nothing of where a folder is.
-OFFER_NOTICE = "an offer about this profile's saved logins is waiting for the person using this Mac in Offstage's status menu"
-CARRIED_NOTICE = "changed which saved logins this session's profile uses, from Offstage's status menu"
+# Offstage's line in a reply when an offer of a moved folder's saved logins waits in its Settings (ofs-bkw, ofs-507), and
+# the one after the person's answer closed the session's browser; both say nothing of where a folder is.
+OFFER_NOTICE = "an offer about this profile's saved logins is waiting for the person using this Mac in Offstage's Settings"
+CARRIED_NOTICE = "changed which saved logins this session's profile uses, in Offstage's Settings"
+# The offer's notification (ofs-507): its Options, and its title for an old folder's last component.
+OFFER_ACTIONS = ["Carry Over", "Not Now", "Open Settings"]
+OFFER_REASON = "A moved folder's saved logins can be used in its new place"
+
+
+def offer_title(folder_name):
+    return f"\u201c{folder_name}\u201d moved"
 
 
 def moved_folder_carry_over(ctx):
-    """ofs-bkw: a project folder moved on disk gets, at its first session, the offer to carry the old folder's saved logins
-    over, in Offstage's menu only (status names the folder by its last component, the agent's reply says only that an
-    offer waits in the menu); Carry Over (the dev hook answering as the menu does) keeps the sign-in, reopening the session's
-    browser on the carried store; Not Now leaves the moved folder's profile signed out and is never offered again; a folder
+    """ofs-bkw, ofs-507: a project folder moved on disk gets, at its first session, the offer to carry the old folder's
+    saved logins over, in Offstage's own UI only: one notification (withheld during the run) and Settings, never the status
+    menu (status names the folder by its last component, the agent's reply says only that an offer waits in Offstage's
+    Settings); Carry Over (the dev hook answering as Settings and the notification do) keeps the sign-in, withdraws the
+    notification and reopens the session's browser on the carried store; Not Now leaves the moved folder's profile signed out and is never offered again; a folder
     whose old path still exists is offered nothing. Every folder is made for the run under the e2e scratch folder, with a
     last component no other folder has, so none of the person's profiles can be a candidate. Fails listing every failed
     check; forgets every store the run made and deletes them after a quit. A digest of one declined pair of run folders
@@ -987,12 +998,33 @@ def moved_folder_carry_over(ctx):
     def offers_of(session):
         return session_status(scenarios, session).get("saved_logins_offers") or []
 
+    def offer_notification(folder_name, present=True, timeout=5):
+        # The offer's notification, by its title (the old folder's last component, unique to the run); polled, since the
+        # app follows its waits once a second.
+        deadline = time.monotonic() + timeout
+        while True:
+            report = scenarios.status_report(windows=False) or {}
+            notifications = (report.get("app") or {}).get("notifications") or {}
+            wait = next((w for w in notifications.get("waits") or []
+                         if w.get("kind") == "login_offer" and w.get("title") == offer_title(folder_name)), None)
+            if (wait is not None) == present or time.monotonic() >= deadline:
+                return wait
+            time.sleep(0.1)
+
     def menu_row(session, folder_name):
-        # The row's label: the project folder's name, the session id's first six characters and the profile.
+        # The row names its Claude session (ofs-l9d). Its tooltip is the project folder's name, the session id's first six
+        # characters and the profile as a person reads it: a folder profile's name without its id suffix (ofs-4jv).
         report = scenarios.status_report(windows=False) or {}
         profile = next((entry.get("profile") for entry in report.get("sessions", []) if entry.get("claude_session_id") == session), None)
-        label = f"{folder_name} · {session[:6]} · {profile}"
+        cut = str(profile).find("~")
+        label = f"{folder_name} · {session[:6]} · {profile[:cut] if profile and cut > 0 else profile}"
         rows = report.get("app", {}).get("menu_sessions") or []
+        row = next((row for row in rows if row.get("claude_session_id") == session), None)
+        if row is not None:
+            check(f"the row of {folder_name} reads its folder and its tooltip names no profile id",
+                  str(row.get("title") or "").startswith(folder_name) and row.get("tool_tip") == label
+                  and "~" not in f"{row.get('title')}{row.get('tool_tip')}", row)
+            return row
         return next((row for row in rows if label in (row.get("title"), row.get("tool_tip"))), {})
 
     def no_path(text, label):
@@ -1020,15 +1052,18 @@ def moved_folder_carry_over(ctx):
         check("status lists one offer for the moved folder, by its last component", len(offers) == 1
               and offers[0].get("folder") == carried_name and "~" in (offers[0].get("profile") or ""), offers)
         no_path(offers, "status's offer")
+        wait = offer_notification(carried_name)
+        facts["offer_notification"] = {key: (wait or {}).get(key) for key in ("kind", "state", "actions")}
+        check("the offer has one notification, withheld during the run, with Carry Over, Not Now and Open Settings",
+              wait is not None and wait.get("state") == "withheld_for_tests" and wait.get("actions") == OFFER_ACTIONS
+              and wait.get("body") == OFFER_REASON, wait)
+        no_path(wait, "the offer's notification in status")
         row = menu_row(reader.session, carried_name)
-        row_offers = row.get("login_offers") or []
-        check("the menu row shows the offer with Carry Over and Not Now",
-              len(row_offers) == 1 and row_offers[0].get("choices") == ["Carry Over", "Not Now"]
-              and row_offers[0].get("folder") == carried_name, row)
+        check("the menu row carries no offer (the offer left the menu)", row != {} and "login_offers" not in row, row)
         check("the offer leaves the row's badge alone (nothing waits on it)", row.get("badge") in ("idle", "driving"), row.get("badge"))
         no_path(row, "the menu row in status")
         opened = Reply(reader.call("navigate", {"url": page}, timeout=60))
-        check("the reader's first reply says an offer waits in the menu", OFFER_NOTICE in opened.text, opened.text[:400])
+        check("the reader's first reply says an offer waits in Offstage's Settings", OFFER_NOTICE in opened.text, opened.text[:400])
         no_path(opened.text, "the reply")
         fresh = page_value(reader, LOGIN_STATE_SCRIPT)
         check("before the answer the moved folder's profile is signed out", fresh.get("signedIn") is False, fresh)
@@ -1040,6 +1075,8 @@ def moved_folder_carry_over(ctx):
         check("Carry Over carried the logins and closed the reader's browser on the empty store",
               answer.get("answered") is True and answer.get("outcome") == "carried" and answer.get("closed_browsers") == 1, answer)
         no_path(answer, "the hook's answer")
+        check("the answered offer's notification is withdrawn", offer_notification(carried_name, present=False) is None,
+              "still listed")
         reopened = Reply(reader.call("navigate", {"url": page}, timeout=60))
         check("the next reply says the browser was closed", CARRIED_NOTICE in reopened.text, reopened.text[:400])
         after = page_value(reader, LOGIN_STATE_SCRIPT)
@@ -1061,6 +1098,8 @@ def moved_folder_carry_over(ctx):
         answer = scenarios.dev_login_offer(second.session, "decline")
         check("Not Now declined the pair", answer.get("answered") is True and answer.get("outcome") == "declined"
               and answer.get("offers") == [], answer)
+        check("the declined offer's notification is withdrawn", offer_notification(declined_name, present=False) is None,
+              "still listed")
         # Before any browser in the folder makes a store of its own, so only the declined pair keeps the offer away.
         third = start(new_keep)
         check("a later session in that folder is not offered the pair again", offers_of(third.session) == [],
@@ -1121,5 +1160,5 @@ SCOPES = {
     "stores-isolated": "app-global: quits the app to delete its dev stores, and reads every session's status",
     "same-store-shared": "app-global: quits the app to delete its dev stores, and reads every session's status",
     "reconnect-same-session": "app-global: quits the app to delete its dev store, and reads every session's listing",
-    "moved-folder-carry-over": "app-global: quits the app to delete the run's stores, and reads the status menu's rows",
+    "moved-folder-carry-over": "app-global: quits the app to delete the run's stores, and reads the status menu's rows and the app's notifications",
 }

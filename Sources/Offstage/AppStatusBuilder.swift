@@ -45,18 +45,28 @@ struct AppStatusBuilder {
     static func statusItemStatus(of shell: HostShell, changed: Bool? = nil) -> StatusItemStatus {
         let presences = shell.statusItemPresences()
         let icon = shell.statusIconShown()
+        let flow = shell.statusMenuFlow()
         return StatusItemStatus(
             mode: shell.statusItemDevSwitchMode.rawValue, shown: presences.effective?.isShown ?? false,
             realShown: presences.real?.isShown ?? false, realReasons: presences.real?.reasons ?? ["there is no status item"],
-            changed: changed, iconShown: icon?.state?.rawValue, beam: icon?.beam.rawValue)
+            changed: changed, iconShown: icon?.state?.rawValue, beam: icon?.beam.rawValue,
+            menuDrawing: shell.statusMenuDrawing()?.rawValue, waitingSessions: flow?.waitingSessions,
+            lastSwap: flow?.lastSwap.map(Self.swapStatus))
     }
 
     // MARK: Pieces
 
+    /// The person's last answer in the status menu as `status` reports it (ofs-ly1).
+    static func swapStatus(_ swap: StatusMenuSwap) -> MenuSwapStatus {
+        MenuSwapStatus(route: swap.route.rawValue, from: swap.origin.rawValue, next: swap.next.rawValue, motion: swap.motion.rawValue,
+                       waitingSessions: swap.waitingSessions)
+    }
+
     private static func menuSessionStatus(from row: SessionMenuRow) -> MenuSessionStatus {
         MenuSessionStatus(title: row.title, subtitle: row.subtitle, badge: row.badge.rawValue, toolTip: row.toolTip,
                           shown: row.isRevealed ? true : nil, approvals: ApprovalWiring.status(of: row.approvals),
-                          loginOffers: CarryOverWiring.status(of: row.loginOffers))
+                          claudeSessionID: row.claudeSessionID,
+                          menuSubtitle: row.menuSubtitle)
     }
 
     /// The counters by their snake_case keys, so the report and `--counters` agree.

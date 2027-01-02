@@ -6,6 +6,10 @@
 {
   CFBundleIdentifier: $id,
   CFBundleName: "Offstage",
+  # The languages the app's tables hold (Sources/*/Resources/<language>.lproj; docs/architecture.md, "Localization").
+  # Add a language here only when a real translation ships (German is a mechanism-check sample and stays out).
+  CFBundleDevelopmentRegion: "en",
+  CFBundleLocalizations: ["en"],
   CFBundleDisplayName: "Offstage",
   CFBundleExecutable: $exe,
   CFBundleIconFile: "AppIcon",

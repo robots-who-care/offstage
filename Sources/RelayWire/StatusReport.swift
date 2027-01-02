@@ -169,10 +169,19 @@ public struct StatusItemStatus: Codable, Equatable, Sendable {
     /// What the menu bar beam shows now: `none`, `layers` (Core Animation), `frames` (the timer fallback) or `still`
     /// (Reduce Motion). Nil without a status item.
     public var beam: String?
+    /// How the status menu's card is drawn now (ofs-l9d): `cards`, or `plain` (the `menuCardDrawing` default set to
+    /// `plain`, or VoiceOver running). Nil without a status item.
+    public var menuDrawing: String?
+    /// How many sessions wait on a decision, as the status menu's Waiting for You header says (ofs-ly1). Nil without a
+    /// status item.
+    public var waitingSessions: Int?
+    /// What the person's last answer in the status menu did to it (ofs-ly1); nil before the first, and without a status
+    /// item.
+    public var lastSwap: MenuSwapStatus?
 
     public init(
         mode: String, shown: Bool, realShown: Bool, realReasons: [String], changed: Bool? = nil, iconShown: String? = nil,
-        beam: String? = nil
+        beam: String? = nil, menuDrawing: String? = nil, waitingSessions: Int? = nil, lastSwap: MenuSwapStatus? = nil
     ) {
         self.mode = mode
         self.shown = shown
@@ -181,6 +190,9 @@ public struct StatusItemStatus: Codable, Equatable, Sendable {
         self.changed = changed
         self.iconShown = iconShown
         self.beam = beam
+        self.menuDrawing = menuDrawing
+        self.waitingSessions = waitingSessions
+        self.lastSwap = lastSwap
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -188,6 +200,34 @@ public struct StatusItemStatus: Codable, Equatable, Sendable {
         case realShown = "real_shown"
         case realReasons = "real_reasons"
         case iconShown = "icon_shown"
+        case menuDrawing = "menu_drawing"
+        case waitingSessions = "waiting_sessions"
+        case lastSwap = "last_swap"
+    }
+}
+
+/// What the person's last answer in the status menu did to it (ofs-ly1): `route` `in_place` (the menu stayed open) or
+/// `reopened` (AppKit closed it to send a standard item's action, and it opened again); `from` `card` or `submenu`;
+/// `next` `question`, `handoff`, `none` (the Waiting for You section went) or `unchanged` (a submenu's answer); `motion`
+/// `drop`, `fade` (Reduce Motion) or `none`; and the sessions still waiting on a decision after it.
+public struct MenuSwapStatus: Codable, Equatable, Sendable {
+    public var route: String
+    public var from: String
+    public var next: String
+    public var motion: String
+    public var waitingSessions: Int
+
+    public init(route: String, from: String, next: String, motion: String, waitingSessions: Int) {
+        self.route = route
+        self.from = from
+        self.next = next
+        self.motion = motion
+        self.waitingSessions = waitingSessions
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case route, from, next, motion
+        case waitingSessions = "waiting_sessions"
     }
 }
 
@@ -261,7 +301,9 @@ public struct RevealStatus: Codable, Equatable, Sendable {
 /// The notifications of the states that wait on the person as `status` reports them (ofs-ml8.5). No page text, path,
 /// query, username, password or code: each wait's title is its session's name as the menu row shows it and its body names
 /// what waits; a question's body names what it approves, the login's title and the site's host, or the passkey's site
-/// (ofs-ab4). `offstage-mcp --dev-notifications` answers the same object, with `changed` for `off` and `on`.
+/// (ofs-ab4). An offer of a moved folder's saved logins (`login_offer`, ofs-507) is titled with the old folder's last
+/// component and reported with its kind's reason as its body: the notification shows the person where the folder was,
+/// this never does. `offstage-mcp --dev-notifications` answers the same object, with `changed` for `off` and `on`.
 public struct NotificationsStatus: Codable, Equatable, Sendable {
     /// The system's answer to the notification permission, as last read: `unknown` (not read yet), `not_determined`,
     /// `denied`, `authorized`, `provisional`, or `unavailable` (no notification center: not a bundled app).
@@ -516,52 +558,58 @@ public struct MenuSessionStatus: Codable, Equatable, Sendable {
     /// The questions the session's calls wait on the person for, as the menu shows them under the row (ofs-ml8.8); absent
     /// when there are none and from an app that predates them.
     public var approvals: [MenuApprovalStatus]?
-    /// The offers of a moved folder's saved logins the menu shows under the row (ofs-bkw), by folder name and answers,
-    /// never the path the menu shows the person; absent when there are none.
-    public var loginOffers: [MenuLoginOfferStatus]?
+    /// The Claude session the row stands for (ofs-l9d); absent from an app that predates it.
+    public var claudeSessionID: String?
+    /// The line the menu shows beneath the title (ofs-l9d): "State · tab title", "Needs you · <question>", "Claude session
+    /// ended · kept until <time>", or a reveal's note, uncut; absent from an app that predates it.
+    public var menuSubtitle: String?
 
     public init(title: String, subtitle: String?, badge: String, toolTip: String?, shown: Bool? = nil,
-                approvals: [MenuApprovalStatus]? = nil, loginOffers: [MenuLoginOfferStatus]? = nil) {
-        self.loginOffers = loginOffers
+                approvals: [MenuApprovalStatus]? = nil, claudeSessionID: String? = nil, menuSubtitle: String? = nil) {
         self.title = title
         self.subtitle = subtitle
         self.badge = badge
         self.toolTip = toolTip
         self.shown = shown
         self.approvals = approvals
+        self.claudeSessionID = claudeSessionID
+        self.menuSubtitle = menuSubtitle
     }
 
     private enum CodingKeys: String, CodingKey {
         case title, subtitle, badge, shown, approvals
         case toolTip = "tool_tip"
-        case loginOffers = "login_offers"
-    }
-}
-
-/// An offer of a moved folder's saved logins under a session's menu row (ofs-bkw): the old folder's last component, its
-/// profile's name and the answers' titles. The menu shows the person where the folder was; this never does.
-public struct MenuLoginOfferStatus: Codable, Equatable, Sendable {
-    public var folder: String
-    public var profile: String
-    public var choices: [String]
-
-    public init(folder: String, profile: String, choices: [String]) {
-        self.folder = folder
-        self.profile = profile
-        self.choices = choices
+        case claudeSessionID = "claude_session_id"
+        case menuSubtitle = "menu_subtitle"
     }
 }
 
 /// A question under a session's menu row (ofs-ml8.8): its text, its second line and its answers' titles, as shown.
 public struct MenuApprovalStatus: Codable, Equatable, Sendable {
     public var prompt: String
+    /// The line beneath the question, the frame line after it for a question from a frame of another site.
     public var detail: String?
+    /// The answers' titles as the menu shows them, in the person's language.
     public var choices: [String]
+    /// The same answers, in order, as identifiers that do not depend on the language (`allow_once`, `allow_for_session`,
+    /// `deny`), for a reader that compares them (ofs-aoz); absent from an app that predates them.
+    public var choiceIDs: [String]?
+    /// For a question from a frame embedded in another site, where it comes from, as the menu shows it on its own line
+    /// (ofs-l9d); absent otherwise and from an app that predates it.
+    public var frameLine: String?
 
-    public init(prompt: String, detail: String?, choices: [String]) {
+    public init(prompt: String, detail: String?, choices: [String], choiceIDs: [String]? = nil, frameLine: String? = nil) {
         self.prompt = prompt
         self.detail = detail
         self.choices = choices
+        self.choiceIDs = choiceIDs
+        self.frameLine = frameLine
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case prompt, detail, choices
+        case choiceIDs = "choice_ids"
+        case frameLine = "frame_line"
     }
 }
 
@@ -853,9 +901,9 @@ public struct SessionStatus: Codable, Equatable, Sendable {
     /// The ids of the other sessions on the same profile, which share its saved logins live (ofs-5mq.17); nil when there
     /// are none (a session alone, or a test session, which keeps no logins).
     public var profilePeers: [String]?
-    /// The folders whose saved logins Offstage offers, in its status menu, to carry over to this session's profile because
-    /// they look moved (ofs-bkw); nil when no offer is pending. Each names its folder by its last component and its
-    /// profile's name, never by a path; only the person answers it, in the menu.
+    /// The folders whose saved logins Offstage offers to carry over to this session's profile because they look moved
+    /// (ofs-bkw, ofs-507); nil when no offer is pending. Each names its folder by its last component and its profile's name,
+    /// never by a path; only the person answers it, on its notification or in Offstage's Settings.
     public var savedLoginsOffers: [SavedLoginsOfferStatus]?
     /// When a detached session will be ended (its detach time plus the keep time, or a later extension), as an ISO 8601
     /// date; nil while attached. A session shown in a window is ended after it is hidden, once this has passed.
@@ -930,8 +978,9 @@ public struct SessionStatus: Codable, Equatable, Sendable {
     }
 }
 
-/// A folder whose saved logins wait, in Offstage's status menu, to be carried over to a session's profile (ofs-bkw): its
-/// last component and its profile's name (`site~3f9a2c1d5e6b`), which names it to the dev hook. Never a path.
+/// A folder whose saved logins wait, in Offstage's Settings and on a notification, to be carried over to a session's
+/// profile (ofs-bkw, ofs-507): its last component and its profile's name (`site~3f9a2c1d5e6b`), which names it to the dev
+/// hook. Never a path.
 public struct SavedLoginsOfferStatus: Codable, Equatable, Sendable {
     public var folder: String
     public var profile: String

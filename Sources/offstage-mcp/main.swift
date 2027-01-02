@@ -18,6 +18,9 @@
 //        offstage-mcp --dev-approval list|allow|allow-once|deny  test hook: answer this CLAUDE_CODE_SESSION_ID's oldest
 //                                              pending approval as the menu's Allow for This Session, Allow Once or Deny
 //                                              would, or list them (dev-signed apps only; ofs-ml8.8, ofs-0y0.19)
+//        offstage-mcp --dev-handback <session> [--result handed-back|couldnt|status]  test hook: end that Claude session's
+//                                              request_human handoff as the window's Hand Back or Couldn't Do It would,
+//                                              or read it (dev-signed apps only; ofs-ml8.6)
 //        offstage-mcp --dev-status-item hidden|auto|status  test hook: a reopen counts the menubar icon as hidden and shows
 //                                              the fallback window, or follows the real reading again, or read it; in memory
 //                                              only (dev-signed apps only; ofs-wfs)
@@ -41,8 +44,8 @@
 //        offstage-mcp --dev-forget-profile-store  test hook: end this CLAUDE_CODE_SESSION_ID and remove its profile's saved-logins
 //                                              entry, printing the store to delete after a quit (dev-signed apps only; ofs-5mq.2)
 //        offstage-mcp --dev-login-offer list|carry|decline [<profile>]  test hook: answer the offer of a moved folder's
-//                                              saved logins for this CLAUDE_CODE_SESSION_ID's profile as the menu's Carry Over
-//                                              or Not Now would, or list it (dev-signed apps only; ofs-bkw)
+//                                              saved logins for this CLAUDE_CODE_SESSION_ID's profile as Settings' Carry Over
+//                                              or Not Now would, or list it (dev-signed apps only; ofs-bkw, ofs-507)
 //        offstage-mcp --dev-input-route <auto|spi|nsevent|script> [--missing sym,...] [--fault name,...]  test hook: pin
 //                                              this CLAUDE_CODE_SESSION_ID's input route, with dev input faults
 //                                              (dev-signed apps only; ofs-5uz.3, ofs-57v.10)
@@ -97,6 +100,10 @@ func printUsage() -> Never {
            offstage-mcp --dev-approval <list|allow|allow-once|deny>  answer the oldest pending approval of
                                                 $CLAUDE_CODE_SESSION_ID as the menu's Allow for This Session, Allow Once
                                                 or Deny would, or only list them (dev builds only)
+           offstage-mcp --dev-handback <session> [--result <handed-back|couldnt|status>]
+                                                end that Claude session's request_human handoff as the window's Hand Back
+                                                (the default) or Couldn't Do It would, or only read it and its history
+                                                rows (dev builds only)
            offstage-mcp --dev-status-item <hidden|auto|status>
                                                 make a reopen count the menubar icon as hidden, so it shows the fallback
                                                 window, or follow the app's own reading again (auto), or only read it; in
@@ -129,7 +136,7 @@ func printUsage() -> Never {
                                                 prints the store to delete after a quit (dev builds only)
            offstage-mcp --dev-login-offer <list|carry|decline> [<folder profile>]
                                                 answer the offer of a moved folder's saved logins for the profile of
-                                                $CLAUDE_CODE_SESSION_ID as the menu's Carry Over or Not Now would, about the
+                                                $CLAUDE_CODE_SESSION_ID as Settings' Carry Over or Not Now would, about the
                                                 folder profile named (needed when it lists several), or only list it (dev builds only)
            offstage-mcp --dev-input-route <auto|spi|nsevent|script> [--missing <symbol>[,<symbol>...]]
                                                 [--fault whole-text-key-press]
@@ -180,6 +187,10 @@ case _ where arguments.count == 2 && arguments[0] == "--dev-pause":
     exit(HelperCommands.pauseForTests(arguments[1]))
 case _ where arguments.count == 2 && arguments[0] == "--dev-approval":
     exit(HelperCommands.approvalForTests(arguments[1]))
+case _ where arguments.count == 2 && arguments[0] == "--dev-handback":
+    exit(HelperCommands.handBackForTests(session: arguments[1]))
+case _ where arguments.count == 4 && arguments[0] == "--dev-handback" && arguments[2] == "--result":
+    exit(HelperCommands.handBackForTests(session: arguments[1], result: arguments[3]))
 case _ where arguments.count == 2 && arguments[0] == "--dev-status-item":
     exit(HelperCommands.statusItemForTests(arguments[1]))
 case _ where arguments.count == 2 && arguments[0] == "--dev-notifications":

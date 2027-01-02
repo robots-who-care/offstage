@@ -1,7 +1,9 @@
 import Foundation
 
 /// One state in which a session waits on the person (ofs-ml8.5): a question under its row in the status menu (a login's
-/// first fill, a passkey), or a handoff. Each gets one system notification for as long as it lasts.
+/// first fill, a passkey), or a handoff. Each gets one system notification for as long as it lasts. An offer of a moved
+/// folder's saved logins (ofs-507) is one too, though no session waits on it: it is announced once, and answered on its
+/// notification or in Settings.
 public struct PersonWait: Sendable, Equatable {
     /// What waits, which the notification's body says in plain words.
     public enum Kind: String, Sendable, Equatable, CaseIterable {
@@ -15,18 +17,19 @@ public struct PersonWait: Sendable, Equatable {
         case approval
         /// A call waits for the person to take the page over and hand it back (request_human).
         case handoff
+        /// An offer to carry a moved folder's saved logins over to the new folder's profile (ofs-507). Nothing waits on the
+        /// answer; the notification is posted once per offer (`PersonWait.loginOffer(_:)`), never again after a relaunch,
+        /// and offers Carry Over, Not Now and Open Settings.
+        case loginOffer = "login_offer"
 
         /// What waits, in plain words: the body of a wait that names nothing (a handoff, another kind of question, or a
         /// question that came without its login or site), and the body shown in place of any when previews are hidden.
         /// Never page text, an address, a value or a secret.
-        public var reason: String {
-            switch self {
-            case .loginApproval: "Waiting for your approval to use a saved login"
-            case .passkeyCreation: "Waiting for your approval to create a passkey"
-            case .passkeySignIn: "Waiting for your approval to sign in with a passkey"
-            case .approval: "Waiting for your approval"
-            case .handoff: "Waiting for you to take over"
-            }
+        public var reason: String { reason(NotificationStrings()) }
+
+        /// `reason` in the tables `strings` reads.
+        func reason(_ strings: NotificationStrings) -> String {
+            strings.reason(self)
         }
 
         /// The notification's body (ofs-ab4): what the person would approve, as the menu's question names it. A login's
@@ -36,19 +39,24 @@ public struct PersonWait: Sendable, Equatable {
         /// ("Sign in to bank.example inside news.example with the agent's passkey?"). Never a username, password, code,
         /// page text, path or query: the wait carries none. Without what it names, the body is `reason`.
         public func body(itemTitle: String?, site: String?, topSite: String? = nil) -> String {
+            body(itemTitle: itemTitle, site: site, topSite: topSite, strings: NotificationStrings())
+        }
+
+        /// `body` in the tables `strings` reads. Each sentence, framed or not, is one string of its own.
+        func body(itemTitle: String?, site: String?, topSite: String?, strings: NotificationStrings) -> String {
             let title = itemTitle.flatMap { PersonNotification.oneLine($0, limit: PersonNotification.maximumItemTitleLength) }
             let site = site.flatMap { PersonNotification.oneLine($0, limit: PersonNotification.maximumSiteLength) }
-            var inside = ""
+            var top: String?
             if let topSite {
                 // A framed question never reads as if the site asked on its own page: nothing visible left names nothing.
-                guard let top = PersonNotification.oneLine(topSite, limit: PersonNotification.maximumSiteLength) else { return reason }
-                inside = " inside \(top)"
+                guard let visible = PersonNotification.oneLine(topSite, limit: PersonNotification.maximumSiteLength) else { return reason(strings) }
+                top = visible
             }
             switch (self, title, site) {
-            case (.loginApproval, let title?, let site?): return "Use \u{201C}\(title)\u{201D} on \(site)\(inside)?"
-            case (.passkeyCreation, _, let site?): return "Create a passkey for \(site)\(inside)?"
-            case (.passkeySignIn, _, let site?): return "Sign in to \(site)\(inside) with the agent's passkey?"
-            default: return reason
+            case (.loginApproval, let title?, let site?): return strings.useLogin(title: title, site: site, inside: top)
+            case (.passkeyCreation, _, let site?): return strings.createPasskey(site: site, inside: top)
+            case (.passkeySignIn, _, let site?): return strings.signInWithPasskey(site: site, inside: top)
+            default: return reason(strings)
             }
         }
 
@@ -61,7 +69,7 @@ public struct PersonWait: Sendable, Equatable {
             case .loginApproval: [.allowForSession, .deny]
             case .passkeyCreation: [.allowOnce, .deny]
             case .passkeySignIn: [.allowOnce, .allowForSession, .deny]
-            case .approval, .handoff: []
+            case .approval, .handoff, .loginOffer: []
             }
         }
 
@@ -99,9 +107,14 @@ public struct PersonWait: Sendable, Equatable {
     /// The question's id in the menu (`SessionApprovalRow.id`), which an answer chosen on the notification answers and
     /// whose Allow item a click highlights; nil for a handoff.
     public var approvalID: Int?
+    /// The offer a `loginOffer` wait announces, which its Carry Over and Not Now answer and its Open Settings shows; nil for
+    /// every other kind. Its locations are the person's only: the notification shows them, `status --json` never does.
+    public var loginOffer: SessionLoginOfferRow?
 
     public init(id: String, claudeSessionID: String, sessionTitle: String, kind: Kind, isSessionRevealed: Bool = false,
-                itemTitle: String? = nil, site: String? = nil, topSite: String? = nil, approvalID: Int? = nil) {
+                itemTitle: String? = nil, site: String? = nil, topSite: String? = nil, approvalID: Int? = nil,
+                loginOffer: SessionLoginOfferRow? = nil) {
+        self.loginOffer = loginOffer
         self.id = id
         self.claudeSessionID = claudeSessionID
         self.sessionTitle = sessionTitle
@@ -123,9 +136,11 @@ public struct PersonWait: Sendable, Equatable {
     public var category: PersonNotificationCategory? { PersonNotificationCategory.of(kind, framed: isFramed) }
 
     /// What the notification center shows for the wait: the session's title as one line (`PersonNotification.title(_:)`),
-    /// the body naming what it approves (`Kind.body`), and the category, which gives a question its Options.
+    /// the body naming what it approves (`Kind.body`), and the category, which gives a question its Options. An offer's
+    /// names the old folder and where it was (`PersonWait.loginOfferNotification`).
     public var notification: PersonNotification {
-        PersonNotification(id: id, title: PersonNotification.title(sessionTitle),
+        if kind == .loginOffer, let loginOffer { return Self.loginOfferNotification(id: id, offer: loginOffer) }
+        return PersonNotification(id: id, title: PersonNotification.title(sessionTitle),
                            body: kind.body(itemTitle: itemTitle, site: site, topSite: topSite),
                            claudeSessionID: claudeSessionID, categoryIdentifier: kind.categoryIdentifier(framed: isFramed))
     }
@@ -156,7 +171,7 @@ public struct PersonNotification: Sendable, Equatable {
     public static let maximumItemTitleLength = 60
     public static let maximumSiteLength = 80
     /// The title when nothing visible is left of the session's.
-    public static let fallbackTitle = "Offstage session"
+    public static var fallbackTitle: String { NotificationStrings().fallbackTitle }
 
     /// A session's title as the notification shows it, one line a person can read (`oneLine`). A session's name is already
     /// made safe (`SessionName` in the tool layer), but an unnamed session's title carries its project folder's name as the
@@ -181,7 +196,7 @@ public struct PersonNotification: Sendable, Equatable {
             }
             if category == .format, !isKeptFormat(scalar) { continue }
             if needsSpace {
-                scalars.append(" ")
+                scalars.append(" ") // l10n-ok: a space between words from elsewhere
                 needsSpace = false
             }
             scalars.append(scalar)
@@ -208,6 +223,10 @@ public enum PersonNotificationResponse: Sendable, Equatable {
     case showInMenu
     /// An answer in the Options, which answers the question as the menu's item of that answer does.
     case answer(SessionApprovalRow.Choice)
+    /// Carry Over or Not Now on an offer of a moved folder's saved logins (ofs-507), which answers it as Settings' does.
+    case loginOffer(SessionLoginOfferRow.Choice)
+    /// Open Settings on an offer's notification: Settings opens at the Profiles pane with the offer's row selected.
+    case openSettings
 
     /// The action identifier of Show in Menu.
     public static let showInMenuIdentifier = "offstage.show-in-menu"
@@ -215,11 +234,25 @@ public enum PersonNotificationResponse: Sendable, Equatable {
     /// The action identifier of an answer.
     public static func answerIdentifier(_ choice: SessionApprovalRow.Choice) -> String { "offstage.answer.\(choice.rawValue)" }
 
+    /// The action identifier of an offer's answer.
+    public static func loginOfferIdentifier(_ choice: SessionLoginOfferRow.Choice) -> String { "offstage.offer.\(choice.rawValue)" }
+
+    /// The action identifier of Open Settings.
+    public static let openSettingsIdentifier = "offstage.open-settings"
+
     /// The response an action identifier of Offstage's names; nil for any other (the system's default and dismiss
     /// actions are the center's to read).
     public init?(actionIdentifier: String) {
         if actionIdentifier == Self.showInMenuIdentifier {
             self = .showInMenu
+            return
+        }
+        if actionIdentifier == Self.openSettingsIdentifier {
+            self = .openSettings
+            return
+        }
+        if let choice = SessionLoginOfferRow.Choice.allCases.first(where: { Self.loginOfferIdentifier($0) == actionIdentifier }) {
+            self = .loginOffer(choice)
             return
         }
         guard let choice = SessionApprovalRow.Choice.allCases.first(where: { Self.answerIdentifier($0) == actionIdentifier }) else { return nil }
@@ -232,6 +265,8 @@ public enum PersonNotificationResponse: Sendable, Equatable {
         case .click: "click"
         case .showInMenu: "show_in_menu"
         case .answer(let choice): choice.rawValue
+        case .loginOffer(let choice): choice.rawValue
+        case .openSettings: "open_settings"
         }
     }
 }
@@ -264,9 +299,20 @@ public struct PersonNotificationCategory: Sendable, Equatable {
     }
 
     /// The category of `kind`'s notifications: its answers, in the menu's order, then Show in Menu; with `framed` (a
-    /// question asked by a frame embedded in another site), Show in Menu only. Nil for a handoff.
+    /// question asked by a frame embedded in another site), Show in Menu only. Nil for a handoff. An offer of a moved
+    /// folder's saved logins has Carry Over (the Mac unlocked first, as for an allow), Not Now, and Open Settings, which
+    /// brings Offstage forward with Settings at the offer.
     public static func of(_ kind: PersonWait.Kind, framed: Bool = false) -> PersonNotificationCategory? {
         guard let identifier = kind.categoryIdentifier(framed: framed) else { return nil }
+        if kind == .loginOffer {
+            let answers = SessionLoginOfferRow.Choice.allCases.map { choice in
+                Action(identifier: PersonNotificationResponse.loginOfferIdentifier(choice), title: choice.title,
+                       response: .loginOffer(choice), opensApp: false, needsUnlock: choice == .carryOver)
+            }
+            let settings = Action(identifier: PersonNotificationResponse.openSettingsIdentifier, title: openSettingsTitle,
+                                  response: .openSettings, opensApp: true, needsUnlock: false)
+            return PersonNotificationCategory(identifier: identifier, actions: answers + [settings], hiddenPreviewBody: kind.reason)
+        }
         let answers = (framed ? [] : kind.answers).map { choice in
             Action(identifier: PersonNotificationResponse.answerIdentifier(choice), title: choice.title, response: .answer(choice),
                    opensApp: false, needsUnlock: choice != .deny)
@@ -277,7 +323,9 @@ public struct PersonNotificationCategory: Sendable, Equatable {
     }
 
     /// The title of the action that opens the menu at the session.
-    public static let showInMenuTitle = "Show in Menu"
+    public static var showInMenuTitle: String { NotificationStrings().showInMenu }
+    /// The title of the action that opens Settings at an offer of a moved folder's saved logins.
+    public static var openSettingsTitle: String { NotificationStrings().openSettings }
 }
 
 /// The system's answer to the notification permission.
@@ -327,14 +375,16 @@ public struct MenuAtSession: Sendable, Equatable {
         case rowsFirst = "rows_first"
     }
 
-    /// Whether the highlight took, as the status menu reports once it has tried (ofs-4hx).
+    /// Whether the highlight held, as the status menu reports once the hold is over (ofs-4hx, ofs-g0q): at the pointer's
+    /// first real move, the keys moving the highlight, or the menu's close.
     public enum HighlightResult: String, Sendable, Equatable {
-        /// The menu has not tried yet: it has not begun tracking.
+        /// Not known yet: the menu has not begun tracking, or the highlight took and is held until the pointer moves.
         case pending
-        /// The open menu's highlighted item (`NSMenu.highlightedItem`) was the Allow item after the call.
+        /// The highlighted item (`NSMenu.highlightedItem`) was the Allow item after the call and stayed so, put back
+        /// whenever AppKit moved it, until the pointer's first real move, the keys, or the menu's close.
         case applied
-        /// The menu did not open in time, closed first or no longer had the item, or the highlight did not take after one
-        /// more try.
+        /// The menu did not open in time, closed first or no longer had the item, the highlight did not take after one
+        /// more try, or putting it back did not take.
         case notApplied = "not_applied"
     }
 
@@ -352,15 +402,24 @@ public struct MenuAtSession: Sendable, Equatable {
     /// What became of the highlight for a real click routed `menuHighlight`; nil when none was tried (a rehearsal, the
     /// rows-first route).
     public var highlightResult: HighlightResult?
+    /// Whether the click highlights the handoff card's Show Session (a handoff's notification, ofs-l9d).
+    public var highlightShowSession: Bool
+
+    /// The highlighted item as `status --json` names it: the answer's raw value, `show_session` for a handoff's Show
+    /// Session, nil for none.
+    public var highlightName: String? {
+        highlightChoice?.rawValue ?? (highlightShowSession ? "show_session" : nil)
+    }
 
     public init(response: String, personSpan: Bool, firstRowSession: String?, highlightChoice: SessionApprovalRow.Choice? = nil,
-                highlightRoute: HighlightRoute? = nil, highlightResult: HighlightResult? = nil) {
+                highlightRoute: HighlightRoute? = nil, highlightResult: HighlightResult? = nil, highlightShowSession: Bool = false) {
         self.response = response
         self.personSpan = personSpan
         self.firstRowSession = firstRowSession
         self.highlightChoice = highlightChoice
         self.highlightRoute = highlightRoute
         self.highlightResult = highlightResult
+        self.highlightShowSession = highlightShowSession
     }
 }
 
@@ -403,6 +462,14 @@ public struct NotificationAnswerOutcome: Sendable, Equatable {
 ///   `answer` answers the question through `answerApproval` (the shell's: the menu's own answer, inside the person's span,
 ///   nothing brought forward). An answer on a wait that ended, or that the notifier never held, does nothing. The dev hook
 ///   rehearses an answer: the same decision, nothing answered.
+/// - **An offer of a moved folder's saved logins** (ofs-507, `PersonWait.Kind.loginOffer`) is posted whether or not the
+///   menu is open (the menu does not show it), and once per offer: an offer posted before (`announced`, kept in the state
+///   folder) is never posted again, after a relaunch included, while it waits. Carry Over and Not Now answer it through
+///   `answerLoginOffer` (the shell's: Settings' own answer, inside the person's span); Open Settings shows Settings at the
+///   offer through `openSettingsForOffer`. A click on the notification itself opens nothing (`acknowledgeOfferClick`):
+///   Settings opens only from Open Settings. A response to an offer that no longer waits (known by its identifier's
+///   prefix) answers nothing and never opens the menu: Open Settings shows the Profiles pane (`openProfilesSettings`),
+///   anything else only gives the activation back.
 @MainActor
 public final class PersonWaitNotifier {
     /// What became of a wait's notification.
@@ -411,6 +478,8 @@ public final class PersonWaitNotifier {
         /// The permission is being read or asked for; it posts when the answer allows.
         case awaitingAuthorization = "awaiting_authorization"
         case withheldForTests = "withheld_for_tests"
+        /// An offer of a moved folder's saved logins posted before, in this run or an earlier one (ofs-507).
+        case postedBefore = "posted_before"
         case skippedMenuOpen = "skipped_menu_open"
         case skippedRevealed = "skipped_revealed"
         case notPostedDenied = "not_posted_denied"
@@ -479,8 +548,8 @@ public final class PersonWaitNotifier {
     }
 
     /// Why an answer chosen on a notification answered nothing.
-    public static let notOfferedReason = "the notification does not offer that answer"
-    public static let noLongerWaitingReason = "the question is no longer waiting"
+    public static let notOfferedReason = "the notification does not offer that answer" // l10n-ok: status --json, read by tools
+    public static let noLongerWaitingReason = "the question is no longer waiting" // l10n-ok: status --json, read by tools
 
     /// Opens the menu at a session for a click, with question `approvalID`'s Allow item highlighted when there is one;
     /// `rehearsal` decides without showing anything. Set by the shell.
@@ -489,6 +558,22 @@ public final class PersonWaitNotifier {
     /// answering. Set by the shell.
     public var answerApproval: (@MainActor (_ approvalID: Int, _ choice: SessionApprovalRow.Choice, _ rehearsal: Bool)
         -> NotificationAnswerOutcome)?
+    /// Answers an offer of a moved folder's saved logins as the person chose on its notification; returns whether it ran.
+    /// Set by the shell.
+    public var answerLoginOffer: (@MainActor (_ offer: SessionLoginOfferRow, _ choice: SessionLoginOfferRow.Choice) -> Bool)?
+    /// Opens Settings at an offer, for the person's Open Settings on its notification. Set by the shell.
+    public var openSettingsForOffer: (@MainActor (_ offer: SessionLoginOfferRow) -> Void)?
+    /// The person clicked an offer's notification itself: the shell attributes the activation and gives it back, showing
+    /// nothing. Set by the shell.
+    public var acknowledgeOfferClick: (@MainActor () -> Void)?
+    /// Opens Settings at its Profiles pane, for Open Settings on an offer's notification whose offer no longer waits (it was
+    /// answered in Settings and the notification not yet withdrawn). Set by the shell.
+    public var openProfilesSettings: (@MainActor () -> Void)?
+    /// The offers' notifications posted before, in this run or an earlier one (ofs-507); nil keeps them in memory only.
+    public var announced: AnnouncedNotifications?
+    /// What became of the person's last choice on an offer's notification: its response's name and whether it ran.
+    public private(set) var lastOfferResponse: (id: String, response: String, handled: Bool)?
+    private var announcedHere: Set<String> = []
 
     private var poster: (any NotificationPosting)?
     private var authorization = NotificationAuthorization.unknown
@@ -539,7 +624,7 @@ public final class PersonWaitNotifier {
             guard entry.state == .posted else { continue }
             poster?.withdraw([id])
             withdrawn += 1
-            log("notification: withdrawn, the wait ended (\(entry.wait.kind.rawValue))")
+            log("notification: withdrawn, the wait ended (\(entry.wait.kind.rawValue))") // l10n-ok: log line
         }
         var needsAuthorization = false
         for wait in waits where current[wait.id] == wait {
@@ -562,11 +647,12 @@ public final class PersonWaitNotifier {
             case .awaitingAuthorization: needsAuthorization = true
             case .withheldForTests:
                 withheldForTests += 1
-                log("notification: withheld, posting is off for a test run (\(wait.kind.rawValue))")
-            case .skippedMenuOpen: log("notification: skipped, the menu is open (\(wait.kind.rawValue))")
-            case .skippedRevealed: log("notification: skipped, the session is shown (\(wait.kind.rawValue))")
+                log("notification: withheld, posting is off for a test run (\(wait.kind.rawValue))") // l10n-ok: log line
+            case .postedBefore: log("notification: not posted again, it was posted before (\(wait.kind.rawValue))") // l10n-ok: log line
+            case .skippedMenuOpen: log("notification: skipped, the menu is open (\(wait.kind.rawValue))") // l10n-ok: log line
+            case .skippedRevealed: log("notification: skipped, the session is shown (\(wait.kind.rawValue))") // l10n-ok: log line
             case .notPostedDenied, .notPostedUnavailable:
-                log("notification: not posted, notifications are \(authorization.rawValue) (\(wait.kind.rawValue))")
+                log("notification: not posted, notifications are \(authorization.rawValue) (\(wait.kind.rawValue))") // l10n-ok: log line
             }
         }
         if needsAuthorization { resolveAuthorization() }
@@ -574,8 +660,18 @@ public final class PersonWaitNotifier {
 
     private func firstState(of wait: PersonWait, isMenuShowing: Bool) -> WaitState {
         if isOptedOutForTests { return .withheldForTests }
+        if wait.kind == .loginOffer {
+            // The menu does not show it, and no session is looking at it: only an earlier post keeps it quiet.
+            if announcedHere.contains(wait.id) || announced?.contains(wait.id) == true { return .postedBefore }
+            return postingState()
+        }
         if isMenuShowing { return .skippedMenuOpen }
         if wait.isSessionRevealed { return .skippedRevealed }
+        return postingState()
+    }
+
+    /// What the permission allows now.
+    private func postingState() -> WaitState {
         guard poster != nil else { return .notPostedUnavailable }
         switch authorization {
         case .authorized, .provisional: return .posted
@@ -587,7 +683,11 @@ public final class PersonWaitNotifier {
     private func post(_ wait: PersonWait) {
         poster?.post(wait.notification)
         posted += 1
-        log("notification: posted (\(wait.kind.rawValue))")
+        log("notification: posted (\(wait.kind.rawValue))") // l10n-ok: log line
+        if wait.kind == .loginOffer {
+            announcedHere.insert(wait.id)
+            announced?.insert(wait.id)
+        }
     }
 
     /// Reads the permission and, the first time it is not determined, asks the person; then settles every wait awaiting it.
@@ -601,7 +701,7 @@ public final class PersonWaitNotifier {
                 return
             }
             self.hasRequested = true
-            self.log("notification: asking the person for permission, at the first wait on them")
+            self.log("notification: asking the person for permission, at the first wait on them") // l10n-ok: log line
             poster.requestAuthorization { [weak self] answer in self?.settle(answer) }
         }
     }
@@ -618,7 +718,7 @@ public final class PersonWaitNotifier {
                 post(entry.wait)
             } else {
                 entries[id]?.state = answer == .unavailable ? .notPostedUnavailable : .notPostedDenied
-                log("notification: not posted, notifications are \(answer.rawValue) (\(entry.wait.kind.rawValue))")
+                log("notification: not posted, notifications are \(answer.rawValue) (\(entry.wait.kind.rawValue))") // l10n-ok: log line
             }
         }
     }
@@ -637,7 +737,7 @@ public final class PersonWaitNotifier {
                 withheldForTests += 1
             }
         }
-        log("notification: posting turned \(off ? "off for a test run" : "back on") through the dev hook")
+        log("notification: posting turned \(off ? "off for a test run" : "back on") through the dev hook") // l10n-ok: log line
         return true
     }
 
@@ -646,10 +746,65 @@ public final class PersonWaitNotifier {
     /// The person clicked notification `id`, or chose one of its actions: a click and Show in Menu open the menu at its
     /// session, an answer answers its question.
     public func respond(id: String, claudeSessionID: String?, response: PersonNotificationResponse) {
+        if let offer = entries[id]?.wait.loginOffer {
+            respondToOffer(id: id, offer: offer, response: response)
+            return
+        }
+        if id.hasPrefix(PersonWait.loginOfferIDPrefix) {
+            respondToEndedOffer(id: id, response: response)
+            return
+        }
         switch response {
         case .click, .showInMenu: click(id: id, claudeSessionID: claudeSessionID, rehearsal: false, response: response)
         case .answer(let choice): answer(id: id, choice: choice, rehearsal: false)
+        case .loginOffer, .openSettings:
+            lastOfferResponse = (id, response.name, false)
+            log("notification: \(response.name) came for an offer that is no longer waiting; nothing was done") // l10n-ok: log line
         }
+    }
+
+    /// The person chose on an offer's notification (ofs-507): Carry Over or Not Now answers the offer, Open Settings shows
+    /// Settings at it, and a click on the notification itself, or any other action, shows nothing.
+    private func respondToOffer(id: String, offer: SessionLoginOfferRow, response: PersonNotificationResponse) {
+        var handled = false
+        switch response {
+        case .loginOffer(let choice):
+            handled = answerLoginOffer?(offer, choice) ?? false
+            log("notification: \(choice.rawValue) chosen by the person (login_offer); \(handled ? "answered" : "nothing answered")") // l10n-ok: log line
+        case .openSettings:
+            if let openSettingsForOffer {
+                openSettingsForOffer(offer)
+                handled = true
+            }
+            log("notification: Open Settings chosen by the person (login_offer)") // l10n-ok: log line
+        case .click, .showInMenu, .answer:
+            acknowledgeOfferClick?()
+            log("notification: a click by the person (login_offer); Settings opens only from Open Settings") // l10n-ok: log line
+        }
+        lastOfferResponse = (id, response.name, handled)
+    }
+
+    /// The person chose on the notification of an offer that no longer waits (answered in Settings, the notification not
+    /// yet withdrawn): nothing is answered and the menu does not open, since the offer never lives there. Open Settings
+    /// still shows Settings, at its Profiles pane; a click on the notification itself shows nothing. Both came with the
+    /// activation the system gives a foreground action, which the shell attributes and, when nothing shows, gives back.
+    private func respondToEndedOffer(id: String, response: PersonNotificationResponse) {
+        var handled = false
+        switch response {
+        case .openSettings:
+            if let openProfilesSettings {
+                openProfilesSettings()
+                handled = true
+            } else {
+                acknowledgeOfferClick?()
+            }
+        case .click, .showInMenu, .answer:
+            acknowledgeOfferClick?()
+        case .loginOffer:
+            break
+        }
+        lastOfferResponse = (id, response.name, handled)
+        log("notification: \(response.name) came for an offer that is no longer waiting; nothing was answered") // l10n-ok: log line
     }
 
     /// The person clicked notification `id` or its Show in Menu (or the dev hook simulated it, `rehearsal`): opens the menu
@@ -666,9 +821,9 @@ public final class PersonWaitNotifier {
             ?? MenuAtSession(response: "none", personSpan: false, firstRowSession: nil)
         let click = Click(id: id, claudeSessionID: session, opening: opening, rehearsal: rehearsal, response: response)
         lastClick = click
-        let kind = known.map { " (\($0.wait.kind.rawValue))" } ?? ""
-        let what = response == .showInMenu ? "Show in Menu" : "a click"
-        log("notification: \(rehearsal ? "\(what) simulated by the dev hook" : "\(what) by the person")\(kind); menu: \(opening.response)")
+        let kind = known.map { " (\($0.wait.kind.rawValue))" } ?? "" // l10n-ok: log line
+        let what = response == .showInMenu ? "Show in Menu" : "a click" // l10n-ok: log line
+        log("notification: \(rehearsal ? "\(what) simulated by the dev hook" : "\(what) by the person")\(kind); menu: \(opening.response)") // l10n-ok: log line
         return click
     }
 
@@ -678,7 +833,7 @@ public final class PersonWaitNotifier {
         guard var click = lastClick, !click.rehearsal, click.opening.highlightResult == .pending else { return }
         click.opening.highlightResult = applied ? .applied : .notApplied
         lastClick = click
-        log("notification: the click's highlight \(applied ? "took" : "did not take")")
+        log("notification: the click's highlight \(applied ? "took" : "did not take")") // l10n-ok: log line
     }
 
     /// The person chose `choice` in notification `id`'s Options (or the dev hook simulated it, `rehearsal`): answers the
@@ -688,7 +843,7 @@ public final class PersonWaitNotifier {
     @discardableResult
     public func answer(id: String, choice: SessionApprovalRow.Choice, rehearsal: Bool) -> Answer? {
         guard let wait = entries[id]?.wait else {
-            if !rehearsal { log("notification: an answer came for a wait that already ended; nothing was answered") }
+            if !rehearsal { log("notification: an answer came for a wait that already ended; nothing was answered") } // l10n-ok: log line
             return nil
         }
         let isOffered = wait.answers.contains(choice) && wait.approvalID != nil
@@ -702,9 +857,9 @@ public final class PersonWaitNotifier {
                             reason: reason)
         answers += 1
         lastAnswer = answer
-        let who = rehearsal ? "simulated by the dev hook" : "chosen by the person"
-        let result = outcome.answered ? "answered" : (rehearsal && reason == nil ? "would answer" : "nothing answered")
-        log("notification: \(choice.rawValue) \(who) (\(wait.kind.rawValue)); \(result)")
+        let who = rehearsal ? "simulated by the dev hook" : "chosen by the person" // l10n-ok: log line
+        let result = outcome.answered ? "answered" : (rehearsal && reason == nil ? "would answer" : "nothing answered") // l10n-ok: log line
+        log("notification: \(choice.rawValue) \(who) (\(wait.kind.rawValue)); \(result)") // l10n-ok: log line
         return answer
     }
 
@@ -735,5 +890,89 @@ public final class PersonWaitNotifier {
             withdrawn += ids.count
         }
         entries = [:]
+    }
+}
+
+/// Every person-facing string of the notifications Offstage posts (docs/architecture.md, "Localization"), in the
+/// `Notifications` table (`Resources/<language>.lproj/Notifications.strings`), each with a comment for the translator.
+/// The answers' titles come from the menu's table (`MenuStrings.title(_:)`), so a notification's action and the menu's
+/// item read the same. Text an agent or a tool reads (the notifier's reasons in `status --json`, the log) stays English.
+struct NotificationStrings {
+    static let table = "Notifications" // l10n-ok: the table name
+    let localizer: Localizer
+
+    init(_ localizer: Localizer = .standard) {
+        self.localizer = localizer
+    }
+
+    private func string(_ key: String, _ comment: StaticString) -> String {
+        localizer.string(key, table: Self.table, comment: comment)
+    }
+
+    private func format(_ key: String, _ comment: StaticString, _ arguments: any CVarArg...) -> String {
+        String(format: localizer.string(key, table: Self.table, comment: comment), locale: localizer.locale, arguments: arguments)
+    }
+
+    func reason(_ kind: PersonWait.Kind) -> String {
+        switch kind {
+        case .loginApproval: string("notification.reason.loginApproval", "Notification body when it cannot name the login or the site, and the body shown when previews are hidden: a saved login's first use waits for the person.")
+        case .passkeyCreation: string("notification.reason.passkeyCreation", "Notification body when it cannot name the site, and the body shown when previews are hidden: a web page asks to create a passkey.")
+        case .passkeySignIn: string("notification.reason.passkeySignIn", "Notification body when it cannot name the site, and the body shown when previews are hidden: a web page asks to sign in with a passkey.")
+        case .approval: string("notification.reason.approval", "Notification body of any other question an AI agent's call waits on, and the body shown when previews are hidden.")
+        case .handoff: string("notification.reason.handoff", "Notification body: the AI agent waits for the person to take over its web page.")
+        case .loginOffer: string("notification.reason.loginOffer", "Body shown when previews are hidden for the offer of a moved project folder's saved logins.")
+        }
+    }
+
+    func useLogin(title: String, site: String, inside top: String?) -> String {
+        guard let top else {
+            return format("notification.body.login", "Notification body: use a saved login on a website. %1$@ is the login's title (for example GitHub), %2$@ the website's host name.", title, site)
+        }
+        return format("notification.body.login.framed", "Notification body: use a saved login on a website shown in a frame inside another website. %1$@ is the login's title, %2$@ the framed website's host name, %3$@ the outer website's host name.", title, site, top)
+    }
+
+    func createPasskey(site: String, inside top: String?) -> String {
+        guard let top else {
+            return format("notification.body.passkeyCreation", "Notification body: create a passkey for a website. %@ is the website's host name.", site)
+        }
+        return format("notification.body.passkeyCreation.framed", "Notification body: create a passkey for a website shown in a frame inside another website. %1$@ is the framed website's host name, %2$@ the outer website's.", site, top)
+    }
+
+    func signInWithPasskey(site: String, inside top: String?) -> String {
+        guard let top else {
+            return format("notification.body.passkeySignIn", "Notification body: sign in to a website with the AI agent's passkey. %@ is the website's host name.", site)
+        }
+        return format("notification.body.passkeySignIn.framed", "Notification body: sign in with the AI agent's passkey to a website shown in a frame inside another website. %1$@ is the framed website's host name, %2$@ the outer website's.", site, top)
+    }
+
+    var fallbackTitle: String { string("notification.fallbackTitle", "Notification title when nothing readable is left of the session's name. \"Offstage\" is the app's name.") }
+    var showInMenu: String { string("notification.showInMenu", "Notification action: opens the status menu at the session.") }
+    var openSettings: String { string("notification.openSettings", "Notification action: opens Settings at the offer of a moved folder's saved logins.") }
+
+    // MARK: The offer of a moved folder's saved logins
+
+    func offerTitle(folder: String) -> String {
+        format("notification.offer.title", "Title of the notification that a project folder moved. %@ is the folder's name.", folder)
+    }
+    var offerFallbackTitle: String { string("notification.offer.fallbackTitle", "Title of the notification that a project folder moved, when nothing readable is left of its name.") }
+    func offerBody(location: String) -> String {
+        format("notification.offer.body", "Body of the notification that a project folder moved. %@ is where the folder was, a shortened path (for example ~/…/archive/shop-site).", location)
+    }
+    var offerQuestion: String { string("notification.offer.question", "Body of the notification that a project folder moved, when its old place cannot be shown.") }
+    func title(_ choice: SessionLoginOfferRow.Choice) -> String {
+        switch choice {
+        case .carryOver: string("notification.offer.carryOver", "Answer to the offer of a moved folder's saved logins: use them in the new folder. A notification action and a button in Settings.")
+        case .notNow: string("notification.offer.notNow", "Answer to the offer of a moved folder's saved logins: keep things as they are and never offer it again.")
+        }
+    }
+    func toolTip(_ choice: SessionLoginOfferRow.Choice, location: String) -> String {
+        switch choice {
+        case .carryOver: format("notification.offer.carryOver.toolTip", "Tooltip of Carry Over. %@ is where the old folder was, a shortened path.", location)
+        case .notNow: format("notification.offer.notNow.toolTip", "Tooltip of Not Now. %@ is where the old folder was, a shortened path.", location)
+        }
+    }
+    var offerDetail: String { string("notification.offer.detail", "The offer's question in Settings, under where the logins come from.") }
+    func offerPrompt(location: String) -> String {
+        format("notification.offer.prompt", "The offer's first line in Settings: where the saved logins come from. %@ is where the old folder was, a shortened path.", location)
     }
 }

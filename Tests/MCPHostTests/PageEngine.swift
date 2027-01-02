@@ -181,6 +181,32 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         return SettleOutcome(reason: nil, request: request, met: request.signals, elapsed: .milliseconds(600))
     }
 
+    // MARK: Network quiet (ofs-78w)
+
+    /// What the next network-quiet waits answer, in order. With none queued a wait is quiet at once, having waited for
+    /// nothing, with no count observed (the protocol's default); a tab that is not open throws `unknownTab`, and a held dialog
+    /// answers `.heldDialog`, as the engine does.
+    private var queuedNetworkQuiets: [Result<NetworkQuietOutcome, EngineError>] = []
+    /// Every network-quiet request, in order, with its tab.
+    private(set) var networkQuiets: [(tab: TabID, request: NetworkQuietRequest)] = []
+    /// A text the current page takes during the next network-quiet wait, as a page whose list arrives by fetch would.
+    private var textDuringNextNetworkQuiet: String?
+
+    func queueNetworkQuiets(_ results: [Result<NetworkQuietOutcome, EngineError>]) { queuedNetworkQuiets += results }
+    func retextDuringNextNetworkQuiet(_ text: String) { textDuringNextNetworkQuiet = text }
+
+    func waitForNetworkQuiet(in tab: TabID, _ request: NetworkQuietRequest) async throws(EngineError) -> NetworkQuietOutcome {
+        networkQuiets.append((tab, request))
+        if let text = textDuringNextNetworkQuiet, let index = position[tab], history[tab]?.indices.contains(index) == true {
+            history[tab]?[index].text = text
+            textDuringNextNetworkQuiet = nil
+        }
+        if !queuedNetworkQuiets.isEmpty { return try queuedNetworkQuiets.removeFirst().get() }
+        guard sessionTabs.values.contains(where: { $0.contains(tab) }) else { throw .unknownTab(tab) }
+        if let held = heldDialogs[tab]?.first { return NetworkQuietOutcome(end: .heldDialog(held), request: request) }
+        return NetworkQuietOutcome(end: .quiet, request: request)
+    }
+
     /// The queued notices, with every held dialog of the session listed as open, as the engine does.
     func takePageNotices(in session: SessionID) async throws(EngineError) -> PageNotices {
         guard let tabs = sessionTabs[session] else { throw .unknownSession(session) }
@@ -516,9 +542,16 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
 
     /// A page the next secret fill that goes in loads, as a code entry that submits itself at its last digit does (ofs-m0j).
     private var loadDuringSecretFill: URL?
+    /// The human lease (ofs-ml8.4): the person holds the page for this long. The next secret fill waits for the hand-back as
+    /// the engine does when the call bound `PersonHandBack.limit` and the hold fits in it, reporting the wait through
+    /// `PersonHandBack.waited` (no real sleep); otherwise it is refused as `humanActive`.
+    private var personHolds: Duration?
+    /// `PersonHandBack.limit` as each secret fill saw it, in order.
+    private(set) var handBackLimits: [Duration?] = []
 
     func answerSignInForm(_ answer: Result<SignInFormSearch, EngineError>) { signInFormAnswer = answer }
     func loadDuringNextSecretFill(_ address: URL) { loadDuringSecretFill = address }
+    func personHoldsPage(for duration: Duration?) { personHolds = duration }
     func failSecretFills(_ failures: [EngineError?]) { secretFillFailures += failures }
     func queueFillLocks(_ locks: [FillLock?]) { queuedFillLocks += locks }
 
@@ -534,6 +567,12 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
     func fillSecret(_ request: SecretFillRequest, from provider: any CredentialProvider, in tab: TabID,
                     timeout: Duration) async throws(EngineError) -> ActionOutcome {
         var call = SecretFillCall(request: request, tab: tab, timeout: timeout)
+        handBackLimits.append(PersonHandBack.limit)
+        if let held = personHolds {
+            guard let limit = PersonHandBack.limit, held <= limit else { throw .humanActive }
+            personHolds = nil
+            PersonHandBack.waited?(held)
+        }
         guard case .success(.found(let form))? = signInFormAnswer else {
             secretFills.append(call)
             throw .actionFailed(SecretActionFailure.targetNotFound.message)

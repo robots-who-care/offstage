@@ -66,6 +66,10 @@ struct DevStatusItemCommandTests {
         #expect(json == #"{"mode":"hidden","real_reasons":["there is no status item"],"real_shown":false,"shown":false}"#)
         shell.setStatusItemDevSwitch(.auto)
         #expect(AppStatusBuilder.statusItemStatus(of: shell).mode == "auto")
+        // The menu's flow (ofs-ly1) reads the same words as the swap's own.
+        let swap = StatusMenuSwap(route: .reopened, origin: .submenu, next: .none, motion: .fade, waitingSessions: 0)
+        #expect(AppStatusBuilder.swapStatus(swap)
+            == MenuSwapStatus(route: "reopened", from: "submenu", next: "none", motion: "fade", waitingSessions: 0))
     }
 
     @Test("no product path sets the switch: the dev hook is its one caller, and only the shell makes one")

@@ -45,6 +45,8 @@ struct ApprovalWiringTests {
         #expect(row.prompt == "Use the login \u{201C}A\u{201D} on https://a.test?")
         #expect(row.detail == "An agent wants to sign in with it. It never sees the password.")
         #expect(row.choices == [.allowForSession, .deny])
+        #expect(row.deadline != nil && row.deadline == asked.first { $0.id == row.id }?.deadline, "the card's answer-by (ofs-l9d)")
+        #expect(row.frameLine == nil)
         #expect(rows["claude-b"]?.count == 1)
         for choice in ApprovalChoice.allCases {
             #expect(ApprovalWiring.approvalChoice(ApprovalWiring.menuChoice(choice)) == choice)
@@ -56,8 +58,11 @@ struct ApprovalWiringTests {
         let shown = SessionMenuRow(SessionMenuFacts(
             HostSessionSummary(claudeSessionID: "claude-a", projectFolder: "shop", profile: "work"), approvals: [row]))
         #expect(shown.badge == .needsYou)
+        // The titles as the person sees them, and the same answers as ids a script compares in any language.
         #expect(ApprovalWiring.status(of: shown.approvals) == [MenuApprovalStatus(
-            prompt: row.prompt, detail: row.detail, choices: ["Allow for This Session", "Deny"])])
+            prompt: row.prompt, detail: row.detail, choices: ["Allow for This Session", "Deny"], choiceIDs: ["allow_for_session", "deny"])])
+        let every = SessionApprovalRow(id: 1, prompt: "p", choices: [.allowOnce, .allowForSession, .deny])
+        #expect(ApprovalWiring.status(of: [every])?.first?.choiceIDs == ApprovalChoice.allCases.map(\.rawValue))
         #expect(ApprovalWiring.status(of: []) == nil)
     }
 

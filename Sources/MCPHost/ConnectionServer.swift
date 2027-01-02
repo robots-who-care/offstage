@@ -39,8 +39,13 @@ struct ConnectionServerFactory: Sendable {
     func makeServer(for caller: CallerIdentity) async -> Server {
         let server = Server(name: "offstage", version: serverVersion)
         for tool in V1Tool.allCases {
-            await server.addTool(tool.definition) { arguments, _ in
-                try await run(ToolCall(tool: tool, arguments: arguments, caller: caller))
+            await server.addTool(tool.definition) { arguments, context in
+                // A long call (request_human, ofs-ml8.6) reports progress for the request's progress token.
+                try await ToolProgress.$report.withValue({ progress, total, message in
+                    try? await context.reportProgress(progress, total: total, message: message)
+                }) {
+                    try await run(ToolCall(tool: tool, arguments: arguments, caller: caller))
+                }
             }
         }
         return server
@@ -48,7 +53,9 @@ struct ConnectionServerFactory: Sendable {
 
     /// One call: counted against the caller's session, and holding the activity while it runs. Each step a steps call
     /// starts is counted too (`StepCallObserver`, ofs-5uz.10), inside the steps call's one activity. A call that waits for
-    /// the person (an approval, ofs-ml8.8) says so through `HumanWait`, and is counted as waiting for the human meanwhile.
+    /// the person (an approval, ofs-ml8.8; a handoff, ofs-ml8.6) says so through `HumanWait`, and is counted as waiting for
+    /// the human meanwhile, a `request_human` call as a handoff (`ToolCallActivity.Call.setWaitingForHuman`, so the Mac may
+    /// idle-sleep meanwhile, ofs-pqi).
     private func run(_ original: ToolCall) async throws -> CallTool.Result {
         let call = withCurrentSession(original)
         let mode = await hostingMode?(call.caller.claudeSessionID) ?? SessionRegistry.noBrowserMode

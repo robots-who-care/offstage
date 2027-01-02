@@ -14,10 +14,12 @@ import RelayWire
 ///   comes after the question ended (answered, timed out, paused, session ended) changes nothing.
 /// - A detached session's questions are not shown and do not count: no agent is there for the answer.
 enum ApprovalWiring {
-    /// The menu's row for a pending approval.
+    /// The menu's row for a pending approval: its text, its frame line, and when its calls give up (the card's "answer
+    /// by", and the order of the questions).
     static func row(_ pending: PendingApproval) -> SessionApprovalRow {
         SessionApprovalRow(id: pending.id, prompt: pending.request.prompt, detail: pending.request.detail,
-                           choices: pending.request.choices.map(menuChoice))
+                           choices: pending.request.choices.map(menuChoice), frameLine: pending.request.frameLine,
+                           deadline: pending.deadline)
     }
 
     /// Each session's rows, by Claude session id, oldest first.
@@ -51,14 +53,20 @@ enum ApprovalWiring {
     }
 
     /// The approvals as `status --json` reports them in a menu row (`MenuSessionStatus.approvals`), nil when there are none.
+    /// `detail` keeps the frame line after the detail, as it always read; `frame_line` has it alone. `choices` are the
+    /// answers' titles in the person's language; `choice_ids` the same answers as `ApprovalChoice`'s raw values, which a
+    /// script compares whatever the language.
     static func status(of approvals: [SessionApprovalRow]) -> [MenuApprovalStatus]? {
         guard !approvals.isEmpty else { return nil }
-        return approvals.map { MenuApprovalStatus(prompt: $0.prompt, detail: $0.detail, choices: $0.choices.map(\.title)) }
+        return approvals.map {
+            MenuApprovalStatus(prompt: $0.prompt, detail: $0.fullDetail, choices: $0.choices.map(\.title),
+                               choiceIDs: $0.choices.map { approvalChoice($0).rawValue }, frameLine: $0.frameLine)
+        }
     }
 
     /// The dev hook's view of a pending approval (`dev-approval`): its id, text and answers, nothing of the subject.
     static func devStatus(_ pending: PendingApproval) -> DevApprovalStatus {
-        DevApprovalStatus(id: pending.id, prompt: pending.request.prompt, detail: pending.request.detail,
+        DevApprovalStatus(id: pending.id, prompt: pending.request.prompt, detail: pending.request.fullDetail,
                           choices: pending.request.choices.map(\.rawValue))
     }
 }

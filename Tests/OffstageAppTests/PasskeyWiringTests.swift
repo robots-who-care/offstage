@@ -20,8 +20,13 @@ struct PasskeyWiringTests {
     static let other = UUID(uuidString: "8C1D93A0-2222-4A5B-9C3D-000000000002")!
     static let account = PasskeyAccount(userHandle: Data([1, 2, 3]), name: "agent", displayName: "Agent")
 
+    /// Never locked: the session's own lock state is not read, since the Mac may be locked while tests run.
+    struct Unlocked: ScreenLockChecking {
+        func isScreenLocked() -> Bool { false }
+    }
+
     static func vault(_ items: InMemoryPasskeyItems = InMemoryPasskeyItems()) -> PasskeyVault {
-        PasskeyVault(items: items, keys: PasskeyKeys.software)
+        PasskeyVault(items: items, keys: PasskeyKeys.software, screenLock: Unlocked())
     }
 
     /// A store map in a scratch folder, with `entries`.

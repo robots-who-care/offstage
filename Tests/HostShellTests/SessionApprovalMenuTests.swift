@@ -4,9 +4,9 @@ import Testing
 
 @testable import HostShell
 
-/// A question a session's call waits on (ofs-ml8.8) in the session's menu row: the row says needs you, and the question
-/// follows it, indented, with Allow for This Session and Deny. The menus are built and their items' actions sent
-/// directly; no menu is opened and no window is shown.
+/// A question a session's call waits on (ofs-ml8.8, ofs-l9d): the row says needs you, the question due soonest is the
+/// card under Waiting for You with Allow for This Session and Deny, and every other question waits first in its session
+/// row's submenu. The menus are built and their items' actions sent directly; no menu is opened and no window is shown.
 @MainActor
 @Suite("Session approval rows")
 struct SessionApprovalMenuTests {
@@ -42,19 +42,25 @@ struct SessionApprovalMenuTests {
         #expect(Self.question.choices == [.allowForSession, .deny], "a login's first fill offers these two")
     }
 
-    @Test("the question follows its row, indented: its text with the second line beneath, then each answer, which sends the question's id and the choice")
+    @Test("the question is the card: its text, then each answer, Deny last, each sending the question's id and the choice")
     func items() throws {
         _ = NSApplication.shared
         var answers: [String] = []
-        let rows = [SessionMenuRow(facts()), SessionMenuRow(title: "notes · 0b2d44 · default", subtitle: nil, badge: .idle)]
+        let rows = [SessionMenuRow(facts()), SessionMenuRow(title: "notes", subtitle: nil, badge: .idle)]
         let items = SessionMenuItems.items(for: rows, answer: { id, choice in answers.append("\(id) \(choice.rawValue)") })
-        #expect(items.map(\.title) == ["shop · 9f3c1a · work", Self.question.prompt, "Allow for This Session", "Deny", "notes · 0b2d44 · default"])
-        #expect(items.map(\.indentationLevel) == [0, 1, 1, 1, 0])
-        #expect(items.map(\.tag) == [0, SessionMenuItems.approvalItemTag, SessionMenuItems.approvalItemTag, SessionMenuItems.approvalItemTag, 0])
-        #expect(items[0].badge?.stringValue == "needs you")
+        #expect(items.map { $0.isSeparatorItem ? "-" : $0.title }
+            == ["Waiting for You \u{00B7} 1", "shop: \(Self.question.prompt)", "Allow for This Session", "Deny", "-", "Sessions", "shop", "notes"])
+        #expect(items.map(\.tag) == [SessionMenuItems.waitingHeaderTag, SessionMenuItems.questionTextTag, SessionMenuItems.approvalItemTag, SessionMenuItems.approvalItemTag,
+                                      0, 0, SessionMenuItems.sessionRowTag, SessionMenuItems.sessionRowTag])
+        #expect(items[0].isSectionHeader && items[5].isSectionHeader)
+        #expect(items[6].subtitle == MenuText.middleCut("Needs you · \(Self.question.prompt)", limit: MenuText.subtitleBudget))
+        #expect(items[6].accessibilityLabel() == "shop, Needs you · \(Self.question.prompt)", "VoiceOver reads the line whole")
+        #expect(items[6].accessibilityValue() as? String == SessionMenuItems.waitingValue)
         let prompt = items[1]
         #expect(prompt.subtitle == "An agent wants to sign in with it. It never sees the password.")
-        #expect(prompt.action == nil && prompt.isEnabled, "the question is text the person reads")
+        #expect(prompt.action == nil && !prompt.isEnabled, "the question is text the person reads, never highlighted")
+        #expect(prompt.toolTip == "shop", "the eyebrow: the session, and when it gives up when known")
+        #expect(prompt.view is QuestionCardTextView, "the text block keeps the answers well below the menu's top in either drawing")
         for item in items[2...3] {
             #expect(item.isEnabled && item.action != nil && item.target != nil)
             _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
@@ -62,8 +68,13 @@ struct SessionApprovalMenuTests {
         #expect(answers == ["7 allow_for_session", "7 deny"])
         #expect(items[2].toolTip == SessionApprovalRow.Choice.allowForSession.toolTip)
         #expect(items[2].accessibilityLabel() == "Allow for This Session: \(Self.question.prompt)")
+        #expect(items[2].accessibilityHelp() == "shop. \(SessionApprovalRow.Choice.allowForSession.toolTip)",
+                "whose question it is, then what the answer does")
+        #expect(items[2].image != nil && items[3].image != nil)
+        #expect(items[6].submenu == nil, "the card's question is not repeated in its session's submenu")
         let entries = items.map(StatusMenuEntry.entry(for:))
-        #expect(entries.map(\.kind) == [.text, .text, .action, .action, .text], "the reopen fallback window shows the answers as buttons")
+        #expect(entries.map(\.kind) == [.text, .text, .action, .action, .separator, .text, .text, .text],
+                "the reopen fallback window shows the answers as buttons")
     }
 
     @Test("without an answer handler the answers are dimmed and do nothing")
@@ -77,9 +88,10 @@ struct SessionApprovalMenuTests {
         _ = NSApplication.shared
         let menu = StatusMenu()
         menu.showSessions([SessionMenuRow(facts())])
-        #expect(menu.sessionTitles == ["shop · 9f3c1a · work"])
-        #expect(menu.approvalTitles == [Self.question.prompt, "Allow for This Session", "Deny"])
-        #expect(menu.titles.prefix(5) == ["shop · 9f3c1a · work", Self.question.prompt, "Allow for This Session", "Deny", "-"])
+        #expect(menu.sessionTitles == ["shop"])
+        #expect(menu.approvalTitles == ["shop: \(Self.question.prompt)", "Allow for This Session", "Deny"])
+        #expect(menu.titles.prefix(8) == ["Waiting for You \u{00B7} 1", "shop: \(Self.question.prompt)", "Allow for This Session", "Deny", "-", "Sessions",
+                                          "shop", "-"])
         let before = try #require(menu.menu.items.first { $0.title == "Deny" })
         #expect(before.action == nil && !before.isEnabled, "no handler yet")
         var answers: [Int] = []
@@ -89,16 +101,22 @@ struct SessionApprovalMenuTests {
         #expect(answers == [7])
         menu.showSessions([SessionMenuRow(facts(approvals: []))])
         #expect(menu.approvalTitles.isEmpty)
-        #expect(menu.menu.items.first?.badge?.stringValue == "idle")
-        #expect(menu.titles.prefix(2) == ["shop · 9f3c1a · work", "-"])
+        #expect(menu.menu.items.first { $0.title == "shop" }?.subtitle == "Idle · Sign in")
+        #expect(menu.titles.prefix(3) == ["Sessions", "shop", "-"])
     }
 
-    @Test("two questions of one session each get their own answers, oldest first")
-    func twoQuestions() {
+    @Test("two questions of one session: the first is the card, the second waits first in the row's submenu with its own answers")
+    func twoQuestions() throws {
+        _ = NSApplication.shared
         let second = SessionApprovalRow(id: 9, prompt: "Use the login \u{201C}GitLab\u{201D} on https://gitlab.com?", detail: nil)
-        let items = SessionMenuItems.items(for: [SessionMenuRow(facts(approvals: [Self.question, second]))])
-        #expect(items.map(\.title) == ["shop · 9f3c1a · work", Self.question.prompt, "Allow for This Session", "Deny",
-                                       second.prompt, "Allow for This Session", "Deny"])
-        #expect(items[4].subtitle == nil)
+        let items = SessionMenuItems.items(for: [SessionMenuRow(facts(approvals: [Self.question, second]))], answer: { _, _ in })
+        #expect(items[1].title == "shop: \(Self.question.prompt)")
+        let row = try #require(items.first { $0.tag == SessionMenuItems.sessionRowTag })
+        let submenu = try #require(row.submenu)
+        #expect(menuTitles(submenu) == [second.prompt, "-", "Allow for This Session", "Deny"])
+        #expect(submenu.items[0].subtitle == nil && !submenu.items[0].isEnabled && submenu.items[0].tag == SessionMenuItems.questionTextTag)
+        #expect(submenu.items[2].identifier == SessionMenuItems.approvalChoiceIdentifier(approvalID: 9, choice: .allowForSession))
+        #expect(submenu.items[2].accessibilityLabel() == "Allow for This Session: \(second.prompt)")
+        #expect(submenu.items[2].accessibilityHelp() == "shop. \(SessionApprovalRow.Choice.allowForSession.toolTip)")
     }
 }

@@ -36,6 +36,10 @@ struct RevealWiringTests {
         var whileWaiting: (@MainActor () -> Void)?
         /// The note timers asked for, run by the test.
         var timers: [(delay: Duration, body: @MainActor () -> Void)] = []
+        /// What the session window asked of the app (ofs-0rs).
+        var answers: [String] = []
+        var turnedOff: [String] = []
+        var tabsAskedFor: [SessionID] = []
     }
 
     private static let session = SessionID("engine-session-1")
@@ -72,7 +76,14 @@ struct RevealWiringTests {
             },
             refresh: { seen.steps.append("refresh") },
             edit: { session, command in seen.edits.append("\(command.rawValue) \(session.rawValue)") },
-            after: { delay, body in seen.timers.append((delay, body)) })
+            after: { delay, body in seen.timers.append((delay, body)) },
+            answer: { id, choice in seen.answers.append("\(id) \(choice)") },
+            turnOffReadOnly: { id in seen.turnedOff.append(id) },
+            tabs: { session in
+                seen.tabsAskedFor.append(session)
+                return [RevealTab(id: "tab-1", title: "Pay", url: URL(string: "https://example.test/pay")),
+                        RevealTab(id: "tab-2", title: nil, url: nil, openedBy: "tab-1")]
+            })
         return AppReveal(reveals: reveals, seams: seams, log: { _, _ in })
     }
 
@@ -143,20 +154,41 @@ struct RevealWiringTests {
         #expect(reveal.note(for: "claude-a") == nil && seen.steps == ["refresh"] && reveal.notes.isEmpty)
     }
 
-    @Test("the person's close takes the pages back, then unmarks the session, so the agent's next action works")
+    @Test("the person's close takes the pages back, then, once the window says how it was closed, unmarks the session, so the agent's next action works")
     func personCloses() async throws {
-        let seen = Seen(), reveals = SessionReveals()
+        let seen = Seen(), reveals = SessionReveals(leaseWait: .zero)
         let reveal = controller(seen, reveals: reveals)
         await reveal.show("claude-a")
         seen.steps = []
         let request = try #require(seen.requests.first)
-        request.onClose()
-        #expect(seen.steps == ["conceal engine-session-1", "refresh"])
-        #expect(!reveals.isRevealed("claude-a") && !reveal.isShown("claude-a"))
         let caller = CallerIdentity(claudeSessionID: "claude-a", projectDirectory: nil, connectionID: 1)
-        #expect(!reveals.refuses(ToolCall(tool: .click, arguments: [:], caller: caller)))
         request.onClose()
+        #expect(seen.steps == ["conceal engine-session-1"] && !reveal.isShown("claude-a"))
+        #expect(reveals.isRevealed("claude-a"), "marked until the window says how it was closed, so a handoff can end with that")
+        let handedBack = try #require(request.handedBack)
+        handedBack()
+        #expect(seen.steps == ["conceal engine-session-1", "refresh"], "no second conceal and no close: the window took itself down")
+        #expect(!reveals.isRevealed("claude-a") && !reveals.refuses(ToolCall(tool: .click, arguments: [:], caller: caller)))
+        request.onClose()
+        handedBack()
         #expect(seen.steps.count == 2, "a second close does nothing")
+    }
+
+    @Test("a close the window never says more about still ends on the main actor's next turn: the agent is never kept out")
+    func closeWithoutResult() async throws {
+        let seen = Seen(), reveals = SessionReveals()
+        let reveal = controller(seen, reveals: reveals)
+        await reveal.show("claude-a")
+        let request = try #require(seen.requests.first)
+        request.onClose()
+        #expect(reveals.isRevealed("claude-a"))
+        #expect(reveals.isRevealed("claude-a"), "still marked right after the close, within the same turn")
+        await Task.yield()
+        #expect(!reveals.isRevealed("claude-a") && seen.steps.last == "refresh", "unmarked after one main-actor turn")
+        // The result arriving late finds nothing to do; a new reveal works.
+        request.handedBack?()
+        await reveal.show("claude-a")
+        #expect(seen.requests.count == 2 && reveals.isRevealed("claude-a"))
     }
 
     @Test("an Edit key the window answered goes to the engine for the shown session, and to nothing once the window closed (ofs-ml8.14)")
@@ -171,6 +203,28 @@ struct RevealWiringTests {
         request.onClose()
         edit(.paste)
         #expect(seen.edits.count == PersonEditingCommand.allCases.count, "an edit after the close reached the engine")
+    }
+
+    @Test("the session window's answers, Turn Off Read-Only and Tabs reach the app's seams for the shown session; without a handoff controller its handoff seams are empty (ofs-0rs)")
+    func sessionWindowSeams() async throws {
+        let seen = Seen(), reveals = SessionReveals()
+        let reveal = controller(seen, reveals: reveals)
+        await reveal.show("claude-a")
+        let request = try #require(seen.requests.first)
+        let answer = try #require(request.answer)
+        answer(7, .allowOnce)
+        answer(8, .deny)
+        #expect(seen.answers == ["7 allowOnce", "8 deny"])
+        let turnOff = try #require(request.turnOffReadOnly)
+        turnOff()
+        #expect(seen.turnedOff == ["claude-a"], "read-only is turned off for the Claude session shown")
+        let listTabs = try #require(request.tabs)
+        let tabs = listTabs()
+        #expect(seen.tabsAskedFor == [Self.session], "the tabs of the engine session lent")
+        #expect(tabs.map(\.id) == ["tab-1", "tab-2"] && tabs.last?.openedBy == "tab-1")
+        #expect(request.handoff == nil && request.showTab == nil && request.couldNotDoIt == nil,
+                "no handoff card, the tabs outside the window dimmed and no Couldn't Do It without the seams")
+        #expect(request.heldFacts?() == nil && request.handedBack != nil && request.focusChanged != nil)
     }
 
     @Test("only the reveal window's edit reaches the engine's revealed edit: one caller, the app's seam")

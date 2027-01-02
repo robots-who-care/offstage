@@ -6,7 +6,9 @@ opens its dialog from its load handler, so the navigate that loads it comes back
 naming the dialog, as an agent sees it. Settle after every action (ofs-vhe.15): settle-fetch-after-load
 (navigate to harness/fixtures/pages/settle-late-data.html, then read with no wait call, sees the data the
 page fetched after its load event) and settle-never-quiet (settle-never-quiet.html returns at the 10 s cap,
-a success with the not-settled line). Settle on a polling page (ofs-5uz.29): settle-polling-page (settle-polling.html
+a success with the not-settled line). Network quiet (ofs-78w): settle-fetched-list (settle-fetched-list.html renders its
+list from a fetch answered 1.5 s after the load event; navigate waits for it, the read that follows with no wait call has the
+list, and wait with loaded alone is met). Settle on a polling page (ofs-5uz.29): settle-polling-page (settle-polling.html
 polls the fixture server every 200 ms: the navigate that opens it reaches the 10 s cap and its line says the page polls;
 a click that follows settles on the page's load and DOM quiet in under 1.5 s, its line saying the request count was set
 aside; a navigate to the same page again is a new document, capped again with the same line).
@@ -237,6 +239,51 @@ def settle_fetch_after_load(ctx):
     ctx.expect(any(line.startswith("settled in ") for line in outside), f"no settled line: {outside}")
     text = page_text(helper)
     ctx.expect("fx-late-data arrived (late-data)" in text, f"the read right after navigate missed the data: {text}")
+
+
+SETTLE_DATA_REQUESTS = re.compile(r"^settled in (\d+ ms|\d+(?:\.\d)? s), including (\d+ ms|\d+(?:\.\d)? s) "
+                                  r"for the page's data requests to finish$")
+
+
+def settle_fetched_list(ctx):
+    """ofs-78w, on settle-fetched-list.html (a settings list the page renders from a fetch the server answers 1.5 s after the
+    load event): the navigate that opens it waits for that request, and the read that follows, with no wait call, has all
+    five networks and nothing to add. Then wait with loaded alone, after the page loads the list again by XMLHttpRequest
+    (a navigate with ?via=xhr), is met at once. The status counts no fixed wait."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    started = time.monotonic()
+    reply = call(helper, "navigate", url=f"{ORIGIN}/settle-fetched-list.html")
+    took = time.monotonic() - started
+    ctx.expect(not reply.is_error and reply.outcome == "Opened the page.", f"navigate failed: {reply.text}")
+    outside, _ = split(reply.text)
+    # The settle's own request count usually covers the fetch ("settled in 2.1 s"); when it did not, the wait for the page's
+    # data requests after it did, and the line says how long that took.
+    settled = next((line for line in outside if line.startswith("settled in ")), "")
+    ctx.expect(settled != "" and ("data requests" not in settled or SETTLE_DATA_REQUESTS.match(settled) is not None),
+               f"no settled line, or not one of the two forms: {outside}")
+    ctx.expect(took < 12, f"navigate took {took:.1f} s")
+    read = call(helper, "read")
+    ctx.expect(not read.is_error, f"read failed: {read.text}")
+    for name in ("Home", "Guest", "IoT", "Office", "Lab"):
+        ctx.expect(f"fx-list-item {name}" in read.text, f"the read right after navigate missed {name}: {read.text}")
+    ctx.expect("fx-list ready (5 networks, fx-list)" in read.text, f"the list was not ready: {read.text}")
+    ctx.expect(not any(line.startswith(("waited ", "read as it stood")) for line in split(read.text)[0]),
+               f"the read still had requests to wait for: {read.text}")
+
+    again = call(helper, "navigate", url=f"{ORIGIN}/settle-fetched-list.html?via=xhr")
+    ctx.expect(not again.is_error, f"navigate ?via=xhr failed: {again.text}")
+    loaded, waited = wait(helper, loaded=True, timeoutMs=10000)
+    ctx.expect(not loaded.is_error and loaded.outcome.startswith("condition met after ")
+               and loaded.outcome.endswith(": the page has finished loading its data"), f"wait loaded: {loaded.text}")
+    ctx.expect(waited < 2, f"wait loaded after a settled navigate took {waited:.2f} s")
+    ctx.expect("fx-list-item Lab" in page_text(helper), "the XMLHttpRequest list was not there")
+
+    report = ctx.scenarios.status_report(windows=False)
+    record = next((s for s in (report or {}).get("sessions", []) if s.get("claude_session_id") == helper.session), None) or {}
+    calls = record.get("tool_calls", {})
+    ctx.expect(report is None or calls.get("wait_fixed", 0) == 0, f"a fixed wait was counted: {calls}")
+    ctx.record(navigate_seconds=round(took, 2), settled_line=settled, wait_loaded_seconds=round(waited, 2), tool_calls=calls)
 
 
 def settle_never_quiet(ctx):
@@ -1770,9 +1817,11 @@ def pause_all_sessions(ctx):
         refused = pause.get("refused_by_tool") or {}
         ctx.expect(pause.get("paused") is True and pause.get("refused_since_paused", 0) >= 4
                    and all(refused.get(tool, 0) >= 1 for tool, _ in actions), f"status does not count the refusals: {pause}")
-        # A row's title is `project · <6-character id> · profile`, or the session's name with that label as its tooltip.
+        # The row names its Claude session (ofs-l9d); its tooltip is `project · <6-character id> · profile`.
         label = f" · {helper.session[:6]} · "
-        row = next((r for r in app.get("menu_sessions") or [] if label in (r.get("title") or "") + (r.get("tool_tip") or "")), None)
+        rows = app.get("menu_sessions") or []
+        row = next((r for r in rows if r.get("claude_session_id") == helper.session), None) or next(
+            (r for r in rows if label in (r.get("title") or "") + (r.get("tool_tip") or "")), None)
         ctx.expect(row is not None and row.get("badge") == "paused", f"the session's menu row does not say paused: {row}")
 
         resumed = dev_pause(ctx, "off")
@@ -1812,6 +1861,7 @@ CASES = {
     "dialog-tool-submit": dialog_tool_submit,
     "dialog-tool-nothing-held": dialog_tool_nothing_held,
     "settle-fetch-after-load": settle_fetch_after_load,
+    "settle-fetched-list": settle_fetched_list,
     "settle-never-quiet": settle_never_quiet,
     "settle-polling-page": settle_polling_page,
     "fill-5-fields": fill_5_fields,
@@ -1852,6 +1902,7 @@ SCOPES = {
     "dialog-tool-submit": "session-local",
     "dialog-tool-nothing-held": "session-local",
     "settle-fetch-after-load": "session-local",
+    "settle-fetched-list": "session-local",
     "settle-never-quiet": "session-local",
     "settle-polling-page": "session-local",
     "fill-5-fields": "session-local",

@@ -13,15 +13,33 @@ import SPIGuard
 /// - A hidden menu bar (a full-screen app, or "Automatically hide and show the menu bar") comes back when the pointer
 ///   reaches the top of the screen.
 enum MenuBarIconHelp {
+    static let table = "FirstRun" // l10n-ok: the table name
+
     /// How to turn the icon back on in System Settings.
-    static let restoreSteps =
-        "To turn the icon back on, open System Settings, choose Menu Bar, click Menu Bar Controls…, and turn on Offstage if it is listed."
+    static func restoreSteps(in localizer: Localizer) -> String {
+        localizer.string("menuBarHelp.restoreSteps", table: table,
+                         comment: "Help step: how to turn the menu bar icon back on, with macOS's own names for its settings.")
+    }
     /// Why it can be missing even when it is on, and how to see it then.
-    static let crowdedBar = "When the menu bar is full, macOS hides some icons behind an arrow in the menu bar; click the arrow to show them."
+    static func crowdedBar(in localizer: Localizer) -> String {
+        localizer.string("menuBarHelp.crowdedBar", table: table,
+                         comment: "Help: the menu bar is full and macOS hides some icons behind an arrow.")
+    }
     /// When the whole menu bar is hidden.
-    static let hiddenMenuBar = "If the menu bar itself is hidden, as in a full-screen app, move the pointer to the top of the screen."
+    static func hiddenMenuBar(in localizer: Localizer) -> String {
+        localizer.string("menuBarHelp.hiddenMenuBar", table: table,
+                         comment: "Help: what to do when the whole menu bar is hidden, as in a full-screen app.")
+    }
     /// The second way in.
-    static let reopen = "You can always open Offstage again from Finder or Spotlight to reach its menu."
+    static func reopen(in localizer: Localizer) -> String {
+        localizer.string("menuBarHelp.reopen", table: table,
+                         comment: "Help: the second way in, opening the app again from Finder or Spotlight.")
+    }
+
+    static var restoreSteps: String { restoreSteps(in: .standard) }
+    static var crowdedBar: String { crowdedBar(in: .standard) }
+    static var hiddenMenuBar: String { hiddenMenuBar(in: .standard) }
+    static var reopen: String { reopen(in: .standard) }
 }
 
 /// Layout shared by the two windows: standard controls in a vertical stack, nothing custom.

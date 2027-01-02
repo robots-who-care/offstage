@@ -292,6 +292,8 @@ public struct PasskeyNotice: Sendable, Equatable {
         case noPasskey = "no-passkey"
         case noSession = "no-session"
         case canceled
+        /// The Mac was locked, so the passkey could not be made or used (ofs-ub8).
+        case locked
         case failed
     }
 

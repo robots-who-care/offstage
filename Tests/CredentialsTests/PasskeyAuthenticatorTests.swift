@@ -368,6 +368,79 @@ struct PasskeyAuthenticatorTests {
         #expect(progress.all.last == .finished(.create, relyingPartyID: "example.com", .canceled))
     }
 
+    /// An in-memory store whose signatures and creations fail with `error` once `failing` is set.
+    final class FailingStore: PasskeyKeyStore, @unchecked Sendable {
+        let inner = InMemoryPasskeyKeyStore()
+        let error: PasskeyStoreError
+        private let failing = NSLock()
+        private var isFailing = false
+        init(_ error: PasskeyStoreError) { self.error = error }
+        func fail() { failing.withLock { isFailing = true } }
+        private var shouldFail: Bool { failing.withLock { isFailing } }
+        func createCredential(relyingPartyID: String, account: PasskeyAccount) async throws(PasskeyStoreError) -> PasskeyRecord {
+            if shouldFail { throw error }
+            return try await inner.createCredential(relyingPartyID: relyingPartyID, account: account)
+        }
+        func credentials(relyingPartyID: String) async throws(PasskeyStoreError) -> [PasskeyRecord] {
+            try await inner.credentials(relyingPartyID: relyingPartyID)
+        }
+        func sign(credentialID: Data, relyingPartyID: String,
+                  message: @escaping @Sendable (UInt32) -> Data) async throws(PasskeyStoreError) -> PasskeySignature {
+            if shouldFail { throw error }
+            return try await inner.sign(credentialID: credentialID, relyingPartyID: relyingPartyID, message: message)
+        }
+        func removeCredential(credentialID: Data, relyingPartyID: String) async throws(PasskeyStoreError) {
+            try await inner.removeCredential(credentialID: credentialID, relyingPartyID: relyingPartyID)
+        }
+    }
+
+    /// Collects the authenticator's log lines.
+    final class Lines: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lines: [String] = []
+        var log: @Sendable (String) -> Void { { [self] line in lock.withLock { lines.append(line) } } }
+        var all: [String] { lock.withLock { lines } }
+    }
+
+    @Test("a store locked after approval: the page gets NotAllowedError naming the lock, the observer locked, the log the lock line (ofs-ub8)")
+    func storeLocked() async throws {
+        let store = FailingStore(.locked)
+        let lines = Lines()
+        let authenticator = PasskeyAuthenticator(store: store, approval: AutomaticPasskeyApproval(), log: lines.log)
+        _ = try await authenticator.register(Self.creation(), caller: Self.caller)
+        store.fail()
+        let progress = Progress()
+        await #expect(throws: PasskeyError.notAllowed("The Mac is locked; Offstage's passkeys sign only while it is unlocked.")) {
+            try await authenticator.authenticate(Self.request(), caller: Self.caller, observer: progress.observer)
+        }
+        #expect(progress.all == [.waiting(.signIn, relyingPartyID: "example.com"), .finished(.signIn, relyingPartyID: "example.com", .locked)])
+        await #expect(throws: PasskeyError.notAllowed(PasskeyAuthenticator.lockedMessage)) {
+            try await authenticator.register(Self.creation(user: 2), caller: Self.caller, observer: progress.observer)
+        }
+        #expect(progress.all.last == .finished(.create, relyingPartyID: "example.com", .locked))
+        #expect(lines.all == [
+            "passkey: a sign-in was refused: the Mac is locked; Offstage's passkeys sign only while it is unlocked",
+            "passkey: a creation was refused: the Mac is locked; Offstage's passkeys sign only while it is unlocked",
+        ])
+    }
+
+    @Test("any other store failure after approval is failed, and its reason is logged without the site")
+    func storeFailed() async throws {
+        let store = FailingStore(.unavailable("the Keychain could not read a passkey's key: no message (-25293)"))
+        let lines = Lines()
+        let authenticator = PasskeyAuthenticator(store: store, approval: AutomaticPasskeyApproval(), log: lines.log)
+        _ = try await authenticator.register(Self.creation(), caller: Self.caller)
+        store.fail()
+        let progress = Progress()
+        await #expect(throws: PasskeyError.notAllowed("The passkey store is unavailable: the Keychain could not read a passkey's key: no message (-25293).")) {
+            try await authenticator.authenticate(Self.request(), caller: Self.caller, observer: progress.observer)
+        }
+        #expect(progress.all.last == .finished(.signIn, relyingPartyID: "example.com", .failed))
+        #expect(lines.all == ["passkey: a sign-in could not be completed: the Keychain could not read a passkey's key: no message (-25293)"])
+        #expect(PasskeyAuthenticator.outcome(after: .aborted) == .canceled)
+        #expect(PasskeyAuthenticator.outcome(after: .invalidState("x")) == .failed)
+    }
+
     @Test("the page's timeout is held between 15 s and 10 min, and defaults to 5 min")
     func timeoutBounds() {
         #expect(PasskeyAuthenticator.timeout(milliseconds: nil) == .seconds(300))

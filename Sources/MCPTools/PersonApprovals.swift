@@ -39,12 +39,16 @@ public struct ApprovalRequest: Sendable, Equatable {
     public var site: String?
     /// For a question asked by a frame embedded in another site (a passkey request from a cross-origin frame), the host of
     /// the top-level page, for its system notification; nil otherwise. The notification names it and offers no answer, so
-    /// the person answers in the menu, where the question's second line says where the request comes from.
+    /// the person answers in the menu, where the question's frame line says where the request comes from.
     public var topSite: String?
+    /// For a question asked by a frame embedded in another site, where it comes from ("It comes from a frame of <frame>
+    /// inside <top>."), which the menu shows on its own line above the answers and in every answer's VoiceOver label;
+    /// nil otherwise.
+    public var frameLine: String?
 
     public init(session: String, subject: String, prompt: String, detail: String? = nil,
                 choices: [ApprovalChoice] = [.allowForSession, .deny], itemTitle: String? = nil, site: String? = nil,
-                topSite: String? = nil) {
+                topSite: String? = nil, frameLine: String? = nil) {
         self.session = session
         self.subject = subject
         self.prompt = prompt
@@ -53,6 +57,13 @@ public struct ApprovalRequest: Sendable, Equatable {
         self.itemTitle = itemTitle
         self.site = site
         self.topSite = topSite
+        self.frameLine = frameLine
+    }
+
+    /// The detail with the frame line after it, as one string: what `status --json` and the dev hook report.
+    public var fullDetail: String? {
+        let parts = [detail, frameLine].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     /// The subject's kind, the part before its colon (`login` of `login:<item id>`), which names no item or site.

@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The status menu's counted phrases (Menu.strings holds the rest). Each key's comment is in MenuStrings.swift. -->
+<plist version="1.0">
+<dict>
+	<!-- Section header above what waits on the person's decision, with the number of sessions waiting after a middle dot. -->
+	<key>menu.header.waitingCount</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>Waiting for You · %lld</string>
+			<key>other</key>
+			<string>Waiting for You · %lld</string>
+		</dict>
+	</dict>
+	<!-- What VoiceOver reads for the Waiting for You header: the header and how many sessions wait on a decision. -->
+	<key>menu.header.waitingCount.accessibility</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>Waiting for You, %lld session</string>
+			<key>other</key>
+			<string>Waiting for You, %lld sessions</string>
+		</dict>
+	</dict>
+	<!-- Second line of the More Sessions item: how many sessions its submenu holds. -->
+	<key>menu.moreSessions.count</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld more</string>
+			<key>other</key>
+			<string>%lld more</string>
+		</dict>
+	</dict>
+	<!-- Second line of the Recent Sessions item: how many sessions ended. -->
+	<key>menu.recentSessions.count</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld session ended</string>
+			<key>other</key>
+			<string>%lld sessions ended</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

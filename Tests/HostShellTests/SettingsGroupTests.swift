@@ -260,7 +260,7 @@ struct GeneralPaneGroupsTests {
         content.layoutSubtreeIfNeeded()
         let notes = pane.groups.flatMap(\.rows).compactMap(\.noteLabel)
         #expect(notes.map(\.stringValue) == [GeneralSettingsPane.keepNote, GeneralSettingsPane.quitWarningNote,
-                                             PasswordsSettingsGroup.note, PasskeysSettingsGroup.note])
+                                             PasswordsSettingsGroup.note])
         for note in notes {
             #expect(note.textColor == .secondaryLabelColor && note.font?.pointSize == NSFont.smallSystemFontSize)
             #expect(note.preferredMaxLayoutWidth > 0)

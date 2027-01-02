@@ -114,6 +114,9 @@ final class FakeHelper: @unchecked Sendable {
     /// Whether the app has said goodbye (the user quit it).
     var hasReceivedGoodbye: Bool { goodbyes.isSet }
 
+    /// The notifications the server sent so far (`notifications/progress` among them), in order.
+    var notifications: [JSONFrame] { router.notifications }
+
     /// Ends the connection, as a helper that exits does.
     func disconnect() {
         xpc_connection_cancel(connection)
@@ -149,10 +152,24 @@ final class ResponseRouter: @unchecked Sendable {
     private var arrived: [Int: JSONFrame] = [:]
     private var waiting: [Int: CheckedContinuation<JSONFrame, Error>] = [:]
     private var isEnded = false
+    private var notes: [JSONFrame] = []
+
+    /// The notifications the server sent (frames with a method and no id), in order.
+    var notifications: [JSONFrame] {
+        lock.lock()
+        defer { lock.unlock() }
+        return notes
+    }
 
     func deliver(_ frame: Data) {
-        guard let object = try? JSONSerialization.jsonObject(with: frame) as? [String: Any],
-              let id = object["id"] as? Int, object["method"] == nil else { return }
+        guard let object = try? JSONSerialization.jsonObject(with: frame) as? [String: Any] else { return }
+        if object["method"] != nil, object["id"] == nil {
+            lock.lock()
+            notes.append(JSONFrame(data: frame))
+            lock.unlock()
+            return
+        }
+        guard let id = object["id"] as? Int, object["method"] == nil else { return }
         lock.lock()
         let waiter = waiting.removeValue(forKey: id)
         if waiter == nil { arrived[id] = JSONFrame(data: frame) }

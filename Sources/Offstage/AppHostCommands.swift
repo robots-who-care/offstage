@@ -21,8 +21,9 @@ import WebKitEngine
 /// | `dev-status-item=<hidden\|auto\|status>` | `{"changed":true,"mode":"hidden","real_reasons":[],"real_shown":true,"shown":false}` (`StatusItemStatus`): `hidden` makes a reopen count the menubar icon as hidden, so it shows the fallback window; `auto` returns to the app's own reading; `status` only reads it, with no `changed`. In memory only: no setting changes and the icon stays in the menu bar; each change is logged (dev builds only; ofs-wfs) |
 /// | `dev-notifications=<off\|on\|status>` | `{"posting":"off_for_tests","changed":true,"authorization":"authorized","authorization_requested":false,"waits":[],...}` (`NotificationsStatus`): `off` turns the system notifications of the waits on the person off for a test run (nothing posted, the permission never asked; each wait that begins meanwhile is withheld for its life), `on` turns them back on, `status` only reads them, with no `changed`. In memory only, so a relaunch is back on (dev builds only; ofs-ml8.5) |
 /// | `dev-notification-click=<id>` | `{"clicked":true,"click":{"id":"offstage.approval.3","session":"...","response":"status_menu","rehearsal":true,"person_span":true,"first_row_session":"..."}}` (`DevNotificationClickAnswer`): rehearses a click on the notification of a wait the app holds now, posted or withheld: the session's rows come first as for a click and the menu-or-fallback decision is made, but nothing is opened, so nothing reaches the screen, and no person span is held (one would file the app's last activation as the person's); `person_span` says a real click holds one; `{"clicked":false,"reason":...}` for an id no wait has (dev builds only; ofs-ml8.5) |
-/// | `dev-login-offer=<list\|carry\|decline>:[<candidate profile>]:<claude session id>` | `{"offers":[{"folder":"site","profile":"site~3f9a2c1d5e6b"}],"answered":true,"outcome":"carried","closed_browsers":1}` (`DevLoginOfferAnswer`): answers the pending offer of a moved folder's saved logins for the session's profile as the person's Carry Over (`carry`) or Not Now (`decline`) in the status menu would, through the same handler, about the candidate named by its profile (optional when there is one), or only lists the offer's candidates (`list`, no `answered`); `outcome` is `carried`, `declined`, `gone` or `failed`, with `reason` when there is one; the answer names folders by their last component and profiles by name, never a path. It holds no person span (dev builds only; ofs-bkw) |
+/// | `dev-login-offer=<list\|carry\|decline>:[<candidate profile>]:<claude session id>` | `{"offers":[{"folder":"site","profile":"site~3f9a2c1d5e6b"}],"answered":true,"outcome":"carried","closed_browsers":1}` (`DevLoginOfferAnswer`): answers the pending offer of a moved folder's saved logins for the session's profile as the person's Carry Over (`carry`) or Not Now (`decline`) on the offer's notification or in Settings' Profiles pane would, through the same answer, about the candidate named by its profile (optional when there is one), or only lists the offer's candidates (`list`, no `answered`); `outcome` is `carried`, `declined`, `gone` or `failed`, with `reason` when there is one; the answer names folders by their last component and profiles by name, never a path. It holds no person span (dev builds only; ofs-bkw) |
 /// | `dev-notification-action=<show-in-menu\|allow\|allow-once\|deny>:<rehearse\|answer>:<id>` | `{"clicked":true,"answer":{"id":"offstage.approval.3","session":"...","choice":"allow_for_session","approval":3,"offered":true,"rehearsal":true,"person_span":true,"answered":false}}` (`DevNotificationClickAnswer`): rehearses an action in the Options of a wait's notification (ofs-ab4). `show-in-menu` rehearses it as a click (the answer's `click`, with `"action":"show_in_menu"`; `rehearse` only). An answer (`allow` for Allow for This Session, `allow-once`, `deny`) is decided as the person's would be (which question, whether the notification offers the answer and the question still waits, the span a real answer holds) and answers nothing; with `answer` the question is then answered through `dev-approval`'s path (logged as the dev hook's, no person span), and `answered` says whether it was, as `status --json`'s `last_answer` then does. `{"clicked":false,"reason":...}` for an id no wait has (dev builds only) |
+/// | `dev-handback=<handed-back\|couldnt\|status>:<claude session id>` | `{"ended":true,"result":"handed_back","history":[{"event":"requested","handoff":1,"seconds":0},...]}` (`DevHandBackAnswer`): ends the session's pending `request_human` handoff as the window's Hand Back or Couldn't Do It would (the window, if open, is taken down), or only reads it (`status`, no `ended`); `pending` is the handoff still waiting (id, reason, `taken_over`, `seconds_left`), `history` the session's rows; `ended` is false when none was pending (dev builds only; ofs-ml8.6) |
 /// | `dev-gate-run=<json>`, `dev-gate-status` | start the input gate's cases inside this app, and read its state (dev builds only; `DevGateHook`) |
 /// | `dev-quit` | `{"quitting":true}`, then quits the app as the menubar's Quit item does, through `NSApp.terminate` (dev builds only; ofs-gck) |
 /// | `dev-quit-reason=<reason>[:parameter][:run-loop]` | `{"quitting":true,"reason":"rlgo","from":"main-queue"}`, then sends this process the quit Apple Event a logout, restart or shutdown sends, with that `kAEQuitReason` (an attribute, or a parameter with `:parameter`), from a main-queue block or, with `:run-loop`, from a run-loop block; `none` sends it with no reason (dev builds only; ofs-285.11, `QuitEventSender`) |
@@ -64,6 +65,7 @@ final class AppHostCommands: HostCommandAnswering {
     private static let notificationClickPrefix = "dev-notification-click="
     private static let loginOfferPrefix = "dev-login-offer="
     private static let notificationActionPrefix = "dev-notification-action="
+    private static let handBackPrefix = "dev-handback="
 
     /// Switches a Claude session's hosting and returns what each tab's switch did; throws what went wrong. Runs off the
     /// main actor.
@@ -135,6 +137,8 @@ final class AppHostCommands: HostCommandAnswering {
     /// The agent's stored passkeys per site (ofs-0y0.19), for `app-status`, read off the main thread; nil in an app built
     /// without a passkey store.
     private let passkeys: (@Sendable () -> PasskeyStatus)?
+    /// The handoffs to the person (ofs-ml8.6), for `dev-handback`; nil in an app built without them.
+    private let handBack: DevHandBackHook?
     /// One gate run at a time, for the life of the app.
     @MainActor private static let gate = DevGateHook()
 
@@ -150,8 +154,10 @@ final class AppHostCommands: HostCommandAnswering {
         pause: AppPause? = nil,
         reveals: SessionReveals? = nil,
         approvals: PersonApprovals? = nil,
-        passkeys: (@Sendable () -> PasskeyStatus)? = nil
+        passkeys: (@Sendable () -> PasskeyStatus)? = nil,
+        handBack: DevHandBackHook? = nil
     ) {
+        self.handBack = handBack
         self.passkeys = passkeys
         self.approvals = approvals
         self.reveals = reveals
@@ -194,6 +200,7 @@ final class AppHostCommands: HostCommandAnswering {
         case _ where command.hasPrefix(Self.loginOfferPrefix): answerLoginOffer(String(command.dropFirst(Self.loginOfferPrefix.count)))
         case _ where command.hasPrefix(Self.notificationActionPrefix):
             notificationAction(String(command.dropFirst(Self.notificationActionPrefix.count)))
+        case _ where command.hasPrefix(Self.handBackPrefix): endHandoff(String(command.dropFirst(Self.handBackPrefix.count)))
         case "dev-gate-status": gateHook { $0.statusJSON() }
         case _ where command.hasPrefix(Self.gateRunPrefix):
             gateHook { [shell] in $0.start(requestJSON: String(command.dropFirst(Self.gateRunPrefix.count)), scopes: shell.counters.scopes) }
@@ -280,6 +287,16 @@ final class AppHostCommands: HostCommandAnswering {
         }
         return Self.encode(DevApprovalAnswer(answered: answered, choice: given, pending: approvals.pending(in: session).map(ApprovalWiring.devStatus),
                                              allowed: approvals.allowedCount(in: session)))
+    }
+
+    /// Ends a session's pending handoff as the window's Hand Back or Couldn't Do It would, or reads it (ofs-ml8.6).
+    private func endHandoff(_ argument: String) -> String {
+        guard hooksAreEnabled() else { return Self.encode(["error": "dev hooks are disabled in this build"]) }
+        guard let handBack else { return Self.encode(["error": "this app has no handoffs"]) }
+        guard let answer = handBack.answer(argument) else {
+            return Self.encode(["error": "dev-handback needs <handed-back|couldnt|status>:<claude session id>"])
+        }
+        return Self.encode(answer)
     }
 
     /// Counts the menubar icon as hidden for a reopen, or follows the app's own reading again, or reads the switch

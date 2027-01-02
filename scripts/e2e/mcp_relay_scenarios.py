@@ -78,7 +78,12 @@ class Helper:
     next id and writes its line under one lock, and waits for the response with its own id.
 
     Every line the helper sends goes, as it came, to received-<id>.jsonl in the session's scratch folder too: the replies
-    Claude Code would get, which `harness/e2e.zsh --record` keeps for the leak gate (harness/leaks.zsh, ofs-57v.10)."""
+    Claude Code would get, which `harness/e2e.zsh --record` keeps for the leak gate (harness/leaks.zsh, ofs-57v.10).
+
+    Each function in `session_observers` is called with the session id of every helper as it starts, on the thread that
+    started it: the e2e runner learns there which sessions each case started, to end them after the case (ofs-8d4)."""
+
+    session_observers = []
 
     def __init__(self, binary=HELPER, session=None, trace=False, arguments=(), environment=None, project=None,
                  persistent=False):
@@ -96,6 +101,8 @@ class Helper:
         cwd = self.project if self.project.is_dir() else logs
         self.process = subprocess.Popen([str(binary), *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, cwd=cwd, env=environment_)
+        for observer in list(type(self).session_observers):
+            observer(self.session)
         self.lines = []
         self.sent = []
         self._condition = threading.Condition()
@@ -120,11 +127,26 @@ class Helper:
             self.process.stdin.flush()
 
     def request(self, method, params=None, timeout=15):
+        return self.wait_for_response(self.start_request(method, params), timeout)
+
+    def start_request(self, method, params=None):
+        """Sends a request without waiting for its response; returns its id, for `wait_for_response` or a cancellation."""
         with self._sending:
             self._next_id += 1
             request_id = self._next_id
             self.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}})
-        return self.wait_for_response(request_id, timeout)
+        return request_id
+
+    def notifications(self, method):
+        """The notifications with that method the server sent so far, as (monotonic time, params) pairs, in order."""
+        with self._condition:
+            lines = list(self.lines)
+        found = []
+        for at, raw in lines:
+            message = json.loads(raw)
+            if message.get("method") == method and "id" not in message:
+                found.append((at, message.get("params") or {}))
+        return found
 
     def wait_for_response(self, request_id, timeout=15):
         deadline = time.monotonic() + timeout
@@ -159,6 +181,8 @@ class Helper:
         return [record["line"].encode() for record in records if record["dir"] == direction]
 
     def stop(self):
+        """Kills the helper. Its session only detaches: the app keeps it, listed as detached in its menu, until the keep time
+        runs out or it is ended (`dev_session_hook(session, "--dev-end-session")`; the e2e runner ends each case's)."""
         if self.process.poll() is None:
             self.process.kill()
         self.process.wait()
@@ -268,9 +292,26 @@ def dev_approval(session, action, binary=HELPER):
         return {"error": f"not JSON: {result.stdout[:200]!r}"}
 
 
+def dev_handback(session, result="status", binary=HELPER):
+    """Ends the pending `request_human` handoff of `session` (ofs-ml8.6) as the session window's Hand Back (`handed-back`)
+    or Couldn't Do It (`couldnt`) would, in a dev-signed app, through `offstage-mcp --dev-handback <session> --result`, or
+    only reads it (`status`). Returns the app's JSON answer (`pending`, the handoff still waiting, with `reason`,
+    `taken_over` and `seconds_left`; `history`, the session's rows with `event`, `handoff`, `seconds` and
+    `refused_actions`; and for handed-back and couldnt `ended`, plus `result` when one ended), or {"error": ...}."""
+    result_ = subprocess.run([str(binary), "--dev-handback", session, "--result", result], capture_output=True, text=True,
+                             timeout=60, env=clean_environment(session, SCRATCH))
+    if result_.returncode != 0 or not result_.stdout.strip():
+        return {"error": f"exit {result_.returncode}: {result_.stderr.strip()}"}
+    try:
+        return json.loads(result_.stdout)
+    except json.JSONDecodeError:
+        return {"error": f"not JSON: {result_.stdout[:200]!r}"}
+
+
 def dev_login_offer(session, action, candidate=None, binary=HELPER):
     """Lists or answers the offer of a moved folder's saved logins for the profile of `session` (ofs-bkw), in a dev-signed
-    app, through `offstage-mcp --dev-login-offer`: `carry` answers as the status menu's Carry Over, `decline` as Not Now,
+    app, through `offstage-mcp --dev-login-offer`: `carry` answers as Carry Over on the offer's notification or in Settings
+    does (ofs-507), `decline` as Not Now,
     about the candidate named by its folder profile (`candidate`, needed when the offer lists several), and `list` only
     reads the offer. The helper names the session by its CLAUDE_CODE_SESSION_ID.
     Returns the app's JSON answer (`offers`, each candidate's `folder` and `profile`; for carry and decline `answered`,
@@ -526,7 +567,8 @@ def scenario_concurrent():
 
 
 def assertion_lines():
-    output = subprocess.run(["pmset", "-g", "assertions"], capture_output=True, text=True).stdout
+    # Another process's assertion name can hold bytes that are not UTF-8 (seen 2027-01-01), so decode leniently.
+    output = subprocess.run(["pmset", "-g", "assertions"], capture_output=True, text=True, errors="replace").stdout
     return [line for line in output.splitlines() if "(Offstage)" in line and "named:" in line]
 
 
@@ -1492,10 +1534,23 @@ def profile_in_status(session):
     return record.get("profile")
 
 
+def shown_profile(profile):
+    """A profile's name as the menu shows it (ofs-4jv): a folder profile's name without its id suffix (`site` of
+    `site~3f9a2c1d5e6b`); a name that holds no `~` after its first character as it is."""
+    cut = str(profile).find("~") if profile else -1
+    return profile[:cut] if cut > 0 else profile
+
+
 def unnamed_title(helper):
-    """The old row label: project folder (the helper's scratch folder is named after its session),
-    the 6-character id and the profile (the folder's own profile, ofs-5mq.1)."""
-    return f"{helper.session} · {helper.session[:6]} · {profile_in_status(helper.session)}"
+    """An unnamed session's row title (ofs-4jv): its project folder's name. The helper's scratch folder is named after its
+    session, so no other row reads the same and no id suffix is added."""
+    return helper.session
+
+
+def row_tooltip(helper):
+    """A row's tooltip: the project folder, the 6-character id and the profile as a person reads it (the folder's own
+    profile, ofs-5mq.1, without its id suffix, ofs-4jv)."""
+    return f"{helper.session} · {helper.session[:6]} · {shown_profile(profile_in_status(helper.session))}"
 
 
 def navigate_and_watch_menu(helper, arguments, title):
@@ -1560,7 +1615,7 @@ def scenario_session_names():
         check(name, f"A: the menu row's title is the name within {MENU_DEADLINE:.0f} s of the call",
               seen is not None and seen <= MENU_DEADLINE, f"seen after {seen} s")
         check(name, "A: status --json reports the session name", named_in_status(a.session) == first, named_in_status(a.session))
-        expected_tip = unnamed_title(a)
+        expected_tip = row_tooltip(a)
         row_ok = wait_until(lambda: any(r.get("title") == first and r.get("tool_tip") == expected_tip
                                         and r.get("subtitle") == skeleton.TARGET_TITLE for r in menu_rows()), timeout=3)
         check(name, "A: the row has the tab title beneath and folder · id · profile in its tooltip", row_ok,
@@ -1862,10 +1917,17 @@ def scenario_profiles():
               reply.is_error and reply.outcome.startswith("Offstage could not choose a browser profile for this session, so it did nothing:"),
               reply.text[:300])
 
-        wanted = f"Site · {folder.session[:6]} · {expected}"
-        shown = wait_until(lambda: any(r.get("title") == wanted for r in menu_rows()), timeout=3, interval=0.1)
-        check(name, "the menu row shows the folder profile (read from status --json, the menu is never opened)", shown,
-              [r.get("title") for r in menu_rows() if folder.session[:6] in r.get("title", "")])
+        # The row is titled by its folder (with the start of its id only when another row reads "Site" too) and its tooltip
+        # names the folder profile as a person reads it, never its id suffix (ofs-4jv).
+        wanted = f"Site · {folder.session[:6]} · {shown_profile(expected)}"
+
+        def folder_row():
+            return next((r for r in menu_rows() if r.get("claude_session_id") == folder.session), None) or {}
+
+        shown = wait_until(lambda: folder_row().get("tool_tip") == wanted and str(folder_row().get("title") or "").startswith("Site")
+                           and "~" not in f"{folder_row().get('title')}{folder_row().get('tool_tip')}", timeout=3, interval=0.1)
+        check(name, "the menu row shows the folder and the folder profile without its id (read from status --json, the menu is never opened)",
+              shown, folder_row())
 
         environment = clean_environment(folder.session, site)
         code, preview = profile_preview(environment, site)

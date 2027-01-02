@@ -15,6 +15,15 @@ private struct ApprovingHandler: ToolHandling {
     }
 }
 
+/// Reports progress twice, as request_human does while it waits (ofs-ml8.6), then answers.
+private struct ProgressingHandler: ToolHandling {
+    func handle(_ call: ToolCall) async throws -> CallTool.Result {
+        await ToolProgress.report?(15, 600, "first")
+        await ToolProgress.report?(30, nil, "second")
+        return .text("done")
+    }
+}
+
 /// Answers with who is calling, after a pause that makes concurrent calls interleave.
 private struct WhoAmIHandler: ToolHandling {
     func handle(_ call: ToolCall) async throws -> CallTool.Result {
@@ -123,6 +132,26 @@ struct PerConnectionServerTests {
         approvals.answer(id, with: .allowForSession)
         #expect(resultText(try await reply) == "allowed for the session")
         #expect(await waitFor { fixture.activity.callsInFlight == 0 })
+    }
+
+    @Test("a long call's progress reaches the client as notifications/progress for the request's token, and none without a token (ofs-ml8.6)")
+    func progressNotifications() async throws {
+        let fixture = HostFixture(handler: ProgressingHandler())
+        let helper = try await connect(fixture, session: "progress")
+        let reply = try await helper.request(
+            id: 1, method: "tools/call", params: #"{"name":"request_human","arguments":{"reason":"r"},"_meta":{"progressToken":"p-1"}}"#)
+        #expect(resultText(reply) == "done")
+        let progress = helper.notifications.filter { $0.object["method"] as? String == "notifications/progress" }
+        let params = progress.compactMap { $0.object["params"] as? [String: Any] }
+        #expect(params.count == 2, "\(params)")
+        #expect(params.allSatisfy { $0["progressToken"] as? String == "p-1" })
+        #expect(params.map { $0["progress"] as? Double } == [15, 30] && params.map { $0["message"] as? String } == ["first", "second"])
+        #expect(params.first?["total"] as? Double == 600 && params.last?["total"] == nil)
+
+        let before = helper.notifications.count
+        let plain = try await helper.request(id: 2, method: "tools/call", params: #"{"name":"request_human","arguments":{"reason":"r"}}"#)
+        #expect(resultText(plain) == "done")
+        #expect(helper.notifications.count == before, "no token, no notification")
     }
 
     private func waitFor(_ condition: () -> Bool) async -> Bool {

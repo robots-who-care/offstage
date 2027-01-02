@@ -192,6 +192,7 @@ public enum PageNoticeText {
             case .noPasskey: "the agent has no passkey for that site."
             case .noSession: "it was refused because this browser belongs to no Claude session."
             case .canceled: "it ended without an answer (the page gave up or the session ended)."
+            case .locked: "it was refused because the Mac is locked; Offstage's passkeys sign only while it is unlocked."
             case .failed: "it could not be completed (the passkey store failed)."
             }
             line = "A passkey request from \(place) to \(wants) ended: \(outcome)"

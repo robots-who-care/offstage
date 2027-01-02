@@ -13,7 +13,7 @@ public struct RevealedSession {
     public let content: NSView
     /// The size the pages had in the session's parked window: the content size a first reveal starts from.
     public let contentSize: CGSize
-    /// The address of the page in front now, for the window's subtitle.
+    /// The address of the page in front now, for the window's subtitle; nil while that page has none yet.
     public let address: @MainActor () -> URL?
     /// What the hosting switch did to bring the tab live; nil when it was live already.
     public let hostingReport: HostingSwitchReport?
@@ -140,8 +140,14 @@ extension WebKitSession {
                 _ = await tab.restoreScroll(to: scroll, hold: .zero, limit: .milliseconds(300))
             }
             let webView = tab.webView
+            // While revealed, the page in front, which follows the person's choice of another tab (`showRevealed`), and nil
+            // while that page has no address yet (a tab with no page, a popup before its first load), never another tab's
+            // address; the revealed tab's once the reveal has ended.
             return RevealedSession(session: id, tab: tab.id, content: stage, contentSize: size,
-                                   address: { [weak webView] in webView?.url }, hostingReport: report)
+                                   address: { [weak self, weak webView] in
+                                       if let self, self.isRevealed { return self.sessionWindow.shownView?.url }
+                                       return webView?.url
+                                   }, hostingReport: report)
         }
     }
 
@@ -230,5 +236,150 @@ extension WebKitEngine {
     /// Whether the session's pages are in a window the person sees.
     public func isRevealed(_ session: SessionID) -> Bool {
         (try? self.session(session))?.isRevealed ?? false
+    }
+}
+
+// MARK: The human lease (ofs-ml8.4)
+
+extension WebKitSession {
+    /// How long an action of a session whose pages are in the person's window waits for them to hand the page back before
+    /// the engine refuses it (`humanActive`). The app's handler waits as long before its own refusal (`SessionReveals`).
+    static let defaultHumanLeaseWait: Duration = .seconds(2)
+
+    /// How often a wait for the hand-back looks at the reveal.
+    static let handBackPoll: Duration = .milliseconds(50)
+
+    /// Waits until the session's pages are back in their parked window or `deadline` passes, whichever comes first, and
+    /// returns whether they are back. A canceled call stops waiting. Nothing is sent to a page meanwhile.
+    func awaitHandBack(until deadline: ContinuousClock.Instant) async -> Bool {
+        while isRevealed {
+            let left = ContinuousClock.now.duration(to: deadline)
+            guard left > .zero, !Task.isCancelled else { return false }
+            try? await Task.sleep(for: min(Self.handBackPoll, left))
+        }
+        return true
+    }
+
+    /// Whether the person still holds the session's pages once the lease's brief wait (`humanLeaseWait`) has passed: false
+    /// at once for a session that is not revealed, and as soon as the window closes during the wait.
+    func isHeldByPersonAfterLease() async -> Bool {
+        guard isRevealed else { return false }
+        return !(await awaitHandBack(until: .now + humanLeaseWait))
+    }
+}
+
+// MARK: The person shows another tab (ofs-ml8.4)
+
+/// One of a revealed session's tabs, as the person's window lists them (`WebKitEngine.revealedTabs(of:)`).
+public struct RevealedTab: Sendable, Equatable {
+    public let tab: TabID
+    public let title: String?
+    public let url: URL?
+    /// On the revealed stage already, so showing it is a reorder; a hidden tab is brought live into the stage first.
+    public let isLive: Bool
+    /// The page in front of the person's window now.
+    public let isShown: Bool
+
+    public init(tab: TabID, title: String?, url: URL?, isLive: Bool, isShown: Bool) {
+        self.tab = tab
+        self.title = title
+        self.url = url
+        self.isLive = isLive
+        self.isShown = isShown
+    }
+}
+
+extension WebKitSession {
+    /// Shows `tab` in the person's window while the session is revealed: the person's choice of another of the session's tabs
+    /// (never an agent's; no tool or host command reaches it). A tab on the revealed stage already (live) comes to the
+    /// front: a reorder of the stage's views, no hosting change, no navigation. A hidden tab is brought live into the stage
+    /// under the reveal's rules: calls running in it are waited for (up to `callWait`, while new calls into it wait for the
+    /// switch; `onWaiting` runs once when that wait begins), it switches to live in place as any switch to live does (the
+    /// same view and scroll; the view is replaced only if the page will not render in place), it is marked revealed as it
+    /// enters the stage (`SessionWindow.attach`), and its page guard goes off in the frames already loaded
+    /// (`PopupGuardFrames`). The session's other live pages stay on the stage behind it, so going back to one is a reorder;
+    /// after the hand-back they go back to the parked window with the stage and stay live until the next hosting switch.
+    /// Returns the switch's report, nil for a reorder. Refused (`invalidRequest`) when the session is not revealed, when a
+    /// call still runs in the tab at the deadline (`WebKitEngine.callWaitRefusal`), or when the tab could not be brought
+    /// live; `unknownTab` for a tab of another session or one that closed.
+    ///
+    /// Which tab the agent finds current is not changed: it is the registry's (the tab the agent last chose or opened), and
+    /// the person's choice here only changes what their window shows.
+    func showRevealed(_ tab: WebKitTab, callWait: Duration = revealCallWait,
+                      onWaiting: (@MainActor () -> Void)? = nil) async throws(EngineError) -> HostingSwitchReport? {
+        try await hostingSwitches.serialized { () async throws(EngineError) -> HostingSwitchReport? in
+            guard self.tab(tab.id) === tab, !tab.isClosed else { throw .unknownTab(tab.id) }
+            guard isRevealed else { throw .invalidRequest("the session is not shown in a window") }
+            if tab.hostingMode == .live, sessionWindow.holds(tab.webView) {
+                tab.showInSessionWindow()
+                HostingSwitchLog.logger.notice("reveal: the person brought tab \(tab.id.rawValue, privacy: .public) to the front")
+                return nil
+            }
+            hostingSwitches.startMoving([tab.id])
+            defer {
+                hostingSwitches.finishMoving([tab.id])
+                noteHostingState()
+            }
+            let deadline = ContinuousClock.now + callWait
+            var announcedWaiting = false
+            while tab.hasPageCallRunning {
+                if !announcedWaiting {
+                    announcedWaiting = true
+                    onWaiting?()
+                }
+                guard ContinuousClock.now < deadline else { throw WebKitEngine.callWaitRefusal(tab.id, after: callWait) }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard isRevealed, !tab.isClosed else {
+                throw .invalidRequest("the session's window closed, or the tab did, before the tab could be shown")
+            }
+            let report = await makeLive(tab)
+            Self.logSwitch(report, trigger: "the person showing a tab")
+            guard !tab.isClosed, tab.hostingMode == .live, sessionWindow.holds(tab.webView) else {
+                throw .invalidRequest("the page could not be brought live to show it: \(report.reason ?? "it is not in the session window")")
+            }
+            tab.showInSessionWindow()
+            HostingSwitchLog.logger.notice("reveal: tab \(tab.id.rawValue, privacy: .public) is shown to the person")
+            await PopupGuardFrames.set(enabled: false, in: tab.webView)
+            return report
+        }
+    }
+
+    /// The session's tabs as the person's window lists them, in the session's order.
+    var revealedTabs: [RevealedTab] {
+        tabs.filter { !$0.isClosed }.map { tab in
+            RevealedTab(tab: tab.id, title: tab.webView.title.map(LoneSurrogates.repaired), url: tab.webView.url,
+                        isLive: tab.hostingMode == .live && sessionWindow.holds(tab.webView), isShown: tab.isShownInSessionWindow)
+        }
+    }
+}
+
+extension WebKitEngine {
+    /// Shows one of a revealed session's tabs in the person's window (`WebKitSession.showRevealed`): the person's choice in
+    /// their window, which only the app's reveal passes on. No tool, host command or dev hook reaches it.
+    @discardableResult
+    public func showRevealedTab(_ tab: TabID, callWait: Duration = .seconds(15),
+                                onWaiting: (@MainActor () -> Void)? = nil) async throws(EngineError) -> HostingSwitchReport? {
+        let (session, page) = try lookup(tab)
+        return try await session.showRevealed(page, callWait: callWait, onWaiting: onWaiting)
+    }
+
+    /// The session a tab belongs to, or nil for a tab the engine does not know: the app checks that a tab the person chose in
+    /// a window is one of that window's session.
+    public func session(ofTab tab: TabID) -> SessionID? {
+        (try? lookup(tab))?.session.id
+    }
+
+    /// A revealed session's tabs, for the person's window; empty for a session that is unknown or not revealed.
+    public func revealedTabs(of session: SessionID) -> [RevealedTab] {
+        guard let found = try? self.session(session), found.isRevealed else { return [] }
+        return found.revealedTabs
+    }
+
+    /// The address of the page in front of a revealed session's window, for the window's address field; nil when the session
+    /// is unknown, not revealed, or shows no page.
+    public func revealedAddress(of session: SessionID) -> URL? {
+        guard let found = try? self.session(session), found.isRevealed else { return nil }
+        return found.sessionWindow.shownView?.url
     }
 }

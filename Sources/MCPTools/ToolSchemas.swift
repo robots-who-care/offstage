@@ -131,12 +131,14 @@ enum ToolSchemas {
         "tab": tab,
     ], required: ["key"])
 
-    /// The wait tool (ofs-vhe.20): conditions combine; `timeMs` stands alone (`WaitTool.parse`).
+    /// The wait tool (ofs-vhe.20): conditions combine; `timeMs` stands alone (`WaitTool.parse`). `loaded` (ofs-78w) is the
+    /// network-quiet wait.
     private static let wait = object([
+        "loaded": boolean("true: wait until no data request has been open for 500 ms."),
         "text": string("Visible text to wait for: case-insensitive, spacing ignored."),
         "textGone": string("Visible text to wait to disappear."),
         "urlMatches": string("The URL to wait for: /regex/, a glob with *, or a substring."),
-        "timeMs": integer("A fixed wait in milliseconds, alone. At most 60000."),
+        "timeMs": integer("A fixed wait in milliseconds, alone, at most 60000. Prefer loaded or text."),
         "timeoutMs": integer("How long to wait for the condition, in milliseconds. Default 10000, at most 60000."),
         "tab": tab,
     ])
@@ -233,9 +235,10 @@ enum ToolSchemas {
         "tab": tab,
     ], required: ["ref"])
 
+    /// The request_human tool (ofs-ml8.6): the wait's defaults and bounds are `RequestHumanTool`'s.
     private static let requestHuman = object([
         "reason": string("What the person needs to do, in one sentence."),
-        "timeoutMs": timeout,
+        "timeoutMs": integer("Wait for the person to take over, in ms. Default 10 min, max 30."),
         "tab": tab,
     ], required: ["reason"])
 }

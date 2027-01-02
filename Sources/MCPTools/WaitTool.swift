@@ -5,10 +5,13 @@ import OffstageEngine
 /// The `wait` tool (ofs-vhe.20): waits for a condition on the page, or for a fixed
 /// time. It replaces browser_wait_for.
 ///
-/// - **Conditions.** `text` (a case-insensitive substring of the visible text, white space collapsed, in the main frame
-///   and the frames the reader reaches), `textGone` (no such frame holds it) and `urlMatches` (the main frame's address:
-///   `/regex/`, a glob with `*` over the whole address, or a substring; `URLPattern`). Given together they must all hold
-///   at the same moment. At least one, or `timeMs` alone.
+/// - **Conditions.** `loaded` (ofs-78w: the page's data requests have finished, `BrowserEngine.waitForNetworkQuiet`, the
+///   wait the read tool runs before it reads, with the wait's timeout as its cap), `text` (a case-insensitive substring of
+///   the visible text, white space collapsed, in the main frame and the frames the reader reaches), `textGone` (no such
+///   frame holds it) and `urlMatches` (the main frame's address: `/regex/`, a glob with `*` over the whole address, or a
+///   substring; `URLPattern`). Given together they must all hold at the same moment: with `loaded`, the requests are waited
+///   for, then the other parts, then the requests are checked again, until both hold at once or the timeout. At least one,
+///   or `timeMs` alone, which the description puts last, after `loaded` and `text`.
 /// - **Timeouts.** `timeoutMs` defaults to 10 s and is capped at 60 s; `timeMs` too is capped at 60 s. A capped value is
 ///   not refused (as navigate's timeout): the reply says it was capped.
 /// - **The engine watches** (`BrowserEngine.waitForCondition`): a MutationObserver in Offstage's private world, re-armed on
@@ -29,8 +32,8 @@ public struct WaitTool: ToolRunning {
     /// The longest `timeoutMs` and `timeMs` can ask for; bigger values are capped, not refused.
     public static let maximumTimeout: Duration = .seconds(60)
     public static let maximumFixedTime: Duration = .seconds(60)
-    /// The arguments the frozen schema has.
-    static let argumentNames: Set<String> = ["text", "textGone", "urlMatches", "timeMs", "timeoutMs", "tab"]
+    /// The arguments the schema has.
+    static let argumentNames: Set<String> = ["text", "textGone", "urlMatches", "loaded", "timeMs", "timeoutMs", "tab"]
 
     /// What the call asks for.
     struct Request: Equatable {
@@ -42,6 +45,9 @@ public struct WaitTool: ToolRunning {
         var kind: Kind
         /// Offstage's line when a time was capped.
         var capped: String?
+        /// `loaded: true` (ofs-78w): the page's data requests must have finished too; with no other part, the condition is
+        /// empty and `loaded` is the whole of it.
+        var loaded = false
     }
 
     private let engine: any BrowserEngine
@@ -59,6 +65,8 @@ public struct WaitTool: ToolRunning {
         var reply: ToolReply
         do {
             switch request.kind {
+            case .condition(let condition, let timeout) where request.loaded:
+                reply = try await waitLoaded(condition, in: tab.tab, timeout: timeout)
             case .condition(let condition, let timeout):
                 let outcome = try await engine.waitForCondition(condition, in: tab.tab, timeout: timeout)
                 reply = Self.conditionReply(outcome, condition: condition)
@@ -77,22 +85,23 @@ public struct WaitTool: ToolRunning {
 
     static func parse(_ values: [String: Value]) throws(EngineError) -> Request {
         if let unknown = values.keys.filter({ !argumentNames.contains($0) }).sorted().first {
-            throw .invalidRequest("wait takes text, textGone, urlMatches, timeMs, timeoutMs and tab, not \(unknown)")
+            throw .invalidRequest("wait takes text, textGone, urlMatches, loaded, timeMs, timeoutMs and tab, not \(unknown)")
         }
         let arguments = ToolArguments(values)
         let text = try arguments.string("text")
         let textGone = try arguments.string("textGone")
         let urlMatches = try arguments.string("urlMatches")
+        let loaded = try arguments.bool("loaded") == true
         let timeMs = try arguments.milliseconds("timeMs")
         let timeoutMs = try arguments.milliseconds("timeoutMs")
         for (name, value) in [("text", text), ("textGone", textGone)] where value != nil {
             guard !PageCondition.normalized(value ?? "").isEmpty else { throw .invalidRequest("\(name) must hold more than white space") }
         }
         let url = try urlMatches.map { (pattern: String) throws(EngineError) -> URLPattern in try URLPattern.parse(pattern) }
-        let hasCondition = text != nil || textGone != nil || url != nil
+        let hasCondition = text != nil || textGone != nil || url != nil || loaded
         if let timeMs {
             if hasCondition {
-                throw .invalidRequest("timeMs waits a fixed time and takes no condition: give text, textGone or urlMatches "
+                throw .invalidRequest("timeMs waits a fixed time and takes no condition: give loaded, text, textGone or urlMatches "
                     + "(with timeoutMs to change how long), or timeMs alone")
             }
             if timeoutMs != nil { throw .invalidRequest("timeMs waits a fixed time, so it takes no timeoutMs: timeMs is how long it waits") }
@@ -100,7 +109,7 @@ public struct WaitTool: ToolRunning {
             return Request(kind: .fixed(time), capped: capped)
         }
         guard hasCondition else {
-            throw .invalidRequest("give a condition to wait for: text, textGone or urlMatches, alone or together, "
+            throw .invalidRequest("give a condition to wait for: loaded, text, textGone or urlMatches, alone or together, "
                 + "or timeMs alone for a fixed time (a condition is better: it ends as soon as the page is ready)")
         }
         if let text, let textGone, PageCondition.normalized(text) == PageCondition.normalized(textGone) {
@@ -109,13 +118,91 @@ public struct WaitTool: ToolRunning {
         var timeout = defaultTimeout
         var capped: String?
         if let timeoutMs { (timeout, capped) = cap(timeoutMs, at: maximumTimeout, name: "timeoutMs") }
-        return Request(kind: .condition(PageCondition(text: text, textGone: textGone, url: url), timeout: timeout), capped: capped)
+        return Request(kind: .condition(PageCondition(text: text, textGone: textGone, url: url), timeout: timeout), capped: capped,
+                       loaded: loaded)
     }
 
     private static func cap(_ milliseconds: Int, at maximum: Duration, name: String) -> (Duration, String?) {
         let asked = Duration.milliseconds(milliseconds)
         guard asked > maximum else { return (asked, nil) }
         return (maximum, "\(name) capped at \(seconds(maximum)) (asked for \(seconds(asked)))")
+    }
+
+    // MARK: Loaded (ofs-78w)
+
+    /// `loaded`, alone or with other parts: the page's data requests finished (a network-quiet wait capped at what is left
+    /// of the timeout), then the other parts (a condition wait), then the requests checked again at once; round again while
+    /// time is left, until both hold at the same moment.
+    private func waitLoaded(_ condition: PageCondition, in tab: TabID, timeout: Duration) async throws(EngineError) -> ToolReply {
+        let started = ContinuousClock.now
+        let deadline = started + timeout
+        func left() -> Duration { max(.zero, ContinuousClock.now.duration(to: deadline)) }
+        while true {
+            var request = NetworkQuietRequest.standard
+            request.cap = left()
+            let quiet = try await engine.waitForNetworkQuiet(in: tab, request)
+            let elapsed = started.duration(to: .now)
+            if Task.isCancelled { return .failure("wait canceled after \(Self.seconds(elapsed))") }
+            guard quiet.isQuiet else { return Self.loadedUnmetReply(quiet, after: elapsed) }
+            if condition.isEmpty { return ToolReply(outcome: "condition met after \(Self.seconds(elapsed)): " + Self.loadedPart(quiet)) }
+            let parts = try await engine.waitForCondition(condition, in: tab, timeout: left())
+            guard parts.end == .met else {
+                var rest = parts
+                rest.elapsed = started.duration(to: .now)
+                return Self.conditionReply(rest, condition: condition)
+            }
+            // Both at the same moment: the requests must still be quiet now.
+            var check = NetworkQuietRequest.standard
+            check.cap = .zero
+            let again = try await engine.waitForNetworkQuiet(in: tab, check)
+            var met = parts
+            met.elapsed = started.duration(to: .now)
+            if again.isQuiet {
+                var reply = Self.conditionReply(met, condition: condition)
+                reply.outcome = "condition met after \(Self.seconds(met.elapsed)): "
+                    + Self.listing([Self.loadedPart(again)] + Self.heldParts(met, condition))
+                return reply
+            }
+            if left() == .zero {
+                var reply = Self.loadedUnmetReply(again, after: met.elapsed)
+                reply.details.insert("held at the end: " + Self.listing(Self.heldParts(met, condition)), at: 0)
+                reply.page = Self.page(of: met)
+                return reply
+            }
+        }
+    }
+
+    /// The `loaded` part as held (ofs-78w), in a met reply.
+    static func loadedPart(_ quiet: NetworkQuietOutcome) -> String {
+        if quiet.polling == .setAside { return "the page has loaded (its requests were not waited for: this page polls)" }
+        if quiet.observed.isEmpty { return "the page has loaded (Offstage cannot see its requests)" }
+        guard !quiet.leftOut.isEmpty else { return "the page has finished loading its data" }
+        return "the page has finished loading its data, except " + SettleAfterAction.kinds(quiet.leftOut)
+            + " open longer than \(seconds(quiet.request.longRequestLimit)) (a long poll, or a slow request: wait for text you expect)"
+    }
+
+    /// The reply when the network-quiet wait for `loaded` did not end quiet: its cap (the timeout), a dialog or a closed tab.
+    static func loadedUnmetReply(_ quiet: NetworkQuietOutcome, after elapsed: Duration) -> ToolReply {
+        let after = seconds(elapsed)
+        switch quiet.end {
+        case .heldDialog(let dialog):
+            return .failure("condition not met after \(after): \(dialogPart(dialog))")
+        case .tabClosed:
+            return .failure("condition not met after \(after): the tab closed during the wait")
+        case .quiet, .cap:
+            let part: String
+            if quiet.polling == .found {
+                part = "the page kept sending requests (it polls), so a wait for loaded on this page no longer waits for them"
+            } else if quiet.openRequests.isEmpty {
+                part = quiet.isLoading ? "the page was still loading" : "the page kept sending data requests"
+            } else {
+                part = "the page's data requests were still open (\(SettleAfterAction.kinds(quiet.openRequests)))"
+            }
+            var reply = ToolReply.failure("condition not met after \(after): " + part)
+            reply.details.append(quiet.polling == .found ? "Wait for loaded again, or for text you expect."
+                                 : "Read the page to see what it shows, or wait again with a longer timeoutMs.")
+            return reply
+        }
     }
 
     // MARK: Replies
@@ -175,7 +262,7 @@ public struct WaitTool: ToolRunning {
         "dialog \(dialog.id) paused the page during the wait (see its line below)"
     }
 
-    private static func heldParts(_ outcome: ConditionOutcome, _ condition: PageCondition) -> [String] {
+    static func heldParts(_ outcome: ConditionOutcome, _ condition: PageCondition) -> [String] {
         var parts: [String] = []
         if condition.text != nil, outcome.textFound == true { parts.append("the text is on the page") }
         if condition.textGone != nil, outcome.textGoneAbsent == true { parts.append("the textGone text is not on the page") }
@@ -206,13 +293,13 @@ public struct WaitTool: ToolRunning {
         return line
     }
 
-    private static func page(of outcome: ConditionOutcome) -> PageContent? {
+    static func page(of outcome: ConditionOutcome) -> PageContent? {
         guard outcome.url != nil || outcome.title?.isEmpty == false else { return nil }
         return PageContent(url: outcome.url, title: outcome.title?.isEmpty == false ? outcome.title : nil)
     }
 
     /// `a`, `a and b`, `a, b and c`.
-    private static func listing(_ items: [String]) -> String {
+    static func listing(_ items: [String]) -> String {
         guard items.count > 1 else { return items.first ?? "" }
         return items.dropLast().joined(separator: ", ") + " and " + items[items.count - 1]
     }
@@ -228,15 +315,16 @@ public struct WaitTool: ToolRunning {
 }
 
 /// The key a call is counted under in the session's status (`tool_calls`): the tool's name, except a fixed-time wait
-/// (`timeMs` and no condition), which is `wait_fixed` instead of `wait` (ofs-vhe.20). Instead, not besides, so
-/// `tool_calls_total` stays one per call; the dogfood harness reads `tool_calls["wait_fixed"]` as its fixed-wait count.
+/// (`timeMs` and no condition, `loaded` included), which is `wait_fixed` instead of `wait` (ofs-vhe.20). Instead, not
+/// besides, so `tool_calls_total` stays one per call; the dogfood harness reads `tool_calls["wait_fixed"]` as its fixed-wait
+/// count.
 public enum ToolCallCount {
     public static let fixedWaitKey = "wait_fixed"
 
     public static func key(for call: ToolCall) -> String {
         guard call.tool == .wait else { return call.tool.rawValue }
         let given = { (name: String) -> Bool in call.arguments[name].map { $0 != .null } ?? false }
-        let isFixed = given("timeMs") && !given("text") && !given("textGone") && !given("urlMatches")
+        let isFixed = given("timeMs") && !given("text") && !given("textGone") && !given("urlMatches") && call.arguments["loaded"] != .bool(true)
         return isFixed ? fixedWaitKey : call.tool.rawValue
     }
 }

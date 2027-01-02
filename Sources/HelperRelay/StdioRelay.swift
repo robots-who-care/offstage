@@ -91,9 +91,28 @@ public enum HelperCommands {
         return "dev-approval=\(action):\(sessionID)"
     }
 
+    /// `--dev-handback <claude session id> [--result handed-back|couldnt|status]`: in a dev-signed app, ends the session's
+    /// pending `request_human` handoff as the person's Hand Back (`handed-back`, the default) or Couldn't Do It (`couldnt`)
+    /// in the session's window would, or only reads the session's handoff and its history rows (`status`) (ofs-ml8.6). The
+    /// handoff suite's cases use it, since no agent path opens the window. Prints the app's answer as JSON.
+    public static func handBackForTests(session: String, result: String = "handed-back") -> Int32 {
+        guard let command = handBackCommand(session: session, result: result) else {
+            FileHandle.standardError.write(Data("offstage-mcp: --dev-handback needs a Claude session id, and --result takes handed-back, couldnt or status\n".utf8))
+            return 64
+        }
+        return AppStatusQuery.run(command: command)
+    }
+
+    /// The wire command for `--dev-handback`, or nil for an empty session id or a result other than `handed-back`,
+    /// `couldnt` or `status`.
+    static func handBackCommand(session: String, result: String) -> String? {
+        guard ["handed-back", "couldnt", "status"].contains(result), !session.isEmpty, !session.hasPrefix("-") else { return nil }
+        return "dev-handback=\(result):\(session)"
+    }
+
     /// `--dev-login-offer list|carry|decline [<folder profile>]`: in a dev-signed app, answers the offer of a moved folder's
     /// saved logins for the profile of the session named by this process's `CLAUDE_CODE_SESSION_ID` as the person's Carry
-    /// Over or Not Now in the status menu would, about the candidate named by its folder profile (needed when the offer
+    /// Over or Not Now on the offer's notification or in Settings would, about the candidate named by its folder profile (needed when the offer
     /// lists several), or only lists the offer (ofs-bkw). The persistence suite's moved-folder case uses it. Prints the
     /// app's answer as JSON.
     public static func loginOfferForTests(_ action: String, candidate: String? = nil,

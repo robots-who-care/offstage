@@ -1,0 +1,54 @@
+/* The system notifications Offstage posts while a session waits on the person, and the offer of a moved folder's saved logins. Never an address, a value or a secret: names and sites come in through the placeholders. */
+
+/* Notification body when it cannot name the login or the site, and the body shown when previews are hidden: a saved login's first use waits for the person. */
+"notification.reason.loginApproval" = "Waiting for your approval to use a saved login";
+/* Notification body when it cannot name the site, and the body shown when previews are hidden: a web page asks to create a passkey. */
+"notification.reason.passkeyCreation" = "Waiting for your approval to create a passkey";
+/* Notification body when it cannot name the site, and the body shown when previews are hidden: a web page asks to sign in with a passkey. */
+"notification.reason.passkeySignIn" = "Waiting for your approval to sign in with a passkey";
+/* Notification body of any other question an AI agent's call waits on, and the body shown when previews are hidden. */
+"notification.reason.approval" = "Waiting for your approval";
+/* Notification body: the AI agent waits for the person to take over its web page. */
+"notification.reason.handoff" = "Waiting for you to take over";
+/* Body shown when previews are hidden for the offer of a moved project folder's saved logins. */
+"notification.reason.loginOffer" = "A moved folder's saved logins can be used in its new place";
+
+/* Notification body: use a saved login on a website. %1$@ is the login's title (for example GitHub), %2$@ the website's host name. */
+"notification.body.login" = "Use “%1$@” on %2$@?";
+/* Notification body: use a saved login on a website shown in a frame inside another website. %1$@ is the login's title, %2$@ the framed website's host name, %3$@ the outer website's host name. */
+"notification.body.login.framed" = "Use “%1$@” on %2$@ inside %3$@?";
+/* Notification body: create a passkey for a website. %@ is the website's host name. */
+"notification.body.passkeyCreation" = "Create a passkey for %@?";
+/* Notification body: create a passkey for a website shown in a frame inside another website. %1$@ is the framed website's host name, %2$@ the outer website's. */
+"notification.body.passkeyCreation.framed" = "Create a passkey for %1$@ inside %2$@?";
+/* Notification body: sign in to a website with the AI agent's passkey. %@ is the website's host name. */
+"notification.body.passkeySignIn" = "Sign in to %@ with the agent's passkey?";
+/* Notification body: sign in with the AI agent's passkey to a website shown in a frame inside another website. %1$@ is the framed website's host name, %2$@ the outer website's. */
+"notification.body.passkeySignIn.framed" = "Sign in to %1$@ inside %2$@ with the agent's passkey?";
+/* Notification title when nothing readable is left of the session's name. "Offstage" is the app's name. */
+"notification.fallbackTitle" = "Offstage session";
+/* Notification action: opens the status menu at the session. */
+"notification.showInMenu" = "Show in Menu";
+/* Notification action: opens Settings at the offer of a moved folder's saved logins. */
+"notification.openSettings" = "Open Settings";
+
+/* Title of the notification that a project folder moved. %@ is the folder's name. */
+"notification.offer.title" = "“%@” moved";
+/* Title of the notification that a project folder moved, when nothing readable is left of its name. */
+"notification.offer.fallbackTitle" = "A project folder moved";
+/* Body of the notification that a project folder moved. %@ is where the folder was, a shortened path (for example ~/…/archive/shop-site). */
+"notification.offer.body" = "%@ is gone. Use its saved logins in this folder?";
+/* Body of the notification that a project folder moved, when its old place cannot be shown. */
+"notification.offer.question" = "Use its saved logins in this folder?";
+/* Answer to the offer of a moved folder's saved logins: use them in the new folder. A notification action and a button in Settings. */
+"notification.offer.carryOver" = "Carry Over";
+/* Answer to the offer of a moved folder's saved logins: keep things as they are and never offer it again. */
+"notification.offer.notNow" = "Not Now";
+/* Tooltip of Carry Over. %@ is where the old folder was, a shortened path. */
+"notification.offer.carryOver.toolTip" = "This folder's profile takes over the saved logins of %@, which is no longer there. Browsers open on either profile are closed, and the next one opens with those logins.";
+/* Tooltip of Not Now. %@ is where the old folder was, a shortened path. */
+"notification.offer.notNow.toolTip" = "Keep this folder's profile as it is. Offstage won't offer the saved logins of %@ to this folder again.";
+/* The offer's question in Settings, under where the logins come from. */
+"notification.offer.detail" = "That folder is gone. Use its saved logins in this folder?";
+/* The offer's first line in Settings: where the saved logins come from. %@ is where the old folder was, a shortened path. */
+"notification.offer.prompt" = "Saved logins from %@";

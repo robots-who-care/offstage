@@ -83,8 +83,11 @@ enum WebViewFactory {
         configuration.userContentController.addUserScript(ReaderScript.userScript())
         // The DOM-quiet settle signal (ofs-vhe.14), in the same world and frames; installed lazily as well.
         configuration.userContentController.addUserScript(DOMQuietScript.userScript())
-        // The console capture (ofs-5uz.30), in the page's own world and the main frame only: the one script of ours the
-        // page world holds, because a page's `console` is not reachable from any other world.
+        // The page's own fetch and XMLHttpRequest calls, for network quiet (ofs-78w): Proxies in the page's world, every
+        // frame, announcing each request to the DOM-quiet script's counter. After it, so its listeners are already there.
+        configuration.userContentController.addUserScript(PageRequestsScript.userScript())
+        // The console capture (ofs-5uz.30), in the page's own world and the main frame only, because a page's `console` is
+        // not reachable from any other world.
         configuration.userContentController.addUserScript(ConsoleCapture.userScript())
         configuration.preferences.inactiveSchedulingPolicy = .suspend
         // Like a real browser, refuse window.open without a user gesture (ofs-deg). A trusted click

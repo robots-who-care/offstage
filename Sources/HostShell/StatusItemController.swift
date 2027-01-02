@@ -33,6 +33,10 @@ public final class StatusItemController {
         public let iconDescription: String
         /// Whether the icon is in the menu bar as far as the app can tell (ofs-ml8.18).
         public let presence: StatusItemPresence
+        /// How the menu's card is drawn now, as `MenuCardDrawing.rawValue`: cards or plain (ofs-l9d).
+        public let menuDrawing: String
+        /// How many sessions wait on a decision, as the menu's Waiting for You header says (ofs-ly1).
+        public let menuWaitingSessions: Int
     }
 
     private static let fallbackTitle = "Offstage"
@@ -44,6 +48,12 @@ public final class StatusItemController {
     private let renderer: StatusIconRenderer?
     private let defaultsLookup: (String) -> Any?
     private let menuTracker = MenuOpenTracker()
+    /// Keeps a notification's highlight on its item until the pointer moves (ofs-g0q).
+    private var holder: MenuHighlightHolder!
+    /// Samples the pointer while the menu tracks, for the hold and the card's click guard: a timer in the common modes.
+    private var trackingTimer: Timer?
+    /// How often the pointer is sampled while the menu is open and the hold or the click guard still needs it.
+    static let trackingInterval: TimeInterval = 0.05
     /// Puts each state on the button, with the acting hold and the beam's wave (ofs-ml8.23). The shell refreshes once a
     /// second, and setting the button's image and label each time cost about 2% of a core at idle on macOS 27.3.1 (the
     /// status item is drawn out of process), so an unchanged state leaves the button alone.
@@ -57,17 +67,52 @@ public final class StatusItemController {
         glyph: NSImage? = StatusGlyph.load(), renderer: StatusIconRenderer? = StatusIconRenderer.bundled(),
         defaultsLookup: @escaping (String) -> Any? = { UserDefaults.standard.object(forKey: $0) },
         voiceOver: any VoiceOverMonitoring = SystemVoiceOverMonitor(),
+        assistiveTechnology: any AssistiveTechnologyMonitoring = SystemAssistiveTechnologyMonitor(),
         reducesMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
         beamScheduler: any BeamScheduling = RunLoopBeamScheduler()
     ) {
         self.glyph = glyph
         self.renderer = renderer
         self.defaultsLookup = defaultsLookup
-        statusMenu = StatusMenu(voiceOver: voiceOver)
+        let statusMenu = StatusMenu(voiceOver: voiceOver, assistiveTechnology: assistiveTechnology, defaultsLookup: defaultsLookup,
+                                    announce: StatusMenu.postAnnouncement, reducesMotion: reducesMotion)
+        self.statusMenu = statusMenu
         statusItem = NSStatusBar.system.statusItem(withLength: glyph == nil ? NSStatusItem.variableLength : NSStatusItem.squareLength)
         statusItem.autosaveName = Self.autosaveName
         configureButton()
         configurePresenter(reducesMotion: reducesMotion, scheduler: beamScheduler)
+        holder = MenuHighlightHolder(
+            highlight: { [weak self] identifier in
+                guard let self else { return false }
+                return statusMenu.highlightItem(identifier, using: self.highlighter)
+            },
+            highlighted: { statusMenu.highlightedIdentifier }, pointer: { NSEvent.mouseLocation },
+            report: { [weak self] identifier, held in self?.holdEnded(identifier, held: held) })
+        menuTracker.onWillOpen = { [weak self] in
+            self?.statusMenu.menuWillOpen()
+            self?.startTracking()
+        }
+        menuTracker.onDidClose = { [weak self] in
+            self?.holder.menuClosed()
+            self?.statusMenu.menuDidClose()
+            self?.stopTracking()
+        }
+        // AppKit is about to move the highlight: the answer gate hears which item (ofs-ly1); look again on the next turn, once
+        // it has moved.
+        menuTracker.onWillHighlight = { [weak self] item in
+            self?.statusMenu.itemWillHighlight(item)
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { self?.trackingTick() } }
+        }
+        // The person's answer swapped the card (ofs-ly1): a notification's highlight hold ends there, reporting whether it
+        // held until then, and the pointer is sampled again for the re-armed guard.
+        statusMenu.onSwap = { [weak self] in
+            self?.holder.menuClosed()
+            self?.startTracking()
+        }
+        statusMenu.onReopenAfterAnswer = { [weak self] reported in
+            guard let self else { return reported(false) }
+            self.reopenAfterAnswer(reported)
+        }
         menuTracker.follow(statusMenu.menu)
         statusItem.menu = statusMenu.menu
         show(.noSessions)
@@ -117,10 +162,34 @@ public final class StatusItemController {
     /// The menu the item shows, for the reopen fallback window's items.
     public var menu: NSMenu { statusMenu.menu }
 
-    /// Replaces the session list at the top of the menu. Rows equal to the ones showing leave the menu
-    /// alone, so a menu the user has open does not flicker once a second.
-    public func showSessions(_ rows: [SessionMenuRow]) {
-        statusMenu.showSessions(rows)
+    /// Replaces the session part of the menu, with `focus` (a notification's click) as its card. Rows equal to the ones
+    /// showing leave the menu alone, so a menu the user has open does not flicker once a second.
+    public func showSessions(_ rows: [SessionMenuRow], focus: StatusMenuFocus? = nil) {
+        statusMenu.showSessions(rows, focus: focus)
+    }
+
+    /// How the menu's card is drawn now (ofs-l9d).
+    public var menuDrawing: MenuCardDrawing { statusMenu.shownDrawing }
+
+    /// How many sessions wait on a decision, as the Waiting for You header says (ofs-ly1).
+    public var menuWaitingSessions: Int { statusMenu.waitingSessions }
+
+    /// What the person's last answer in the menu did to it (ofs-ly1); nil before the first.
+    public var lastMenuSwap: StatusMenuSwap? { statusMenu.lastSwap }
+
+    /// How long the menu has to open again after an answer closed it.
+    static let reopenDeadline: Duration = .seconds(2)
+
+    /// An answer AppKit sent after closing the menu (ofs-ly1), or a press the menu held back after AppKit closed it: the
+    /// menu opens again at once with the next card, as a click on the icon would open it, and `reported` hears whether it
+    /// did. Nothing shows when it does not open in time.
+    private func reopenAfterAnswer(_ reported: @escaping @MainActor (Bool) -> Void) {
+        guard !menuTracker.isOpen else { return reported(true) }
+        HostLog.host.notice("status menu: an answer closed the menu; opening it again with the next card")
+        openMenu(deadline: Self.reopenDeadline, opened: { didOpen in
+            if !didOpen { HostLog.host.notice("status menu: it did not open again after the answer") }
+            reported(didOpen)
+        }, closed: {})
     }
 
     /// How a press on Settings… or Quit opens the person span (`PersonWindowCoordinator.beginPersonAction()`, ofs-87b).
@@ -178,14 +247,12 @@ public final class StatusItemController {
         set { statusMenu.onAnswerApproval = newValue }
     }
 
-    /// What choosing Carry Over or Not Now under an offer of a moved folder's saved logins does (ofs-bkw).
-    public var onAnswerLoginOffer: (@MainActor (SessionLoginOfferRow, SessionLoginOfferRow.Choice) -> Void)? {
-        get { statusMenu.onAnswerLoginOffer }
-        set { statusMenu.onAnswerLoginOffer = newValue }
-    }
-
     /// Whether the status menu is open now, however it was opened: a person's click on the icon or a reopen.
     public var isMenuOpen: Bool { menuTracker.isOpen }
+
+    /// Whether the status menu is open and shows the rows it was last given: false while it holds changes back until it
+    /// closes (ofs-l9d), so a wait that began while it was open, which it does not show, is not taken as seen.
+    public var isMenuShowingCurrentRows: Bool { menuTracker.isOpen && !statusMenu.holdsChanges }
 
     /// Called when the status menu closes, however it was opened (ofs-y16: a copy a person started steps aside only once
     /// nothing of Offstage's is open).
@@ -210,9 +277,10 @@ public final class StatusItemController {
     /// (`MenuHighlight`). False when it could not.
     var highlighter: @MainActor (NSMenuItem, NSMenu) -> Bool = { MenuHighlight.highlight($0, in: $1) }
 
-    /// Told, once for each `openMenu` that asked for a highlight (ofs-4hx), whether it took: true when the item was the open
-    /// menu's highlighted item after the call; false when the menu did not open, closed first or no longer had the item,
-    /// or the highlight did not take after one more try.
+    /// Told, once for each `openMenu` that asked for a highlight (ofs-4hx, ofs-g0q), whether it held: true when the item
+    /// was highlighted and stayed highlighted (put back while AppKit moved it) until the pointer's first real move, the
+    /// keys, or the menu's closing; false when the menu did not open, closed first or no longer had the item, the
+    /// highlight did not take after one more try, or putting it back did not take.
     var onHighlightResult: (@MainActor (NSUserInterfaceItemIdentifier, Bool) -> Void)?
 
     /// How long after a highlight that did not take it is tried once more: AppKit can reset a menu's highlight as it
@@ -265,8 +333,9 @@ public final class StatusItemController {
         }
         let called = statusMenu.highlightItem(identifier, using: highlighter)
         if called, statusMenu.highlightedIdentifier == identifier {
-            HostLog.host.notice("status menu: highlighted the question's allow item for the notification's click")
-            onHighlightResult?(identifier, true)
+            HostLog.host.notice("status menu: highlighted the question's allow item for the notification's click; holding it until the pointer moves")
+            holder.begin(identifier, origin: statusMenu.pointerGuard.origin ?? NSEvent.mouseLocation)
+            startTracking()
         } else if called, mayRetry {
             HostLog.host.notice("status menu: the question's allow item is not highlighted after the call; trying once more")
             let timer = Timer(timeInterval: Self.highlightRetryDelay, repeats: false) { [weak self] _ in
@@ -279,8 +348,36 @@ public final class StatusItemController {
         }
     }
 
+    /// The hold ended (ofs-g0q): whether the highlight held until the pointer's first real move.
+    private func holdEnded(_ identifier: NSUserInterfaceItemIdentifier, held: Bool) {
+        HostLog.host.notice("status menu: the highlight \(held ? "held" : "did not hold", privacy: .public) until the pointer moved (\(self.holder.reapplications, privacy: .public) put back)")
+        onHighlightResult?(identifier, held)
+    }
+
+    /// Samples the pointer while the menu is open, until the hold has ended and the pointer has moved.
+    private func startTracking() {
+        guard trackingTimer == nil, menuTracker.isOpen else { return }
+        let timer = Timer(timeInterval: Self.trackingInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.trackingTick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        trackingTimer = timer
+    }
+
+    private func stopTracking() {
+        trackingTimer?.invalidate()
+        trackingTimer = nil
+    }
+
+    private func trackingTick() {
+        statusMenu.samplePointer()
+        holder.tick()
+        if !holder.isHolding, statusMenu.isPointerSettled { stopTracking() }
+    }
+
     /// Removes the item from the menubar.
     public func remove() {
+        stopTracking()
         menuTracker.stopFollowing()
         presenter?.stop()
         if let motionObserver { NSWorkspace.shared.notificationCenter.removeObserver(motionObserver) }
@@ -302,7 +399,7 @@ public final class StatusItemController {
             beam: beamStyle.rawValue,
             iconAppearsDisabled: statusItem.button?.appearsDisabled ?? false,
             iconDescription: statusItem.button?.accessibilityLabel() ?? "",
-            presence: presence())
+            presence: presence(), menuDrawing: statusMenu.shownDrawing.rawValue, menuWaitingSessions: statusMenu.waitingSessions)
     }
 
     /// On macOS 27 the window server does not list a status item's window under its app, and the
@@ -375,6 +472,11 @@ final class MenuOpenTracker: NSObject, NSMenuDelegate {
     var onClosed: (@MainActor () -> Void)?
     /// Called when the menu opens and again when it closes (the status button's highlight follows).
     var onOpenChanged: (@MainActor () -> Void)?
+    /// Called once when the menu opens, before `onOpenChanged`, and once when it closes.
+    var onWillOpen: (@MainActor () -> Void)?
+    var onDidClose: (@MainActor () -> Void)?
+    /// Called when the open menu is about to move its highlight, with the item it highlights.
+    var onWillHighlight: (@MainActor (NSMenuItem?) -> Void)?
     private var observers: [NSObjectProtocol] = []
 
     /// Follows `menu`'s tracking notifications as well as its delegate calls.
@@ -404,9 +506,14 @@ final class MenuOpenTracker: NSObject, NSMenuDelegate {
         menuDidEnd()
     }
 
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        onWillHighlight?(item)
+    }
+
     private func menuDidOpen() {
         let changed = !isOpen
         isOpen = true
+        if changed { onWillOpen?() }
         attempt?.menuDidOpen()
         if changed { onOpenChanged?() }
     }
@@ -416,6 +523,7 @@ final class MenuOpenTracker: NSObject, NSMenuDelegate {
         attempt = nil
         guard isOpen else { return }
         isOpen = false
+        onDidClose?()
         onOpenChanged?()
         onClosed?()
     }

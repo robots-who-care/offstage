@@ -134,7 +134,7 @@ public enum StatusRenderer {
         if let peers = session.profilePeers { lines.append("  shares its profile with: \(peers.joined(separator: ", "))") }
         if let offers = session.savedLoginsOffers, !offers.isEmpty {
             let folders = offers.map { "\($0.folder) (\($0.profile))" }.joined(separator: ", ")
-            lines.append("  saved logins offer: from \(folders), waiting for the person in the status menu")
+            lines.append("  saved logins offer: from \(folders), waiting for the person in Offstage's Settings")
         }
         let calls = session.toolCalls.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
         lines.append("  tool calls: \(session.toolCallsTotal)" + (calls.isEmpty ? "" : " (\(calls))"))

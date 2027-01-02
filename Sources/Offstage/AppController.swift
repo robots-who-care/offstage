@@ -45,6 +45,17 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var sweeper: DetachedSessionSweeper?
     /// The person's reveal of a session from the status menu (ofs-ml8.3); nil without a shell.
     private var reveal: AppReveal?
+    /// The handoffs to the person (ofs-ml8.6): `request_human` waits here; the menu's handoff card reads each one's reason
+    /// and deadline, and the reveal's end hands the page back.
+    private let handoffs: HumanHandoffs
+    /// The reveal window's Hand Back, Couldn't Do It and tab list, the human lease and the held-page reminder (ofs-ml8.6,
+    /// ofs-ml8.4); nil without a shell.
+    private var handoff: AppHandoff?
+    /// The system's notification center the shell was given, for the held-page reminder; nil until it is, and in a process
+    /// with none.
+    private var notificationCenter: (any NotificationPosting)?
+    /// What `offstage-mcp --dev-handback` does after it ends a handoff, set with the reveal.
+    private let devHandBack = DevHandBackTarget()
     private var quit = QuitState()
     private var terminateRequests = 0
     /// When NSWorkspace last announced a logout, restart or shutdown (`followPowerOff`).
@@ -145,12 +156,16 @@ final class AppController: NSObject, NSApplicationDelegate {
         let approvals = PersonApprovals(isPaused: { pause.pause.isPaused }, log: { HostLog.host.notice("\($0, privacy: .public)") })
         self.approvals = approvals
         pause.whenPaused { approvals.pauseBegan() }
+        let handoffs = HumanHandoffs(reveals: reveals, log: { HostLog.host.notice("\($0, privacy: .public)") })
+        self.handoffs = handoffs
+        // A handoff beginning, taken over or ending changes its session's menu row at once.
+        handoffs.setChangeHandler { [weak shell] in Task { @MainActor in shell?.refreshStatusIcon() } }
         // A new session name reaches the menu at once, not at the shell's next once-a-second refresh.
         LaunchClock.mark("settings ready")
         // sign_in fills from the provider that registers every password it resolves for redaction (ofs-57v.6, .8).
         // The app's own WebKit folder tells a moved folder's store with data from an empty one (ofs-bkw).
         let toolHost = ToolHost(engine: engine, stateDirectory: stateDirectory, settings: settings, pause: pause.pause,
-                                reveals: reveals, credentials: appCredentials.provider, approvals: approvals,
+                                reveals: reveals, credentials: appCredentials.provider, approvals: approvals, handoffs: handoffs,
                                 sessionNamed: { [weak shell] in Task { @MainActor in shell?.refreshStatusIcon() } },
                                 home: FileManager.default.homeDirectoryForCurrentUser, bundleIdentifier: Bundle.main.bundleIdentifier)
         LaunchClock.mark("tool host made")
@@ -198,12 +213,18 @@ final class AppController: NSObject, NSApplicationDelegate {
             sweeper.start()
             self.sweeper = sweeper
         }
-        shell?.setProfilesSource(SettingsProfilesWiring.source(
+        var profilesSource = SettingsProfilesWiring.source(
             selector: toolHost.profiles, sessionProfiles: { registry.knownProfiles() }, stateDirectory: stateDirectory,
-            stores: toolHost.stores))
+            stores: toolHost.stores)
+        // The offers of a moved folder's saved logins, on the new folder's row until answered (ofs-507); an answer there
+        // goes through the same handler as the offer's notification's.
+        profilesSource.loginOffers = { CarryOverWiring.rows(of: registry.savedLoginsOffers()) }
+        profilesSource.answerLoginOffer = { [weak shell] offer, choice in CarryOverWiring.answerLater(offer, choice, registry: registry, shell: shell) }
+        shell?.setProfilesSource(profilesSource)
         shell?.setPasswordsSource(SettingsPasswordsWiring.source(provider: onePassword, stateDirectory: stateDirectory))
         shell?.setPasskeysSource(PasskeyWiring.settingsSource(vault: passkeyVault, stores: passkeyStores))
         let reveals = self.reveals
+        let devHandBack = self.devHandBack
         serviceListener = ServiceListener(toolHost: toolHost, commands: shell.map { shell in
             let registry = toolHost.registry
             return AppHostCommands(
@@ -235,7 +256,8 @@ final class AppController: NSObject, NSApplicationDelegate {
                     },
                     provider: appCredentials.provider),
                 pause: pause, reveals: reveals, approvals: approvals,
-                passkeys: { PasskeyWiring.status(of: passkeyVault, names: PasskeyWiring.profileNames(stores: passkeyStores)) })
+                passkeys: { PasskeyWiring.status(of: passkeyVault, names: PasskeyWiring.profileNames(stores: passkeyStores)) },
+                handBack: DevHandBackHook(handoffs: handoffs, afterEnd: devHandBack.hook))
         })
         LaunchClock.mark("listener made")
     }
@@ -301,6 +323,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         guard options == .app, let shell,
               let center = SystemNotificationCenter.makeIfUsable(log: { HostLog.host.notice("\($0, privacy: .public)") }) else { return }
         shell.startNotifications(center)
+        notificationCenter = center
         LaunchClock.mark("notifications ready")
     }
 
@@ -464,23 +487,45 @@ final class AppController: NSObject, NSApplicationDelegate {
         // Choosing a session's row shows it to the person (ofs-ml8.3): the one way a session's pages reach a display.
         if let shell {
             let rowTitle: @MainActor (String) -> String = { claudeSessionID in
-                listener.activity().sessions.first { $0.claudeSessionID == claudeSessionID }
-                    .map { SessionMenuRow(SessionMenuFacts($0), now: Date()).title } ?? "Offstage"
+                Self.shownTitles(of: listener.activity().sessions)[claudeSessionID] ?? "Offstage"
             }
-            let reveal = AppReveal(reveals: reveals, seams: AppReveal.product(engine: engine, registry: registry, shell: shell, title: rowTitle))
+            var seams = AppReveal.product(engine: engine, registry: registry, shell: shell, title: rowTitle)
+            // The session window's answers and Turn Off Read-Only (ofs-0rs), as the menu's, recorded as made in the window.
+            seams.answer = { [weak shell] id, choice in
+                approvals.answer(id, with: ApprovalWiring.approvalChoice(choice), from: "the session window")
+                shell?.refreshStatusIcon()
+            }
+            let registry = registry
+            seams.turnOffReadOnly = { claudeSessionID in
+                Task {
+                    let wasOn = (try? await registry.turnOffReadOnly(ofClaudeSession: claudeSessionID)) ?? false
+                    HostLog.host.notice("read-only: the person turned it off in the session window (it was \(wasOn ? "on" : "already off", privacy: .public))")
+                }
+            }
+            // The session window's handoff (ofs-ml8.6, ofs-ml8.4): the controller made below.
+            seams.connect(to: { [weak self] in self?.handoff })
+            let reveal = AppReveal(reveals: reveals, seams: seams)
             self.reveal = reveal
             shell.setRevealHandler { claudeSessionID in Task { await reveal.show(claudeSessionID) } }
+            let reminder = HeldPageReminder(seams: .product(center: { [weak self] in self?.notificationCenter }, shell: shell, title: rowTitle))
+            handoff = AppHandoff(handoffs: handoffs, reveals: reveals, seams: AppHandoff.product(reveal: reveal, engine: engine, registry: registry,
+                                                                                                shell: shell), reminder: reminder)
+            devHandBack.afterEnd = { [weak reveal, weak shell] claudeSessionID in
+                _ = reveal?.hide(claudeSessionID)
+                shell?.refreshStatusIcon()
+            }
         }
         let reveal = reveal
+        let handoff = handoff
         let registry = registry
         let settings = shell?.settings
+        let handoffs = handoffs
         shell?.setSessionRows {
             let now = Date()
             let (stored, settingsProblem) = settings?.snapshot ?? (OffstageSettings(), nil)
             let paused = pause.pause.isPaused
             let questions = ApprovalWiring.rowsBySession(approvals.pending())
             let sessions = listener.activity().sessions
-            let offers = CarryOverWiring.rowsBySession(sessions)
             return sessions.map { summary in
                 let id = summary.claudeSessionID
                 return SessionMenuRow(SessionMenuFacts(
@@ -491,17 +536,14 @@ final class AppController: NSObject, NSApplicationDelegate {
                             storeKey: key, name: summary.profile, folder: ProfileIdentity(storeKey: key)?.folderName,
                             keepsSavedLogins: stored.keepsSavedLogins(storeKey: key),
                             isEditable: settings != nil && settingsProblem == nil)
-                    }, revealNote: reveal?.note(for: id), loginOffers: offers[id] ?? []), now: now)
+                    }, revealNote: reveal?.note(for: id), handoff: handoffs.pending(in: id)), now: now)
             }
         }
-        // Carry Over and Not Now under an offer of a moved folder's saved logins (ofs-bkw): the person's answer, chosen in a
-        // person action. The press's person span ends when this handler returns, so the answer runs after it, in the task;
-        // it opens no window and needs no span. The menu and the icon follow once it is done.
+        // Carry Over and Not Now on an offer of a moved folder's saved logins (ofs-bkw, ofs-507): the person's answer on the
+        // offer's notification, chosen in a person action. Its span ends when this handler returns, so the answer runs
+        // after it, in the task; it opens no window and needs no span. The notification and Settings follow once it is done.
         shell?.setLoginOfferHandler { [weak shell] offer, choice in
-            Task { @MainActor in
-                _ = await CarryOverWiring.answer(offer, choice, registry: registry)
-                shell?.refreshStatusIcon()
-            }
+            CarryOverWiring.answerLater(offer, choice, registry: registry, shell: shell)
         }
         // A read-only session's Turn Off Read-Only (ofs-5uz.32): the one way read-only goes off, the person's choice.
         shell?.setReadOnlyOffHandler { claudeSessionID in
@@ -514,7 +556,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         // window taken down first. The agent's next call is told the person ended it.
         shell?.setEndSessionHandler { claudeSessionID in
             Task { @MainActor in
-                _ = reveal?.hide(claudeSessionID)
+                handoff?.endSessionByPerson(claudeSessionID)
                 let ended = await registry.endByPerson(claudeSessionID: claudeSessionID)
                 HostLog.host.notice("session: the person ended it from the menu (\(ended ? "ended" : "already gone", privacy: .public))")
             }
@@ -549,10 +591,15 @@ final class AppController: NSObject, NSApplicationDelegate {
         // Every wait on the person posts a system notification (ofs-ml8.5): the questions under the rows and the handoffs,
         // each titled with the session's name as its row shows it.
         shell?.setPersonWaits {
-            NotificationWiring.waits(
-                sessions: listener.activity().sessions, pending: approvals.pending(),
-                title: { SessionMenuRow(SessionMenuFacts($0), now: Date()).title },
-                isRevealed: { reveal?.isShown($0) ?? false })
+            let sessions = listener.activity().sessions
+            let titles = Self.shownTitles(of: sessions)
+            return NotificationWiring.waits(
+                sessions: sessions, pending: approvals.pending(),
+                title: { titles[$0.claudeSessionID] ?? SessionMenuRow(SessionMenuFacts($0), now: Date()).title },
+                isRevealed: { reveal?.isShown($0) ?? false },
+                isTakenOver: { handoffs.pending(in: $0)?.isTakenOver ?? false })
+                // Each offer of a moved folder's saved logins is announced once (ofs-507).
+                + CarryOverWiring.rows(of: registry.savedLoginsOffers()).map(PersonWait.loginOffer)
         }
         // The person's Quit warns while a session has a helper attached (ofs-aua); it reads the sessions when asked.
         shell?.setQuitWarningSessions {
@@ -881,19 +928,33 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 }
 
+extension AppController {
+    /// Each session's title as its row in the status menu shows it (ofs-4jv): its name, else its project folder, with the
+    /// start of its id only where two rows would read the same. Notifications and reveal windows use the same words.
+    static func shownTitles(of sessions: [HostSessionSummary]) -> [String: String] {
+        let rows = SessionMenuRow.distinguished(sessions.map { SessionMenuRow(SessionMenuFacts($0), now: Date()) })
+        var titles: [String: String] = [:]
+        for row in rows { if let id = row.claudeSessionID, titles[id] == nil { titles[id] = row.title } }
+        return titles
+    }
+}
+
 extension SessionMenuFacts {
     /// The host's summary of a session, as the menu row wants it, with whether every session is paused (ofs-ml8.13),
     /// whether the person can show it and has it shown (ofs-ml8.3), and the questions its calls wait on (ofs-ml8.8).
     init(_ summary: HostSessionSummary, isPaused: Bool = false, canReveal: Bool = false, isRevealed: Bool = false,
          approvals: [SessionApprovalRow] = [], profileLogins: SessionProfileLogins? = nil,
-         revealNote: SessionRevealNote? = nil, loginOffers: [SessionLoginOfferRow] = []) {
+         revealNote: SessionRevealNote? = nil, handoff pending: PendingHandoff? = nil) {
         self.init(
             claudeSessionID: summary.claudeSessionID, sessionName: summary.sessionName, projectFolder: summary.projectFolder,
             profile: summary.profile,
             tabTitle: summary.tabTitle, isDetached: summary.isDetached, keepUntil: summary.keepUntil,
             callsWorking: summary.callsWorking, callsWaitingForHuman: summary.callsWaitingForHuman, isPaused: isPaused,
             canReveal: canReveal, isRevealed: isRevealed, isReadOnly: summary.isReadOnly, approvals: approvals,
-            profileLogins: profileLogins, revealNote: revealNote, loginOffers: loginOffers)
+            profileLogins: profileLogins, revealNote: revealNote,
+            // A call waiting for the person to take the page over makes the handoff card (ofs-l9d), with the agent's
+            // reason and, until the person takes over, the deadline (ofs-ml8.6).
+            handoff: AppHandoff.row(for: pending) ?? (summary.callsWaitingForHandoff > 0 ? SessionHandoffRow() : nil))
     }
 }
 

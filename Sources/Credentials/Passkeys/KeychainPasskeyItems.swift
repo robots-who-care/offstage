@@ -63,7 +63,7 @@ public struct KeychainPasskeyItems: PasskeyItemStorage {
 
     public func add(_ item: PasskeyItem) throws(PasskeyStoreError) {
         let status = SecItemAdd(addQuery(item) as CFDictionary, nil)
-        guard status == errSecSuccess else { throw Self.failure(status, "add a passkey") }
+        guard status == errSecSuccess else { throw Self.requestFailure(status, "add a passkey") }
     }
 
     public func summaries() throws(PasskeyStoreError) -> [PasskeyItemSummary] {
@@ -83,14 +83,14 @@ public struct KeychainPasskeyItems: PasskeyItemStorage {
         var result: CFTypeRef?
         let status = SecItemCopyMatching(secretQuery(account: account) as CFDictionary, &result)
         if status == errSecItemNotFound { throw .unknownCredential }
-        guard status == errSecSuccess, let data = result as? Data else { throw Self.failure(status, "read a passkey's key") }
+        guard status == errSecSuccess, let data = result as? Data else { throw Self.requestFailure(status, "read a passkey's key") }
         return data
     }
 
     public func updateMetadata(_ metadata: Data, account: String) throws(PasskeyStoreError) {
         let status = SecItemUpdate(itemQuery(account: account) as CFDictionary, [kSecAttrGeneric as String: metadata] as CFDictionary)
         if status == errSecItemNotFound { throw .unknownCredential }
-        guard status == errSecSuccess else { throw Self.failure(status, "keep a passkey's sign count") }
+        guard status == errSecSuccess else { throw Self.requestFailure(status, "keep a passkey's sign count") }
     }
 
     public func delete(account: String) throws(PasskeyStoreError) {
@@ -99,7 +99,15 @@ public struct KeychainPasskeyItems: PasskeyItemStorage {
         guard status == errSecSuccess else { throw Self.failure(status, "remove a passkey") }
     }
 
-    /// A Keychain status in words: what failed, the code and the system's message (which names no item content).
+    /// A status from a call a page's request makes once the person has allowed it (the add of a new passkey, the read of
+    /// a key, the write of a sign count; none of them refuses interaction): `errSecInteractionNotAllowed` there means the
+    /// system could not ask, as while the Mac is locked, so it is `locked` (ofs-ub8). Any other status is `failure`'s.
+    static func requestFailure(_ status: OSStatus, _ what: String) -> PasskeyStoreError {
+        status == errSecInteractionNotAllowed ? .locked : failure(status, what)
+    }
+
+    /// A Keychain status in words: what failed, the code and the system's message (which names no item content). The
+    /// list refuses interaction, so `errSecInteractionNotAllowed` there says the keychain is locked.
     static func failure(_ status: OSStatus, _ what: String) -> PasskeyStoreError {
         let message = (SecCopyErrorMessageString(status, nil) as String?) ?? "no message"
         if status == errSecInteractionNotAllowed {

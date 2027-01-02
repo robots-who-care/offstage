@@ -489,19 +489,21 @@ struct PersonWindowContentTests {
         return menu
     }
 
-    @Test("the fallback window has the menu's items, in order, with subtitles, badges, Settings… and Quit, and no submenu")
+    @Test("the fallback window has the menu's items, in order, with subtitles, Settings… and Quit, and no submenu without handlers")
     func fallbackMatchesMenu() {
         let menu = sampleMenu()
         let controller = FallbackMenuWindowController(menu: menu.menu) {}
         let expected = StatusMenuEntry.entries(of: menu.menu)
         #expect(controller.shownEntries() == expected)
-        #expect(expected.map(\.title) == ["Checkout bug", "docs · 1a2b3c · default", "", "Pause Agents", "", "Settings…", "Quit Offstage"],
-                "no name or version, and no control for the icon row (ofs-ml8.29); Pause Agents in its own group (ofs-ml8.13)")
-        #expect(expected.contains { $0.title == "Checkout bug" && $0.subtitle == "Cart · Shop" && $0.badge == "needs you" })
-        #expect(!expected.contains { $0.kind == .submenu }, "the Capabilities submenu left the menu (ofs-ml8.19)")
+        #expect(expected.map(\.title) == ["Sessions", "Checkout bug", "docs · 1a2b3c · default", "", "Pause Agents", "Settings…",
+                                          "Quit Offstage"],
+                "no name or version, and no control for the icon row (ofs-ml8.29); Pause Agents beside Settings… (ofs-1q4)")
+        #expect(expected.contains { $0.title == "Checkout bug" && $0.subtitle == "Needs you · Cart · Shop" && $0.toolTip == nil },
+                "a row opening a submenu carries no tooltip (ofs-d7w)")
+        #expect(!expected.contains { $0.kind == .submenu }, "the Capabilities submenu left the menu (ofs-ml8.19); a row without handlers opens nothing")
         #expect(!expected.map(\.title).contains("Capabilities"))
-        #expect(expected.suffix(3).map(\.title) == ["", "Settings…", "Quit Offstage"])
-        #expect(expected.suffix(2).allSatisfy { $0.kind == .action })
+        #expect(expected.suffix(4).map(\.title) == ["", "Pause Agents", "Settings…", "Quit Offstage"])
+        #expect(expected.suffix(3).allSatisfy { $0.kind == .action })
         #expect(!controller.window.isVisible && controller.window.windowNumber <= 0)
     }
 
@@ -802,7 +804,7 @@ struct MenuPressAttributionTests {
         rig.menu.beginPersonAction = { rig.coordinator.beginPersonAction() }
         var chosen = 0
         rig.menu.onSettings = { chosen += 1 }
-        let gear = try #require(rig.menu.actionRow.controls.first?.button)
+        let gear = try #require(rig.menu.actionRow.controls.first { $0.action == .settings }?.button)
         #expect(gear is ActionRowButton)
         #expect(rig.counters.scopes.isOpen(.humanReveal) == false)
         // The press VoiceOver sends: no mouse event, the button's accessibility action.
@@ -833,7 +835,7 @@ struct MenuPressAttributionTests {
         rig.menu.beginPersonAction = { rig.coordinator.beginPersonAction() }
         rig.counters.countActivation()
         #expect(rig.counters.snapshot().activations == 1)
-        let gear = try #require(rig.menu.actionRow.controls.first?.button)
+        let gear = try #require(rig.menu.actionRow.controls.first { $0.action == .settings }?.button)
         #expect(gear.accessibilityPerformPress())
         let snapshot = rig.counters.snapshot()
         #expect(snapshot.activations == 0 && snapshot.attributedActivations == 1)
