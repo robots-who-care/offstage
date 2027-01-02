@@ -275,6 +275,8 @@ public enum PageNotice: Sendable, Equatable {
     /// The local network fence refused a public page's navigation to a local address (ofs-4h1). Says only the kind of address
     /// and how the page asked; the address is the page's choice and never appears.
     case localNavigationRefused(LocalNavigationRefusal)
+    /// What became of the person's question about such a refusal (ofs-e3o): opened, denied, or ended unanswered.
+    case localNavigationAnswered(LocalNavigationAnswer)
 }
 
 /// Navigations the local network fence refused in one tab since the last reply (ofs-4h1): one notice for the tab, with a
@@ -296,12 +298,22 @@ public struct LocalNavigationRefusal: Sendable, Equatable {
     /// The tab's page was in the person's session window: the agent's actions wait while the person holds the page, so the
     /// click may have been the person's own.
     public var whileRevealed: Bool
+    /// Offstage asked the person whether to open it (ofs-e3o), or folded the refusal into a question already waiting: the
+    /// navigation waits on their answer, and a later reply carries it (`PageNotice.localNavigationAnswered`).
+    public var waitsOnPerson: Bool
+    /// The question is in the session window's sidebar: the person had the session's window open, whether or not it showed
+    /// this tab (a tab the window does not show is still the session's). Always so for a refusal `whileRevealed` that
+    /// waits on the person.
+    public var askedInSessionWindow: Bool
 
-    public init(tab: TabID, kinds: [Kind], count: Int = 1, whileRevealed: Bool = false) {
+    public init(tab: TabID, kinds: [Kind], count: Int = 1, whileRevealed: Bool = false, waitsOnPerson: Bool = false,
+                askedInSessionWindow: Bool = false) {
         self.tab = tab
         self.kinds = kinds
         self.count = count
         self.whileRevealed = whileRevealed
+        self.waitsOnPerson = waitsOnPerson
+        self.askedInSessionWindow = askedInSessionWindow
     }
 
     /// Whether `other` joins this notice: the same tab, both shown to the person or neither.
@@ -313,7 +325,109 @@ public struct LocalNavigationRefusal: Sendable, Equatable {
     public mutating func absorb(_ other: LocalNavigationRefusal) {
         for kind in other.kinds where !kinds.contains(kind) { kinds.append(kind) }
         count += other.count
+        waitsOnPerson = waitsOnPerson || other.waitsOnPerson
+        askedInSessionWindow = askedInSessionWindow || other.askedInSessionWindow
     }
+}
+
+// MARK: The person's question about a refused local navigation (ofs-e3o)
+
+/// What became of the person's question about a navigation the local network fence refused (ofs-e3o), for the session's
+/// next reply. The local host is the page's choice: it goes in the reply's page block, never in Offstage's sentence.
+public struct LocalNavigationAnswer: Sendable, Equatable {
+    public enum Outcome: Sendable, Equatable {
+        /// The person allowed it, and Offstage opened the local host's root address in the tab as its own navigation (the
+        /// page's scheme, host and port at the path `/`: never the path or query the page chose, which the question does
+        /// not show). `forSession`: they chose Allow for This Session, so the session's later navigations to that host go
+        /// through without asking.
+        case opened(forSession: Bool)
+        /// The person chose Deny: the navigation stays refused.
+        case denied
+        /// Nobody answered within the question's time limit.
+        case timedOut
+        /// The person paused every session, which ends every question waiting.
+        case paused
+        /// Offstage took the question back before it opened anything. `forSession`: the person had answered Allow for This
+        /// Session before it did, so that host is allowed for the rest of the session all the same.
+        case withdrawn(Withdrawal, forSession: Bool = false)
+    }
+
+    /// Why Offstage took a question back.
+    public enum Withdrawal: String, Sendable, Equatable {
+        /// The tab loaded another page before the answer came (or before an allowed address could open).
+        case leftPage = "left page"
+        /// The tab closed, or the session's pages were unloaded.
+        case tabClosed = "tab closed"
+        /// A secret fill was still typing into the page that asked, and the address would have taken its keys.
+        case secretFill = "secret fill"
+        /// A confirm or prompt still held the page that asked (its own, or one of a page sharing its process), which a
+        /// load would have dismissed unanswered.
+        case dialog
+    }
+
+    public var tab: TabID
+    /// The local host the page asked to open (the host only: no scheme, port, path or query). Untrusted.
+    public var host: String
+    public var outcome: Outcome
+    /// The question was asked in the person's session window (the session's window was open, whichever tab it showed),
+    /// not in the menu and a notification.
+    public var inSessionWindow: Bool
+
+    public init(tab: TabID, host: String, outcome: Outcome, inSessionWindow: Bool = false) {
+        self.tab = tab
+        self.host = host
+        self.outcome = outcome
+        self.inSessionWindow = inSessionWindow
+    }
+}
+
+/// One question to the person about a public page's navigation to a local address that the local network fence refused
+/// (ofs-e3o). It names the page's site and the local host, never the address's path or query, which the page chose.
+public struct LocalNavigationQuestion: Sendable, Equatable {
+    public var tab: TabID
+    /// The host of the page that asked (the tab's page, or for a new tab with no page yet, the page that opened it); nil when
+    /// neither has one. The question names it by its registrable domain.
+    public var pageHost: String?
+    /// The local host the page asked to open: the host only, in brackets for an IPv6 address.
+    public var host: String
+    /// The session's window was open in front of the person (whichever tab it showed): the window's sidebar asks, and no
+    /// notification is posted.
+    public var inSessionWindow: Bool
+
+    public init(tab: TabID, pageHost: String?, host: String, inSessionWindow: Bool = false) {
+        self.tab = tab
+        self.pageHost = pageHost
+        self.host = host
+        self.inSessionWindow = inSessionWindow
+    }
+}
+
+/// The person's answer to a `LocalNavigationQuestion`, or how it ended without one.
+public enum LocalNavigationDecision: Sendable, Equatable {
+    case allowOnce
+    /// Allowed, and the host allowed for the rest of the Claude session: `LocalNavigationAsking.allowsForSession` answers
+    /// true for it from now on.
+    case allowForSession
+    case deny
+    case timedOut
+    case paused
+    /// The Claude session ended, or the question was withdrawn (its asking task canceled).
+    case ended
+}
+
+/// Asks the person about a public page's refused navigation to a local address (ofs-e3o). The app's answers through its
+/// person approvals (the status menu's card, the notification, the session window's sidebar); an engine without one asks
+/// nobody, and the fence refuses as before.
+public protocol LocalNavigationAsking: Sendable {
+    /// Whether a question can be asked now: false while the person has every session paused, or when the browser belongs
+    /// to no Claude session.
+    func canAsk() -> Bool
+    /// Whether the person allowed `host` for the rest of the Claude session (Allow for This Session), without asking: the
+    /// fence then lets the session's navigations to it through. False while every session is paused.
+    func allowsForSession(_ host: String) -> Bool
+    /// Asks the person and waits for the answer, the time limit, a pause or the session's end. Canceling the calling task
+    /// withdraws the question (its card and notification go).
+    func ask(_ question: LocalNavigationQuestion) async -> LocalNavigationDecision
 }
 
 /// One step of a page's passkey request, for the agent's next reply (ofs-5uz.34). Names the site (the relying party ID, or

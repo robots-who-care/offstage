@@ -8,6 +8,8 @@
 "notification.reason.passkeySignIn" = "Waiting for your approval to sign in with a passkey";
 /* Notification body of any other question an AI agent's call waits on, and the body shown when previews are hidden. */
 "notification.reason.approval" = "Waiting for your approval";
+/* Notification body when it cannot name the address, and the body shown when previews are hidden: a web page tried to open an address on the person's own network (a router, a printer). */
+"notification.reason.localNavigation" = "Waiting for your approval to open an address on your local network";
 /* Notification body: the AI agent waits for the person to take over its web page. */
 "notification.reason.handoff" = "Waiting for you to take over";
 /* Notification body: the AI agent waits for the person to approve Offstage in the password manager (1Password). */
@@ -27,6 +29,10 @@
 "notification.body.passkeySignIn" = "Sign in to %@ with the agent's passkey?";
 /* Notification body: sign in with the AI agent's passkey to a website shown in a frame inside another website. %1$@ is the framed website's host name, %2$@ the outer website's. */
 "notification.body.passkeySignIn.framed" = "Sign in to %1$@ inside %2$@ with the agent's passkey?";
+/* Notification body: a website in the AI agent's browser tried to open an address on the person's own network (a router, a printer). %1$@ is the website (for example example.com), %2$@ the local address's host name or IP address (for example 192.168.1.1). */
+"notification.body.localNavigation" = "Let %1$@ open %2$@ on your local network?";
+/* Notification body, when the website cannot be named: a page in the AI agent's browser tried to open an address on the person's own network. %@ is the local address's host name or IP address. */
+"notification.body.localNavigation.unnamed" = "Let a page open %@ on your local network?";
 /* Notification title when nothing readable is left of the session's name. "Offstage" is the app's name. */
 "notification.fallbackTitle" = "Offstage session";
 /* Notification action: opens the status menu at the session. */

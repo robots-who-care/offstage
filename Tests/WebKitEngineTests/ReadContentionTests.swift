@@ -21,12 +21,18 @@ import os
 /// B's calls are timed alone, then while A's reads run, each followed by a 5 ms pause (about what the helper and the
 /// client add to a call in the harness's runs), so B's calls span several of A's reads. Before the fix, the parse and
 /// render of A's read held the main actor for about 200 ms at a time in a debug build, and B's loaded p95 was 20 to 100
-/// times its solo p95 here. After it, no step of Offstage's own holds the main actor for more than about 1 ms; what
-/// still holds it is WebKit's own main-thread work for A's read, per read of this page: about 15 ms for the extraction's
-/// reply, 3.5 ms to send the extraction its 3,900 tagged candidates, 2 ms to free their handles and about 1 ms for each
-/// slice of handles (`ReaderJoin.handleSlice`). Against B's solo p95 of about 3 ms in-process that leaves B's loaded p95
-/// at about 2.5 to 3.5 times solo. The app's solo p95 includes the helper's few milliseconds, against which the same
-/// waits would be smaller in proportion; that is a projection, not measured in the app.
+/// times its solo p95 here. After it, no step of Offstage's own holds the main actor for more than about 1 ms, and B's
+/// loaded p95 was 2.5 to 3.5 times solo. A repeat read of an unchanged page now reuses the previous read's candidate
+/// handles (`ReaderJoin.tags`), handles that are replaced are freed in slices, and the frame call's arguments and reply
+/// travel as JSON text: 1.7 to 1.8 times solo (B's solo p95 3.4 ms, loaded 5.7 to 6.1 ms, 3 runs). What still holds the
+/// main thread is WebKit's own work for the extraction, per read of this page: about 15 ms in one hold to turn its result
+/// into JSON text before the reply (`convertToText`, after decoding the result's message), and about 3.5 ms to send the
+/// request with its 3,900 tagged candidates. The app's solo p95 includes the helper's few milliseconds, against which
+/// the same waits would be smaller in proportion; that is a projection, not measured in the app.
+///
+/// Each hold of at least 0.5 ms the probe sees is matched to the step of A's read it overlapped most
+/// (`ReaderBridge.timelineHook`): the record has the holds by step during B's loaded calls, the holds inside B's five
+/// slowest calls, and, with `OFFSTAGE_MEASURE_CONTENTION=1`, the holds by step of 8 of A's reads alone.
 ///
 /// The default run checks what does not depend on the Mac's load: every call answers without an error, and neither
 /// session's reply (nor A's spilled file) changes under load. It records the timings in build/contention/ without
@@ -83,6 +89,7 @@ struct ReadContentionTests {
             let milliseconds: Double
             let text: String
             let isError: Bool
+            var started: ContinuousClock.Instant = .now
         }
 
         func call(_ tool: String, _ arguments: [String: String]) async throws -> Reply {
@@ -98,7 +105,8 @@ struct ReadContentionTests {
             let result = frame.object["result"] as? [String: Any]
             let text = (result?["content"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined(separator: "\n")
                 ?? "no result: \(frame.object)"
-            return Reply(milliseconds: Self.milliseconds(elapsed), text: text, isError: result?["isError"] as? Bool ?? (result == nil))
+            return Reply(milliseconds: Self.milliseconds(elapsed), text: text, isError: result?["isError"] as? Bool ?? (result == nil),
+                         started: start)
         }
 
         static func milliseconds(_ duration: Duration) -> Double {
@@ -106,9 +114,16 @@ struct ReadContentionTests {
         }
     }
 
-    /// The longest the main thread left a job waiting, sampled from a thread of its own every 0.3 ms.
+    /// The longest the main thread left a job waiting, sampled from a thread of its own every 0.3 ms, and each wait of at
+    /// least `Hold.threshold`, for the breakdown by read step (`Breakdown`).
     final class MainThreadProbe: Sendable {
-        private let state = Mutex((worst: 0.0, running: true))
+        private struct State {
+            var worst = 0.0
+            var running = true
+            var holds: [Hold] = []
+        }
+
+        private let state = Mutex(State())
 
         init() {
             let thread = Thread { [self] in
@@ -117,8 +132,12 @@ struct ReadContentionTests {
                     let done = DispatchSemaphore(value: 0)
                     DispatchQueue.main.async { done.signal() }
                     done.wait()
-                    let waited = Client.milliseconds(sent.duration(to: .now))
-                    state.withLock { $0.worst = max($0.worst, waited) }
+                    let ended = ContinuousClock.now
+                    let waited = Client.milliseconds(sent.duration(to: ended))
+                    state.withLock { state in
+                        state.worst = max(state.worst, waited)
+                        if waited >= Hold.threshold { state.holds.append(Hold(sent: sent, done: ended, milliseconds: waited)) }
+                    }
                     usleep(300)
                 }
             }
@@ -126,11 +145,22 @@ struct ReadContentionTests {
             thread.start()
         }
 
-        /// The worst wait since the last call.
+        /// The worst wait since the last call; the holds since then go too.
         func take() -> Double {
             state.withLock { value in
-                defer { value.worst = 0 }
+                defer {
+                    value.worst = 0
+                    value.holds = []
+                }
                 return value.worst
+            }
+        }
+
+        /// The holds since the last call to `take` or this.
+        func takeHolds() -> [Hold] {
+            state.withLock { value in
+                defer { value.holds = [] }
+                return value.holds
             }
         }
 
@@ -233,18 +263,20 @@ struct ReadContentionTests {
     }
 
     /// B's timed calls, each followed by the pause.
-    nonisolated static func readText(_ b: Client) async throws -> (times: [Double], texts: Set<String>, errors: Int) {
+    nonisolated static func readText(_ b: Client) async throws -> (times: [Double], texts: Set<String>, errors: Int, replies: [Client.Reply]) {
         var times: [Double] = []
         var texts: Set<String> = []
         var errors = 0
+        var replies: [Client.Reply] = []
         for _ in 0..<calls {
             let reply = try await b.call("read", ["mode": "text"])
             if reply.isError { errors += 1 }
             times.append(reply.milliseconds)
             texts.insert(reply.text)
+            replies.append(Client.Reply(milliseconds: reply.milliseconds, text: "", isError: reply.isError, started: reply.started))
             try await Task.sleep(for: pause)
         }
-        return (times, texts, errors)
+        return (times, texts, errors, replies)
     }
 
     @Test("session B's read text while session A loops snapshot reads of a large page: replies unchanged, timings recorded (bounds with OFFSTAGE_MEASURE_CONTENTION=1)",
@@ -263,6 +295,8 @@ struct ReadContentionTests {
         #expect(!firstA.isError && !firstB.isError, "\(firstA.text.prefix(300)) \(firstB.text.prefix(300))")
         let probe = MainThreadProbe()
         defer { probe.stop() }
+        let steps = Steps()
+        try rig.engine.readerBridge(for: tabA).timelineHook = { name, start, end in steps.add(name, start, end) }
 
         _ = probe.take()
         let solo = try await Task.detached { try await Self.readText(b) }.value
@@ -275,6 +309,7 @@ struct ReadContentionTests {
             var contents: Set<String> = []
             while !stop.isSet {
                 guard let reply = try? await a.call("read", ["mode": "snapshot"]) else { break }
+                steps.add(Breakdown.wholeCall, reply.started, reply.started + .microseconds(Int64(reply.milliseconds * 1000)))
                 times.append(reply.milliseconds)
                 contents.insert(Self.contents(reply))
                 started.set()
@@ -283,10 +318,26 @@ struct ReadContentionTests {
         }
         while !started.isSet { try await Task.sleep(for: .milliseconds(5)) }
         _ = probe.take()
+        _ = steps.take()
         let loaded = try await Task.detached { try await Self.readText(b) }.value
+        let loadedHolds = probe.takeHolds()
         let loadedWorstHold = probe.take()
         stop.set()
         let aRun = await loop.value
+        let loadedSteps = steps.take()
+        let loadedReads = loadedSteps.filter { $0.name == "extraction" }.count
+        // A alone, for a breakdown no B call is in (with OFFSTAGE_MEASURE_CONTENTION=1).
+        var alone: [String: [String: Double]] = [:]
+        var aloneTimes: [Double] = []
+        if Self.checksTiming {
+            _ = probe.take()
+            for _ in 0..<8 {
+                let reply = try await Task.detached { try await a.call("read", ["mode": "snapshot"]) }.value
+                steps.add(Breakdown.wholeCall, reply.started, reply.started + .microseconds(Int64(reply.milliseconds * 1000)))
+                aloneTimes.append(reply.milliseconds)
+            }
+            alone = Breakdown.table(holds: probe.takeHolds(), steps: steps.take(), reads: 8)
+        }
         let held = try rig.engine.readerBridge(for: tabA).held
 
         let soloP95 = Self.percentile(solo.times, 0.95)
@@ -299,6 +350,9 @@ struct ReadContentionTests {
             "a_reply_chars": firstA.text.unicodeScalars.count,
             "main_thread_worst_hold_ms": ["solo": Self.rounded(soloWorstHold), "loaded": Self.rounded(loadedWorstHold)],
             "b_loaded_slowest_ms": loaded.times.sorted().suffix(10).map(Self.rounded), "timing_checked": Self.checksTiming,
+            "holds_loaded_by_step": Breakdown.table(holds: loadedHolds, steps: loadedSteps, reads: loadedReads),
+            "holds_in_b_slowest": Breakdown.slowest(loaded.replies, holds: loadedHolds, steps: loadedSteps),
+            "holds_a_alone_by_step": alone, "a_alone_ms": aloneTimes.isEmpty ? [:] : Self.summary(aloneTimes),
         ])
         if Self.checksTiming {
             // A guard against the old block (20 to 100 times solo), not the 2 times acceptance check, which the app's
@@ -314,6 +368,91 @@ struct ReadContentionTests {
         await rig.stop()
     }
 
+    @Test("the reader script calls a read's candidates the previous list only when they are: the same elements in order, the latest list, made under the token named",
+          .runLimit(.minutes(1)))
+    func sameCandidateList() async throws {
+        let server = try await FixtureServer.start()
+        defer { server.stop() }
+        let page = try await ReaderPage.make()
+        #expect(try await page.load(server.url("reader-names.html")))
+        func enumerate(_ token: String, previous: String? = nil) async throws -> (count: Int, same: Bool, handles: Int) {
+            let reply = try #require(try await page.reader("offstageReader.enumerate(token, 3, previous)",
+                                                           ["token": token, "previous": previous ?? ""]) as? [String: Any])
+            return (try #require(reply["count"] as? Int), reply["same"] as? Bool ?? false, (reply["handles"] as? [Any])?.count ?? -1)
+        }
+        let first = try await enumerate("r1")
+        #expect(first.count > 10 && !first.same && first.handles == 3)
+        let again = try await enumerate("r2", previous: "r1")
+        #expect(again.count == first.count && again.same && again.handles == 0, "an unchanged list: \(again)")
+        #expect(try await page.reader("offstageReader.element(4, 'r2') === offstageReader.element(4, 'r1')") as? Bool == true,
+                "the new token holds the same list")
+        #expect(try await enumerate("r3", previous: "r1").same == false, "r1 is no longer the latest list")
+        _ = try await page.pageScript("document.body.append(Object.assign(document.createElement('button'), { textContent: 'Added' }))")
+        let grown = try await enumerate("r4", previous: "r3")
+        #expect(grown.count == first.count + 1 && !grown.same && grown.handles == 3, "a new candidate: \(grown)")
+        _ = try await page.pageScript("const b = document.querySelector('button'); document.body.append(b)")
+        let moved = try await enumerate("r5", previous: "r4")
+        #expect(moved.count == grown.count && !moved.same, "the same candidates in another order: \(moved)")
+        #expect(try await enumerate("r6", previous: "r5").same)
+        #expect(try await enumerate("r7", previous: "").same == false, "no previous token")
+        let join = ReaderJoin(webView: page.webView, world: ReaderPage.world)
+        for token in ["r1", "r2", "r3", "r4", "r5", "r6", "r7"] { _ = try await join.release(token: token) }
+        #expect(ReaderPage.noWindowVisible)
+    }
+
+    @Test("a repeat read tags each frame with its previous handles; a frame whose candidates changed, and every frame after a navigation, gets new ones; the reads match",
+          .runLimit(.minutes(2)))
+    func repeatReadReusesHandles() async throws {
+        AppKitPatches.suppressAlertBeeps()
+        let (first, second) = try await FixtureServer.startPair()
+        defer { first.stop(); second.stop() }
+        let engine = WebKitEngine(spiFeatures: RegistrySwap.ownFeatures())
+        let session = try await engine.createSession(SessionOptions(storage: .ephemeral))
+        let tab = try await engine.openTab(in: session)
+        let view = try engine.webView(of: tab)
+        view.configuration.userContentController.add(try await ReaderPage.fence())
+        let url = first.url("reader-frames.html")
+        func loadReady() async throws {
+            _ = try await engine.navigate(tab, to: .url(url), timeout: .seconds(60))
+            let deadline = ContinuousClock.now + .seconds(20)
+            while ContinuousClock.now < deadline, view.title != "ready" { try await Task.sleep(for: .milliseconds(50)) }
+            #expect(view.title == "ready", "the fixture never became ready")
+        }
+        try await loadReady()
+        let bridge = try engine.readerBridge(for: tab)
+
+        let fresh = try await bridge.read()
+        #expect(fresh.stats.framesReusingTags == 0)
+        let tagged = fresh.stats.frames - fresh.stats.framesUnjoined
+        #expect(tagged > 3, "frames tagged: \(fresh.stats)")
+        let repeated = try await bridge.read()
+        #expect(repeated.stats.framesReusingTags == tagged, "\(repeated.stats)")
+        #expect(repeated.text == fresh.text, "a repeat read of an unchanged page reads the same")
+        #expect(repeated.stats.joinedByTag == fresh.stats.joinedByTag && repeated.stats.unjoined == fresh.stats.unjoined)
+
+        _ = try await view.callAsyncJavaScript("document.body.prepend(Object.assign(document.createElement('button'), { textContent: 'Reuse probe' }))",
+                                               arguments: [:], in: nil, contentWorld: .page)
+        let changed = try await bridge.read()
+        #expect(changed.stats.framesReusingTags == tagged - 1, "only the main frame's candidates changed: \(changed.stats)")
+        #expect(changed.stats.joinedByTag == fresh.stats.joinedByTag + 1, "\(changed.stats) against \(fresh.stats)")
+        let probe = try #require(changed.lines.first { $0.role == "button" && $0.name == "Reuse probe" })
+        let ref = try #require(probe.ref)
+        #expect(try await bridge.elementState(ref).source == .page, "the new button is joined")
+        let after = try await bridge.read()
+        #expect(after.stats.framesReusingTags == tagged && after.text == changed.text)
+
+        try await loadReady()
+        #expect(bridge.keptTagFrames == 0, "a main-frame commit released the kept tags")
+        let navigated = try await bridge.read()
+        #expect(navigated.stats.framesReusingTags == 0, "a new document's candidates get new handles: \(navigated.stats)")
+        #expect(navigated.stats.joinedByTag == fresh.stats.joinedByTag)
+        #expect(bridge.keptTagFrames > 0, "the new read kept its tags")
+        try await engine.closeTab(tab)
+        #expect(bridge.keptTagFrames == 0, "closing the tab released the kept tags")
+        #expect(ReaderPage.noWindowVisible)
+        #expect(!NSApp.isActive)
+    }
+
     /// Counts and timings only, printed and written to build/contention/ (git-ignored).
     private nonisolated static func recordMeasurement(_ values: [String: Any]) throws {
         var record = values
@@ -324,6 +463,86 @@ struct ReadContentionTests {
             .appendingPathComponent("build/contention", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: directory.appendingPathComponent("read-contention.json"))
+    }
+
+    /// One wait of the main thread the probe saw.
+    struct Hold: Sendable {
+        /// The shortest wait kept.
+        static let threshold = 0.5
+        let sent: ContinuousClock.Instant
+        let done: ContinuousClock.Instant
+        let milliseconds: Double
+    }
+
+    /// The steps of A's reads (`ReaderBridge.timelineHook`), each with the instants it began and ended.
+    final class Steps: Sendable {
+        struct Step: Sendable {
+            let name: String
+            let start: ContinuousClock.Instant
+            let end: ContinuousClock.Instant
+        }
+
+        private let steps = Mutex<[Step]>([])
+
+        func add(_ name: String, _ start: ContinuousClock.Instant, _ end: ContinuousClock.Instant) {
+            steps.withLock { $0.append(Step(name: name, start: start, end: end)) }
+        }
+
+        func take() -> [Step] {
+            steps.withLock { value in
+                defer { value = [] }
+                return value
+            }
+        }
+    }
+
+    /// Main-thread holds by the step of A's read they fell in: a hold goes to the step of the read it overlapped most (a
+    /// reply WebKit delivers holds the thread just before its step ends; work of a step's own runs on past its end, until
+    /// the job's next suspension), else to "A's call" (the whole tool call, for what runs around the read), else to
+    /// "outside A's calls" (B's own, or the test's).
+    enum Breakdown {
+        nonisolated static let wholeCall = "A's call"
+
+        nonisolated static func step(of hold: Hold, in steps: [Steps.Step]) -> String {
+            func overlap(_ step: Steps.Step) -> Duration {
+                let start = max(step.start, hold.sent), end = min(step.end, hold.done)
+                return start < end ? start.duration(to: end) : .zero
+            }
+            let inner = steps.filter { $0.name != wholeCall }.map { ($0, overlap($0)) }.filter { $0.1 > .zero }
+            if let most = inner.max(by: { $0.1 < $1.1 }) { return most.0.name }
+            if steps.contains(where: { $0.name == wholeCall && overlap($0) > .zero }) { return wholeCall }
+            return "outside A's calls"
+        }
+
+        /// Per step: how often it ran, the holds in it, their total and the longest, and the total per read.
+        nonisolated static func table(holds: [Hold], steps: [Steps.Step], reads: Int) -> [String: [String: Double]] {
+            var table: [String: [String: Double]] = [:]
+            for step in steps { table[step.name, default: [:]]["calls", default: 0] += 1 }
+            for hold in holds {
+                let name = step(of: hold, in: steps)
+                table[name, default: [:]]["holds", default: 0] += 1
+                table[name, default: [:]]["total_ms", default: 0] += hold.milliseconds
+                table[name, default: [:]]["max_ms"] = max(table[name]?["max_ms"] ?? 0, hold.milliseconds)
+            }
+            for (name, row) in table {
+                var row = row
+                row["total_ms"] = rounded(row["total_ms"] ?? 0)
+                row["max_ms"] = rounded(row["max_ms"] ?? 0)
+                row["per_read_ms"] = rounded((row["total_ms"] ?? 0) / Double(max(1, reads)))
+                table[name] = row
+            }
+            return table
+        }
+
+        /// For each of B's slowest calls: its time and the holds inside it, longest first, each with its step.
+        nonisolated static func slowest(_ calls: [Client.Reply], holds: [Hold], steps: [Steps.Step], count: Int = 5) -> [[String: Any]] {
+            calls.sorted { $0.milliseconds > $1.milliseconds }.prefix(count).map { call in
+                let end = call.started + .microseconds(Int64(call.milliseconds * 1000))
+                let inside = holds.filter { $0.done >= call.started && $0.sent <= end }.sorted { $0.milliseconds > $1.milliseconds }
+                return ["b_ms": rounded(call.milliseconds),
+                        "holds": inside.prefix(4).map { "\(rounded($0.milliseconds)) ms \(step(of: $0, in: steps))" }]
+            }
+        }
     }
 
     /// A flag one task sets and another reads.

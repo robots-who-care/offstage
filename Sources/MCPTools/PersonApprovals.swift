@@ -34,8 +34,12 @@ public struct ApprovalRequest: Sendable, Equatable {
     /// What the question's system notification names (ofs-ab4): the login's title for a first fill, nil otherwise. Never a
     /// username, a password, a code or page text.
     public var itemTitle: String?
+    /// For a question about a page's refused navigation to a local address (ofs-e3o), the local host it asked to open (the
+    /// host only); its menu card and notification name it with `site`, the page's site. Nil otherwise.
+    public var destinationHost: String?
     /// The site the question is about, for its system notification: the frame's host for a first fill (no scheme, port,
-    /// path or query), the relying party ID for a passkey; nil when the question names none.
+    /// path or query), the relying party ID for a passkey, the page's registrable domain for a refused local navigation;
+    /// nil when the question names none.
     public var site: String?
     /// For a question asked by a frame embedded in another site (a passkey request from a cross-origin frame), the host of
     /// the top-level page, for its system notification; nil otherwise. The notification names it and offers no answer, so
@@ -48,7 +52,8 @@ public struct ApprovalRequest: Sendable, Equatable {
 
     public init(session: String, subject: String, prompt: String, detail: String? = nil,
                 choices: [ApprovalChoice] = [.allowForSession, .deny], itemTitle: String? = nil, site: String? = nil,
-                topSite: String? = nil, frameLine: String? = nil) {
+                topSite: String? = nil, frameLine: String? = nil, destinationHost: String? = nil) {
+        self.destinationHost = destinationHost
         self.session = session
         self.subject = subject
         self.prompt = prompt
@@ -104,6 +109,14 @@ public protocol PersonApproving: Sendable {
     /// Asks the person, unless the session already allows the subject, and waits for the answer, the time limit, a pause,
     /// the session's end or the call's cancellation.
     func ask(_ request: ApprovalRequest) async -> ApprovalOutcome
+    /// Remembers an allow for the session for `subject` without asking, as if the person had chosen Allow for This Session
+    /// for it: a question's answer that covers more than its own subject (a local host allowed from one tab's question
+    /// covers the session's other tabs, ofs-e3o). Forgotten when the session ends.
+    func allowForSession(_ subject: String, in session: String)
+}
+
+extension PersonApproving {
+    public func allowForSession(_ subject: String, in session: String) {}
 }
 
 /// Lets a tool call say that it waits for the person (ofs-ml8.8): the connection that runs the call binds `mark`, and its
@@ -228,6 +241,10 @@ public final class PersonApprovals: PersonApproving, Sendable {
     /// How many subjects the session allows for the session.
     public func allowedCount(in session: String) -> Int {
         state.withLock { $0.allowed[session]?.count ?? 0 }
+    }
+
+    public func allowForSession(_ subject: String, in session: String) {
+        state.withLock { _ = $0.allowed[session, default: []].insert(subject) }
     }
 
     // MARK: Asking

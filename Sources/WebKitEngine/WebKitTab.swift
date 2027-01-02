@@ -93,11 +93,19 @@ final class WebKitTab {
     /// The routes of the navigations the local network fence refused in this tab, and the loads WebKit reported its rule list
     /// blocked, for tests and diagnostics.
     var localNetworkRefusals: [LocalNetworkPolicy.Route] { navigationTracker.localNetworkRefusals }
-    /// Told of each navigation the fence refuses, for the session's next reply (ofs-4h1).
-    var onLocalNavigationRefused: (@MainActor (LocalNavigationRefusal) -> Void)? {
+    /// Told of each navigation the fence refuses, for the session's next reply (ofs-4h1) and the person's question (ofs-e3o).
+    var onLocalNavigationRefused: (@MainActor (LocalNavigationRefusal, LocalNavigationAttempt) -> Void)? {
         get { navigationTracker.onLocalNavigationRefused }
         set { navigationTracker.onLocalNavigationRefused = newValue }
     }
+    /// Whether the person allowed a local host for the rest of the session (ofs-e3o), which the fence lets through.
+    var allowsLocalHost: (@MainActor (String) -> Bool)? {
+        get { navigationTracker.allowsLocalHost }
+        set { navigationTracker.allowsLocalHost = newValue }
+    }
+    /// The main frame's address at its last commit: the page the local network fence judges, and the page a question about a
+    /// refused local navigation belongs to (ofs-e3o).
+    var fencePage: URL? { navigationTracker.committedPageURL }
     var localNetworkBlockedLoads: Int { navigationTracker.localNetworkBlockedLoads }
 
     /// A tab around a web view the factory built, either fresh or for a popup. `openedBy` is the tab

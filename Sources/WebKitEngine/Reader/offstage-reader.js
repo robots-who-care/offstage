@@ -36,7 +36,7 @@
 // lazily, in a frame the user script missed (docs/architecture.md, "Reader world and frames").
 (() => {
   'use strict';
-  const VERSION = 12;
+  const VERSION = 13;
   const installed = globalThis.offstageReader;
   if (installed && installed.version === VERSION) return VERSION;
 
@@ -705,6 +705,11 @@
    * collected, so a read in progress loses nothing.
    */
   const reads = new Map();
+  /**
+   * The latest candidate list `enumerate` made in this document, `{token, refs}`, kept past `release` (its WeakRefs pin
+   * nothing), so the next read can ask whether its list is the same one (`enumerate`'s `previous`).
+   */
+  let latest = null;
   /** The live elements of read `token`, in candidate order; a collected one is null. */
   const readElements = token => (reads.get(String(token)) || []).map(weak => weak.deref() || null);
 
@@ -752,6 +757,7 @@
     if (!event.persisted) return;
     registry = newRegistry();
     reads.clear();
+    latest = null;
   };
   const armRestoreListener = () => window.addEventListener('pageshow', onPageShow, true);
   armRestoreListener();
@@ -1540,18 +1546,28 @@
    * With `first` (a number), only the first `first` candidates get handles, and the reply is `{count, handles}`: the
    * read's candidate count and those handles. `handles` gives the rest, in slices: WebKit decodes a reply's handles on the
    * app's main thread, and a page with thousands of candidates held it for about 11 ms in one reply (ofs-7xb).
+   *
+   * With `previous` (a token, with `first`), the reply is `{count, same: true, handles: []}` when the list is the one
+   * `enumerate` last made in this document and it was made under `previous`: the same elements, in the same order. The
+   * caller then tags the candidates with the handles it kept from that read, and none is made.
    */
-  const enumerate = (token, first) => {
+  const enumerate = (token, first, previous) => {
     if (!window.webkit || typeof window.webkit.createJSHandle !== 'function') {
       throw new Error('offstageReader.enumerate: this content world cannot create JS handles');
     }
     const list = [];
     for (const root of rootsOf(document)) for (const el of root.querySelectorAll(CANDIDATES)) list.push(el);
     const key = String(token);
+    const last = latest;
+    const same = typeof first === 'number' && typeof previous === 'string' && previous !== '' && last !== null
+      && last.token === previous && last.refs.length === list.length && list.every((el, i) => last.refs[i].deref() === el);
+    const refs = same ? last.refs : list.map(el => new WeakRef(el));
     reads.delete(key);
-    reads.set(key, list.map(el => new WeakRef(el)));
+    reads.set(key, refs);
+    latest = { token: key, refs };
     while (reads.size > MAX_READS) reads.delete(reads.keys().next().value);
     if (typeof first !== 'number') return list.map(el => window.webkit.createJSHandle(el));
+    if (same) return { count: list.length, same: true, handles: [] };
     return { count: list.length, handles: list.slice(0, Math.max(0, first)).map(el => window.webkit.createJSHandle(el)) };
   };
 

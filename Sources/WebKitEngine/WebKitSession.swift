@@ -72,6 +72,20 @@ final class WebKitSession: TabLifecycleHandling {
     /// What the local network fence treats as local in the session's tabs (ofs-1r4): the product's lists; set by the engine
     /// as it makes the session (`WebKitEngine.localNetwork`), for tests.
     var localNetwork = LocalNetworkRules.Targets.product
+    /// Whom the session asks about its pages' refused navigations to local addresses (ofs-e3o): the engine's
+    /// (`WebKitEngine.localNavigationQuestions`), set as it makes the session; nil asks nobody.
+    var localNavigationAsker: (any LocalNavigationAsking)?
+    /// The questions waiting on the person, the hosts a denial keeps quiet, and how many questions each tab's page has
+    /// asked (`LocalNavigationQuestions.swift`).
+    var localQuestions = LocalNavigationQuestionBook()
+    /// How long an allowed address waits to open while a secret fill types into the page that asked, or a dialog holds
+    /// it, before the question is withdrawn instead (`WebKitSession.defaultLocalQuestionOpenWait`); tests shorten it.
+    var localQuestionOpenWait = WebKitSession.defaultLocalQuestionOpenWait
+    /// Whether a view is in the person's session window now; tests stand in for the reveal.
+    var isShownToPerson: @MainActor (WKWebView) -> Bool = { NativePopupSuppression.isRevealed($0) }
+    /// Whether the session's window is open in front of the person now (`isRevealed`), whichever of its tabs it shows:
+    /// the window's sidebar then carries the session's questions, and no notification is posted. Tests stand in for it.
+    var isWindowShownToPerson: @MainActor (WebKitSession) -> Bool = { $0.isRevealed }
 
     /// `dataStore` is the engine's (`WebKitEngine.dataStore(for:)`): a fresh non-persistent store, or the one object the
     /// engine keeps for a persistent identifier and shares with every session on it. `redactor` is the engine's: the
@@ -195,15 +209,28 @@ final class WebKitSession: TabLifecycleHandling {
         }
         tab.readOnly = readOnly
         // A refusal on a page in the person's window may be their own click (the agent's actions wait while they hold it),
-        // so its notice says so (ofs-4h1).
-        tab.onLocalNavigationRefused = { [weak self, weak tab] refusal in
+        // so its notice says so (ofs-4h1). Each refusal asks the person whether to open it (ofs-e3o): in the window's
+        // sidebar while the session's window is open, whether or not it shows this tab, since the sidebar carries every
+        // question of the session and no notification is posted meanwhile.
+        tab.onLocalNavigationRefused = { [weak self, weak tab] refusal, attempt in
+            guard let self else { return }
             var refusal = refusal
-            refusal.whileRevealed = tab.map { NativePopupSuppression.isRevealed($0.webView) } ?? false
-            self?.record(.localNavigationRefused(refusal))
+            if let tab {
+                refusal.whileRevealed = self.isShownToPerson(tab.webView)
+                let inWindow = refusal.whileRevealed || self.isWindowShownToPerson(self)
+                refusal.waitsOnPerson = self.askAboutLocalNavigation(attempt, in: tab, inSessionWindow: inWindow)
+                refusal.askedInSessionWindow = refusal.waitsOnPerson && inWindow
+            }
+            self.record(.localNavigationRefused(refusal))
         }
+        tab.allowsLocalHost = { [weak self] host in self?.allowsLocalHost(host) ?? false }
         if localNetwork != .product { tab.localNetwork = localNetwork }
-        // A commit may take the tab live on demand, or back to hidden (ofs-57v.15).
-        tab.onDocumentCommit = { [weak self] tab in self?.mainFrameCommitted(in: tab) }
+        // A commit may take the tab live on demand, or back to hidden (ofs-57v.15), and withdraws a question about a local
+        // navigation its earlier page asked (ofs-e3o).
+        tab.onDocumentCommit = { [weak self] tab in
+            self?.mainFrameCommitted(in: tab)
+            self?.localQuestionsPageCommitted(in: tab)
+        }
         // The request log notes the requests sent while a fill lock blocks the page (the requests tool, ofs-xqd.3).
         tab.settle.requests.fillLockHeld = { [weak self, weak tab] in
             guard let self, let tab else { return false }
@@ -282,6 +309,7 @@ final class WebKitSession: TabLifecycleHandling {
     func closeTab(_ id: TabID, because reason: DialogDismissal = .tabClosed) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs.remove(at: index).close(because: reason)
+        localQuestionsTabClosed(id)
         noteCookieActivity()  // the page could set cookies until now
         // No page is left to change them: stop observing, and flush once more for a change still on its way (an unload
         // flushes at once instead: `WebKitEngine.unload`).
@@ -297,6 +325,7 @@ final class WebKitSession: TabLifecycleHandling {
     func releaseTab(_ id: TabID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs.remove(at: index).close(because: .sessionUnloaded)
+        localQuestionsTabClosed(id)
         noteCookieActivity()
         if tabs.isEmpty { cookieChanges?.stopObserving(flushingLast: true) }
         noteHostingState()

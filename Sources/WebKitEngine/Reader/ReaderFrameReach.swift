@@ -11,15 +11,16 @@ import WebKit
 /// `WKJSHandle.windowProxyFrame`, which gives the frame's `WKFrameInfo` for script calls, cross-origin frames included. Two
 /// private calls do the rest:
 ///
-/// - `frames.additional-frames` (`_WKTextExtractionConfiguration.additionalFrames`): WebKit's extraction includes a
+/// - `frames.additional-frames` (the extraction configuration's additional frames, declared in the SPI header): WebKit's extraction includes a
 ///   cross-origin frame's elements, with node ids, only when the frame is passed in. Without it a snapshot read leaves
 ///   cross-origin frames out and says so (`ReaderBridge.crossOriginFramesLeftOut`); a text or markdown read still reads
 ///   them by script.
-/// - `frames.convert-rect` (`-[WKWebView _convertRect:fromFrame:toMainFrameCoordinates:]`, 0 px error in spike 9): places
-///   a frame in the main frame's viewport, which a click, hover or element screenshot inside a frame needs. Without it
-///   those fail with a capability error before anything is sent (`requiredOffset`): "cross-origin frame not reachable" for
-///   a frame of another origin, or below one, and "frame not reachable" for a same-origin one. Input by WebKit's node id
-///   (a paste-style fill, a select, a key press at the element) needs no place and still works.
+/// - `frames.convert-rect` (the web view's frame-to-main-frame rect conversion, declared in the SPI header; 0 px error
+///   in spike 9): places a frame in the main frame's viewport, which a click, hover or element screenshot inside a
+///   frame needs. Without it those fail with a capability error before anything is sent (`requiredOffset`):
+///   "cross-origin frame not reachable" for a frame of another origin, or below one, and "frame not reachable" for a
+///   same-origin one. Input by WebKit's node id (a paste-style fill, a select, a key press at the element) needs no
+///   place and still works.
 ///
 /// No route does better without the mapping: the NSEvent and script routes take the point route's checked point too, so
 /// the error is the action's answer, never a reason to try another route.

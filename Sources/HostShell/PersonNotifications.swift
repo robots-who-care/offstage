@@ -15,6 +15,9 @@ public struct PersonWait: Sendable, Equatable {
         case passkeySignIn = "passkey_sign_in"
         /// Any other question a call waits on the person for.
         case approval
+        /// A page in an agent session tried to open an address on the person's local network, and the fence refused it until
+        /// the person answers (ofs-e3o).
+        case localNavigation = "local_navigation"
         /// A call waits for the person to take the page over and hand it back (request_human).
         case handoff
         /// A call waits for the person to approve Offstage in the password manager (1Password's approval panel: sign_in,
@@ -42,14 +45,21 @@ public struct PersonWait: Sendable, Equatable {
         /// (`topSite`, a passkey's from a cross-origin frame) names that top-level site too, as the menu's second line does
         /// ("Sign in to bank.example inside news.example with the agent's passkey?"). Never a username, password, code,
         /// page text, path or query: the wait carries none. Without what it names, the body is `reason`.
-        public func body(itemTitle: String?, site: String?, topSite: String? = nil) -> String {
-            body(itemTitle: itemTitle, site: site, topSite: topSite, strings: NotificationStrings())
+        public func body(itemTitle: String?, site: String?, topSite: String? = nil, destinationHost: String? = nil) -> String {
+            body(itemTitle: itemTitle, site: site, topSite: topSite, destinationHost: destinationHost, strings: NotificationStrings())
         }
 
-        /// `body` in the tables `strings` reads. Each sentence, framed or not, is one string of its own.
-        func body(itemTitle: String?, site: String?, topSite: String?, strings: NotificationStrings) -> String {
+        /// `body` in the tables `strings` reads. Each sentence, framed or not, is one string of its own. A page's refused
+        /// navigation to a local address (ofs-e3o) names the page's site and the local host (`destinationHost`).
+        func body(itemTitle: String?, site: String?, topSite: String?, destinationHost: String? = nil, strings: NotificationStrings) -> String {
             let title = itemTitle.flatMap { PersonNotification.oneLine($0, limit: PersonNotification.maximumItemTitleLength) }
             let site = site.flatMap { PersonNotification.oneLine($0, limit: PersonNotification.maximumSiteLength) }
+            if self == .localNavigation {
+                guard let host = destinationHost.flatMap({ PersonNotification.oneLine($0, limit: PersonNotification.maximumSiteLength) }) else {
+                    return reason(strings)
+                }
+                return strings.openLocalAddress(site: site, host: host)
+            }
             var top: String?
             if let topSite {
                 // A framed question never reads as if the site asked on its own page: nothing visible left names nothing.
@@ -72,7 +82,7 @@ public struct PersonWait: Sendable, Equatable {
             switch self {
             case .loginApproval: [.allowForSession, .deny]
             case .passkeyCreation: [.allowOnce, .deny]
-            case .passkeySignIn: [.allowOnce, .allowForSession, .deny]
+            case .passkeySignIn, .localNavigation: [.allowOnce, .allowForSession, .deny]
             case .approval, .handoff, .passwordManagerApproval, .loginOffer: []
             }
         }
@@ -109,6 +119,9 @@ public struct PersonWait: Sendable, Equatable {
     /// question says where the request comes from in its second line, which a notification has no room for, so the
     /// person answers there.
     public var topSite: String?
+    /// For a page's refused navigation to a local address (ofs-e3o), the local host it asked to open, which the body names
+    /// with `site`, the page's site; nil otherwise.
+    public var destinationHost: String?
     /// The question's id in the menu (`SessionApprovalRow.id`), which an answer chosen on the notification answers and
     /// whose Allow item a click highlights; nil for a handoff.
     public var approvalID: Int?
@@ -118,7 +131,8 @@ public struct PersonWait: Sendable, Equatable {
 
     public init(id: String, claudeSessionID: String, sessionTitle: String, kind: Kind, isSessionRevealed: Bool = false,
                 itemTitle: String? = nil, site: String? = nil, topSite: String? = nil, approvalID: Int? = nil,
-                loginOffer: SessionLoginOfferRow? = nil) {
+                loginOffer: SessionLoginOfferRow? = nil, destinationHost: String? = nil) {
+        self.destinationHost = destinationHost
         self.loginOffer = loginOffer
         self.id = id
         self.claudeSessionID = claudeSessionID
@@ -146,7 +160,7 @@ public struct PersonWait: Sendable, Equatable {
     public var notification: PersonNotification {
         if kind == .loginOffer, let loginOffer { return Self.loginOfferNotification(id: id, offer: loginOffer) }
         return PersonNotification(id: id, title: PersonNotification.title(sessionTitle),
-                           body: kind.body(itemTitle: itemTitle, site: site, topSite: topSite),
+                           body: kind.body(itemTitle: itemTitle, site: site, topSite: topSite, destinationHost: destinationHost),
                            claudeSessionID: claudeSessionID, categoryIdentifier: kind.categoryIdentifier(framed: isFramed))
     }
 }
@@ -924,6 +938,7 @@ struct NotificationStrings {
         case .passkeyCreation: string("notification.reason.passkeyCreation", "Notification body when it cannot name the site, and the body shown when previews are hidden: a web page asks to create a passkey.")
         case .passkeySignIn: string("notification.reason.passkeySignIn", "Notification body when it cannot name the site, and the body shown when previews are hidden: a web page asks to sign in with a passkey.")
         case .approval: string("notification.reason.approval", "Notification body of any other question an AI agent's call waits on, and the body shown when previews are hidden.")
+        case .localNavigation: string("notification.reason.localNavigation", "Notification body when it cannot name the address, and the body shown when previews are hidden: a web page tried to open an address on the person's own network (a router, a printer).")
         case .handoff: string("notification.reason.handoff", "Notification body: the AI agent waits for the person to take over its web page.")
         case .passwordManagerApproval: string("notification.reason.passwordManagerApproval", "Notification body: the AI agent waits for the person to approve Offstage in the password manager (1Password).")
         case .loginOffer: string("notification.reason.loginOffer", "Body shown when previews are hidden for the offer of a moved project folder's saved logins.")
@@ -949,6 +964,15 @@ struct NotificationStrings {
             return format("notification.body.passkeySignIn", "Notification body: sign in to a website with the AI agent's passkey. %@ is the website's host name.", site)
         }
         return format("notification.body.passkeySignIn.framed", "Notification body: sign in with the AI agent's passkey to a website shown in a frame inside another website. %1$@ is the framed website's host name, %2$@ the outer website's.", site, top)
+    }
+
+    /// A page's refused navigation to a local address (ofs-e3o): the page's site and the local host; a page with no site to
+    /// name has its own sentence.
+    func openLocalAddress(site: String?, host: String) -> String {
+        guard let site else {
+            return format("notification.body.localNavigation.unnamed", "Notification body, when the website cannot be named: a page in the AI agent's browser tried to open an address on the person's own network. %@ is the local address's host name or IP address.", host)
+        }
+        return format("notification.body.localNavigation", "Notification body: a website in the AI agent's browser tried to open an address on the person's own network (a router, a printer). %1$@ is the website (for example example.com), %2$@ the local address's host name or IP address (for example 192.168.1.1).", site, host)
     }
 
     var fallbackTitle: String { string("notification.fallbackTitle", "Notification title when nothing readable is left of the session's name. \"Offstage\" is the app's name.") }

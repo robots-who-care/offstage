@@ -40,7 +40,8 @@ enum NotificationWiring {
             waits.append(PersonWait(id: approvalID(approval), claudeSessionID: session.claudeSessionID, sessionTitle: title(session),
                                     kind: kind(of: approval.request), isSessionRevealed: isRevealed(session.claudeSessionID),
                                     itemTitle: approval.request.itemTitle, site: approval.request.site,
-                                    topSite: approval.request.topSite, approvalID: approval.id))
+                                    topSite: approval.request.topSite, approvalID: approval.id,
+                                    destinationHost: approval.request.destinationHost))
         }
         for session in sessions where !session.isDetached && session.callsWaitingForHandoff > 0 && !isTakenOver(session.claudeSessionID) {
             waits.append(PersonWait(id: handoffID(session.claudeSessionID), claudeSessionID: session.claudeSessionID,
@@ -56,12 +57,14 @@ enum NotificationWiring {
         return waits
     }
 
-    /// What a question waits for, from its subject's kind (`LoginApproval.subject`, `PasskeyPersonApproval.subject`).
+    /// What a question waits for, from its subject's kind (`LoginApproval.subject`, `PasskeyPersonApproval.subject`,
+    /// `LocalNavigationPersonApproval.subject`).
     static func kind(of request: ApprovalRequest) -> PersonWait.Kind {
         switch request.kind {
         case "login": .loginApproval
         case "passkey-create": .passkeyCreation
         case "passkey-sign-in": .passkeySignIn
+        case LocalNavigationPersonApproval.kind: .localNavigation
         default: .approval
         }
     }

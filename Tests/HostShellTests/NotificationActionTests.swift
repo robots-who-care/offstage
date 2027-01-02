@@ -43,6 +43,22 @@ private final class ShellStandIn {
 @Suite("Approval notifications name what they approve and offer its answers (ofs-ab4)")
 @MainActor
 struct ApprovalNotificationContentTests {
+    @Test("a page's refused navigation to a local address (ofs-e3o) names the page's site and the local host, on one clean line, and offers all three answers")
+    func localNavigationBody() {
+        func wait(site: String?, host: String?) -> PersonWait {
+            PersonWait(id: "offstage.approval.9", claudeSessionID: "claude-a", sessionTitle: "Wi-Fi check", kind: .localNavigation,
+                       site: site, approvalID: 9, destinationHost: host)
+        }
+        #expect(wait(site: "example.com", host: "192.168.1.1").notification.body == "Let example.com open 192.168.1.1 on your local network?")
+        #expect(wait(site: nil, host: "router").notification.body == "Let a page open router on your local network?")
+        #expect(wait(site: "example.com", host: nil).notification.body == PersonWait.Kind.localNavigation.reason)
+        #expect(PersonWait.Kind.localNavigation.reason == "Waiting for your approval to open an address on your local network")
+        let messy = wait(site: "example\n.com", host: "nas\u{202E}.local").notification.body
+        #expect(!messy.contains("\n") && !messy.contains("\u{202E}"), "\(messy)")
+        #expect(wait(site: "example.com", host: "nas.local").answers == [.allowOnce, .allowForSession, .deny])
+        #expect(wait(site: "example.com", host: "nas.local").notification.categoryIdentifier == "offstage.wait.local_navigation")
+    }
+
     @Test("a first fill names the login's title and the site's host; a passkey names the site")
     func bodiesNameWhatIsApproved() {
         #expect(question(1).notification.body == "Use \u{201C}Router\u{201D} on site.example?")
@@ -109,7 +125,8 @@ struct ApprovalNotificationContentTests {
         #expect(Set(categories.keys) == ["offstage.wait.login_approval", "offstage.wait.passkey_creation", "offstage.wait.passkey_sign_in",
                                          "offstage.wait.approval", "offstage.wait.login_approval.framed",
                                          "offstage.wait.passkey_creation.framed", "offstage.wait.passkey_sign_in.framed",
-                                         "offstage.wait.login_offer", "offstage.wait.password_manager_approval"])
+                                         "offstage.wait.login_offer", "offstage.wait.password_manager_approval",
+                                         "offstage.wait.local_navigation", "offstage.wait.local_navigation.framed"])
         #expect(PersonNotificationCategory.all.count == categories.count, "a category is registered twice")
         for framed in categories.values where framed.identifier.hasSuffix(".framed") {
             #expect(framed.actions.map(\.title) == ["Show in Menu"], "\(framed.identifier) offers an answer")
@@ -120,6 +137,8 @@ struct ApprovalNotificationContentTests {
         #expect(login.actions.map(\.identifier) == ["offstage.answer.allow_for_session", "offstage.answer.deny", "offstage.show-in-menu"])
         #expect(categories["offstage.wait.passkey_creation"]?.actions.map(\.title) == ["Allow Once", "Deny", "Show in Menu"])
         #expect(categories["offstage.wait.passkey_sign_in"]?.actions.map(\.title) == ["Allow Once", "Allow for This Session", "Deny", "Show in Menu"])
+        #expect(categories["offstage.wait.local_navigation"]?.actions.map(\.title) == ["Allow Once", "Allow for This Session", "Deny", "Show in Menu"],
+                "ofs-e3o")
         #expect(categories["offstage.wait.approval"]?.actions.map(\.title) == ["Show in Menu"], "a question it cannot name offers no answer")
         #expect(categories["offstage.wait.password_manager_approval"]?.actions.map(\.title) == ["Show in Menu"],
                 "the person answers in the password manager (ofs-ml8.30)")

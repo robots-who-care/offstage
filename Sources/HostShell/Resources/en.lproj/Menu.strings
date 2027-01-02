@@ -113,6 +113,12 @@
 "menu.card.questionTitle" = "%1$@: %2$@";
 /* Replaces a question's top line when it ended while the menu was open (answered elsewhere or timed out). */
 "menu.card.questionEnded" = "This question ended";
+/* A question: a website in the AI agent's browser tried to open an address on the person's own network (a router, a printer), and Offstage stopped it. %1$@ is the website (for example example.com), %2$@ the local address's host name or IP address (for example 192.168.1.1). */
+"menu.localNavigation.prompt" = "Let %1$@ open %2$@ on your local network?";
+/* A question, when the website cannot be named: a page in the AI agent's browser tried to open an address on the person's own network. %@ is the local address's host name or IP address. */
+"menu.localNavigation.promptUnnamed" = "Let a page open %@ on your local network?";
+/* The line beneath the question about a website opening an address on the person's own network: what Offstage did and when to allow it. */
+"menu.localNavigation.detail" = "Offstage stopped a page from opening a device on your local network, such as a router or printer. Allow it only if you expect this site to.";
 /* Replaces the top line of a request to take over a web page when it ended while the menu was open. */
 "menu.card.handoffEnded" = "This handoff ended";
 /* The AI agent's own words for why it needs the person. %@ is what the agent wrote, in its language. */

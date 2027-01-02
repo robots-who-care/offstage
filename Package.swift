@@ -239,9 +239,11 @@ let package = Package(
             name: "MCPTools",
             dependencies: ["OffstageEngine", "Credentials", .product(name: "MCP", package: "swift-sdk")]
         ),
+        /// The history store (ofs-5mq.6): history.sqlite over the system SQLite (the SDK's SQLite3 module, no package).
         .target(
             name: "History",
-            dependencies: ["OffstageEngine"]
+            dependencies: ["OffstageEngine"],
+            linkerSettings: [.linkedLibrary("sqlite3")]
         ),
 
         // MARK: MCP plumbing between the helper and the app
@@ -298,6 +300,11 @@ let package = Package(
         .testTarget(
             name: "EngineSeamTests",
             dependencies: ["OffstageEngine", "MCPTools", "History"]
+        ),
+        // MCPTools for the redaction every reply goes through, which the app gives the history store.
+        .testTarget(
+            name: "HistoryTests",
+            dependencies: ["History", "OffstageEngine", "MCPTools"]
         ),
         .testTarget(
             name: "ToolSpillTests",

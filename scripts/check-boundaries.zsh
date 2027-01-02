@@ -152,8 +152,9 @@ hits=$(rg -n '^\s*(@_exported\s+)?(@testable\s+)?import\s+FixtureCredentials\b' 
   --glob '!Tests/WebKitEngineTests/SecretRedactionTests.swift' --glob '!Tests/WebKitEngineTests/FillLockReadTests.swift' \
   --glob '!Tests/WebKitEngineTests/SignInTests.swift' --glob '!Tests/WebKitEngineTests/TotpFillTests.swift' \
   --glob '!Tests/WebKitEngineTests/ReadOnlyTests.swift' --glob '!Tests/WebKitEngineTests/FillLockToolsTests.swift' \
-  --glob '!Tests/WebKitEngineTests/TotpSplitTests.swift')
-[[ -n $hits ]] && report_violation "FixtureCredentials imported outside the app, its own tests and the engine's secret fill, redaction, fill-lock, sign-in, one-time-code and read-only tests" "$hits"
+  --glob '!Tests/WebKitEngineTests/TotpSplitTests.swift' --glob '!Tests/WebKitEngineTests/LiveOnDemandTests.swift' \
+  --glob '!Tests/WebKitEngineTests/CrossOriginFrameTests.swift')
+[[ -n $hits ]] && report_violation "FixtureCredentials imported outside the app, its own tests and the engine's secret fill, redaction, fill-lock, sign-in, one-time-code, read-only, live-on-demand sign-in and cross-origin sign-in tests" "$hits"
 hits=$(awk 'FNR == 1 { previous = "" } /^[[:space:]]*(@_exported[[:space:]]+)?import[[:space:]]+FixtureCredentials([^[:alnum:]_]|$)/ && previous !~ /^#if DevFixtureProvider$/ { print FILENAME ":" FNR ": " $0 } { previous = $0 }' Sources/Offstage/*.swift)
 [[ -n $hits ]] && report_violation "the app imports FixtureCredentials outside a line-above #if DevFixtureProvider" "$hits"
 hits=$(rg -n '^\s*import\s+(OnePassword\w*|COnePasswordBridge)\b' Sources/FixtureCredentials)

@@ -121,6 +121,16 @@ public struct SessionApprovalRow: Sendable, Equatable {
         self.deadline = deadline
     }
 
+    /// A question about a page's navigation to a local address that the local network fence refused (ofs-e3o), in the
+    /// menu's words and the person's language: "Let example.com open 192.168.1.1 on your local network?", naming the page's
+    /// site (nil when it has none) and the local host, never the address's path or query.
+    public static func localNavigation(id: Int, site: String?, host: String, choices: [Choice] = [.allowOnce, .allowForSession, .deny],
+                                       deadline: Date? = nil, localizer: Localizer = .standard) -> SessionApprovalRow {
+        let strings = MenuStrings(localizer)
+        let prompt = site.map { strings.localNavigationPrompt(site: $0, host: host) } ?? strings.localNavigationPromptUnnamed(host: host)
+        return SessionApprovalRow(id: id, prompt: prompt, detail: strings.localNavigationDetail, choices: choices, deadline: deadline)
+    }
+
     /// The line beneath the question with the frame's line after it, as one string (`status --json` reports it so).
     public var fullDetail: String? {
         let parts = [detail, frameLine].compactMap { $0 }.filter { !$0.isEmpty }

@@ -189,6 +189,19 @@ struct MenuStrings {
         format("menu.handoff.show.accessibility", "VoiceOver label of Show Session on a request to take over a web page. %@ is the session's name.", session)
     }
 
+    // MARK: A page's refused navigation to a local address (ofs-e3o)
+
+    /// The question: "Let example.com open 192.168.1.1 on your local network?"
+    func localNavigationPrompt(site: String, host: String) -> String {
+        format("menu.localNavigation.prompt", "A question: a website in the AI agent's browser tried to open an address on the person's own network (a router, a printer), and Offstage stopped it. %1$@ is the website (for example example.com), %2$@ the local address's host name or IP address (for example 192.168.1.1).", site, host)
+    }
+    /// The question when the page has no site to name (an empty page opened by another).
+    func localNavigationPromptUnnamed(host: String) -> String {
+        format("menu.localNavigation.promptUnnamed", "A question, when the website cannot be named: a page in the AI agent's browser tried to open an address on the person's own network. %@ is the local address's host name or IP address.", host)
+    }
+    /// The line beneath the question.
+    var localNavigationDetail: String { string("menu.localNavigation.detail", "The line beneath the question about a website opening an address on the person's own network: what Offstage did and when to allow it.") }
+
     // MARK: The answers
 
     func title(_ choice: SessionApprovalRow.Choice) -> String {

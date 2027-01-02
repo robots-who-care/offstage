@@ -23,6 +23,12 @@ import WebKit
 /// 5. `release` in each frame once the read is merged. The script holds each read's candidates weakly, so a read
 ///    that is never released pins no element, but it stays in the script's list until four newer reads push it out.
 ///
+/// The handles themselves do pin their elements while Offstage holds them. The bridge keeps each frame's latest complete
+/// tags (`CandidateTags`) for its next read, which reuses them when the frame's candidate list has not changed (`tags`),
+/// and frees them, in slices (`releaseInSlices`), when a read makes new ones, the frame is gone or holds another document,
+/// the main frame commits, the hosting switch replaces the web view, or the tab closes. So a candidate removed from the
+/// page stays alive until the tab's next read.
+///
 /// The world decides what the join can reach: candidates in closed shadow roots only when the world was created
 /// with `allowAccessingClosedShadowRoots`, as the agent world is (`WebViewFactory.agentWorld`). Without it a uid node
 /// in a closed root is neither a candidate nor reachable by its selector path, so it stays unjoined.
@@ -40,33 +46,69 @@ struct ReaderJoin {
     let webView: WKWebView
     /// The reader script's world. It must allow JS handle creation, and should allow reading closed shadow roots.
     var world: WKContentWorld = WebViewFactory.agentWorld
+    /// Tests only (`ReaderBridge.timelineHook`): told each script call of the tagging and the release.
+    var timeline: ReaderTimeline?
+
+    /// One frame's tagged candidates (`tags`): the client attributes, and the token of the read the script made their
+    /// candidate list under, which the frame's next read names to reuse them.
+    struct CandidateTags {
+        let frameKey: String
+        let token: String
+        var attributes: [ExtractionClientAttribute]
+        /// Every candidate has its handle, so a later read may reuse them.
+        let isComplete: Bool
+        /// The previous read's handles, reused: this read made none.
+        let isReused: Bool
+    }
 
     /// Asks the script in `frame` (nil: main) for its candidates under `token`, and returns one client attribute
     /// per candidate, tagged `<frameKey>|<index>`. `frameKey` must not contain "|".
-    ///
-    /// The handles come `handleSlice` at a time, one script call each, pinned to `documentId` when given, with the whole
-    /// `timeout` for them all: each call gets what is left of it, and once none is left the tagging fails as one call
-    /// that timed out would (`EngineError.timedOut`, "reader script") without making another. WebKit makes a reply's
-    /// handles on the main thread, which every session's calls wait for. A single reply of the 3,900 candidates of a page
-    /// the size of Wikipedia's article held it for 11 to 22 ms; slices of 200 hold it for about 1 ms each, and the tagging
-    /// takes about 10 ms longer in all (ofs-7xb).
     func tagCandidates(frame: WKFrameInfo? = nil, frameKey: String, token: String, documentId: String? = nil,
                        timeout: Duration = .seconds(10)) async throws(EngineError) -> [ExtractionClientAttribute] {
+        try await tags(frame: frame, frameKey: frameKey, token: token, documentId: documentId, timeout: timeout).attributes
+    }
+
+    /// `tagCandidates`, reusing `previous` (the same frame's tags from an earlier read) when the script finds its candidate
+    /// list unchanged since that read: the same elements in the same order, and no other read's list made in between
+    /// (`offstageReader.enumerate`'s `previous`). Handle `i` then still names candidate `i`, so the same attributes tag this
+    /// read, and the script makes no handle (ofs-7xb).
+    ///
+    /// Otherwise the handles come `handleSlice` at a time, one script call each, pinned to `documentId` when given, with
+    /// the whole `timeout` for them all: each call gets what is left of it, and once none is left the tagging fails as one
+    /// call that timed out would (`EngineError.timedOut`, "reader script") without making another. WebKit makes a reply's
+    /// handles on the main thread, which every session's calls wait for. A single reply of the 3,900 candidates of a page
+    /// the size of Wikipedia's article held it for 11 to 22 ms; slices of 200 hold it for about 1 ms each, and the tagging
+    /// takes about 10 ms longer in all. A reused list takes one call of about 1 ms.
+    func tags(frame: WKFrameInfo? = nil, frameKey: String, token: String, documentId: String? = nil, reusing previous: CandidateTags? = nil,
+              timeout: Duration = .seconds(10)) async throws(EngineError) -> CandidateTags {
         let deadline = ContinuousClock.now + timeout
         func left() throws(EngineError) -> Duration {
             let remaining = ContinuousClock.now.duration(to: deadline)
             guard remaining > .zero else { throw .timedOut(operation: "reader script") }
             return remaining
         }
-        let reply = try await ReaderScript.call("offstageReader.enumerate(token, slice)", arguments: ["token": token, "slice": Self.handleSlice],
+        let reusable = previous.flatMap { $0.frameKey == frameKey && $0.isComplete ? $0 : nil }
+        var began = ContinuousClock.now
+        let reply = try await ReaderScript.call("offstageReader.enumerate(token, slice, previous)",
+                                                arguments: ["token": token, "slice": Self.handleSlice, "previous": reusable?.token ?? ""],
                                                 in: webView, frame: frame, world: world, documentId: documentId, timeout: left())
+        timeline?("enumerate", began, .now)
         guard let first = reply as? [String: Any], let count = first["count"] as? Int, var values = first["handles"] as? [Any] else {
             throw .scriptFailed("the reader script's candidates were not a list")
         }
+        if first["same"] as? Bool == true {
+            if let reusable, reusable.attributes.count == count {
+                return CandidateTags(frameKey: frameKey, token: token, attributes: reusable.attributes, isComplete: true, isReused: true)
+            }
+            // Cannot happen (the script says the same only to the token it was given): fetch them all instead.
+            values = []
+        }
         while values.count < count {
+            began = .now
             let slice = try await ReaderScript.call("offstageReader.handles(token, start, slice)",
                                                     arguments: ["token": token, "start": values.count, "slice": Self.handleSlice],
                                                     in: webView, frame: frame, world: world, documentId: documentId, timeout: left())
+            timeline?("handles", began, .now)
             guard let more = slice as? [Any], !more.isEmpty else { break }
             values += more
         }
@@ -76,10 +118,11 @@ struct ReaderJoin {
             guard let handle = value as? WKJSHandle else { continue }
             attributes.append(ExtractionClientAttribute(name: Self.attributeName, value: "\(frameKey)|\(index)", node: handle))
         }
-        return attributes
+        return CandidateTags(frameKey: frameKey, token: token, attributes: attributes, isComplete: attributes.count == count, isReused: false)
     }
 
-    /// How many candidate handles one script call of `tagCandidates` brings back.
+    /// How many candidate handles one script call of `tagCandidates` brings back, and how many `releaseInSlices` frees in
+    /// one main-actor turn.
     static let handleSlice = 200
 
     /// `tagCandidates(frame:frameKey:token:)` in an enumerated frame, with its key (`ReaderFrame.key`) as the frame key. Fails
@@ -89,11 +132,33 @@ struct ReaderJoin {
         try await tagCandidates(frame: frame.info, frameKey: frame.key, token: token, documentId: frame.key, timeout: timeout)
     }
 
+    /// `tags(frame:frameKey:token:documentId:reusing:timeout:)` in an enumerated frame, as `tagCandidates(in:token:timeout:)`.
+    func tags(in frame: ReaderFrame, token: String, reusing previous: CandidateTags?, timeout: Duration = .seconds(10)) async throws(EngineError) -> CandidateTags {
+        try await tags(frame: frame.info, frameKey: frame.key, token: token, documentId: frame.key, reusing: previous, timeout: timeout)
+    }
+
+    /// Takes `attributes` (leaving it empty) and drops their handles `handleSlice` at a time, one main-actor turn each, so
+    /// other sessions' calls run in between (ofs-7xb). WebKit frees a handle on the main thread: the 3,900 of a page the size
+    /// of Wikipedia's article held it for about 2 ms at once. A handle something else still holds is not freed by this.
+    static func releaseInSlices(_ attributes: inout [ExtractionClientAttribute]) {
+        guard !attributes.isEmpty else { return }
+        let held = HeldHandles()
+        swap(&held.attributes, &attributes)
+        Task { @MainActor in
+            while !held.attributes.isEmpty {
+                held.attributes.removeLast(min(handleSlice, held.attributes.count))
+                if !held.attributes.isEmpty { await Task.yield() }
+            }
+        }
+    }
+
     /// Forgets the candidates the script in `frame` (nil: main) keeps under `token`. Returns whether it had them.
     @discardableResult
     func release(frame: WKFrameInfo? = nil, token: String, timeout: Duration = .seconds(10)) async throws(EngineError) -> Bool {
-        try await ReaderScript.call("offstageReader.release(token)", arguments: ["token": token],
-                                    in: webView, frame: frame, world: world, timeout: timeout) as? Bool ?? false
+        let began = ContinuousClock.now
+        defer { timeline?("release", began, .now) }
+        return try await ReaderScript.call("offstageReader.release(token)", arguments: ["token": token],
+                                           in: webView, frame: frame, world: world, timeout: timeout) as? Bool ?? false
     }
 
     /// Every uid in the extraction JSON whose node carries the join's tag. Lone surrogates in page text are repaired first,
@@ -139,3 +204,13 @@ struct ReaderJoin {
         return paths
     }
 }
+
+/// Handles on their way out (`ReaderJoin.releaseInSlices`): the one owner of the array, so each slice it drops frees its
+/// handles then.
+@MainActor
+private final class HeldHandles {
+    var attributes: [ExtractionClientAttribute] = []
+}
+
+/// A test's record of a read's steps: the step's name and the instants it began and ended (`ReaderBridge.timelineHook`).
+typealias ReaderTimeline = @MainActor (String, ContinuousClock.Instant, ContinuousClock.Instant) -> Void

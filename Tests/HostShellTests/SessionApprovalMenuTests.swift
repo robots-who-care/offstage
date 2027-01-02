@@ -34,6 +34,24 @@ struct SessionApprovalMenuTests {
         #expect(SessionMenuRow(facts()).approvals == [Self.question])
     }
 
+    @Test("a page's refused navigation to a local address (ofs-e3o) is worded from the table: the page's site and the local host, or a page with no site")
+    func localNavigationQuestion() throws {
+        let english = try #require(Localizer.standard.fixed(language: "en"))
+        let row = SessionApprovalRow.localNavigation(id: 3, site: "example.com", host: "192.168.1.1", deadline: Date(timeIntervalSince1970: 60),
+                                                     localizer: english)
+        #expect(row.prompt == "Let example.com open 192.168.1.1 on your local network?")
+        #expect(row.detail == "Offstage stopped a page from opening a device on your local network, such as a router or printer. Allow it "
+            + "only if you expect this site to.")
+        #expect(row.choices == [.allowOnce, .allowForSession, .deny] && row.id == 3 && row.deadline == Date(timeIntervalSince1970: 60))
+        #expect(row.frameLine == nil && row.address == nil)
+        #expect(SessionApprovalRow.localNavigation(id: 4, site: nil, host: "router", localizer: english).prompt
+            == "Let a page open router on your local network?")
+        // In a menu it is a question like any other: the card's text and its three answers.
+        let items = SessionMenuItems.approvalItems(for: row, answer: { _, _ in })
+        #expect(items.filter { $0.tag == SessionMenuItems.approvalItemTag }.map(\.title) == ["Allow Once", "Allow for This Session", "Deny"])
+        #expect(items.first { $0.tag == SessionMenuItems.questionTextTag }?.title.replacingOccurrences(of: "\n", with: " ") == row.prompt)
+    }
+
     @Test("the answers' wording and tooltips")
     func wording() {
         #expect(SessionApprovalRow.Choice.allCases.map(\.title) == ["Allow Once", "Allow for This Session", "Deny"])

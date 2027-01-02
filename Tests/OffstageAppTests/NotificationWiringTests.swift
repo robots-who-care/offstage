@@ -2,6 +2,7 @@ import Credentials
 import Foundation
 import HostShell
 import MCPHost
+import OffstageEngine
 @testable import MCPTools
 import RelayWire
 import Testing
@@ -120,6 +121,29 @@ struct NotificationWiringTests {
         #expect(PersonWait.Kind.passkeySignIn.answers == signIn.choices.map(ApprovalWiring.menuChoice))
         #expect(PersonWait.Kind.loginApproval.answers == LoginApproval.choices.map(ApprovalWiring.menuChoice))
         #expect(NotificationWiring.kind(of: create) == .passkeyCreation && NotificationWiring.kind(of: signIn) == .passkeySignIn)
+    }
+
+    @Test("a page's refused navigation to a local address (ofs-e3o): its own kind, its notification names the site and the host, and its menu row is worded by the shell")
+    func localNavigationQuestion() throws {
+        let approval = LocalNavigationPersonApproval(approver: PersonApprovals(), session: { "aaaaaa-1" }, isPaused: { false })
+        let request = approval.request(for: LocalNavigationQuestion(tab: TabID("t1"), pageHost: "www.console.example.com", host: "192.168.1.1"),
+                                       session: "aaaaaa-1")
+        #expect(NotificationWiring.kind(of: request) == .localNavigation)
+        #expect(PersonWait.Kind.localNavigation.answers == request.choices.map(ApprovalWiring.menuChoice))
+        let pending = PendingApproval(id: 11, request: request, askedAt: Date(timeIntervalSince1970: 0), deadline: Date(timeIntervalSince1970: 120))
+        let waits = NotificationWiring.waits(sessions: [summary("aaaaaa-1", name: "Router")], pending: [pending], title: rowTitle,
+                                             isRevealed: { _ in false })
+        let wait = try #require(waits.first)
+        #expect(wait.kind == .localNavigation && wait.site == "example.com" && wait.destinationHost == "192.168.1.1")
+        #expect(wait.notification.body == "Let example.com open 192.168.1.1 on your local network?")
+        #expect(wait.notification.categoryIdentifier == "offstage.wait.local_navigation")
+        // In the person's session window the question is there, in its sidebar: no notification is posted for it.
+        #expect(NotificationWiring.waits(sessions: [summary("aaaaaa-1")], pending: [pending], title: rowTitle, isRevealed: { _ in true })
+            .first?.isSessionRevealed == true)
+        let row = ApprovalWiring.row(pending)
+        #expect(row.prompt == SessionApprovalRow.localNavigation(id: 11, site: "example.com", host: "192.168.1.1").prompt)
+        #expect(row.choices == [.allowOnce, .allowForSession, .deny] && row.deadline == Date(timeIntervalSince1970: 120) && row.id == 11)
+        #expect(ApprovalWiring.devStatus(pending).prompt == "Let example.com open 192.168.1.1 on your local network?")
     }
 
     @Test("a passkey question from a frame embedded in another site names the top site and offers Show in Menu only; a same-origin one offers the menu's answers")

@@ -338,7 +338,9 @@ final class DevGateProduct {
                  "phase": { if case .ended(let result) = step.phase { result.rawValue } else { "waiting" } }()]
             case .localNavigationRefused(let refusal):
                 ["kind": "localNavigationRefused", "ways": refusal.kinds.map(\.rawValue), "count": refusal.count,
-                 "whileRevealed": refusal.whileRevealed]
+                 "whileRevealed": refusal.whileRevealed, "waitsOnPerson": refusal.waitsOnPerson]
+            case .localNavigationAnswered(let answer):
+                ["kind": "localNavigationAnswered", "outcome": String(describing: answer.outcome), "inSessionWindow": answer.inSessionWindow]
             case .writeRefused(let refusal):
                 ["kind": "writeRefused", "route": refusal.route.rawValue, "method": refusal.method ?? NSNull(),
                  "layer": refusal.layer.rawValue, "wentOut": refusal.wentOut, "count": refusal.count]

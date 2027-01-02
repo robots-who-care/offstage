@@ -272,8 +272,12 @@ final class NavigationTracker: ContentRuleListReportingDelegate {
     private let ownNavigations = NSHashTable<WKNavigation>.weakObjects()
     /// The main frame's address at its last commit: the top-level page the fence judges.
     private(set) var committedPageURL: URL?
-    /// Told of each refusal, with how the page asked and no address (ofs-4h1): the session queues it as a notice.
-    var onLocalNavigationRefused: (@MainActor (LocalNavigationRefusal) -> Void)?
+    /// Told of each refusal, with how the page asked (ofs-4h1): the session queues it as a notice, which names no address.
+    /// The attempt's address goes only to the person's question (ofs-e3o), which names its host.
+    var onLocalNavigationRefused: (@MainActor (LocalNavigationRefusal, LocalNavigationAttempt) -> Void)?
+    /// Whether the person allowed a local host for the rest of the session (Allow for This Session, ofs-e3o): the fence lets
+    /// a navigation to it through. Nil allows none.
+    var allowsLocalHost: (@MainActor (String) -> Bool)?
     /// The routes of the navigations the fence refused, oldest first, at most `refusedSchemeLimit`; never an address.
     private(set) var localNetworkRefusals: [LocalNetworkPolicy.Route] = []
     /// Loads the local network rule list blocked, as WebKit reported them (only while `hearsRuleListReports`).
@@ -288,11 +292,14 @@ final class NavigationTracker: ContentRuleListReportingDelegate {
     func refusesLocalNetwork(_ action: WKNavigationAction) -> Bool {
         let route = LocalNetworkPolicy.route(of: action)
         let isOwn = action.mainFrameNavigation.map { ownNavigations.contains($0) } ?? false
+        let sourcePage = LocalNetworkPolicy.sourcePage(of: action)
+        let allows = allowsLocalHost
         guard LocalNetworkPolicy.refuses(destination: action.request.url, route: route, navigationType: action.navigationType,
-                                         isOwn: isOwn, topPage: committedPageURL, sourcePage: LocalNetworkPolicy.sourcePage(of: action),
-                                         targets: localNetwork) else { return false }
+                                         isOwn: isOwn, topPage: committedPageURL, sourcePage: sourcePage, targets: localNetwork,
+                                         isAllowedHost: { allows?($0) ?? false }) else { return false }
         if localNetworkRefusals.count < Self.refusedSchemeLimit { localNetworkRefusals.append(route) }
-        onLocalNavigationRefused?(LocalNavigationRefusal(tab: tab, kinds: [LocalNetworkPolicy.kind(route: route, navigationType: action.navigationType)]))
+        onLocalNavigationRefused?(LocalNavigationRefusal(tab: tab, kinds: [LocalNetworkPolicy.kind(route: route, navigationType: action.navigationType)]),
+                                  LocalNavigationAttempt(destination: action.request.url, page: committedPageURL, sourcePage: sourcePage))
         return true
     }
 

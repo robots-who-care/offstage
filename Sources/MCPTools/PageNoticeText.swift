@@ -75,12 +75,14 @@ public enum PageNoticeText {
         return lines
     }
 
-    // MARK: Local network fence (ofs-4h1)
+    // MARK: Local network fence (ofs-4h1, ofs-e3o)
 
-    /// Said in Offstage's words alone: the address is the page's choice, so only its kind is named. Only a link or a form,
-    /// which the agent (or the person, in their window) may have clicked, gets the way to open it: a script, a frame or a
-    /// new window is the page acting (perhaps in a click's handler), and Offstage never suggests following the page to an
-    /// address only the page gave.
+    /// Said in Offstage's words alone: the address is the page's choice, so only its kind is named. When Offstage asked the
+    /// person whether to open it (ofs-e3o), the notice says the navigation waits on their answer and a later reply carries
+    /// it. Otherwise only a link or a form, which the agent (or the person, in their window) may have clicked, gets the way
+    /// to open it: a script, a frame or a new window is the page acting (perhaps in a click's handler), and Offstage never
+    /// suggests following the page to an address only the page gave. The question is in the session window while the
+    /// person has it open (`askedInSessionWindow`, whichever tab it shows), and in the menu bar menu otherwise.
     static func localNavigation(_ refusal: LocalNavigationRefusal, actingOn tab: TabID?) -> ReplyNotice {
         let place = refusal.tab == tab ? "on this tab" : "on tab \(refusal.tab)"
         let ways = refusal.kinds.map { kind -> String in
@@ -97,12 +99,57 @@ public enum PageNoticeText {
         let followable = refusal.kinds.contains { $0 == .link || $0 == .form }
         let navigate = V1Tool.navigate.rawValue
         guard refusal.whileRevealed else {
-            return ReplyNotice(line: "The " + tried + "a public page may not open local addresses on its own."
-                + (followable ? " If you mean to go there, use \(navigate) with that address." : ""))
+            let asked = refusal.askedInSessionWindow ? "the session window" : "Offstage's menu bar menu"
+            let next = refusal.waitsOnPerson ? " " + waitingOnPerson(where: asked)
+                : followable ? " If you mean to go there, use \(navigate) with that address." : ""
+            return ReplyNotice(line: "The " + tried + "a public page may not open local addresses on its own." + next)
         }
+        let next = refusal.waitsOnPerson ? " " + waitingOnPerson(where: "the session window")
+            : followable ? " If the person meant to go there, use \(navigate) with that address once they hand the page back." : ""
         return ReplyNotice(line: "While the person had this session's window open, the " + tried
-            + "a public page may not open local addresses, even at the person's own click."
-            + (followable ? " If the person meant to go there, use \(navigate) with that address once they hand the page back." : ""))
+            + "a public page may not open local addresses, even at the person's own click." + next)
+    }
+
+    /// The line a refusal that asked the person ends with, in place of the way to open it.
+    private static func waitingOnPerson(where place: String) -> String {
+        "Offstage asked the person in \(place) whether to open it: the navigation waits on their answer, your calls do not, "
+            + "and the reply after they answer says what they chose."
+    }
+
+    /// What became of the person's question (ofs-e3o). Offstage's sentence names no address; the local host, which the page
+    /// chose, goes in the page block.
+    static func localNavigationAnswer(_ answer: LocalNavigationAnswer, actingOn tab: TabID?) -> ReplyNotice {
+        let place = answer.tab == tab ? "on this tab" : "on tab \(answer.tab)"
+        let request = "the local-network address the page \(place) asked to open (its host is in the page block)"
+        let line: String
+        switch answer.outcome {
+        case .opened(let forSession):
+            line = "The person allowed \(request), and Offstage opened that host's root address in the tab as its own navigation "
+                + "(the path /, not the path and query the page gave); read the page to see where it went (macOS may first ask the "
+                + "person for Local Network access)."
+                + (forSession ? " They allowed that host for the rest of this session, so the page's own navigations to it now go "
+                    + "through without asking." : "")
+        case .denied:
+            line = "The person denied \(request); the navigation stays refused and the tab stays on its page. Do not open it "
+                + "yourself unless the person asks you to."
+        case .timedOut:
+            line = "Nobody answered Offstage's question about \(request) within \(minutes(PersonApprovals.defaultTimeLimit)), so the "
+                + "navigation stays refused and the tab stays on its page."
+        case .paused:
+            line = "The person paused every session, which ended Offstage's question about \(request); the navigation stays "
+                + "refused."
+        case .withdrawn(let reason, let forSession):
+            let why = switch reason {
+            case .leftPage: "the tab left the page that asked before the address could open"
+            case .tabClosed: "the tab closed"
+            case .secretFill: "a secret fill was still typing into the page that asked"
+            case .dialog: "a confirm or prompt was still holding the page that asked"
+            }
+            line = "Offstage withdrew its question about \(request): \(why), so nothing was opened."
+                + (forSession ? " The person had chosen Allow for This Session, so that host is allowed for the rest of this session "
+                    + "all the same: the page's own navigations to it now go through without asking." : "")
+        }
+        return ReplyNotice(line: line, pageText: "local-network host: \(limited(answer.host, to: 100))")
     }
 
     // MARK: Dialogs
@@ -158,6 +205,8 @@ public enum PageNoticeText {
             return download(report, actingOn: tab)
         case .localNavigationRefused(let refusal):
             return localNavigation(refusal, actingOn: tab)
+        case .localNavigationAnswered(let answer):
+            return localNavigationAnswer(answer, actingOn: tab)
         case .writeRefused(let refusal):
             return ReadOnlyText.notice(refusal, actingOn: tab)
         case .passkey(let step):

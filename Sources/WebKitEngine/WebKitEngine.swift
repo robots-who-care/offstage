@@ -44,6 +44,12 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// WebAuthn, which refuses an app without Apple's browser entitlement. The app sets it for every session.
     public var passkeys: (@MainActor (SessionID, SessionOptions.Storage) -> PasskeyAuthenticator?)?
 
+    /// Whom a new session asks about a public page's navigation to a local address that the local network fence refused
+    /// (ofs-e3o, `LocalNavigationQuestions.swift`), asked once per session as it is created, with the session's id (so the
+    /// question can find the session's owner). Nil, the default, or a nil answer asks nobody: the fence refuses as before.
+    /// The app sets it for every session.
+    public var localNavigationQuestions: (@MainActor (SessionID) -> (any LocalNavigationAsking)?)?
+
     /// The most bytes one download may be, for sessions created after it is set (`DownloadPolicy.maximumBytes`).
     var downloadByteLimit: Int64 = DownloadPolicy.maximumBytes
 
@@ -201,6 +207,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         if goesLiveOnDemand { sessions[id]?.liveOnDemand = stallingHosts }
         sessions[id]?.humanLeaseWait = humanLeaseWait
         sessions[id]?.localNetwork = localNetwork
+        sessions[id]?.localNavigationAsker = localNavigationQuestions?(id)
         return id
     }
 

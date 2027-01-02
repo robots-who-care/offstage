@@ -16,10 +16,16 @@ import RelayWire
 enum ApprovalWiring {
     /// The menu's row for a pending approval: its text, its frame line, and when its calls give up (the card's "answer
     /// by", and the order of the questions).
+    /// A question about a page's refused navigation to a local address (ofs-e3o) is worded by the shell, in the person's
+    /// language, from its site and host.
     static func row(_ pending: PendingApproval) -> SessionApprovalRow {
-        SessionApprovalRow(id: pending.id, prompt: pending.request.prompt, detail: pending.request.detail,
-                           choices: pending.request.choices.map(menuChoice), frameLine: pending.request.frameLine,
-                           deadline: pending.deadline, address: QuestionWiring.address(of: pending.request))
+        if let host = pending.request.destinationHost {
+            return SessionApprovalRow.localNavigation(id: pending.id, site: pending.request.site, host: host,
+                                                      choices: pending.request.choices.map(menuChoice), deadline: pending.deadline)
+        }
+        return SessionApprovalRow(id: pending.id, prompt: pending.request.prompt, detail: pending.request.detail,
+                                  choices: pending.request.choices.map(menuChoice), frameLine: pending.request.frameLine,
+                                  deadline: pending.deadline, address: QuestionWiring.address(of: pending.request))
     }
 
     /// Each session's rows, by Claude session id, oldest first.

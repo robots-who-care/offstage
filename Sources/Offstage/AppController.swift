@@ -1,5 +1,6 @@
 import AppKit
 import Credentials
+import History
 import HostShell
 import LaunchAgent
 import MCPHost
@@ -41,6 +42,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     private let approvals: PersonApprovals
     /// The session registry, which the reveal asks for a session's current tab.
     private let registry: SessionRegistry
+    /// The history store (ofs-5mq.6): opened at launch, closed at quit; nil in the report runs, which write no history.
+    private let history: HistoryStore?
     /// Ends detached sessions when their keep time runs out; made for the app's own launch only.
     private var sweeper: DetachedSessionSweeper?
     /// The person's reveal of a session from the status menu (ofs-ml8.3); nil without a shell.
@@ -148,6 +151,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         // The stored settings (ofs-ml8.19) are read lazily: nothing touches settings.json until a tool call, a detach,
         // the Settings window or the pause's first read (the icon's first refresh as the shell starts, ofs-ml8.13) needs it.
         let stateDirectory = shell?.stateDirectory ?? .standard()
+        history = options == .app ? HistoryWiring.store(stateFolder: stateDirectory.root) : nil
         // Each session saves its downloads in a folder of its own here (ofs-xqd.7).
         engine.downloadsRoot = stateDirectory.downloadsRoot
         let settings = shell?.settings ?? SettingsStore(stateDirectory: stateDirectory)
@@ -178,6 +182,12 @@ final class AppController: NSObject, NSApplicationDelegate {
             vault: passkeyVault, approvals: approvals, claudeSession: { registry.claudeSession(ofEngineSession: $0) },
             isPaused: { pause.pause.isPaused }, log: { HostLog.credentials.notice("\($0, privacy: .public)") })
         let passkeyStores = toolHost.stores
+        // A public page's navigation to a local address that the local network fence refused asks the person (ofs-e3o), through
+        // the same approvals: the menu's card and a notification, or the session window's sidebar while it is open.
+        engine.localNavigationQuestions = { session in
+            LocalNavigationPersonApproval(approver: approvals, session: { registry.claudeSession(ofEngineSession: session) },
+                                          isPaused: { pause.pause.isPaused })
+        }
         // Spill files older than 7 days go at launch, off the launch path, before the state folder's mode walk; a folder a
         // session or connection uses now stays even when empty. Only the app itself prunes: a report run (`--shell-report`)
         // knows none of a running app's sessions, so it deletes nothing.
@@ -307,6 +317,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         LaunchClock.mark("power-off followed")
         shell?.startWithoutStatusItem()
         LaunchClock.mark("shell started")
+        // After the state folder's root is private; the open and its migrations run on the store's queue.
+        history?.open()
         followRegistryWithIcon()
         refreshOnActivityChanges()
         LaunchClock.mark("activity followed")
@@ -858,6 +870,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         registry.recordSessionsAtQuit()
         // Every session window closes before the process ends (ofs-ml8.2): the live pages leave their windows in place.
         engine.closeSessionWindows()
+        history?.close(waitingAtMost: HistoryWiring.closeBudget)
         shell?.stop()
     }
 

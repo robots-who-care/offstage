@@ -63,6 +63,8 @@ struct ReaderReadStats: Equatable, Sendable, Codable {
     var frames = 0
     /// Subframes whose candidates could not be tagged or whose script call failed (their lines have uids only).
     var framesUnjoined = 0
+    /// Frames tagged with the handles of their previous read, their candidate list unchanged (`ReaderJoin.tags`).
+    var framesReusingTags = 0
 }
 
 /// Where a read's time went, in milliseconds.
@@ -166,7 +168,7 @@ struct ReaderHitTarget: Equatable, Sendable {
 ///
 /// **A read**, in order:
 /// 1. `ReaderFrames.enumerate`: every frame, each with its document id as frame key.
-/// 2. `ReaderJoin.tagCandidates` in each frame under one token: client attributes `ofsj = "<key>|<index>"`.
+/// 2. `ReaderJoin.tags` in each frame under one token, reusing the previous read's handles when the frame's candidates are unchanged: client attributes `ofsj = "<key>|<index>"`.
 /// 3. One extraction (JSON, interactive uids, rects; clipped content and transparent-content skipping off;
 ///    accessibility keys, tag names and URLs on), cross-origin frames through `additionalFrames`.
 /// 4. Parse (`ExtractionDocument`) and render lines (`ReaderRenderer`).
@@ -217,6 +219,11 @@ final class ReaderBridge {
     private var retired = RetiredRefs(window: ReaderBridge.retiredReads)
     private var retiring: Task<Void, Never>?
     static let retiredReads = 8
+    /// Each frame's latest complete candidate tags, by frame key, for the next read to reuse when the frame's candidates are
+    /// unchanged (`ReaderJoin.tags`, ofs-7xb). Their handles pin their elements until they are released (`releaseTags`).
+    private var candidateTags: [String: ReaderJoin.CandidateTags] = [:]
+    /// How many frames' tags are kept (test-visible).
+    var keptTagFrames: Int { candidateTags.count }
 
     /// What secret fills have left in this tab's documents, beyond the private world's own registry
     /// (`offstageSecretFields`, ofs-57v.5), for evaluate's filled-field check (`WebKitTab.holdsFilledSecret`).
@@ -245,6 +252,10 @@ final class ReaderBridge {
     /// changed (ofs-xqd.23). Internal to the module like `stepHook`: no product code sets it, so it is nil in the product.
     internal var extractionTextHook: (@MainActor (String) -> String)?
 
+    /// Tests only (`ReadContentionTests`, nil in the product): told each step of a read, each WebKit call of the tagging on
+    /// its own, with the instants it began and ended, so a test can tell which step a main-thread hold fell in (ofs-7xb).
+    var timelineHook: ReaderTimeline?
+
     /// The switches every read asks for.
     /// The read's extraction configuration. WebKit's identity check (`NodeIdentity`) uses exactly this one: an
     /// extraction configured otherwise can number a node differently (measured on react.dev's code editor, a
@@ -265,6 +276,7 @@ final class ReaderBridge {
     /// The tab's main frame committed a navigation: every held ref is stale from now on.
     func mainFrameCommitted() {
         commitGeneration += 1
+        releaseTags()
     }
 
     /// The tab's web view was replaced by the hosting switch (ofs-3jg.3): reads and actions go to `webView` from now on,
@@ -273,13 +285,39 @@ final class ReaderBridge {
     func rebind(to webView: WKWebView) {
         self.webView = webView
         commitGeneration += 1
+        releaseTags()
     }
 
     /// Drops the held read (the tab is closing).
     func forget() {
         held = nil
+        commitGeneration += 1
         retired = RetiredRefs(window: Self.retiredReads)
         retiring = nil
+        releaseTags()
+    }
+
+    /// Releases the kept candidate tags of every frame, or of the frames `keeping` leaves out, in slices.
+    private func releaseTags(keeping: (String) -> Bool = { _ in false }) {
+        for key in Array(candidateTags.keys) where !keeping(key) {
+            guard var tags = candidateTags.removeValue(forKey: key) else { continue }
+            ReaderJoin.releaseInSlices(&tags.attributes)
+        }
+    }
+
+    /// Keeps a frame's new tags for the next read when they are complete, and releases the ones they replace (reused
+    /// handles stay, held by the new tags).
+    /// Tags from a read that began before a commit, a hosting switch or a close (`generation` is no longer current) are
+    /// released at once instead: their document is gone, and kept handles would pin its elements.
+    private func keep(_ tags: ReaderJoin.CandidateTags, generation: Int) {
+        guard generation == commitGeneration else {
+            var stale = tags
+            ReaderJoin.releaseInSlices(&stale.attributes)
+            return
+        }
+        let replaced = candidateTags.removeValue(forKey: tags.frameKey)
+        if tags.isComplete { candidateTags[tags.frameKey] = tags }
+        if var replaced { ReaderJoin.releaseInSlices(&replaced.attributes) }
     }
 
     func documentNumber(for key: String) -> Int {
@@ -310,7 +348,7 @@ final class ReaderBridge {
             return try await readByDOM(because: .extractionUnavailable, sequence: number, timeout: timeout)
         }
         let holders = TokenHolders(token: "ofs\(number)r\(UInt32.random(in: 0...UInt32.max))")
-        let join = ReaderJoin(webView: webView, world: world)
+        let join = ReaderJoin(webView: webView, world: world, timeline: timelineHook)
         let outcome: Assembled
         do {
             outcome = try await assemble(sequence: number, policy: policy, timeout: timeout, join: join, holders: holders)
@@ -361,15 +399,24 @@ final class ReaderBridge {
         var phase = clock.now
         let list = try await ReaderFrames(webView: webView, world: world).enumerate(timeout: remaining(atLeast: .seconds(5)))
         timings.frames = milliseconds(since: phase)
+        timelineHook?("frames", phase, clock.now)
         phase = clock.now
         var attributes: [ExtractionClientAttribute] = []
         var tagged: Set<String> = []
+        // Tags kept for frames this read does not list are released: those frames are gone or hold another document.
+        let listed = Set(list.frames.map(\.key))
+        releaseTags(keeping: { listed.contains($0) })
         for frame in list.frames where canTag {
             holders.add(frame)
             do {
-                attributes += try await join.tagCandidates(in: frame, token: token, timeout: ReaderFrames.frameTimeout)
+                let tags = try await join.tags(in: frame, token: token, reusing: candidateTags[frame.key], timeout: ReaderFrames.frameTimeout)
+                attributes += tags.attributes
                 tagged.insert(frame.key)
+                if tags.isReused { stats.framesReusingTags += 1 }
+                keep(tags, generation: generation)
             } catch {
+                // The script's latest list is not the kept tags' any more, or the frame is gone.
+                releaseTags(keeping: { $0 != frame.key })
                 // A frame that holds another document, or is gone, never ran `enumerate`. After any other failure (a
                 // timeout, a handle WebKit would not make) the script may have stored the token: it stays listed.
                 if ReaderFrames.isStaleDocument(error) || ReaderFrames.isFrameGone(error) { holders.remove(frame.key) }
@@ -398,6 +445,11 @@ final class ReaderBridge {
             throw EngineError(error)
         }
         timings.extraction = milliseconds(since: phase)
+        timelineHook?("extraction", phase, clock.now)
+        // The extraction is done with the handles: what no kept tags hold is freed, in slices.
+        phase = clock.now
+        ReaderJoin.releaseInSlices(&attributes)
+        timelineHook?("free handles", phase, clock.now)
 
         // 4: parse and render. A reply the model cannot read goes to the DOM reader (ofs-xqd.23). The parse, the checks and
         // the render run off the main actor (`ReaderOffMain`, ofs-7xb); only the frame offsets below need the view.
@@ -439,6 +491,7 @@ final class ReaderBridge {
         var lines: [ReaderLine] = []
         swap(&lines, &rendered.lines)
         timings.rendering = milliseconds(since: phase) - timings.parsing
+        timelineHook?("parse and render", phase, clock.now)
         try await stepHook?(.rendered, token)
 
         // 5: targets per frame (a candidate index, or a selector path in the main frame), planned off the main actor.
@@ -456,6 +509,7 @@ final class ReaderBridge {
             }
         }
         timings.selectorPaths = milliseconds(since: phase)
+        timelineHook?("plan and paths", phase, clock.now)
 
         // 6: one script call per frame, then release.
         try await stepHook?(.frameCalls, token)
@@ -472,8 +526,10 @@ final class ReaderBridge {
                 if let known = offsets[frame.key] { plan.offset = known } else { plan.offset = await liveOffset(of: frame.info) }
             }
             do {
+                let began = clock.now
                 let reply = try await ReaderFrames(webView: webView, world: world)
                     .call(FrameReply.expression, arguments: plan.arguments(token: token), in: frame, timeout: remaining(atLeast: .seconds(5)))
+                timelineHook?("frame call", began, clock.now)
                 // The call released the token in its frame (in a `finally`). A failed call stays listed: a timeout
                 // cannot tell whether the script ran.
                 holders.remove(frame.key)
@@ -489,7 +545,9 @@ final class ReaderBridge {
 
         // 7: the replies parsed, in frame order, and merged, off the main actor (ofs-7xb).
         // The lines and the replies go with the merge, so the ones it replaces are freed off the main actor.
+        phase = clock.now
         let merged = await Self.merge(consume lines, replies: consume replies, tagged: tagged, stats: stats)
+        timelineHook?("merge", phase, clock.now)
         lines = merged.lines
         let refIndex = merged.refIndex
         stats = merged.stats
@@ -521,6 +579,7 @@ final class ReaderBridge {
                 plans[key, default: FramePlan()].addOrphan(line: index, description: FramePlan.OrphanDescription(line))
             }
         }
+        for key in plans.keys { plans[key]?.encode() }
         return (plans, pathMisses, joinedByTag)
     }
 
@@ -1043,17 +1102,32 @@ private struct FramePlan: Sendable {
         descriptions.append(description)
     }
 
-    func arguments(token: String) -> [String: Any] {
-        let targets: [Any] = targets.map { target -> Any in
+    /// `targets` and `suspects` as the JSON text the frame call parses, with the number of targets it was made for. WebKit
+    /// turns a call's arguments into script values on the main thread, which every session's calls wait for, and a string
+    /// in about no time; the plan makes the text off the main actor (`encode`, ofs-7xb). With the reply as text too
+    /// (`FrameReply.object`), the frame call of a page the size of Wikipedia's article (3,900 targets) went from about
+    /// 2.5 ms of main-thread holds per read to none the contention test could see.
+    private var encoded: (targets: Int, json: String)?
+
+    /// Makes the JSON text of `targets` and `suspects` now; a target added after is encoded again by `arguments`.
+    mutating func encode() { encoded = (targets.count, Self.json(targets: targets, suspects: suspects)) }
+
+    private static func json(targets: [Target], suspects: [Int]) -> String {
+        let list: [Any] = targets.map { target -> Any in
             switch target {
             case .index(let index): index
             case .path(let path): ["path": path]
             }
         }
+        let data = (try? JSONSerialization.data(withJSONObject: ["targets": list, "suspects": suspects])) ?? Data(#"{"targets":[],"suspects":[]}"#.utf8)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    func arguments(token: String) -> [String: Any] {
+        let plan = encoded.flatMap { $0.targets == targets.count ? $0.json : nil } ?? Self.json(targets: targets, suspects: suspects)
         let descriptions = descriptions.map { $0.dictionary(withRect: offset != nil) }
         let offset = offset ?? .zero
-        return ["token": token, "targets": targets, "suspects": suspects, "descriptions": descriptions,
-                "offset": ["x": offset.x, "y": offset.y]]
+        return ["token": token, "plan": plan, "descriptions": descriptions, "offset": ["x": offset.x, "y": offset.y]]
     }
 }
 
@@ -1072,6 +1146,7 @@ private enum FrameReply {
         (() => {
           const r = offstageReader;
           try {
+            const { targets, suspects } = JSON.parse(plan);
             const hinted = new Set(r.hints(token).ariaHidden);
             const want = new Set(suspects);
             const hintedAt = [];
@@ -1084,23 +1159,35 @@ private enum FrameReply {
             const names = r.names(token, nameAt.map(i => targets[i]));
             const refs = r.refs(token, targets);
             const orphans = descriptions.length ? r.orphans(descriptions, { offset }) : [];
-            return { nameAt, names, refs, hintedAt, orphans };
+            return JSON.stringify({ nameAt, names, refs, hintedAt, orphans });
           } finally {
             r.release(token);
           }
         })()
         """
 
-    /// A frame's reply as WebKit gave it (property-list objects nothing changes after the call), with its plan's lines, for
-    /// the parse off the main actor.
+    /// A frame's reply as WebKit gave it, with its plan's lines, for the parse off the main actor.
     struct Raw: @unchecked Sendable {
         let value: Any?
         let lines: [Int]
         let orphanLines: [Int]
     }
 
+    /// The reply's object. The script sends it as JSON text (ofs-7xb): WebKit turns an object reply into Foundation objects
+    /// on the main thread, which every session's calls wait for, and hands over a string of any size in about no time; the
+    /// text is parsed here, off the main actor (`FramePlan.encode` has the measurement). Lone surrogates in page text, which
+    /// `JSON.stringify` writes as `\uD800` escapes, become U+FFFD first, as an object reply's strings became when read
+    /// (`LoneSurrogates.repairedJSON`). The text is at most about 80,000 characters on the corpus and
+    /// `contention-large.html` (3,900 targets), far below the string limits of the script engine and of WebKit's
+    /// messages, which carry the extraction's megabytes.
+    static func object(_ value: Any?) -> [String: Any]? {
+        guard let text = value as? String else { return value as? [String: Any] }
+        guard let data = LoneSurrogates.repairedJSON(text).data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
     static func parse(_ plan: Raw) -> [Int: LineReply] {
-        guard let reply = plan.value as? [String: Any] else { return [:] }
+        guard let reply = object(plan.value) else { return [:] }
         var out: [Int: LineReply] = [:]
         let refs = reply["refs"] as? [Any] ?? []
         for (position, line) in plan.lines.enumerated() {

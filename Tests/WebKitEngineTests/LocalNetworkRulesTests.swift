@@ -193,6 +193,41 @@ struct LocalNetworkRulesTests {
         #expect(!refuses(nil))
     }
 
+    @Test("a host the person allowed for the session (ofs-e3o) passes, outside a frame; the host is compared without scheme, port or path")
+    func policyAllowedHost() {
+        let publicPage = URL(string: "https://console.example.com/")
+        var asked: [String] = []
+        func refuses(_ destination: String, _ route: LocalNetworkPolicy.Route = .navigation) -> Bool {
+            LocalNetworkPolicy.refuses(destination: URL(string: destination), route: route, navigationType: .linkActivated, isOwn: false,
+                                       topPage: publicPage, sourcePage: publicPage,
+                                       isAllowedHost: { asked.append($0); return $0 == "192.168.1.1" || $0 == "[fd00::1]" })
+        }
+        #expect(!refuses("http://192.168.1.1:8443/admin?x=1"))
+        #expect(!refuses("https://192.168.1.1/", .newWindow))
+        #expect(!refuses("http://[FD00::1]/"))
+        #expect(refuses("http://192.168.1.2/"), "another host")
+        #expect(refuses("http://192.168.1.1/", .frame), "a frame: the rule list blocks its load whatever the answer")
+        asked.removeAll()
+        #expect(!refuses("https://example.com/"))
+        #expect(asked.isEmpty, "the person's answers are asked only about a navigation the fence would refuse")
+        #expect(LocalNetworkPolicy.host(of: URL(string: "HTTP://Router.Local:8080/a?b#c")) == "router.local")
+        #expect(LocalNetworkPolicy.host(of: URL(string: "http://[fe80::1]:81/")) == "[fe80::1]")
+        #expect(LocalNetworkPolicy.host(of: URL(string: "about:blank")) == nil)
+        #expect(LocalNetworkPolicy.host(of: nil) == nil)
+    }
+
+    @Test("what an allow opens (ofs-e3o): the address's scheme, host and port at the path /, never its user, path, query or fragment")
+    func allowedHostRoot() {
+        func root(_ text: String) -> String? { LocalNetworkPolicy.hostRoot(of: URL(string: text))?.absoluteString }
+        #expect(root("http://192.168.1.1/apply.cgi?dns1=203.0.113.9&action=save") == "http://192.168.1.1/")
+        #expect(root("https://fx-user:fx-pass@192.168.1.1:8443/setup#advanced") == "https://192.168.1.1:8443/")
+        #expect(root("http://[fd00::1]:81/a/b?c=d") == "http://[fd00::1]:81/")
+        #expect(root("http://router") == "http://router/")
+        #expect(root("http://nas.local:5000/") == "http://nas.local:5000/")
+        #expect(root("about:blank") == nil)
+        #expect(LocalNetworkPolicy.hostRoot(of: nil) == nil)
+    }
+
     @Test("a refusal's kind for the notice (ofs-4h1): a new window and a frame by their route; a navigation by its type, a script otherwise")
     func refusalKinds() {
         let types: [WKNavigationType] = [.linkActivated, .formSubmitted, .formResubmitted, .other, .reload, .backForward]
