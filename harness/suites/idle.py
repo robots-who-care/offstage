@@ -6,7 +6,8 @@ and ofs-3jg.11: the views released with their web content process gone, the next
 addresses with their history, on the same store, its reply starting with Offstage's note of what was lost);
 idle-tier3-restore, idle-unload-now and idle-unload-floor (tier 3 and the menu's Unload Now, ofs-3jg.10: the store released
 too, the next call opening a new browser, and the M8 floor 8 s after the last session unloads); idle-relaunch-restore (the
-session records bringing a session back after a relaunch, ofs-3jg.19).
+session records bringing a session back after a relaunch, ofs-3jg.19); idle-crash-recovery (kill -9 of one session's
+WebContent process, ofs-3jg.13: the next call reloading it with a note, another session untouched).
 
 idle-hosting-switch switches a session between live and hidden hosting with `offstage-mcp --dev-hosting`, which only a
 dev-signed app answers. The idle cases shorten the session's tier 1 to a few seconds with `offstage-mcp --dev-idle`
@@ -788,11 +789,74 @@ def idle_relaunch_restore(ctx):
             scenarios.delete_store(store)
         ctx.record(store_deleted=exited and not (isinstance(store, str) and scenarios.store_folders(store)))
 
+CRASH_NOTE = "The process of this session's tab"
+
+
+def crash_recovery(ctx):
+    """ofs-3jg.13: kill -9 of one session's WebContent process (its pid read from `status --json`); the next read reports the
+    crash in a note right after the outcome line, once, and the page's text is back, with the same tab id and the
+    session-only cookie; status counts the crash; a second session's process keeps its pid and its page."""
+    import os
+    import signal
+
+    ensure_fixture_server()
+    victim, bystander = ctx.helper(), ctx.helper()
+    first, second = f"{ORIGIN}/nav-target.html", f"{ORIGIN}/states.html"
+    for helper, url, title in ((victim, first, TARGET_TITLE), (bystander, second, STATES_TITLE)):
+        opened = Reply(helper.call("navigate", {"url": url}, timeout=60))
+        ctx.expect(not opened.is_error and opened.title == title, f"the fixture did not load: {opened.text[:300]}")
+    token = f"t{int(time.time() * 1000) % 10**9}"
+    set_cookie = evaluate(victim, "return await (await fetch(path, {cache: 'no-store'})).json()", world="page",
+                          arguments={"path": f"/api/set-cookie?name={COOKIE_NAME}&value={token}"})
+    ctx.expect(not set_cookie.is_error, f"the session-only cookie was not set: {set_cookie.text[:300]}")
+    moved = Reply(victim.call("navigate", {"url": second}, timeout=60))
+    ctx.expect(not moved.is_error and moved.title == STATES_TITLE, f"the second page did not load: {moved.text[:300]}")
+    before, other_before = session_status(ctx, victim.session), session_status(ctx, bystander.session)
+    pids, other_pids = web_content_pids(before), web_content_pids(other_before)
+    tabs_before = [tab.get("id") for tab in before.get("tabs") or []]
+    crashes_before = ((ctx.scenarios.status_report(windows=False) or {}).get("idle_unload") or {}).get("webcontent_crashes") or 0
+    ctx.record(victim_pids=pids, bystander_pids=other_pids, tabs_before=tabs_before, crashes_before=crashes_before)
+    ctx.expect(len(pids) == 1 and len(other_pids) == 1 and pids != other_pids,
+               f"expected one web content process for each session: {pids} {other_pids}")
+
+    os.kill(pids[0], signal.SIGKILL)
+    crashes = crashes_before
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        crashes = ((ctx.scenarios.status_report(windows=False) or {}).get("idle_unload") or {}).get("webcontent_crashes") or 0
+        if crashes > crashes_before:
+            break
+        time.sleep(0.2)
+    ctx.expect(crashes == crashes_before + 1, f"status did not count the crash: {crashes_before} -> {crashes}")
+
+    read = ReadReply(victim.call("read", {"mode": "text"}, timeout=60))
+    head = read.text.partition("<untrusted-page-content>")[0].splitlines()
+    details = [line for line in head[1:] if not line.startswith(("pageChanged:", "input:"))]
+    ctx.record(read_head=head[:4])
+    ctx.expect(not read.is_error and read.url == second, f"the read after the crash failed or moved: {read.text[:400]}")
+    ctx.expect(bool(details) and details[0].startswith(CRASH_NOTE), f"the reply does not start with the crash note: {head[:4]}")
+    for lost in ("script state", "form fields", "same tab id"):
+        ctx.expect(lost in details[0], f"the note does not mention {lost!r}: {details[0]}")
+    ctx.expect(STATES_TITLE in read.text, f"the page's text did not come back: {read.text[:300]}")
+    again = ReadReply(victim.call("read", {"mode": "text"}, timeout=60))
+    ctx.expect(not again.is_error and CRASH_NOTE not in again.text, f"the note was said twice: {again.text[:300]}")
+
+    after, other_after = session_status(ctx, victim.session), session_status(ctx, bystander.session)
+    ctx.record(victim_pids_after=web_content_pids(after), bystander_pids_after=web_content_pids(other_after))
+    ctx.expect([tab.get("id") for tab in after.get("tabs") or []] == tabs_before, f"the tab id changed: {after.get('tabs')}")
+    ctx.expect(len(web_content_pids(after)) == 1 and web_content_pids(after) != pids, f"the page is not in a new process: {web_content_pids(after)}")
+    ctx.expect(page_cookies(ctx, victim).get(COOKIE_NAME) == token, "the session-only cookie did not survive the crash")
+    ctx.expect(web_content_pids(other_after) == other_pids, f"the other session's process changed: {other_pids} -> {web_content_pids(other_after)}")
+    untouched = ReadReply(bystander.call("read", {"mode": "text"}, timeout=60))
+    ctx.expect(not untouched.is_error and CRASH_NOTE not in untouched.text and STATES_TITLE in untouched.text,
+               f"the other session's read was touched: {untouched.text[:300]}")
+
 
 CASES = {"idle-suspend": idle_suspend, "idle-unload-restore": idle_unload_restore, "idle-hosting-switch": idle_hosting_switch,
          "idle-paused-by-call": idle_paused_by_call, "idle-paused-by-handoff": idle_paused_by_handoff,
          "idle-loaded-cap": idle_loaded_cap, "idle-tier3-restore": idle_tier_three_restore, "idle-unload-now": idle_unload_now,
-         "idle-unload-floor": idle_unload_floor, "idle-relaunch-restore": idle_relaunch_restore}
+         "idle-unload-floor": idle_unload_floor, "idle-relaunch-restore": idle_relaunch_restore,
+         "idle-crash-recovery": crash_recovery}
 
 # How each case may run under harness/e2e.zsh --parallel (harness/e2e/scopes.py): "session-local" when it touches only
 # the pages of the sessions it starts, "app-global: <why>" when it must run alone.
@@ -814,4 +878,6 @@ SCOPES = {
     "idle-unload-floor": ("app-global: reads the app's footprint and process counts 8 s after the unload, which any other "
                           "session's browser would change, and the app-wide idle_unload section"),
     "idle-relaunch-restore": "app-global: quits the app and lets launchd start it again",
+    # Kills the case's own session's process; the app-wide crash count is read as a difference around the kill.
+    "idle-crash-recovery": "app-global: reads the app-wide webcontent_crashes count, which another session's crash would change",
 }

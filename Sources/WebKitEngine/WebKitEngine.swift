@@ -220,7 +220,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
 
     public func navigate(_ tab: TabID, to target: NavigationTarget, timeout: Duration) async throws(EngineError) -> NavigationOutcome {
         let (session, page) = try lookup(tab)
-        return try await session.whileUnblocked(page) { () async throws(EngineError) in
+        return try await session.whileUnblocked(page, failsAs: .navigation) { () async throws(EngineError) in
             try await page.navigate(to: target, timeout: timeout)
         }
     }
@@ -333,7 +333,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         let redactor = redactor
         let attempt = InputAttempt(firstRoute: target.firstInputRoute(for: action))
         let started = ContinuousClock.now
-        let outcome = try await session.whileUnblocked(target, ifDialogOpens: { dialog in
+        let outcome = try await session.whileUnblocked(target, failsAs: .action, ifDialogOpens: { dialog in
             .success(ActionOutcome(summary: nil, openedDialog: dialog, route: attempt.route, failedRoutes: attempt.failures,
                                    resolvedTarget: attempt.resolved))
         }) { () async throws(EngineError) in
@@ -349,7 +349,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// page. Internal: the tests, the targeting measurement and the actionability retries (ofs-vhe.13) call it.
     func resolveTarget(_ locator: ElementLocator, in tab: TabID, timeout: Duration) async throws(EngineError) -> ResolvedTarget {
         let (session, target) = try lookup(tab)
-        return try await session.whileUnblocked(target) { () async throws(EngineError) in
+        return try await session.whileUnblocked(target, failsAs: .action) { () async throws(EngineError) in
             try await target.locate(locator, timeout: timeout)
         }
     }

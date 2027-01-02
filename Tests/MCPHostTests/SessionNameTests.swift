@@ -430,7 +430,8 @@ struct SessionNameNavigateTests {
         let reply = try await rig.call(rig.a, ["url": .string("https://nowhere.test/"), "session_name": .string("Docs")])
 
         #expect(reply.isError)
-        #expect(reply.outcome.contains("host name could not be resolved"))
+        #expect(reply.outcome.hasPrefix("navigation failed; the error is in the page block."), "\(reply.outcome)")
+        #expect(reply.page?.body?.contains("host name could not be resolved") == true)
         #expect(reply.outcome.hasSuffix("Named this browser session \"Docs\" in the Offstage menu."))
         #expect(rig.name(of: "claude-a") == "Docs")
     }

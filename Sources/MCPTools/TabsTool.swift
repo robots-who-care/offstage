@@ -67,7 +67,7 @@ public struct TabsTool: ToolRunning {
                                     title: settled?.title ?? outcome.title, pageChanged: true)
                 .withSettle(settle)
         } catch {
-            return .failure("\(opened) It did not load: \(EngineToolCall.message(for: error))")
+            return EngineToolCall.failureReply(for: error, leading: "\(opened) It did not load:")
         }
     }
 

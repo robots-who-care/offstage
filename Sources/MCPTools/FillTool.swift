@@ -245,7 +245,7 @@ public struct FillTool: ToolRunning {
             run = watched.value
             run.load = watched.load
         } catch {
-            return .failure(EngineToolCall.message(for: error))
+            return EngineToolCall.failureReply(for: error)
         }
         // Nothing went in: nothing changed that a read must account for.
         guard run.results.contains(where: { $0.outcome != nil }) else {
@@ -653,7 +653,7 @@ public struct FillTool: ToolRunning {
         TargetArgument.failureReply(for: error)
             ?? ActionabilityReply.failureReply(for: error)
             ?? OptionReply.failureReply(for: error)
-            ?? .failure(EngineToolCall.message(for: error))
+            ?? EngineToolCall.failureReply(for: error)
     }
 
     /// What to do about a secret field's failure, by its category.

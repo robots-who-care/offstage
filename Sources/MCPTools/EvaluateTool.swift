@@ -157,7 +157,7 @@ public struct EvaluateTool: ToolRunning {
             return .failure(EngineToolCall.message(for: error) + " If the script opened it, the script waits there and goes on "
                 + "after the answer, but this call's result is not returned.")
         default:
-            return .failure(EngineToolCall.message(for: error))
+            return EngineToolCall.failureReply(for: error)
         }
     }
 

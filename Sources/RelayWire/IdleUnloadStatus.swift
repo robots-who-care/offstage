@@ -59,10 +59,13 @@ public struct IdleUnloadStatus: Codable, Equatable, Sendable {
     public var storeReleasedSessions: Int?
     /// Sessions this launch brought back from their records on disk (ofs-3jg.19); nil when none.
     public var sessionsRestoredAtLaunch: Int?
+    /// Page processes that ended on their own (a crash, or memory pressure) over the app's run (ofs-3jg.13); nil when none.
+    /// Offstage's own endings (idle unload, a close) are not counted.
+    public var webContentCrashes: Int?
 
     public init(loadedSessionCap: Int, capSource: String, loadedSessions: Int, unloadedSessions: Int,
                 restores: RestoreTimes? = nil, lastCapRelease: CapRelease? = nil, recordsProblem: String? = nil,
-                storeReleasedSessions: Int? = nil, sessionsRestoredAtLaunch: Int? = nil) {
+                storeReleasedSessions: Int? = nil, sessionsRestoredAtLaunch: Int? = nil, webContentCrashes: Int? = nil) {
         self.loadedSessionCap = loadedSessionCap
         self.capSource = capSource
         self.loadedSessions = loadedSessions
@@ -72,6 +75,7 @@ public struct IdleUnloadStatus: Codable, Equatable, Sendable {
         self.recordsProblem = recordsProblem
         self.storeReleasedSessions = storeReleasedSessions
         self.sessionsRestoredAtLaunch = sessionsRestoredAtLaunch
+        self.webContentCrashes = webContentCrashes
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -84,6 +88,7 @@ public struct IdleUnloadStatus: Codable, Equatable, Sendable {
         case recordsProblem = "records_problem"
         case storeReleasedSessions = "store_released_sessions"
         case sessionsRestoredAtLaunch = "sessions_restored_at_launch"
+        case webContentCrashes = "webcontent_crashes"
     }
 }
 

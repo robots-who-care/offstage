@@ -51,7 +51,8 @@ final class NavigationTracker: ContentRuleListReportingDelegate {
     var onSubframeResponse: (@MainActor () -> Void)?
     /// The tab's downloads (ofs-xqd.7): a main-frame response WebKit would download is saved while this is set and enabled.
     var downloads: TabDownloads?
-    /// Called when the page's web content process ends (a crash, or `killWebContentProcess`).
+    /// Called when the page's web content process ends (a crash, or `killWebContentProcess`). The tab's handler ends the
+    /// tracker's waits (`endForProcessEnd`).
     var onWebContentProcessTerminated: (@MainActor () -> Void)?
     /// The session's read-only switch (ofs-5uz.32): while it is on, a navigation that writes is canceled here, and the
     /// loads its rule list blocked are reported.
@@ -188,6 +189,18 @@ final class NavigationTracker: ContentRuleListReportingDelegate {
     /// For a closing tab only: it also forgets every navigation record and the provisional one, so a
     /// live tab that called it would lose track of the loads WebKit is still running.
     func endForClosedTab(with error: EngineError) {
+        endEveryWait(with: error)
+    }
+
+    /// Ends every wait as `endForClosedTab` does, when the page's web content process ended on its own (ofs-3jg.13): WebKit
+    /// then reports neither a finish nor a failure for the load that process was running, provisional or committed and still
+    /// loading (only `webViewWebContentProcessDidTerminate` comes), so a wait left open would run to its timeout. No load of
+    /// the ended process goes on, so forgetting its records loses nothing; the next load starts afresh.
+    func endForProcessEnd(with error: EngineError) {
+        endEveryWait(with: error)
+    }
+
+    private func endEveryWait(with error: EngineError) {
         let ended = nextLoads + untrackedLoads + records.values.flatMap(\.followers)
         let waiting = records.values.compactMap(\.completion)
         nextLoads.removeAll()

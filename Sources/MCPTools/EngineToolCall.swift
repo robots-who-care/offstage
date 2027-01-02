@@ -1,3 +1,4 @@
+import Foundation
 import MCP
 import OffstageEngine
 
@@ -24,6 +25,25 @@ public enum EngineToolCall {
     /// The error text with its recovery hint, for tools that return a `ToolReply`.
     public static func message(for error: EngineError) -> String {
         "\(error.description). \(recoveryHint(for: error))"
+    }
+
+    /// The failure reply for an engine error, with `leading` before Offstage's line and `note` after it. A failed load
+    /// (`navigationFailed`, `httpStatus`, `downloadBlocked`) names the address it ended at, which a redirect or the page may
+    /// have chosen, so its text goes in the page block as `load error:`, as click's does, and Offstage's line gives only its
+    /// kind and the hint (ofs-285.7). Any other error is `message(for:)` on Offstage's line.
+    public static func failureReply(for error: EngineError, leading: String? = nil, note: String? = nil) -> ToolReply {
+        let kind: String
+        switch error {
+        case .navigationFailed: kind = "navigation failed"
+        case .httpStatus(let status, _, _):
+            kind = "navigation failed: the server answered HTTP \(status) (\(HTTPURLResponse.localizedString(forStatusCode: status)))"
+        case .downloadBlocked: kind = "navigation refused: the address is a file download, and downloads are not supported yet"
+        default: return .failure([leading, message(for: error), note].compactMap { $0 }.joined(separator: " "))
+        }
+        let line = "\(kind); the error is in the page block. \(recoveryHint(for: error))"
+        var reply = ToolReply.failure([leading, line, note].compactMap { $0 }.joined(separator: " "))
+        reply.page = PageContent(body: "load error: \(error.description)")
+        return reply
     }
 
     static func recoveryHint(for error: EngineError) -> String {

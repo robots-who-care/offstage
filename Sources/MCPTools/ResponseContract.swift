@@ -11,8 +11,13 @@ import OffstageEngine
 /// 2. **Untrusted label and redaction.** Everything that came from the web (URL, title, text) sits
 ///    in one `<untrusted-page-content>` block, and every string passes the process-wide
 ///    `RedactionSet` first, then `TokenRedactor` (OAuth and signature parameters in URLs, token fields in JSON).
-/// 3. **Spill.** A body over `spillLimit` characters (8,000, about 2,000 tokens at 4 per token)
-///    is saved to a per-session file. The response carries the path, the size and a short preview.
+/// 3. **Spill.** A body over `spillLimit` characters (8,000, about 2,000 tokens at 4 per token), or a body over the
+///    preview length that would take the whole reply over it, is saved to a per-session file. The response carries the
+///    path, the size and a short preview. A body that fits on its own and cannot be saved stays inline.
+///    **Whole-reply backstop.** No inline reply is over `spillLimit`, whatever made it long (many notices, a long address,
+///    clipboard entries): the whole reply is saved to a file and the inline text keeps Offstage's lines and as many whole
+///    lines of the page block as fit, with a `cut:` line. Without a store the rest is left out, said so
+///    (`file: none`). An action that ran stays a success.
 /// 4. **Attachments.** A reply with an attachment (the read snapshot's full snapshot, ofs-vhe.6)
 ///    has it saved to the same folder on every call, whatever its size, and names the file. Its
 ///    inline body is never spilled: when the whole reply would pass `spillLimit`, the body is cut
@@ -90,10 +95,12 @@ public struct ResponseContract: Sendable {
         let clipboard = clipboardParts(of: reply.clipboard, caller: caller)
         if reply.attachment != nil {
             let (fileFacts, saved) = saveAttachment(of: &reply, caller: caller)
-            return .text(composeFitting(reply, fileFacts: imageFacts + fileFacts, saved: saved, clipboard: clipboard), isError: reply.isError)
+            let text = composeFitting(reply, fileFacts: imageFacts + fileFacts, saved: saved, clipboard: clipboard)
+            return .text(fittingWhole(text, tool: tool, caller: caller), isError: reply.isError)
         }
-        let spillFacts = imageFacts + spillOversizedBody(of: &reply, tool: tool, caller: caller)
-        return .text(compose(reply, spillFacts: spillFacts, clipboard: clipboard), isError: reply.isError)
+        let spillFacts = imageFacts + spillOversizedBody(of: &reply, tool: tool, caller: caller, otherFacts: imageFacts, clipboard: clipboard)
+        return .text(fittingWhole(compose(reply, spillFacts: spillFacts, clipboard: clipboard), tool: tool, caller: caller),
+                     isError: reply.isError)
     }
 
     // MARK: Images (ofs-5uz.11)
@@ -314,27 +321,94 @@ public struct ResponseContract: Sendable {
         return best
     }
 
+    /// The last rule (ofs-285.7): no inline reply is over `spillLimit`, whatever made it long once its body was spilled or
+    /// cut (many page notices, a long address and title, clipboard entries). Such a reply is saved whole to a file named for
+    /// the tool, and keeps Offstage's own lines (each cut at `previewLength` characters), the file's lines and as many whole
+    /// lines of its page block as fit, with a `cut:` line outside the block saying how many it left out; when Offstage's
+    /// lines do not all fit beside the block's frame, the first of them that do. Without a store nothing is saved and the
+    /// rest is left out, said so. An action that ran stays a success either way.
+    private func fittingWhole(_ text: String, tool: V1Tool, caller: CallerIdentity) -> String {
+        guard text.unicodeScalars.count > spillLimit else { return text }
+        let lines = text.components(separatedBy: "\n")
+        let start = lines.firstIndex(of: "<\(Self.markerName)>") ?? lines.count
+        // Offstage's lines never hold page text and are short; one that is not is cut, so the outcome always fits.
+        let own = lines[..<start].map { line in
+            line.unicodeScalars.count > Self.previewLength
+                ? String(String.UnicodeScalarView(line.unicodeScalars.prefix(Self.previewLength))) + "…" : line
+        }
+        let block = Array(lines[start...])
+        // The block's opening line and notice, what is inside, and its closing line.
+        let inside = block.count > 3 ? Array(block[2..<(block.count - 1)]) : []
+        var facts: [String]
+        let place: String
+        do {
+            guard let spillStore else { throw SpillUnavailable() }
+            let record = try spillStore.spill(text, session: Self.sessionKey(for: caller), label: tool.rawValue)
+            facts = ["spilled: this reply is over \(spillLimit) characters, so all of it is in the file",
+                     "file: \(record.path)", "size: \(record.characters) characters, \(record.bytes) bytes"]
+            place = "every one is in the file"
+        } catch {
+            let reason = error is SpillUnavailable ? "no spill folder is available" : "\(error)"
+            facts = ["file: none: this reply is over \(spillLimit) characters and could not be saved to a file (\(reason)), so what does not fit is left out"]
+            place = "the rest are left out"
+        }
+        func attempt(own ownKept: Int, inside insideKept: Int) -> String {
+            var out = Array(own.prefix(ownKept))
+            if ownKept < own.count {
+                out.append("cut: only the first \(ownKept) of \(own.count) of Offstage's lines are listed; \(place)")
+            }
+            out += facts
+            if !block.isEmpty {
+                if insideKept < inside.count {
+                    out.append("cut: only the first \(insideKept) of \(inside.count) lines of the page block are listed, to keep this reply "
+                        + "within \(spillLimit) characters; \(place)")
+                }
+                out += block.prefix(2) + inside.prefix(insideKept) + [block[block.count - 1]]
+            }
+            return out.joined(separator: "\n")
+        }
+        func fits(_ text: String) -> Bool { text.unicodeScalars.count <= spillLimit }
+        // The most block lines that fit beside all of Offstage's lines; else the most of Offstage's lines beside none.
+        let (count, keep): (Int, (Int) -> String) = fits(attempt(own: own.count, inside: 0))
+            ? (inside.count, { attempt(own: own.count, inside: $0) }) : (own.count, { attempt(own: $0, inside: 0) })
+        var low = 0, high = count
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if fits(keep(middle)) { low = middle } else { high = middle - 1 }
+        }
+        return keep(low)
+    }
+
+    private struct SpillUnavailable: Error {}
+
     // MARK: Spill
 
-    /// Moves a body over the limit into a file and leaves a preview in its place. Returns the
-    /// lines that tell the agent where the file is; empty when nothing was spilled.
-    private func spillOversizedBody(of reply: inout ToolReply, tool: V1Tool, caller: CallerIdentity) -> [String] {
-        guard let body = reply.page?.body, body.unicodeScalars.count > spillLimit else { return [] }
+    /// Moves a body into a file and leaves a preview in its place when the body is over the limit, or when it is longer than
+    /// the preview and the whole reply with it would be (a long address and title, notices or clipboard text beside a body
+    /// near the limit; ofs-285.7). Returns the lines that tell the agent where the file is; empty when nothing was spilled.
+    private func spillOversizedBody(of reply: inout ToolReply, tool: V1Tool, caller: CallerIdentity, otherFacts: [String],
+                                    clipboard: ClipboardParts) -> [String] {
+        guard let body = reply.page?.body else { return [] }
         let size = body.unicodeScalars.count
+        let overAlone = size > spillLimit
+        guard overAlone || (size > Self.previewLength
+            && compose(reply, spillFacts: otherFacts, clipboard: clipboard).unicodeScalars.count > spillLimit) else { return [] }
+        // A body that fits on its own stays as it is when it cannot be saved: the whole-reply backstop cuts the block.
         guard let spillStore else {
-            return failSpill(&reply, size: size, reason: "no spill folder is available")
+            return overAlone ? failSpill(&reply, size: size, reason: "no spill folder is available") : []
         }
         do {
             let record = try spillStore.spill(body, session: Self.sessionKey(for: caller), label: tool.rawValue)
             reply.page?.body = "First \(Self.previewLength) characters; the rest is in the file:\n"
                 + String(body.prefix(Self.previewLength))
             return [
-                "spilled: the text is over \(spillLimit) characters, so the full text is in the file",
+                overAlone ? "spilled: the text is over \(spillLimit) characters, so the full text is in the file"
+                    : "spilled: with the text this reply would be over \(spillLimit) characters, so the full text is in the file",
                 "file: \(record.path)",
                 "size: \(record.characters) characters, \(record.bytes) bytes",
             ]
         } catch {
-            return failSpill(&reply, size: size, reason: "\(error)")
+            return overAlone ? failSpill(&reply, size: size, reason: "\(error)") : []
         }
     }
 

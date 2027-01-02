@@ -3,3 +3,9 @@ idle-unload-restore
 idle-hosting-switch
 idle-paused-by-call
 idle-paused-by-handoff
+idle-loaded-cap
+idle-tier3-restore
+idle-unload-now
+idle-unload-floor
+idle-relaunch-restore
+idle-crash-recovery

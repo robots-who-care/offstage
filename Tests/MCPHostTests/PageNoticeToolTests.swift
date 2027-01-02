@@ -115,7 +115,7 @@ struct PageNoticeToolTests {
         ]))
 
         let reply = try await rig.navigate("https://nowhere.test/")
-        #expect(reply.isError && reply.outcome.contains("host name could not be resolved"))
+        #expect(reply.isError && reply.page?.body?.contains("host name could not be resolved") == true)
         #expect(reply.notices.map(\.line) == ["The page asked for the location and Offstage refused: pages never get the camera, the microphone or the location."])
     }
 

@@ -40,7 +40,7 @@ extension WebKitSession {
         }
         if tab.hostingMode == .hidden, await replaceForReadOnly(tab) { return .replaced(tab.id) }
         do throws(EngineError) {
-            _ = try await whileUnblocked(tab) { () async throws(EngineError) in
+            _ = try await whileUnblocked(tab, failsAs: .navigation) { () async throws(EngineError) in
                 try await tab.navigate(to: .reload, timeout: Self.readOnlyReloadWait)
             }
             return .reloaded(tab.id)

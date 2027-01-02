@@ -52,7 +52,7 @@ extension WebKitEngine {
             let redactor = redactor
             let attempt = InputAttempt(firstRoute: page.firstInputRoute(for: .fill(request.target, text: "", replacing: true, entry: request.entry)))
             let started = ContinuousClock.now
-            let (outcome, redact) = try await session.whileUnblocked(page) { () async throws(EngineError) in
+            let (outcome, redact) = try await session.whileUnblocked(page, failsAs: .action) { () async throws(EngineError) in
                 try await page.fillSecret(request, from: provider, redact: redactor, timeout: timeout, attempt: attempt)
             }
             let delivery = await ClipboardCapture.shared.deliver(to: session.clipboard, since: started)

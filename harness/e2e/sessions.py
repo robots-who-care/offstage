@@ -70,19 +70,20 @@ class SessionLedger:
 
 def end_sessions(sessions, end, listed, app_running):
     """Ends each of `sessions` (ids, in order) with `end` (a session id to the app's answer: {"ended": true} or {"error":
-    ...}). When the app is not running nothing is sent: it keeps sessions in memory only, so a quit ended them, and asking
-    would start it. A session the app would not end is looked up once in `listed()` (the ids `status --json` lists, or None
-    when it did not answer): not listed, it is gone (the case ended it, or the app restarted without it); listed, it is
-    left. Never raises.
+    ...}). When the app is not running nothing is sent, since asking would start it, and the sessions are returned as
+    deferred: a quit writes each session's record and the next launch brings it back as a detached session (idle tier 3's
+    relaunch restore, ofs-3jg.19), so the runner ends them once the app runs again (`Session.end_deferred`, ofs-p26). A
+    session the app would not end is looked up once in `listed()` (the ids `status --json` lists, or None when it did not
+    answer): not listed, it is gone (the case ended it, or the app restarted without it); listed, it is left. Never raises.
 
-    Returns {"started", "ended", "gone", "left", "errors"}: the counts, and the app's answers for the sessions left, which
-    name only the run's own sessions."""
+    Returns {"started", "ended", "gone", "left", "errors", "deferred"}: the counts, the app's answers for the sessions
+    left, which name only the run's own sessions, and the ids deferred."""
     sessions = list(dict.fromkeys(sessions))
-    outcome = {"started": len(sessions), "ended": 0, "gone": 0, "left": 0, "errors": []}
+    outcome = {"started": len(sessions), "ended": 0, "gone": 0, "left": 0, "errors": [], "deferred": []}
     if not sessions:
         return outcome
     if not _quietly(app_running, False):
-        outcome["gone"] = len(sessions)
+        outcome["deferred"] = sessions
         return outcome
     refused = {}
     for session in sessions:

@@ -507,18 +507,28 @@ final class WebKitSession: TabLifecycleHandling {
     /// hidden: ofs-57v.15) is made once the call has ended, before this returns. So is one that waited on this call from a
     /// tab up `tab`'s opener chain: a return to hidden moves the tab's live popups with it, so a call running in a popup
     /// holds it back until that call ends.
+    ///
+    /// A page whose process ended on its own (ofs-3jg.13, `PageCrash.swift`): a call that reaches a tab still marked as
+    /// crashed (a revealed session, which the recovery leaves to the person, or a process that ended after the recovery
+    /// ran) is refused with the crash, in its `failsAs` kind, before anything is sent, unless it loads a page
+    /// (`failsAs: .navigation`), which starts a new process. A call whose page's process ends while it runs fails with the
+    /// crash in that kind, whatever WebKit's error or a timeout made of it.
     func whileUnblocked<Value: Sendable>(
         _ tab: WebKitTab,
         kind: ClipboardCapture.CallKind = .mayAct,
         observesOnly: Bool = false,
+        failsAs crashKind: PageCrashLog.CallKind = .script,
         ifDialogOpens resolve: @escaping @MainActor (PageDialog) -> Result<Value, EngineError> = { .failure(.blockedByDialog($0)) },
         _ operation: @escaping @MainActor () async throws(EngineError) -> Value
     ) async throws(EngineError) -> Value {
         let result: Result<Value, EngineError>
+        let crashesBefore = tab.crashCount
         do {
-            result = .success(try await runUnblocked(tab, kind: kind, observesOnly: observesOnly, ifDialogOpens: resolve, operation))
+            result = .success(try await runUnblocked(tab, kind: kind, observesOnly: observesOnly, crashKind: crashKind,
+                                                     ifDialogOpens: resolve, operation))
         } catch {
-            result = .failure(error)
+            result = .failure(tab.crashCount > crashesBefore
+                ? PageCrashLog.crashError(replacing: error, as: crashKind, revealed: isRevealed) : error)
         }
         if tab.pendingHostingChange != nil { await applyPendingHostingChange(of: tab) }
         for opener in openerChain(of: tab) where opener.pendingHostingChange != nil { await applyPendingHostingChange(of: opener) }
@@ -542,6 +552,7 @@ final class WebKitSession: TabLifecycleHandling {
         _ tab: WebKitTab,
         kind: ClipboardCapture.CallKind,
         observesOnly: Bool,
+        crashKind: PageCrashLog.CallKind,
         ifDialogOpens resolve: @escaping @MainActor (PageDialog) -> Result<Value, EngineError>,
         _ operation: @escaping @MainActor () async throws(EngineError) -> Value
     ) async throws(EngineError) -> Value {
@@ -557,6 +568,9 @@ final class WebKitSession: TabLifecycleHandling {
             guard await awaitHandBack(until: started + (PersonHandBack.limit ?? humanLeaseWait)) else { throw .humanActive }
         }
         if let handBackStarted, PersonHandBack.limit != nil { PersonHandBack.waited?(ContinuousClock.now - handBackStarted) }
+        // A page whose process is gone gets nothing but a load (ofs-3jg.13): checked after the wait, which a crash recovery
+        // moving the tab holds, so a call that waited for one finds the page reloaded.
+        if tab.crash != nil, crashKind != .navigation { throw PageCrashLog.refusal(as: crashKind, revealed: isRevealed) }
         if let dialog = blockingDialog(for: tab) { throw .blockedByDialog(dialog) }
         try requireClipboardGate()
         // A network process that ended since leaves the store unobserved until it is observed again (ofs-9q7).

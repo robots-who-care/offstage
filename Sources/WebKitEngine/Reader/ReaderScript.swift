@@ -142,6 +142,7 @@ private struct ScriptOutcome: @unchecked Sendable {
             }
             return value is NSNull ? nil : value
         case .failure(let error):
+            if PageCrashLog.isTermination(error) { throw .scriptFailed(PageCrashLog.inFlightMessage) }
             let nsError = error as NSError
             if nsError.domain == WKErrorDomain, nsError.code == WKError.Code.javaScriptInvalidFrameTarget.rawValue {
                 throw .scriptFailed(ReaderScript.frameGoneMessage)

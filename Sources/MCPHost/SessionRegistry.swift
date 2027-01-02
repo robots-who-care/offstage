@@ -71,6 +71,9 @@ public actor SessionRegistry {
     /// Idle tier 2's releases and restores in flight, per Claude session: a call waits for them (`restoreReleasedTabs`).
     var idleReleases: [String: Task<Bool, Never>] = [:]
     var idleRestores: [String: Task<Void, Never>] = [:]
+    /// The WebContent crash recovery in flight, per Claude session (ofs-3jg.13, `SessionRegistry+Crash.swift`): callers that
+    /// arrive together share it.
+    var crashRecoveries: [String: Task<Void, Never>] = [:]
 
     var creations: [String: Task<SessionID, any Error>] = [:]
     var eventTasks: [String: Task<Void, Never>] = [:]
@@ -144,17 +147,26 @@ public actor SessionRegistry {
 
     // MARK: Sessions and tabs
 
-    /// The engine session of the caller's Claude session, created on first use.
-    public func engineSession(for caller: CallerIdentity) async throws(SessionRegistryError) -> SessionID {
+    /// The engine session of the caller's Claude session, created on first use. With `recoveringCrashes` false (a call that
+    /// only closes a tab) crashed tabs are not reloaded first; a recovery already running is still waited for.
+    public func engineSession(for caller: CallerIdentity,
+                              recoveringCrashes: Bool = true) async throws(SessionRegistryError) -> SessionID {
         let claudeSessionID = try requireSessionID(of: caller)
-        if let existing = ledger.record(for: claudeSessionID)?.engineSessionID, !needsIdleRestore(claudeSessionID) { return existing }
+        if let existing = ledger.record(for: claudeSessionID)?.engineSessionID, !needsIdleRestore(claudeSessionID) {
+            // A page process that ended on its own (ofs-3jg.13): its tabs reload before the call uses them.
+            await recoverCrashedTabs(ofClaudeSession: claudeSessionID, startingOne: recoveringCrashes)
+            return existing
+        }
         // Idle tier 2 released its views (ofs-3jg.8), or tier 3 its store too (ofs-3jg.10; a relaunch leaves it so, ofs-3jg.19):
         // they open again before the call uses them, in a new browser after tier 3 (ofs-3jg.11).
         if needsIdleRestore(claudeSessionID) {
             // After tier 3 the restore makes the browser, so the profile's checks come first.
             if ledger.record(for: claudeSessionID)?.engineSessionID == nil { _ = try chosenProfile(of: caller, claudeSessionID: claudeSessionID) }
             await restoreReleasedTabs(ofClaudeSession: claudeSessionID)
-            if let current = ledger.record(for: claudeSessionID)?.engineSessionID { return current }
+            if let current = ledger.record(for: claudeSessionID)?.engineSessionID {
+                await recoverCrashedTabs(ofClaudeSession: claudeSessionID, startingOne: recoveringCrashes)
+                return current
+            }
         }
         var profile = try chosenProfile(of: caller, claudeSessionID: claudeSessionID)
         if creations[claudeSessionID] == nil {

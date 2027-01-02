@@ -75,7 +75,7 @@ public struct WaitTool: ToolRunning {
                 reply = Self.fixedReply(outcome, time: time)
             }
         } catch {
-            reply = .failure(EngineToolCall.message(for: error))
+            reply = EngineToolCall.failureReply(for: error)
         }
         if let capped = request.capped { reply.details.append(capped) }
         return await reply.withPageNotices(from: engine, for: tab)

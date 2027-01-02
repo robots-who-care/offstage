@@ -74,7 +74,7 @@ public struct RequestsTool: ToolRunning {
                 reply = try await detail(id, in: tab.tab, log: log)
             }
         } catch {
-            reply = .failure(EngineToolCall.message(for: error))
+            reply = EngineToolCall.failureReply(for: error)
         }
         // The secret header values the tab's requests carried are redacted wherever they show: an address, a fetched body
         // that echoes one, a page notice.

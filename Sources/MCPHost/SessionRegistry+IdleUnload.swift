@@ -310,7 +310,7 @@ extension SessionRegistry {
             restores: idleUnloads.restoreTimes, lastCapRelease: idleUnloads.lastCapRelease,
             recordsProblem: idleUnloads.records?.problem,
             storeReleasedSessions: sessions.count(where: \.isStoreReleased).nonZero,
-            sessionsRestoredAtLaunch: idleUnloads.restoredAtLaunch.nonZero)
+            sessionsRestoredAtLaunch: idleUnloads.restoredAtLaunch.nonZero, webContentCrashes: WebContentCrashTally.total.nonZero)
     }
 
     /// The wire form of the session's last tier 2.

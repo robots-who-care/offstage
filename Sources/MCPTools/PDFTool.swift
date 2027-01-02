@@ -83,7 +83,7 @@ public struct PDFTool: ToolRunning {
             return .failure("The PDF did not finish within \(Int(timeout.components.seconds)) seconds, so nothing was saved. The page may be "
                 + "busy or very large; read it to see its state, then try again, or try area viewport.")
         default:
-            return .failure(EngineToolCall.message(for: error))
+            return EngineToolCall.failureReply(for: error)
         }
     }
 }

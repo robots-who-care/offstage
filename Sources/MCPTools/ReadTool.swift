@@ -72,7 +72,7 @@ public struct ReadTool: ToolRunning {
                     .waitedFor(waitLine).withRenderingWait(content.renderingWait)
             }
         } catch {
-            reply = .failure(EngineToolCall.message(for: error))
+            reply = EngineToolCall.failureReply(for: error)
         }
         // Dialogs the page opened, alerts it showed and permissions it was refused (ofs-vhe.17).
         return await reply.withPageNotices(from: engine, for: tab)

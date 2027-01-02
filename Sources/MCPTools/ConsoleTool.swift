@@ -115,6 +115,6 @@ public struct ConsoleTool: ToolRunning {
     /// A fill lock's refusal reads exactly as read's and evaluate's (`EngineToolCall.message`), so every tool the lock refuses
     /// answers with the same words (ofs-5uz.12).
     static func failure(_ error: EngineError) -> ToolReply {
-        .failure(EngineToolCall.message(for: error))
+        EngineToolCall.failureReply(for: error)
     }
 }

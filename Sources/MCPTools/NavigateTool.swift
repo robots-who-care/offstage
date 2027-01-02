@@ -149,7 +149,8 @@ public struct NavigateTool: ToolRunning {
                                      url: page.url?.absoluteString, title: page.title, pageChanged: pageChanged)
                 .withSettle(settle)
         } catch {
-            reply = .failure(Self.joined(EngineToolCall.message(for: error), nameNote))
+            // A failed load's error names the address it ended at, which a redirect may have chosen: in the page block.
+            reply = EngineToolCall.failureReply(for: error, note: nameNote)
         }
         // Dialogs the page opened, alerts it showed and permissions it was refused (ofs-vhe.17).
         return await reply.withPageNotices(from: engine, for: tab)

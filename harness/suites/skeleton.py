@@ -247,7 +247,7 @@ def read_text_corpus(ctx):
         ctx.expect(reply.has_block, f"{page_id}: no untrusted block")
         ctx.expect(reply.url == opened.url, f"{page_id}: url {reply.url!r}, navigate said {opened.url!r}")
         ctx.expect(reply.title and reply.title == opened.title, f"{page_id}: title {reply.title!r}, navigate said {opened.title!r}")
-        ctx.expect(len(reply.text) < INLINE_LIMIT + 1500, f"{page_id}: {len(reply.text)} characters inline is not capped")
+        ctx.expect(len(reply.text) <= INLINE_LIMIT, f"{page_id}: {len(reply.text)} characters inline is not capped")
         if "file" in reply.facts:
             check_spilled_read(ctx, page_id, reply, helper.session)
         else:

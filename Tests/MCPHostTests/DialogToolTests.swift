@@ -225,14 +225,14 @@ struct DialogToolTests {
         #expect(renamed.pageChanged == true && renamed.page?.title == "Fixture renamed")
     }
 
-    @Test("an answer whose load fails is still an answer: not an error, the failure and its hint in the outcome")
+    @Test("an answer whose load fails is still an answer: not an error; the failure, which names a page-chosen address, in the page block")
     func answerLoadFails() async throws {
         let (rig, _) = try await rig { [dialog(1, .confirm, "fx-send?", on: $0)] }
         await rig.engine.onNextAnswer(.failLoad(.httpStatus(404, url: nil, message: "HTTP 404 (not found)")))
         let reply = try await rig.call(.dialog, ["action": "accept"])
         #expect(!reply.isError)
-        #expect(reply.outcome == "Answered the confirm. The page then tried to load a new page: navigation failed: HTTP 404 (not found). "
-            + "The address does not exist; check the URL or find the page through a link.")
+        #expect(reply.outcome == "Answered the confirm. The page then tried to load a new page, which failed; the error is in the page block.")
+        #expect(reply.page?.body == "load error: navigation failed: HTTP 404 (not found)")
         #expect(reply.pageChanged == nil)
     }
 

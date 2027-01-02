@@ -82,7 +82,15 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
     /// Every file chooser answer given, in order.
     private(set) var chooserAnswers: [FileChooserAnswer] = []
 
+    /// A load the page starts after the next chooser answer that fails (the load watch reports it); nil starts none.
+    private var failedLoadAfterChooser: EngineError?
+
     func hold(_ chooser: HeldFileChooser) { heldChoosers[chooser.tab, default: []].append(chooser) }
+
+    /// What the page does after the next chooser answer: only `.failLoad` is scripted; anything else starts no load.
+    func onNextChooserAnswer(_ step: AfterAnswer) {
+        if case .failLoad(let error) = step { failedLoadAfterChooser = error } else { failedLoadAfterChooser = nil }
+    }
 
     func openFileChoosers(in tab: TabID) async throws(EngineError) -> [HeldFileChooser] { heldChoosers[tab] ?? [] }
 
@@ -91,6 +99,10 @@ actor PageEngine: BrowserEngine, SessionHostingControl, SessionInputRouteControl
         let chooser = held.removeFirst()
         heldChoosers[tab] = held
         chooserAnswers.append(answer)
+        if let error = failedLoadAfterChooser {
+            failedLoadAfterChooser = nil
+            watchedLoad = .failed(error)
+        }
         return chooser
     }
 

@@ -193,6 +193,8 @@ class Session:
         is left. Session.close stops the telling."""
         self.ledger = SessionLedger()
         self.stray_ends = []  # what became of the sessions started on a thread no case owned, ended after their window
+        self.deferred_sessions = []  # sessions a case could not end because the app had quit; they come back at its launch
+        self.deferred_ends = []  # what became of them once ended
         observers = getattr(getattr(self.scenarios, "Helper", None), "session_observers", None)
         self.session_observers = observers if isinstance(observers, list) else None
         if self.session_observers is not None:
@@ -214,8 +216,28 @@ class Session:
         return self.current_app_pid() is not None
 
     def end_sessions(self, sessions):
-        """Ends `sessions` in the app, unless it is not running (harness/e2e/sessions.py, `end_sessions`)."""
-        return end_sessions(sessions, self.end_session, self.listed_sessions, self.app_running)
+        """Ends `sessions` in the app, unless it is not running (harness/e2e/sessions.py, `end_sessions`): then they are
+        kept to end once it runs again. Sessions an earlier case left that way are ended first, if the app runs now."""
+        self.end_deferred()
+        outcome = end_sessions(sessions, self.end_session, self.listed_sessions, self.app_running)
+        if outcome["deferred"]:
+            with self.lock:
+                self.deferred_sessions.extend(outcome["deferred"])
+        return outcome
+
+    def end_deferred(self, starting_the_app=False):
+        """Ends the sessions cases left while the app was down (ofs-p26): a quit writes their records and the next launch
+        brings them back. Only while the app runs, unless `starting_the_app`: after the last case the end hook starts it,
+        so no session of the run comes back in the person's menu at a later launch."""
+        with self.lock:
+            carried, self.deferred_sessions = self.deferred_sessions, []
+        if not carried:
+            return
+        running = (lambda: True) if starting_the_app else self.app_running
+        outcome = end_sessions(carried, self.end_session, self.listed_sessions, running)
+        with self.lock:
+            self.deferred_sessions.extend(outcome["deferred"])
+            self.deferred_ends.append(outcome)
 
     def end_strays(self):
         """Ends the sessions started on a thread no case owned while a group ran (a thread a case made); none otherwise."""
@@ -226,7 +248,9 @@ class Session:
                 self.stray_ends.append(outcome)
 
     def check_sessions(self):
-        """After the last case: (the check, the problem) of `run_check`, which ends any session of the run still listed."""
+        """After the last case: (the check, the problem) of `run_check`, which ends any session of the run still listed.
+        Sessions left while the app was down are ended first, starting the app if it must."""
+        self.end_deferred(starting_the_app=True)
         return run_check(self.ledger.started, self.listed_sessions, self.end_session, self.app_running)
 
     # The app, read around each window. A stand-in session for the runner's tests replaces these four.

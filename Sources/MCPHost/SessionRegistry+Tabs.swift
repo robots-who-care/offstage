@@ -15,10 +15,11 @@ extension SessionRegistry: TabResolving {
         }
     }
 
-    /// The tab a call names, which must be the caller's.
-    func namedTab(_ requested: String, for caller: CallerIdentity) async throws(EngineError) -> TabTarget {
+    /// The tab a call names, which must be the caller's. `recoveringCrashes` as for `engineSession(for:recoveringCrashes:)`.
+    func namedTab(_ requested: String, for caller: CallerIdentity,
+                  recoveringCrashes: Bool = true) async throws(EngineError) -> TabTarget {
         do {
-            let session = try await engineSession(for: caller)
+            let session = try await engineSession(for: caller, recoveringCrashes: recoveringCrashes)
             return TabTarget(session: session, tab: try await requestedTab(requested, for: caller))
         } catch {
             throw error.engineError
@@ -94,6 +95,7 @@ extension SessionRegistry: TabManaging {
         let claudeSessionID = try requireSessionID(of: caller)
         // Idle tier 2 released its views (ofs-3jg.8): they open again first, so the list is the engine's (ofs-3jg.11).
         if needsIdleRestore(claudeSessionID) { await restoreReleasedTabs(ofClaudeSession: claudeSessionID) }
+        await recoverCrashedTabs(ofClaudeSession: claudeSessionID)
         guard let session = ledger.record(for: claudeSessionID)?.engineSessionID else { return [] }
         let summaries: [TabSummary]
         do { summaries = try await engine.tabs(in: session) } catch { throw .engine(error) }
@@ -127,7 +129,9 @@ extension SessionRegistry: TabManaging {
     }
 
     public func closeTab(_ tab: String, for caller: CallerIdentity) async throws(EngineError) {
-        let target = try await namedTab(tab, for: caller)
+        // A crashed tab is not reloaded only to be closed (ofs-3jg.13); a recovery already running is waited for, so it does
+        // not report a tab this call closed under it.
+        let target = try await namedTab(tab, for: caller, recoveringCrashes: false)
         do { try await closeTab(target.tab, for: caller) } catch { throw error.engineError }
     }
 }

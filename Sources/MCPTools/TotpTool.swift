@@ -198,7 +198,7 @@ public struct TotpTool: ToolRunning {
                 return .failure("origin_mismatch: the code field is in a frame with no origin a saved login can be for (a sandboxed "
                     + "frame or a data: page); nothing was typed.")
             }
-            return .failure(EngineToolCall.message(for: error))
+            return EngineToolCall.failureReply(for: error)
         }
         var details = ["code field: ref \(request.ref)",
                        "frame origin: \(origin)" + (isMainFrame ? "" : " (a frame inside the page; logins are matched to it, not to the top page)")]
@@ -266,7 +266,7 @@ public struct TotpTool: ToolRunning {
             run.load = watched.load
         } catch {
             LeaseRefusals.note([error])
-            return .failure(EngineToolCall.message(for: error))
+            return EngineToolCall.failureReply(for: error)
         }
         // A fill refused because the person still held the page after the wait counts in the reveal's lease.
         LeaseRefusals.note(run.errors)

@@ -214,6 +214,6 @@ public struct ClickTool: ToolRunning {
     static func failureReply(for error: EngineError) -> ToolReply {
         TargetArgument.failureReply(for: error)
             ?? ActionabilityReply.failureReply(for: error)
-            ?? .failure(EngineToolCall.message(for: error))
+            ?? EngineToolCall.failureReply(for: error)
     }
 }

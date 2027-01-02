@@ -4,7 +4,52 @@ import OffstageEngine
 /// A `BrowserEngine` with no browser that counts what the registry asks of it and lets a test
 /// inject page events. (`StubEngine` lives in the EngineSeamTests target, which this target
 /// cannot import; this one also reports creations and options, which the registry tests assert.)
-actor RecordingEngine: BrowserEngine, SessionDiagnosing, SessionHostingControl, SessionInputRouteControl, SessionStoreReleasing {
+actor RecordingEngine: BrowserEngine, SessionDiagnosing, SessionHostingControl, SessionInputRouteControl, SessionStoreReleasing, SessionCrashRecovering {
+    // MARK: Crash recovery (ofs-3jg.13)
+
+    /// Tabs whose page process ended on its own and that the next recovery reloads, with the outcome it reports for each.
+    private var crashedTabs: [TabID: RestoredTab.Outcome] = [:]
+    private(set) var recoveryAsks = 0
+    /// Set to stop the next recovery that reloads a tab, after it took the tabs' marks (as the real engine clears them before
+    /// its loads), until `resumeRecovery`: for tests that race a call with it.
+    private var pausesRecovery = false
+    private var pausedRecovery: CheckedContinuation<Void, Never>?
+    private var recoveryPauseWatchers: [CheckedContinuation<Void, Never>] = []
+
+    func crash(_ tab: TabID, recoversAs outcome: RestoredTab.Outcome = .history) { crashedTabs[tab] = outcome }
+
+    func pauseRecoveries() { pausesRecovery = true }
+
+    /// Returns once a recovery is stopped at the pause `pauseRecoveries` set.
+    func recoveryPaused() async {
+        if pausedRecovery != nil { return }
+        await withCheckedContinuation { recoveryPauseWatchers.append($0) }
+    }
+
+    /// Lets the stopped recovery go on; later recoveries do not stop.
+    func resumeRecovery() {
+        pausesRecovery = false
+        pausedRecovery?.resume()
+        pausedRecovery = nil
+    }
+
+    func recoverCrashedTabs(in session: SessionID) async throws(EngineError) -> CrashRecovery {
+        recoveryAsks += 1
+        let own = Set(try await self.tabs(in: session).map(\.tab))
+        let tabs = crashedTabs.filter { own.contains($0.key) }.sorted { $0.key.rawValue < $1.key.rawValue }
+        for (tab, _) in tabs { crashedTabs[tab] = nil }
+        if pausesRecovery, !tabs.isEmpty {
+            await withCheckedContinuation { continuation in
+                pausedRecovery = continuation
+                for watcher in recoveryPauseWatchers { watcher.resume() }
+                recoveryPauseWatchers = []
+            }
+        }
+        return CrashRecovery(tabs: tabs.map { RecoveredTab(tab: $0.key, outcome: $0.value, url: nil,
+                                                           problem: $0.value == .failed ? "its page did not load (a network or load error)" : nil) },
+                             elapsedMilliseconds: 3)
+    }
+
     // MARK: Idle tier 2 (ofs-3jg.8, ofs-3jg.11)
 
     /// The sessions idle tier 2 released, in order, and the tabs each restore reopened.

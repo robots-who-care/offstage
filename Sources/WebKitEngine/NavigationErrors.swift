@@ -4,6 +4,7 @@ import Foundation
 enum NavigationErrors {
     /// The line for a failed load: what went wrong, the address, and the system's code.
     static func describe(_ error: any Error, url: URL?) -> String {
+        if PageCrashLog.isTermination(error) { return PageCrashLog.inFlightMessage }
         let nsError = error as NSError
         let address = url?.absoluteString ?? (nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? "the page"
         let code = "\(nsError.domain) \(nsError.code)"

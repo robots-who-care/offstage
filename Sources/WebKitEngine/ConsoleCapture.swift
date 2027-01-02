@@ -28,6 +28,9 @@ import WebKit
 /// script ran (none: it runs at document start); and a document that was replaced before it was read (its buffer goes
 /// with it).
 enum ConsoleCapture {
+    /// A console read that ended with a JavaScript exception. The message is left out: the page's own code can set it.
+    static let readFailedMessage = "the console read ended with a JavaScript exception in the page; its message is left out, "
+        + "since the page's own code can set it"
     /// The window property the read function is on, random per process.
     static let propertyName: String = {
         var generator = SystemRandomNumberGenerator()
@@ -209,7 +212,7 @@ extension WebKitTab {
         } catch {
             throw EngineError(error)
         }
-        guard let text = try outcome.value(features: SPIFeatures.of(webView)) as? String else {
+        guard let text = try outcome.value() as? String else {
             throw .capabilityUnavailable("this page's console is not captured (its script is not installed in this document)")
         }
         guard let data = text.data(using: .utf8), let reply = try? JSONDecoder().decode(ConsoleCapture.Reply.self, from: data) else {
@@ -234,11 +237,18 @@ private struct ConsoleOutcome: @unchecked Sendable {
     init(_ result: Result<Any, any Error>) { self.result = result }
 
     @MainActor
-    func value(features: SPIFeatures) throws(EngineError) -> Any? {
+    func value() throws(EngineError) -> Any? {
         switch result {
         case .success(let value): return value is NSNull ? nil : value
         case .failure(let error):
-            throw .scriptFailed(SPIScriptErrors.exceptionMessage(of: error, features: features) ?? error.localizedDescription)
+            // The capture runs in the page's world, where the page's own code can throw with any message; an engine error is
+            // Offstage's words, never page text, so an exception's message is not quoted (ofs-285.7). WebKit's own failures
+            // keep the system's description.
+            let nsError = error as NSError
+            if nsError.domain == WKError.errorDomain, nsError.code == WKError.Code.javaScriptExceptionOccurred.rawValue {
+                throw .scriptFailed(ConsoleCapture.readFailedMessage)
+            }
+            throw .scriptFailed(error.localizedDescription)
         }
     }
 }

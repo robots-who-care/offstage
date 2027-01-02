@@ -259,7 +259,7 @@ public struct FetchTool: ToolRunning {
             return .failure("The \(request.method) request got no complete response within \(Int(timeout.components.seconds)) seconds, "
                 + "so nothing was saved. The server may be slow or holding the request; try again, or ask for less.")
         default:
-            return .failure(EngineToolCall.message(for: error))
+            return EngineToolCall.failureReply(for: error)
         }
     }
 

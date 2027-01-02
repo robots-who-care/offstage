@@ -39,7 +39,7 @@ public struct DialogTool: ToolRunning {
         do {
             reply = try await respond(with: answer, on: tab)
         } catch {
-            reply = .failure(EngineToolCall.message(for: error))
+            reply = EngineToolCall.failureReply(for: error)
         }
         // Dialogs still open (another one the page raised, ones on other tabs), alerts accepted and
         // permissions refused since the last reply (ofs-vhe.17).
@@ -130,7 +130,9 @@ public struct DialogTool: ToolRunning {
             page = PageContent(url: (navigation.url ?? after.url)?.absoluteString, title: navigation.title ?? after.title)
             pageChanged = true
         case .failed(let error):
-            parts.append("The page then tried to load a new page: \(EngineToolCall.message(for: error))")
+            // A load error names its address, which the page chose: in the page block only (ofs-285.7), as click's.
+            parts.append("The page then tried to load a new page, which failed; the error is in the page block.")
+            page.body = "load error: \(error.description)"
         }
         if let held {
             let place = held.tab == tab ? "" : " on tab \(held.tab)"

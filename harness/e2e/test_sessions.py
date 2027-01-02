@@ -30,8 +30,9 @@ class FakeApp:
     """The app's session records as the dev hooks and `status --json` see them: attached while a helper runs, detached
     when it stops (kept, as the app keeps them), gone once ended. `refuses` are sessions the end hook will not end."""
 
-    def __init__(self, running=True, refuses=(), status_answers=True):
+    def __init__(self, running=True, refuses=(), status_answers=True, starts_on_demand=False):
         self.lock = threading.Lock()
+        self.starts_on_demand = starts_on_demand  # the end hook starts the app, as the real helper does (ofs-p26)
         self.records = {PERSON: "detached"}
         self.events = []
         self.running = running
@@ -78,6 +79,8 @@ class FakeApp:
     def hook(self, session, *arguments):
         self.note("end", session)
         self.note(*arguments)
+        if not self.running and self.starts_on_demand:
+            self.running = True  # a launch brings the sessions back from their records, as the relaunch restore does
         if not self.running:
             raise AssertionError("the runner asked an app that is not running: that would start it")
         with self.lock:
@@ -189,16 +192,16 @@ class EndSessions(unittest.TestCase):
         app = FakeApp()
         app.records.update({"e2e-a": "detached", "e2e-b": "attached"})
         outcome = self.end(app, ["e2e-a", "e2e-b", "e2e-a"])
-        self.assertEqual(outcome, {"started": 2, "ended": 2, "gone": 0, "left": 0, "errors": []})
+        self.assertEqual(outcome, {"started": 2, "ended": 2, "gone": 0, "left": 0, "errors": [], "deferred": []})
         self.assertEqual(app.run_sessions(), [])
         self.assertEqual([event for event in app.events if event[0] == "end"], [("end", "e2e-a"), ("end", "e2e-b")])
         self.assertIn(("--dev-end-session",), app.events)
         self.assertEqual(app.status_reads, 0, "the status is read only when a session would not end")
 
-    def test_nothing_is_sent_when_the_app_is_not_running(self):
+    def test_nothing_is_sent_when_the_app_is_not_running_and_the_sessions_are_deferred(self):
         app = FakeApp(running=False)
         outcome = self.end(app, ["e2e-a"])
-        self.assertEqual(outcome, {"started": 1, "ended": 0, "gone": 1, "left": 0, "errors": []})
+        self.assertEqual(outcome, {"started": 1, "ended": 0, "gone": 0, "left": 0, "errors": [], "deferred": ["e2e-a"]})
         self.assertEqual(app.events, [])
 
     def test_a_session_the_app_no_longer_has_is_gone_and_one_still_listed_is_left(self):
@@ -234,7 +237,7 @@ class EndSessions(unittest.TestCase):
 
     def test_no_sessions_reads_and_sends_nothing(self):
         app = FakeApp()
-        self.assertEqual(self.end(app, []), {"started": 0, "ended": 0, "gone": 0, "left": 0, "errors": []})
+        self.assertEqual(self.end(app, []), {"started": 0, "ended": 0, "gone": 0, "left": 0, "errors": [], "deferred": []})
         self.assertEqual((app.events, app.status_reads), ([], 0))
 
 
@@ -417,6 +420,34 @@ class RunnerEndsEachCasesSessions(unittest.TestCase):
         result = self.session.run_case("demo", "detached", starts_helpers(1, detach_and_check))
         self.assertEqual((result["status"], seen), ("pass", ["detached"]))
         self.assertEqual(self.app.run_sessions(), [])
+
+    def test_a_session_a_case_left_with_the_app_quit_is_ended_by_the_next_case_once_the_app_runs(self):
+        def quits_the_app(ctx, helpers):
+            self.app.running = False  # the records stay: the next launch brings the session back (ofs-p26)
+
+        result = self.session.run_case("demo", "quits", starts_helpers(1, quits_the_app))
+        self.assertEqual((result["sessions"]["ended"], result["sessions"]["deferred"]), (0, [self.session.ledger.started[0]]))
+        left = self.session.ledger.started[0]
+        self.assertEqual(self.app.state(left), "detached", "nothing was sent to an app that is not running")
+
+        self.app.running = True
+        result = self.session.run_case("demo", "next", starts_helpers(1))
+        self.assertEqual(result["sessions"]["ended"], 1, "the next case's own session")
+        self.assertIsNone(self.app.state(left), "the earlier case's session was ended before the next case's")
+        self.assertEqual((self.session.deferred_sessions, self.session.deferred_ends[-1]["ended"]), ([], 1))
+
+    def test_a_session_left_with_the_app_quit_after_the_last_case_is_ended_by_starting_the_app(self):
+        self.app.starts_on_demand = True
+
+        def quits_the_app(ctx, helpers):
+            self.app.running = False
+
+        self.session.run_case("demo", "quits", starts_helpers(1, quits_the_app))
+        left = self.session.ledger.started[0]
+        check, problem = self.session.check_sessions()
+        self.assertTrue(self.app.running, "the end hook started the app")
+        self.assertIsNone(self.app.state(left))
+        self.assertEqual((problem, check["listed_after_cases"], self.session.deferred_sessions), ("", 0, []))
 
     def test_a_session_the_case_ended_itself_counts_as_gone(self):
         def ends_its_own(ctx, helpers):

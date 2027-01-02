@@ -59,7 +59,7 @@ public struct ContractToolHandler: ToolHandling {
             reply = try await LeaseRefusals.$counter.withValue(countRefusal) { try await runner.run(call) }
         } catch let error as EngineError {
             if case .humanActive = error { reveals?.noteEngineRefusal(call) }
-            reply = .failure(EngineToolCall.message(for: error))
+            reply = EngineToolCall.failureReply(for: error)
         } catch let refusal as ProfilePolicyRefusal {
             reply = .failure(refusal.description)
         } catch let refusal as SessionRefusal {

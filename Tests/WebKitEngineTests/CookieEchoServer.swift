@@ -9,7 +9,9 @@ import Synchronization
 /// Routes: `/page/<n>` (title `Page <n>`, the request's cookies in `#cookies`, a text field `#field` and a button `#confirm`
 /// that asks `confirm('tier2-confirm')`), and `/set-session-cookie/<name>` (title `Set`, sets `<name>=1` with no expiry: a
 /// session-only cookie, gone when the store's network process ends), and `/set-persistent-cookie/<name>` (the same with a
-/// day's `Max-Age`: kept on disk, for idle tier 3, ofs-3jg.10).
+/// day's `Max-Age`: kept on disk, for idle tier 3, ofs-3jg.10). For the crash recovery tests (ofs-3jg.13): `/hold` gets no
+/// answer until the server stops (a load that never commits), and `/loading-page/<n>` is `/page/<n>` with an image from
+/// `/hold` (a page that commits and keeps loading).
 final class CookieEchoServer: Sendable {
     struct Request: Sendable, Equatable {
         var path: String
@@ -18,6 +20,8 @@ final class CookieEchoServer: Sendable {
 
     private let listener: NWListener
     private let log = Mutex<[Request]>([])
+    /// The connections `/hold` keeps open, canceled by `stop`.
+    private let held = Mutex<[NWConnection]>([])
     let port: UInt16
 
     static func start() async throws -> CookieEchoServer {
@@ -56,6 +60,7 @@ final class CookieEchoServer: Sendable {
 
     func stop() {
         listener.cancel()
+        for connection in held.withLock({ held in defer { held.removeAll() }; return held }) { connection.cancel() }
     }
 
     private func serve(_ connection: NWConnection) {
@@ -67,6 +72,7 @@ final class CookieEchoServer: Sendable {
             let cookie = lines.first { $0.lowercased().hasPrefix("cookie:") }
                 .map { String($0.dropFirst("cookie:".count)).trimmingCharacters(in: .whitespaces) }
             if path != "/favicon.ico" { self.log.withLock { $0.append(Request(path: path, cookie: cookie)) } }
+            if path == "/hold" { return self.held.withLock { $0.append(connection) } }
             let response = Self.response(for: path, cookie: cookie)
             connection.send(content: Data(response.utf8), contentContext: .finalMessage, isComplete: true,
                             completion: .contentProcessed { _ in connection.cancel() })
@@ -74,6 +80,10 @@ final class CookieEchoServer: Sendable {
     }
 
     private static func response(for path: String, cookie: String?) -> String {
+        if path.hasPrefix("/loading-page/") {
+            let number = String(path.dropFirst("/loading-page/".count)).filter(\.isNumber)
+            return page(title: "Page \(number)", body: "<p>loading</p><img src=\"/hold\" alt=\"\">")
+        }
         if path.hasPrefix("/page/") {
             let number = String(path.dropFirst("/page/".count)).filter(\.isNumber)
             let cookies = escaped(cookie ?? "none")

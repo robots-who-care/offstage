@@ -104,6 +104,7 @@ public struct UploadTool: ToolRunning {
         let retitled = before?.title.map { !$0.isEmpty && $0 != after.title } ?? false
         let moved = after.url != before?.url || retitled
         var pageChanged: Bool? = moved ? true : nil
+        var loadError: String?
         switch load {
         case .none:
             parts.append(moved ? "The page changed its address or title." : "The page started no new load; read it to see what the files did.")
@@ -114,9 +115,11 @@ public struct UploadTool: ToolRunning {
             parts.append("The page then loaded a new page.")
             pageChanged = true
         case .failed(let error):
-            parts.append("The page then tried to load a new page: \(EngineToolCall.message(for: error))")
+            // A load error names its address, which the page chose: in the page block only (ofs-285.7), as click's.
+            parts.append("The page then tried to load a new page, which failed; the error is in the page block.")
+            loadError = "load error: \(error.description)"
         }
-        let page = PageContent(url: after.url?.absoluteString, title: after.title?.isEmpty == false ? after.title : nil)
+        let page = PageContent(url: after.url?.absoluteString, title: after.title?.isEmpty == false ? after.title : nil, body: loadError)
         return ToolReply(outcome: parts.joined(separator: " "), pageChanged: pageChanged, page: page).withSettle(settle)
     }
 

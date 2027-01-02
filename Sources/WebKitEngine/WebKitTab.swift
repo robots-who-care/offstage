@@ -52,6 +52,10 @@ final class WebKitTab {
     private(set) var currentViewWasLive = false
     /// Set by `close`: a hosting switch that was waiting on the page stops before it touches the tab again.
     private(set) var isClosed = false
+    /// Set while the tab's page process has ended on its own and no call has reloaded it yet (`PageCrash.swift`, ofs-3jg.13).
+    var crash: PageCrash?
+    /// How many times this tab's page process ended on its own.
+    var crashCount = 0
     /// Why the tab is live, when Offstage made it live on demand (ofs-57v.15, `LiveOnDemand.swift`); nil for a hidden tab
     /// and for one made live otherwise (the dev hook, a reveal). Cleared whenever the tab goes hidden.
     var liveOnDemand: LiveOnDemandMark?
@@ -120,6 +124,14 @@ final class WebKitTab {
         attachDelegates()
         host.apply(hosting, to: webView)
         currentViewWasLive = hosting == .live
+        // The tab is marked before anything waiting is ended, so a call those ends wake sees the crash (ofs-3jg.13); then
+        // the loads the process was running end too, since WebKit reports no failure for them.
+        let releasePending = navigationTracker.onWebContentProcessTerminated
+        navigationTracker.onWebContentProcessTerminated = { [weak self] in
+            self?.noteProcessEndedOnItsOwn()
+            releasePending?()
+            self?.navigationTracker.endForProcessEnd(with: .navigationFailed(PageCrashLog.inFlightMessage))
+        }
     }
 
     /// Puts the tab's delegates, observers and surface reporter on its current web view: at creation, and on the view the
@@ -164,6 +176,8 @@ final class WebKitTab {
     private func noteMainFrameCommit() {
         mainFrameCommits += 1
         lastCommittedURL = webView.url
+        // A page that loads again (a recovery's reload, or the person's own) is no longer a crashed one.
+        crash = nil
         defer { onDocumentCommit?(self) }
         // After the reader's commit counter moved on (`onMainFrameCommit` calls the reader first).
         let broughtBackSecretDocument = noteDocumentChange()

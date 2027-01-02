@@ -178,7 +178,9 @@ struct DialogAnswerTests {
         _ = try await open("ask=submit&to=/no-such-page.html", in: rig)
         let reply = try await rig.answer(["action": "accept"])
         #expect(!reply.isError)
-        #expect(reply.outcome.hasPrefix("Answered the confirm. The page then tried to load a new page: ") && reply.outcome.contains("404"), "\(reply.outcome)")
+        #expect(reply.outcome.hasPrefix("Answered the confirm. The page then tried to load a new page, which failed; the error is in the page block."),
+                "\(reply.outcome)")
+        #expect(reply.page?.body?.hasPrefix("load error: ") == true && reply.page?.body?.contains("404") == true, "\(String(describing: reply.page))")
         #expect(try await rig.engine.openDialogs(in: rig.tab).isEmpty)
     }
 

@@ -157,7 +157,7 @@ public struct ScreenshotTool: ToolRunning {
             return .failure("The screenshot did not finish within \(seconds) seconds, so nothing was saved. The page may be busy; "
                 + "read it to see its state, then try again.")
         default:
-            return .failure(EngineToolCall.message(for: error))
+            return EngineToolCall.failureReply(for: error)
         }
     }
 }

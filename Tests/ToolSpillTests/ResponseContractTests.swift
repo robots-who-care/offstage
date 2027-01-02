@@ -115,6 +115,76 @@ struct ResponseContractTests {
     }
 }
 
+@Suite("Whole-reply backstop")
+struct WholeReplyBackstopTests {
+    private func notices(count: Int, length: Int) -> [ReplyNotice] {
+        (0..<count).map { ReplyNotice(line: "notice \($0): " + String(repeating: "n", count: length)) }
+    }
+
+    private func reply(notices: [ReplyNotice], isError: Bool = false, body: String = "body line") -> ToolReply {
+        var reply = ToolReply.content("Clicked.", url: "https://example.com", title: "T", body: body)
+        reply.notices = notices
+        reply.isError = isError
+        return reply
+    }
+
+    @Test("many long notices with a store: the whole reply is saved, the block is cut, the error flag is kept")
+    func savedWhole() async throws {
+        let state = try scratchState()
+        let contract = ResponseContract(redaction: RedactionSet(), spillStore: StateSpillStore(state: state))
+        for flag in [false, true] {
+            let input = reply(notices: notices(count: 30, length: 300), isError: flag)
+            let whole = contract.render(input, tool: .click, caller: call(.click).caller)
+            let output = text(of: whole)
+            #expect(output.unicodeScalars.count <= 8_000)
+            #expect((whole.isError ?? false) == flag)
+            #expect(output.contains("spilled: this reply is over 8000"))
+            #expect(output.contains("cut: only the first"))
+            let path = try #require(output.split(separator: "\n").first { $0.hasPrefix("file: ") }.map { String($0.dropFirst(6)) })
+            let saved = try String(contentsOfFile: path, encoding: .utf8)
+            #expect(saved.contains("notice 29: "))
+            #expect(saved.hasPrefix("Clicked."))
+            #expect(saved.contains("body line"))
+        }
+    }
+
+    @Test("without a store the rest is left out, said so, and the outcome stays a success")
+    func noStore() async throws {
+        let contract = ResponseContract(redaction: RedactionSet())
+        let result = contract.render(reply(notices: notices(count: 30, length: 300)), tool: .click, caller: call(.click).caller)
+        let output = text(of: result)
+        #expect(output.unicodeScalars.count <= 8_000)
+        #expect(output.contains("file: none: this reply is over 8000"))
+        #expect(output.hasPrefix("Clicked."))
+        #expect(result.isError != true)
+    }
+
+    @Test("a body that fits alone and cannot be saved keeps its outcome and success")
+    func bodyFitsAloneNoStore() async throws {
+        let body = (0..<100).map { "line \($0) " + String(repeating: "b", count: 40) }.joined(separator: "\n")
+        let result = ResponseContract(redaction: RedactionSet())
+            .render(reply(notices: notices(count: 10, length: 400), body: body), tool: .click, caller: call(.click).caller)
+        let output = text(of: result)
+        #expect(result.isError != true)
+        #expect(output.hasPrefix("Clicked."))
+        #expect(!output.contains("could not be saved to a file: no spill folder"))
+        #expect(output.unicodeScalars.count <= 8_000)
+    }
+
+    @Test("about 20 own lines of over 1,000 characters: each is cut and the first that fit are kept")
+    func ownLinesFallback() async throws {
+        let state = try scratchState()
+        let contract = ResponseContract(redaction: RedactionSet(), spillStore: StateSpillStore(state: state))
+        let result = contract.render(reply(notices: notices(count: 20, length: 1_200)), tool: .click, caller: call(.click).caller)
+        let output = text(of: result)
+        #expect(output.unicodeScalars.count <= 8_000)
+        #expect(output.contains("of Offstage's lines are listed"))
+        #expect(output.contains("notice 0: "))
+        #expect(!output.contains("notice 19: "))
+        #expect(output.split(separator: "\n").allSatisfy { $0.unicodeScalars.count <= 1_100 || $0.hasPrefix("file:") })
+    }
+}
+
 @Suite("Every registered tool answers through the contract")
 struct EveryToolContractTests {
     private let oversized = String(repeating: "page text ✓ ", count: 2_000)  // 24,000 scalars, multi-byte
@@ -145,15 +215,22 @@ struct EveryToolContractTests {
         }
     }
 
-    @Test("a body at the limit stays inline and one scalar over spills")
+    /// The limit is on the whole reply, not the body alone (ofs-285.7): the outcome and the block's frame count too.
+    @Test("a reply at the limit stays inline and one scalar over spills its body")
     func limitBoundary() async throws {
         let state = try scratchState()
         let contract = ResponseContract(redaction: RedactionSet(), spillStore: StateSpillStore(state: state))
-        for (count, spills) in [(8_000, false), (8_001, true)] {
+        func rendered(_ count: Int) async throws -> String {
             let reply = ToolReply.content("Read.", url: nil, title: nil, body: String(repeating: "a", count: count))
-            let output = text(of: try await ContractToolHandler(runner: FixedRunner(reply: reply), contract: contract).handle(call(.read)))
-            #expect(output.contains("file: ") == spills)
+            return text(of: try await ContractToolHandler(runner: FixedRunner(reply: reply), contract: contract).handle(call(.read)))
         }
+        let frame = try await rendered(1_001).unicodeScalars.count - 1_001
+        for (count, spills) in [(8_000 - frame, false), (8_001 - frame, true), (8_000, true)] {
+            let output = try await rendered(count)
+            #expect(output.contains("file: ") == spills, "\(count)")
+            #expect(output.unicodeScalars.count <= 8_000, "\(count)")
+        }
+        #expect(try await rendered(8_001 - frame).contains("spilled: with the text this reply would be over 8000 characters"))
     }
 
     @Test("not-implemented answers for every tool are contract-shaped errors")

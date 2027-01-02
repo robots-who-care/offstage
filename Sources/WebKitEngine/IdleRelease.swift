@@ -175,7 +175,7 @@ extension WebKitSession {
 
     /// Follows one restored tab's load. A history state that starts no load is not WebKit's to restore: the tab loads its
     /// recorded address instead, with no back or forward.
-    private func followRestore(_ tab: WebKitTab, load: NavigationTracker.NextLoad, fromHistory: Bool,
+    func followRestore(_ tab: WebKitTab, load: NavigationTracker.NextLoad, fromHistory: Bool,
                                record: ReleasedTab) async -> RestoredTab {
         var fromHistory = fromHistory
         var problem: String?
@@ -215,6 +215,9 @@ extension WebKitSession {
         switch error {
         case .timedOut: "it took too long"
         case .httpStatus(let code, _, _): "the server answered HTTP \(code)"
+        // The page's process ended during the load (`NavigationTracker.endForProcessEnd`, ofs-3jg.13).
+        case .navigationFailed(let message) where message == PageCrashLog.inFlightMessage:
+            "its process ended as it loaded (a crash, or the system reclaiming its memory)"
         case .navigationFailed: "a network or load error"
         case .downloadBlocked: "the address served a download"
         case .capabilityUnavailable: "a capability the browser needs is missing"

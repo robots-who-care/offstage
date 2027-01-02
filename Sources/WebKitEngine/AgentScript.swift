@@ -225,9 +225,12 @@ enum AgentScript {
     static let collectedHandlerMessage = "Completion handler for function call is no longer reachable"
 
     /// The answer for any other exception WebKit reports for a body that parses, with WebKit's message: one from outside
-    /// the body, such as from the wrapper's own catch (out of memory there). Never seen.
+    /// the body, such as from the wrapper's own catch (out of memory there). Never seen. In the page's world the page's own
+    /// code can throw it with any message, and an engine error is Offstage's words, never page text, so the message is
+    /// quoted only for the isolated world (ofs-285.7).
     static func outsideExceptionMessage(_ webKitMessage: String, world: ScriptWorld) -> String {
-        "the call ended with a JavaScript exception from outside the script's own code (WebKit: \"\(webKitMessage.prefix(300))\"), "
+        "the call ended with a JavaScript exception from outside the script's own code"
+            + (world == .page ? "" : " (WebKit: \"\(webKitMessage.prefix(300))\")") + ", "
             + "so it returned no result, and the script may have run in part"
             + (world == .page ? "; in the page's world the page's own changes to built-in objects can cause this, and the isolated "
                 + "world is not affected" : "")
@@ -246,6 +249,7 @@ enum AgentScript {
     static func failure(_ error: any Error, body: String, argumentNames: [String], world: ScriptWorld,
                         documentChanged: Bool, webKitMessage: String?) -> EngineError {
         let nsError = error as NSError
+        if PageCrashLog.isTermination(error) { return .scriptFailed(PageCrashLog.inFlightMessage) }
         if nsError.domain == WKError.errorDomain {
             switch WKError.Code(rawValue: nsError.code) {
             case .javaScriptExceptionOccurred?:

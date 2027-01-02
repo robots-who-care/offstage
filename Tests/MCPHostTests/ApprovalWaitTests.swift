@@ -86,9 +86,11 @@ struct ApprovalWaitTests {
 
     @Test("a lapsed read then a new approval is approved; two accounts, one approved and one not, say so")
     func severalSpans() async {
-        let lapsed = Self.record(Calls())
+        // The refused span has no length of its own and the grace is wide, so a loaded Mac, which only lengthens spans,
+        // cannot push the lapsed read past the grace; the answered span counts however late its sleep ends (ofs-lsz).
+        let lapsed = Self.record(Calls(), grace: .milliseconds(250))
         await lapsed.run {
-            await Self.span(.milliseconds(5), .refused)
+            await Self.span(.zero, .refused)
             await Self.span(.milliseconds(400), .answered)
         }
         #expect(lapsed.line?.hasSuffix("; approved") == true, "the quick refusal of the lapsed read does not count: \(lapsed.line ?? "nil")")
