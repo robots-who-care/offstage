@@ -272,6 +272,8 @@ final class NavigationTracker: ContentRuleListReportingDelegate {
     private let ownNavigations = NSHashTable<WKNavigation>.weakObjects()
     /// The main frame's address at its last commit: the top-level page the fence judges.
     private(set) var committedPageURL: URL?
+    /// Told of each refusal, with how the page asked and no address (ofs-4h1): the session queues it as a notice.
+    var onLocalNavigationRefused: (@MainActor (LocalNavigationRefusal) -> Void)?
     /// The routes of the navigations the fence refused, oldest first, at most `refusedSchemeLimit`; never an address.
     private(set) var localNetworkRefusals: [LocalNetworkPolicy.Route] = []
     /// Loads the local network rule list blocked, as WebKit reported them (only while `hearsRuleListReports`).
@@ -290,6 +292,7 @@ final class NavigationTracker: ContentRuleListReportingDelegate {
                                          isOwn: isOwn, topPage: committedPageURL, sourcePage: LocalNetworkPolicy.sourcePage(of: action),
                                          targets: localNetwork) else { return false }
         if localNetworkRefusals.count < Self.refusedSchemeLimit { localNetworkRefusals.append(route) }
+        onLocalNavigationRefused?(LocalNavigationRefusal(tab: tab, kinds: [LocalNetworkPolicy.kind(route: route, navigationType: action.navigationType)]))
         return true
     }
 

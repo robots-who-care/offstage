@@ -194,6 +194,13 @@ final class WebKitSession: TabLifecycleHandling {
             if let self { self.scriptCallAbandoned(call, on: tab) } else { tab.sendEnd(for: call) }
         }
         tab.readOnly = readOnly
+        // A refusal on a page in the person's window may be their own click (the agent's actions wait while they hold it),
+        // so its notice says so (ofs-4h1).
+        tab.onLocalNavigationRefused = { [weak self, weak tab] refusal in
+            var refusal = refusal
+            refusal.whileRevealed = tab.map { NativePopupSuppression.isRevealed($0.webView) } ?? false
+            self?.record(.localNavigationRefused(refusal))
+        }
         if localNetwork != .product { tab.localNetwork = localNetwork }
         // A commit may take the tab live on demand, or back to hidden (ofs-57v.15).
         tab.onDocumentCommit = { [weak self] tab in self?.mainFrameCommitted(in: tab) }
@@ -332,6 +339,15 @@ final class WebKitSession: TabLifecycleHandling {
            case .surfaceRefused(var queued) = notices[index] {
             queued.count += refusal.count
             notices[index] = .surfaceRefused(queued)
+            return
+        }
+        // Local navigations the fence refused before the reply are one notice per tab, with a count (ofs-4h1); those on a page
+        // the person was shown are one of their own.
+        if case .localNavigationRefused(let refusal) = notice,
+           let index = notices.lastIndex(where: { if case .localNavigationRefused(let queued) = $0 { queued.joins(refusal) } else { false } }),
+           case .localNavigationRefused(var queued) = notices[index] {
+            queued.absorb(refusal)
+            notices[index] = .localNavigationRefused(queued)
             return
         }
         // So is the same write refused again (ofs-5uz.32): a page that retries a POST in a loop fills no reply.

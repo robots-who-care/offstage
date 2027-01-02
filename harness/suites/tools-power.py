@@ -430,28 +430,36 @@ def check_screenshot_element(ctx, helper):
 def check_screenshot_renders(ctx, helper):
     """A page whose hidden capture holds videos with no frame and canvases drawn only in animation frames renders for
     the capture in its parked window (alpha 0, off every display: the runner's window probe holds the case to that); the
-    image holds the video's cyan and the animation-frame WebGL canvas's orange. Two ways are right. The app goes live on
-    demand (ofs-57v.15): the page asks for animation frames while hidden, so the navigate's settle takes the tab live in
-    place (its reply's notice says so, status lists one switch with a `live on demand (settle)` reason) and the capture is
-    live, with no rendering line and no switch of its own. Without that, the screenshot's detour: the tab goes live for
-    the capture and back to hidden, the reply says the page rendered, and status lists both switches."""
+    image holds the video's cyan and the animation-frame WebGL canvas's orange. Three ways are right. The app goes live on
+    demand (ofs-57v.15, ofs-24d): the page asks for animation frames while hidden, so the screenshot takes the tab live in
+    place before the capture (its reply's notice says the tab went live and went on with the screenshot, status lists one switch
+    with a `live on demand (screenshot)` reason), and the capture is live, with no rendering line; or, when the
+    navigate's settle reached its cap on the page, that settle took it live (`live on demand (settle)`) and the capture is
+    live with no switch of its own. Without going live on demand, the screenshot's detour: the tab goes live for the
+    capture and back to hidden, the reply says the page rendered, and status lists both switches."""
     before = len(automatic_switches(ctx, helper.session))
     address = f"{ORIGIN}/screenshot-media.html"
     opened = navigate(helper, url=address)
     ctx.expect(not opened.is_error and opened.title == MEDIA_TITLE, f"the media fixture did not load: {opened.text}")
     on_load = automatic_switches(ctx, helper.session)[before:]
-    on_demand = any((switch.get("reason") or "").startswith("live on demand (") for switch in on_load)
-    ctx.record(screenshot_on_demand=on_demand)
-    time.sleep(1.0 if on_demand else 0.5)
+    on_settle = any((switch.get("reason") or "").startswith("live on demand (") for switch in on_load)
+    time.sleep(1.0 if on_settle else 0.5)
     response, reply = screenshot(helper)
     ctx.expect(reply.outcome == "Took a screenshot of the viewport (1280x800 CSS pixels) and saved it as a PNG.", f"outcome {reply.outcome!r}")
-    if on_demand:
+    at_capture = "This tab went live: it was hidden, and its page " in reply.text and "and went on with the screenshot." in reply.text
+    way = "settle" if on_settle else "screenshot" if at_capture else "detour"
+    ctx.record(screenshot_way=way)
+    if way == "settle":
         ctx.expect("This tab went live: it was hidden, and its page " in opened.text and "and let it settle again." in opened.text,
                    f"the navigate's reply does not say the tab went live: {opened.text}")
         ctx.expect(len(on_load) == 1 and on_load[0].get("to") == "live" and on_load[0].get("method") == "in-place"
                    and on_load[0].get("reason", "").startswith("live on demand (settle): the hidden page "),
                    f"status does not list the switch on demand: {on_load}")
         rgb = check_screenshot_reply(ctx, helper, "rendered", response, reply, (1280, 800), 3)
+    elif way == "screenshot":
+        ctx.expect(not on_load, f"the navigate switched hosting: {on_load}")
+        ctx.expect("The hidden capture held" not in reply.text, f"a detour on a tab that went live first: {reply.text}")
+        rgb = check_screenshot_reply(ctx, helper, "rendered", response, reply, (1280, 800), 4)
     else:
         rendering = reply.text.split("\n")[1] if "\n" in reply.text else ""
         ctx.expect(rendering.startswith("The hidden capture held 2 videos with no frame (a hidden page loads no video) and ")
@@ -464,8 +472,12 @@ def check_screenshot_renders(ctx, helper):
         ctx.expect(near(rgb(x, y), wanted), f"rendered: the {name} cell at {x},{y} is {rgb(x, y)}")
     switches = automatic_switches(ctx, helper.session)[before:]
     ctx.record(screenshot_switches=switches)
-    if on_demand:
+    if way == "settle":
         ctx.expect(len(switches) == 1, f"the capture of a live tab switched hosting: {switches}")
+    elif way == "screenshot":
+        ctx.expect(len(switches) == 1 and switches[0].get("to") == "live" and switches[0].get("method") == "in-place"
+                   and (switches[0].get("reason") or "").startswith("live on demand (screenshot): the hidden page "),
+                   f"status does not list the screenshot's switch on demand: {switches}")
     else:
         ctx.expect(len(switches) == 2 and switches[0].get("to") == "live" and switches[0].get("method") == "in-place"
                    and switches[1].get("to") == "hidden", f"status does not list the two switches: {switches}")
@@ -474,7 +486,8 @@ def check_screenshot_renders(ctx, helper):
 def tool_screenshot(ctx):
     """ofs-5uz.11: screenshot writes the viewport, or an element by ref, as a 0600 PNG in the session's spill folder and
     replies with its path and size only (no image data); a page that needs rendering goes live in its parked window: on
-    demand at the navigate's settle (ofs-57v.15), or for the capture and back. The fill lock, frames, cut and stale refs are covered by the Swift tests."""
+    demand before the capture (ofs-24d) or at a navigate's settle that reached its cap (ofs-57v.15), or for the capture and
+    back. The fill lock, frames, cut and stale refs are covered by the Swift tests."""
     ensure_fixture_server()
     helper = ctx.helper()
     address = f"{ORIGIN}/screenshot.html"

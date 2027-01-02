@@ -93,6 +93,11 @@ final class WebKitTab {
     /// The routes of the navigations the local network fence refused in this tab, and the loads WebKit reported its rule list
     /// blocked, for tests and diagnostics.
     var localNetworkRefusals: [LocalNetworkPolicy.Route] { navigationTracker.localNetworkRefusals }
+    /// Told of each navigation the fence refuses, for the session's next reply (ofs-4h1).
+    var onLocalNavigationRefused: (@MainActor (LocalNavigationRefusal) -> Void)? {
+        get { navigationTracker.onLocalNavigationRefused }
+        set { navigationTracker.onLocalNavigationRefused = newValue }
+    }
     var localNetworkBlockedLoads: Int { navigationTracker.localNetworkBlockedLoads }
 
     /// A tab around a web view the factory built, either fresh or for a popup. `openedBy` is the tab
@@ -655,8 +660,9 @@ final class WebKitTab {
             return PageContent(url: url, title: await currentTitle(), body: LoneSurrogates.repaired(body))
         case .snapshot:
             let read = try await reader.read(timeout: timeout)
-            let snapshot = PageSnapshot(read, viewport: webView.bounds.size)
-            return PageContent(url: read.url ?? webView.url, title: await currentTitle(), body: read.text, snapshot: snapshot)
+            // Built off the main actor (ofs-7xb): on a large page the snapshot's lines and text take a while.
+            let built = await ReaderOffMain.snapshot(of: read.snapshotSource, viewport: webView.bounds.size)
+            return PageContent(url: read.url ?? webView.url, title: await currentTitle(), body: built.text, snapshot: built.snapshot)
         }
     }
 

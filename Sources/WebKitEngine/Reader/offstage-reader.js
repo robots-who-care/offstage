@@ -36,7 +36,7 @@
 // lazily, in a frame the user script missed (docs/architecture.md, "Reader world and frames").
 (() => {
   'use strict';
-  const VERSION = 11;
+  const VERSION = 12;
   const installed = globalThis.offstageReader;
   if (installed && installed.version === VERSION) return VERSION;
 
@@ -1536,8 +1536,12 @@
    * until MAX_READS newer reads), returned as handles of this world in the same order. Swift tags handle i with a
    * client attribute whose value carries i, so the extraction names each candidate's uid. The caller releases the
    * read when it is done with it.
+   *
+   * With `first` (a number), only the first `first` candidates get handles, and the reply is `{count, handles}`: the
+   * read's candidate count and those handles. `handles` gives the rest, in slices: WebKit decodes a reply's handles on the
+   * app's main thread, and a page with thousands of candidates held it for about 11 ms in one reply (ofs-7xb).
    */
-  const enumerate = token => {
+  const enumerate = (token, first) => {
     if (!window.webkit || typeof window.webkit.createJSHandle !== 'function') {
       throw new Error('offstageReader.enumerate: this content world cannot create JS handles');
     }
@@ -1547,7 +1551,25 @@
     reads.delete(key);
     reads.set(key, list.map(el => new WeakRef(el)));
     while (reads.size > MAX_READS) reads.delete(reads.keys().next().value);
-    return list.map(el => window.webkit.createJSHandle(el));
+    if (typeof first !== 'number') return list.map(el => window.webkit.createJSHandle(el));
+    return { count: list.length, handles: list.slice(0, Math.max(0, first)).map(el => window.webkit.createJSHandle(el)) };
+  };
+
+  /**
+   * Handles for candidates `start` to `start + count - 1` of read `token` (`enumerate`), in order, null for one that has
+   * been collected since; fewer when the read has fewer, none for a read this document does not have.
+   */
+  const handles = (token, start, count) => {
+    if (!window.webkit || typeof window.webkit.createJSHandle !== 'function') {
+      throw new Error('offstageReader.handles: this content world cannot create JS handles');
+    }
+    // Slices the weak list first, so a call dereferences only its own slice, not the whole read.
+    const from = Math.max(0, start);
+    return (reads.get(String(token)) || []).slice(from, from + Math.max(0, count))
+      .map(weak => {
+        const el = weak.deref();
+        return el ? window.webkit.createJSHandle(el) : null;
+      });
   };
 
   /**
@@ -1600,6 +1622,7 @@
       return registry.documentId;
     },
     enumerate,
+    handles,
     frames,
     hints,
     /** Forgets read `token`'s candidates; true when there was such a read. */

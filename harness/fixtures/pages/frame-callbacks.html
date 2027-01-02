@@ -11,6 +11,12 @@
     timer             setTimeout 50 ms after the load (the control: no rendering involved)
     raf               requestAnimationFrame after the load
     raf-after-fetch   requestAnimationFrame after a 150 ms fetch (/api/delay) that the load starts
+    raf-busy          requestAnimationFrame after the load, while a 50 ms timer changes the page (a #ticks line) until that
+                      frame runs: the frame stops the timer and adds the input, so a hidden tab's settle never settles (it
+                      reaches its cap) and a live one settles once the frame ran (ofs-24d)
+    raf-disabled      the input is added at the load, disabled, and enabled from requestAnimationFrame (ofs-24d)
+    raf-covered       the input is added at the load under a cover (#cover, over the whole viewport) that
+                      requestAnimationFrame removes (ofs-24d)
     animationend      a 200 ms CSS animation started after the load; the input comes on its animationend
     transitionend     a 200 ms CSS transition started after the load (in the next task); the input comes on its transitionend
     waapi             element.animate() (200 ms) after the load; the input comes when its finished promise resolves
@@ -20,7 +26,7 @@
   &loop=1 also runs a requestAnimationFrame loop for the page's life, counting frames in window.__fc.loopFrames.
   &after=<ms> starts the variant that long after the load instead of at it (not intersection-early), so a navigation's
   settle ends before the page asks for anything; window.__fc.started turns true when it starts.
-  window.__fc: { variant, started, fired, firedAtMs, visibilityAtStart, visibilityAtFire, steps, loopFrames }; the note field
+  window.__fc: { variant, started, fired, firedAtMs, visibilityAtStart, visibilityAtFire, steps, loopFrames, ticks }; the note field
   (#note, default "-") is there for a test to change; nothing is ever submitted.
 -->
 <h1>Enter code</h1>
@@ -35,8 +41,9 @@ const fc = window.__fc = { variant, started: false, fired: false, firedAtMs: nul
   visibilityAtFire: null, steps: [] };
 const step = name => fc.steps.push(name + '@' + Math.round(performance.now()));
 fc.loopFrames = 0;
+fc.ticks = 0;
 if (new URLSearchParams(location.search).get('loop') === '1') (function loop() { fc.loopFrames++; requestAnimationFrame(loop); })();
-const addInput = from => {
+const addInput = (from, disabled) => {
   if (fc.fired) return;
   fc.fired = true;
   fc.firedAtMs = Math.round(performance.now());
@@ -51,6 +58,7 @@ const addInput = from => {
   input.autocomplete = 'one-time-code';
   input.inputMode = 'numeric';
   input.setAttribute('aria-label', 'Enter code');
+  input.disabled = !!disabled;
   document.getElementById('form').append(label, input);
   __fixture.set('fired', from);
 };
@@ -69,6 +77,27 @@ const start = () => {
   switch (variant) {
     case 'timer': setTimeout(() => addInput('timer'), 50); break;
     case 'raf': requestAnimationFrame(() => addInput('raf')); break;
+    case 'raf-busy': {
+      const line = document.createElement('p');
+      line.id = 'ticks';
+      document.body.append(line);
+      const timer = setInterval(() => { line.textContent = 'tick ' + (++fc.ticks); }, 50);
+      requestAnimationFrame(() => { clearInterval(timer); addInput('raf-busy'); });
+      break;
+    }
+    case 'raf-disabled':
+      addInput('raf-disabled', true);
+      requestAnimationFrame(() => { document.getElementById('otc').disabled = false; step('enabled'); });
+      break;
+    case 'raf-covered': {
+      addInput('raf-covered');
+      const cover = document.createElement('div');
+      cover.id = 'cover';
+      cover.style.cssText = 'position:fixed;inset:0;background:rgba(255,255,255,0.9);z-index:10';
+      document.body.append(cover);
+      requestAnimationFrame(() => { cover.remove(); step('uncovered'); });
+      break;
+    }
     case 'raf-after-fetch':
       fetch('/api/delay?ms=150&tag=fc').then(r => r.text()).then(() => { step('fetched'); requestAnimationFrame(() => addInput('raf-after-fetch')); });
       break;

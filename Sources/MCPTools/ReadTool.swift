@@ -19,9 +19,9 @@ import OffstageEngine
 /// as one that kept navigating (`EngineError.pageKeptNavigating`, ofs-5uz.4).
 ///
 /// On a hidden tab whose page waits on rendering a hidden tab never does (animation frames it asked for, animations held at
-/// their start), the engine makes the tab live in place and reads it again when going live on demand is on (ofs-57v.15),
-/// and the session's notices say so. Otherwise, or when the switch could not be made, the reply's last detail says so
-/// (`RenderingWaitReply`, ofs-od0): what the page adds after them is not in the read.
+/// their start), the read leaves the tab hidden (ofs-24d) and the reply's last detail says so (`RenderingWaitReply`,
+/// ofs-od0): what the page draws after them may be missing, and, with going live on demand on, an action on something
+/// missing, a wait for it or a screenshot takes the tab live in place.
 ///
 /// Before it reads, the tool waits for the page's data requests to finish (ofs-78w, `dataRequestsWait`): no request open by
 /// WebKit's count or the page's own fetch and XMLHttpRequest count for 500 ms, requests older than 4 s left out, capped at

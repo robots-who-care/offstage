@@ -181,6 +181,43 @@ struct PageNoticeTests {
         #expect(inside.filter { $0 == "</untrusted-page-content>" }.count == 1)
     }
 
+    @Test("a refused local navigation (ofs-4h1): Offstage's sentence names the way and the count, never an address; navigate only for a link or form; the person's window said")
+    func localNavigationWording() {
+        let notices = PageNotices(events: [
+            .localNavigationRefused(LocalNavigationRefusal(tab: here, kinds: [.link])),
+            .localNavigationRefused(LocalNavigationRefusal(tab: there, kinds: [.script, .form, .newWindow], count: 3)),
+            .localNavigationRefused(LocalNavigationRefusal(tab: there, kinds: [.script, .frame, .newWindow], count: 4)),
+            .localNavigationRefused(LocalNavigationRefusal(tab: here, kinds: [.link], count: 2, whileRevealed: true)),
+            .localNavigationRefused(LocalNavigationRefusal(tab: here, kinds: [.script], whileRevealed: true)),
+        ])
+        let lines = PageNoticeText.notices(for: notices, actingOn: here)
+        let own = "a public page may not open local addresses on its own."
+        let navigate = " If you mean to go there, use navigate with that address."
+        let revealed = "While the person had this session's window open, the page on this tab tried to open a local-network address "
+        let evenThePerson = "a public page may not open local addresses, even at the person's own click."
+        #expect(lines.map(\.line) == [
+            "The page on this tab tried to open a local-network address once (by a link), and Offstage refused: " + own + navigate,
+            "The page on tab tab-b tried to open a local-network address 3 times (by a script, a form, a new window), and Offstage refused: "
+                + own + navigate,
+            "The page on tab tab-b tried to open a local-network address 4 times (by a script, a frame, a new window), and Offstage refused: " + own,
+            revealed + "2 times (by a link), and Offstage refused: " + evenThePerson
+                + " If the person meant to go there, use navigate with that address once they hand the page back.",
+            revealed + "once (by a script), and Offstage refused: " + evenThePerson,
+        ])
+        #expect(lines.allSatisfy { $0.pageText == nil })
+    }
+
+    @Test("refused local navigations (ofs-4h1): one notice per tab and per reveal state; the kinds merge in the order they came")
+    func localNavigationJoining() {
+        var queued = LocalNavigationRefusal(tab: here, kinds: [.script])
+        let form = LocalNavigationRefusal(tab: here, kinds: [.form, .script], count: 2)
+        #expect(queued.joins(form))
+        queued.absorb(form)
+        #expect(queued == LocalNavigationRefusal(tab: here, kinds: [.script, .form], count: 3))
+        #expect(!queued.joins(LocalNavigationRefusal(tab: there, kinds: [.script])))
+        #expect(!queued.joins(LocalNavigationRefusal(tab: here, kinds: [.script], whileRevealed: true)))
+    }
+
     @Test("a page reloaded after an abandoned script call (ofs-zrb): Offstage's sentence names the tab and the grace, with no page text")
     func pageReloadedWording() {
         let notices = PageNotices(events: [
@@ -198,10 +235,10 @@ struct PageNoticeTests {
         #expect(lines.allSatisfy { $0.pageText == nil })
     }
 
-    @Test("a tab that went live on demand (ofs-57v.15): the notice says why, what Offstage did next and when it goes back; counts and a listed host only, no page text")
+    @Test("a tab that went live on demand (ofs-57v.15, ofs-24d): the notice says why, what Offstage did next and when it goes back; counts and a listed host only, no page text")
     func wentLiveWording() async throws {
         let notices = PageNotices(events: [
-            .wentLive(LiveOnDemand(tab: here, cause: .renderingWait(RenderingWait(framesAsked: 1, heldAnimations: 0)), trigger: .read,
+            .wentLive(LiveOnDemand(tab: here, cause: .renderingWait(RenderingWait(framesAsked: 1, heldAnimations: 0)), trigger: .screenshot,
                                    elapsedMilliseconds: 612)),
             .wentLive(LiveOnDemand(tab: there, cause: .renderingWait(RenderingWait(framesAsked: 2, heldAnimations: 1)), trigger: .action,
                                    elapsedMilliseconds: 640)),
@@ -210,13 +247,15 @@ struct PageNoticeTests {
             .wentLive(LiveOnDemand(tab: here, cause: .renderingWait(RenderingWait(framesAsked: 1, heldAnimations: 0)), trigger: .wait,
                                    elapsedMilliseconds: 600)),
             .wentLive(LiveOnDemand(tab: there, cause: .stallingHost("login.microsoftonline.com"), trigger: .load, elapsedMilliseconds: 620)),
+            .wentLive(LiveOnDemand(tab: here, cause: .renderingWait(RenderingWait(framesAsked: 2, heldAnimations: 3)), trigger: .credential,
+                                   elapsedMilliseconds: 630)),
         ])
         let lines = PageNoticeText.notices(for: notices, actingOn: here)
         let inPlace = "in place (the same page, nothing loaded again; its window stays off every display and is never shown)"
         let back = "It stays live while its pages are on this host, and goes back to hidden when it loads a page on another."
         #expect(lines.map(\.line) == [
             "This tab went live: it was hidden, and its page asked for 1 animation frame, which a hidden tab never runs, so Offstage "
-                + "made it live \(inPlace) and read it again. " + back,
+                + "made it live \(inPlace) and went on with the screenshot. " + back,
             "Tab tab-b went live: it was hidden, and its page asked for 2 animation frames and has 1 animation waiting to end, which a "
                 + "hidden tab never runs, so Offstage made it live \(inPlace) and tried the action again. " + back,
             "This tab went live: it was hidden, and its page has 1 animation waiting to end, which a hidden tab never runs, so Offstage "
@@ -226,6 +265,8 @@ struct PageNoticeTests {
             "Tab tab-b went live as it loaded a page on login.microsoftonline.com, which Offstage lists as a site whose pages stall in "
                 + "a hidden tab: \(inPlace). It stays live while its pages are on a listed host, and goes back to hidden when it loads a "
                 + "page on another.",
+            "This tab went live: it was hidden, and its page asked for 2 animation frames and has 3 animations waiting to end, which a "
+                + "hidden tab never runs, so Offstage made it live \(inPlace) and went on with the call. " + back,
         ])
         #expect(lines.allSatisfy { $0.pageText == nil })
         // Through the response contract: the notice is outside the untrusted block.

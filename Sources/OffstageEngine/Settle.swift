@@ -212,8 +212,9 @@ public struct SettleOutcome: Sendable, Equatable {
     /// Whether hidden-page timer throttling was off for the wait (`SettleRequest.unthrottlesTimers`, when
     /// the engine can change it).
     public var timersUnthrottled: Bool
-    /// The rendering a hidden page waited on at the end of the wait, when the engine could not make the tab live for it
-    /// (`RenderingWait.stayedHiddenBecause`, ofs-57v.15); nil otherwise, and always when going live on demand is off.
+    /// The rendering a hidden page waited on when the wait reached its cap, when the engine could not make the tab live for
+    /// it (`RenderingWait.stayedHiddenBecause`, ofs-57v.15); nil otherwise, always for a wait that settled (ofs-24d), and
+    /// always when going live on demand is off.
     public var renderingWait: RenderingWait?
     /// The network-quiet wait that followed a settle that settled (ofs-78w, MCPTools' `SettleAfterAction`): how long the
     /// page's data requests took to finish after it, or that they had not finished at its cap. Nil when none ran (the

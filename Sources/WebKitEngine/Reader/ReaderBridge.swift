@@ -212,9 +212,10 @@ final class ReaderBridge {
     private var documentNumbers: [String: Int] = [:]
     private var nextDocumentNumber = 1
     /// Refs of reads the held one replaced, with their document number and the read they came from, so they fail the
-    /// same way after a new read.
-    private var retired: [String: (number: Int, read: Int)] = [:]
-    private var retiredOrder: [(read: Int, refs: [String])] = []
+    /// same way after a new read. Kept off the main actor (ofs-7xb): `retiring` is the latest retirement, which a lookup
+    /// waits for.
+    private var retired = RetiredRefs(window: ReaderBridge.retiredReads)
+    private var retiring: Task<Void, Never>?
     static let retiredReads = 8
 
     /// What secret fills have left in this tab's documents, beyond the private world's own registry
@@ -277,8 +278,8 @@ final class ReaderBridge {
     /// Drops the held read (the tab is closing).
     func forget() {
         held = nil
-        retired = [:]
-        retiredOrder = []
+        retired = RetiredRefs(window: Self.retiredReads)
+        retiring = nil
     }
 
     func documentNumber(for key: String) -> Int {
@@ -398,18 +399,19 @@ final class ReaderBridge {
         }
         timings.extraction = milliseconds(since: phase)
 
-        // 4: parse and render. A reply the model cannot read goes to the DOM reader (ofs-xqd.23).
+        // 4: parse and render. A reply the model cannot read goes to the DOM reader (ofs-xqd.23). The parse, the checks and
+        // the render run off the main actor (`ReaderOffMain`, ofs-7xb); only the frame offsets below need the view.
         phase = clock.now
         let text = extractionTextHook?(extraction.text) ?? extraction.text
-        guard let document = ExtractionDocument.parse(text) else { return .unreadable("the text extraction did not return a JSON object") }
-        timings.parsing = milliseconds(since: phase)
-        phase = clock.now
         let applied = extraction.appliedSwitches
-        let unreadable = document.unreadableProblems(appliedSwitches: applied)
-        if !unreadable.isEmpty { return .unreadable(unreadable.joined(separator: "; ")) }
-        let shapeProblems = document.shapeProblems(appliedSwitches: applied)
+        guard let analysis = await ReaderOffMain.analyze(text, appliedSwitches: applied) else {
+            return .unreadable("the text extraction did not return a JSON object")
+        }
+        timings.parsing = analysis.parsing
+        if !analysis.unreadable.isEmpty { return .unreadable(analysis.unreadable.joined(separator: "; ")) }
+        let shapeProblems = analysis.shapeProblems
         let mainKey = list.frames.first?.key
-        let prefixes = Self.framePrefixes(in: document.root)
+        let prefixes = analysis.framePrefixes
         let dropsEmptyRects = applied[.clippedContent] == nil
         // WebKit's default keeps clipped content. On 27.3 it keeps its full rect too, so the filter drops only nodes
         // with no area of their own (the bake-off's "clip on" reader); content an ancestor clips away still shows.
@@ -419,9 +421,9 @@ final class ReaderBridge {
         // Frames no tagged node names (no join, or a frame whose tagging failed): matched to their iframe node by place.
         var offsets: [String: CGPoint] = [:]
         var iframeKeys: [String: String] = [:]
-        let unnamed = Self.unattributedFrameNodes(in: document.root, framePrefixes: prefixes)
+        let unnamed = analysis.unattributedFrames
         if !unnamed.isEmpty {
-            let named = Set(prefixes.values).union(Self.taggedFrameKeys(in: document.root))
+            let named = Set(prefixes.values).union(analysis.taggedFrameKeys)
             for frame in list.frames.dropFirst() where !named.contains(frame.key) {
                 guard let offset = await liveOffset(of: frame.info) else { continue }
                 offsets[frame.key] = offset
@@ -430,33 +432,27 @@ final class ReaderBridge {
                 if let nearest { iframeKeys[nearest.uid] = frame.key }
             }
         }
-        var lines = ReaderRenderer.lines(of: document, mainFrameKey: mainKey, framePrefixes: prefixes, iframeKeys: iframeKeys,
-                                         dropsEmptyRects: dropsEmptyRects)
-        timings.rendering = milliseconds(since: phase)
+        // The parsed tree goes with the render, and is freed off the main actor.
+        var rendered = await ReaderOffMain.render(consume analysis, mainFrameKey: mainKey, framePrefixes: prefixes,
+                                                  iframeKeys: iframeKeys, dropsEmptyRects: dropsEmptyRects, policy: policy)
+        let suspects = rendered.suspects
+        var lines: [ReaderLine] = []
+        swap(&lines, &rendered.lines)
+        timings.rendering = milliseconds(since: phase) - timings.parsing
         try await stepHook?(.rendered, token)
 
-        // 5: targets per frame (a candidate index, or a selector path in the main frame).
+        // 5: targets per frame (a candidate index, or a selector path in the main frame), planned off the main actor.
         phase = clock.now
-        var plans: [String: FramePlan] = [:]
-        var pathMisses: [Int] = []
-        for (index, line) in lines.enumerated() {
-            guard let element = line.element else { continue }
-            if let tag = element.joinTag, tagged.contains(tag.frameKey) {
-                plans[tag.frameKey, default: FramePlan()].add(line: index, target: tag.index, isSuspect: policy == .all || ReaderMerge.isSuspect(line))
-                if element.uid != nil { stats.joinedByTag += 1 }
-            } else if let uid = element.uid, !uid.contains("_"), let mainKey, tagged.contains(mainKey) {
-                pathMisses.append(index)
-            } else if line.isOrphan, let key = line.frameKey {
-                plans[key, default: FramePlan()].addOrphan(line: index, description: Self.description(of: line))
-            }
-        }
+        let planned = await Self.plan(lines, tagged: tagged, suspects: suspects, mainKey: mainKey)
+        var plans = planned.plans
+        let pathMisses = planned.pathMisses
+        stats.joinedByTag += planned.joinedByTag
         if !pathMisses.isEmpty, let mainKey, spiFeatures.isUsable(.selectorPath), spiFeatures.isUsable(.nodeHandle) {
             let uids = pathMisses.compactMap { lines[$0].uid }
             let paths = await join.selectorPaths(for: uids, in: extraction)
             for index in pathMisses {
                 guard let uid = lines[index].uid, let path = paths[uid] else { continue }
-                plans[mainKey, default: FramePlan()].add(line: index, target: ["path": path],
-                                                         isSuspect: policy == .all || ReaderMerge.isSuspect(lines[index]))
+                plans[mainKey, default: FramePlan()].add(line: index, target: .path(path), isSuspect: suspects[index])
             }
         }
         timings.selectorPaths = milliseconds(since: phase)
@@ -465,7 +461,7 @@ final class ReaderBridge {
         try await stepHook?(.frameCalls, token)
         phase = clock.now
         var readFrames: [ReaderReadFrame] = []
-        var replies: [Int: FrameReply.LineReply] = [:]
+        var replies: [FrameReply.Raw] = []
         for frame in list.frames {
             readFrames.append(ReaderReadFrame(key: frame.key, documentNumber: documentNumber(for: frame.key), info: frame.info,
                                               path: frame.path, parentKey: frame.parentKey, url: frame.url,
@@ -481,7 +477,7 @@ final class ReaderBridge {
                 // The call released the token in its frame (in a `finally`). A failed call stays listed: a timeout
                 // cannot tell whether the script ran.
                 holders.remove(frame.key)
-                for (index, lineReply) in FrameReply.parse(reply, plan: plan) { replies[index] = lineReply }
+                replies.append(FrameReply.Raw(value: reply, lines: plan.lines, orphanLines: plan.orphanLines))
             } catch {
                 if frame.isMainFrame, ReaderFrames.isStaleDocument(error) { throw error }
                 stats.framesUnjoined += 1
@@ -491,7 +487,54 @@ final class ReaderBridge {
         stats.framesUnjoined += list.frames.count - tagged.count
         timings.scriptCalls = milliseconds(since: phase)
 
-        // 7: merge.
+        // 7: the replies parsed, in frame order, and merged, off the main actor (ofs-7xb).
+        // The lines and the replies go with the merge, so the ones it replaces are freed off the main actor.
+        let merged = await Self.merge(consume lines, replies: consume replies, tagged: tagged, stats: stats)
+        lines = merged.lines
+        let refIndex = merged.refIndex
+        stats = merged.stats
+        stats.frames = list.frames.count
+        timings.total = milliseconds(since: start)
+
+        let read = ReaderRead(sequence: number, url: webView.url, commitGeneration: generation, frames: readFrames,
+                              omittedFrames: omitted, lines: lines, skippedSwitches: extraction.skippedSwitches,
+                              degraded: degraded, shapeProblems: shapeProblems, stats: stats, timings: timings, refIndex: refIndex)
+        return .read(read)
+    }
+
+    /// Step 5 of a read: each frame's plan, the main-frame lines that need a selector path, and how many uid lines the join
+    /// tag reached. Uses nothing but its arguments, so it runs off the main actor (ofs-7xb).
+    @concurrent
+    private nonisolated static func plan(_ lines: [ReaderLine], tagged: Set<String>, suspects: [Bool],
+                                         mainKey: String?) async -> (plans: [String: FramePlan], pathMisses: [Int], joinedByTag: Int) {
+        var plans: [String: FramePlan] = [:]
+        var pathMisses: [Int] = []
+        var joinedByTag = 0
+        for (index, line) in lines.enumerated() {
+            guard let element = line.element else { continue }
+            if let tag = element.joinTag, tagged.contains(tag.frameKey) {
+                plans[tag.frameKey, default: FramePlan()].add(line: index, target: .index(tag.index), isSuspect: suspects[index])
+                if element.uid != nil { joinedByTag += 1 }
+            } else if let uid = element.uid, !uid.contains("_"), let mainKey, tagged.contains(mainKey) {
+                pathMisses.append(index)
+            } else if line.isOrphan, let key = line.frameKey {
+                plans[key, default: FramePlan()].addOrphan(line: index, description: FramePlan.OrphanDescription(line))
+            }
+        }
+        return (plans, pathMisses, joinedByTag)
+    }
+
+    /// Step 7 of a read: the frames' replies parsed, then each line with its reply's ref and name (`ReaderMerge.decide`), the
+    /// ref index and the line counts. Uses nothing but its arguments, so it runs off the main actor (ofs-7xb).
+    @concurrent
+    private nonisolated static func merge(_ lines: consuming [ReaderLine], replies raw: consuming [FrameReply.Raw], tagged: Set<String>,
+                                          stats: ReaderReadStats) async -> (lines: [ReaderLine], refIndex: [String: Int], stats: ReaderReadStats) {
+        var lines = lines
+        var replies: [Int: FrameReply.LineReply] = [:]
+        for reply in raw {
+            for (index, lineReply) in FrameReply.parse(reply) { replies[index] = lineReply }
+        }
+        var stats = stats
         var refIndex: [String: Int] = [:]
         for index in lines.indices {
             guard lines[index].element != nil else { continue }
@@ -527,13 +570,7 @@ final class ReaderBridge {
         }
         stats.lines = lines.count
         stats.interactiveLines = lines.filter(\.isInteractive).count
-        stats.frames = list.frames.count
-        timings.total = milliseconds(since: start)
-
-        let read = ReaderRead(sequence: number, url: webView.url, commitGeneration: generation, frames: readFrames,
-                              omittedFrames: omitted, lines: lines, skippedSwitches: extraction.skippedSwitches,
-                              degraded: degraded, shapeProblems: shapeProblems, stats: stats, timings: timings, refIndex: refIndex)
-        return .read(read)
+        return (lines, refIndex, stats)
     }
 
     /// Holds `read` and retires the previous one; or, when a read that began later is held already (the two overlapped
@@ -547,25 +584,21 @@ final class ReaderBridge {
         held = read
     }
 
-    /// Keeps `read`'s refs, each with its document number, for `retiredReads` retirements. A ref keeps the number from
-    /// the latest read that had it, until that read leaves the window: an older read leaving takes nothing with it.
+    /// Keeps `read`'s refs, each with its document number, for `retiredReads` retirements (`RetiredRefs.retire`): off the
+    /// main actor, after the retirements before it.
     private func retire(_ read: ReaderRead) {
-        var refs: [String] = []
-        for (ref, index) in read.refIndex {
-            guard let number = read.frame(key: read.lines[index].frameKey)?.documentNumber else { continue }
-            if let kept = retired[ref], kept.read > read.sequence { continue }
-            retired[ref] = (number, read.sequence)
-            refs.append(ref)
-        }
-        retiredOrder.append((read.sequence, refs))
-        while retiredOrder.count > Self.retiredReads {
-            let oldest = retiredOrder.removeFirst()
-            for ref in oldest.refs where retired[ref]?.read == oldest.read { retired[ref] = nil }
+        var numbers: [String: Int] = [:]
+        for frame in read.frames where numbers[frame.key] == nil { numbers[frame.key] = frame.documentNumber }
+        let retired = retired, previous = retiring
+        let sequence = read.sequence, refIndex = read.refIndex, lines = read.lines
+        retiring = Task.detached {
+            await previous?.value
+            retired.retire(sequence: sequence, refIndex: refIndex, lines: lines, documentNumbers: numbers)
         }
     }
 
     /// uid prefix to frame key, from the tagged uid nodes of subframes.
-    static func framePrefixes(in root: ExtractionNode) -> [String: String] {
+    nonisolated static func framePrefixes(in root: ExtractionNode) -> [String: String] {
         var prefixes: [String: String] = [:]
         var stack = [root]
         while let node = stack.popLast() {
@@ -578,7 +611,7 @@ final class ReaderBridge {
     }
 
     /// Iframe nodes with a uid and a rect whose content names no frame (no tagged node, no known uid prefix inside).
-    static func unattributedFrameNodes(in root: ExtractionNode, framePrefixes: [String: String]) -> [(uid: String, rect: CGRect)] {
+    nonisolated static func unattributedFrameNodes(in root: ExtractionNode, framePrefixes: [String: String]) -> [(uid: String, rect: CGRect)] {
         var out: [(uid: String, rect: CGRect)] = []
         var stack = [root]
         while let node = stack.popLast() {
@@ -592,7 +625,7 @@ final class ReaderBridge {
     }
 
     /// Every frame key a join tag in the JSON names.
-    static func taggedFrameKeys(in root: ExtractionNode) -> Set<String> {
+    nonisolated static func taggedFrameKeys(in root: ExtractionNode) -> Set<String> {
         var keys: Set<String> = []
         var stack = [root]
         while let node = stack.popLast() {
@@ -600,19 +633,6 @@ final class ReaderBridge {
             if let tag = node.joinTag { keys.insert(tag.frameKey) }
         }
         return keys
-    }
-
-    /// The place matcher's description of an orphan line (`offstageReader.orphans`).
-    static func description(of line: ReaderLine) -> [String: Any] {
-        guard let element = line.element else { return [:] }
-        var description: [String: Any] = [:]
-        if !element.nodeName.isEmpty { description["nodeName"] = element.nodeName }
-        if let role = element.authorRole { description["role"] = role }
-        if let rect = element.rect {
-            description["rect"] = ["x": rect.origin.x, "y": rect.origin.y, "width": rect.width, "height": rect.height]
-        }
-        if let text = element.orphanText, !text.isEmpty { description["text"] = text }
-        return description
     }
 
     /// The frame's viewport origin in the main frame's viewport, now; zero for the main frame; nil without
@@ -655,7 +675,10 @@ final class ReaderBridge {
     func resolve(_ ref: String, timeout: Duration = .seconds(5)) async throws(EngineError) -> Target {
         guard Self.isRef(ref) else { throw .invalidRequest("not a ref: expected a uid such as 177 or 5_1_361, or a script ref such as s1x2.3") }
         guard let held else { throw .staleRef(ref, reason: .unknown) }
-        guard let line = held.line(for: ref) else { throw .staleRef(ref, reason: staleReason(forMissing: ref, held: held)) }
+        guard let line = held.line(for: ref) else {
+            let reason = await staleReason(forMissing: ref, held: held)
+            throw .staleRef(ref, reason: reason)
+        }
         guard held.commitGeneration == commitGeneration else { throw .staleRef(ref, reason: .documentChanged) }
         let frame = held.frame(key: line.frameKey)
         let main = held.frames.first
@@ -680,16 +703,23 @@ final class ReaderBridge {
         return Target(ref: ref, line: line, frame: frame)
     }
 
-    /// Why a well-formed ref is not in the held read.
-    private func staleReason(forMissing ref: String, held: ReaderRead) -> StaleRefReason {
+    /// Why a well-formed ref is not in the held read: from the bridge as it is now, and the retired refs once the
+    /// retirements begun so far have run.
+    private func staleReason(forMissing ref: String, held: ReaderRead) async -> StaleRefReason {
         let current = Set(held.frames.map(\.documentNumber))
         let isHeldCurrent = held.commitGeneration == commitGeneration
-        if let number = retired[ref]?.number { return current.contains(number) && isHeldCurrent ? .notInLatestRead : .documentChanged }
+        var reason = StaleRefReason.unknown
         if let document = Self.scriptRefDocument(ref) {
-            if held.frames.contains(where: { $0.key == document }) { return isHeldCurrent ? .notInLatestRead : .documentChanged }
-            if documentNumbers[document] != nil { return .documentChanged }
+            if held.frames.contains(where: { $0.key == document }) {
+                reason = isHeldCurrent ? .notInLatestRead : .documentChanged
+            } else if documentNumbers[document] != nil {
+                reason = .documentChanged
+            }
         }
-        return .unknown
+        let retired = retired
+        await retiring?.value
+        if let number = retired.number(for: ref) { return current.contains(number) && isHeldCurrent ? .notInLatestRead : .documentChanged }
+        return reason
     }
 
     // MARK: Element state and hit tests
@@ -959,30 +989,68 @@ private final class TokenHolders {
 }
 
 /// What one frame's script call asks for.
-private struct FramePlan {
-    /// Lines with a target (candidate index or `{path}`), in target order.
+private struct FramePlan: Sendable {
+    /// A candidate index, or a selector path in the main frame (`{path}` to the script).
+    enum Target: Sendable {
+        case index(Int)
+        case path(String)
+    }
+
+    /// The place matcher's description of an orphan line (`offstageReader.orphans`).
+    struct OrphanDescription: Sendable {
+        var nodeName: String?
+        var role: String?
+        var rect: CGRect?
+        var text: String?
+
+        init(_ line: ReaderLine) {
+            guard let element = line.element else { return }
+            if !element.nodeName.isEmpty { nodeName = element.nodeName }
+            role = element.authorRole
+            rect = element.rect
+            if let text = element.orphanText, !text.isEmpty { self.text = text }
+        }
+
+        func dictionary(withRect: Bool) -> [String: Any] {
+            var description: [String: Any] = [:]
+            if let nodeName { description["nodeName"] = nodeName }
+            if let role { description["role"] = role }
+            if withRect, let rect {
+                description["rect"] = ["x": rect.origin.x, "y": rect.origin.y, "width": rect.width, "height": rect.height]
+            }
+            if let text { description["text"] = text }
+            return description
+        }
+    }
+
+    /// Lines with a target, in target order.
     var lines: [Int] = []
-    var targets: [Any] = []
+    var targets: [Target] = []
     /// Positions in `targets` whose names the policy wants.
     var suspects: [Int] = []
     var orphanLines: [Int] = []
-    var descriptions: [[String: Any]] = []
+    var descriptions: [OrphanDescription] = []
     var offset: CGPoint? = .zero
 
-    mutating func add(line: Int, target: Any, isSuspect: Bool) {
+    mutating func add(line: Int, target: Target, isSuspect: Bool) {
         if isSuspect { suspects.append(targets.count) }
         lines.append(line)
         targets.append(target)
     }
 
-    mutating func addOrphan(line: Int, description: [String: Any]) {
+    mutating func addOrphan(line: Int, description: OrphanDescription) {
         orphanLines.append(line)
         descriptions.append(description)
     }
 
     func arguments(token: String) -> [String: Any] {
-        var descriptions = descriptions
-        if offset == nil { descriptions = descriptions.map { var d = $0; d["rect"] = nil; return d } }
+        let targets: [Any] = targets.map { target -> Any in
+            switch target {
+            case .index(let index): index
+            case .path(let path): ["path": path]
+            }
+        }
+        let descriptions = descriptions.map { $0.dictionary(withRect: offset != nil) }
         let offset = offset ?? .zero
         return ["token": token, "targets": targets, "suspects": suspects, "descriptions": descriptions,
                 "offset": ["x": offset.x, "y": offset.y]]
@@ -1023,8 +1091,16 @@ private enum FrameReply {
         })()
         """
 
-    static func parse(_ value: Any?, plan: FramePlan) -> [Int: LineReply] {
-        guard let reply = value as? [String: Any] else { return [:] }
+    /// A frame's reply as WebKit gave it (property-list objects nothing changes after the call), with its plan's lines, for
+    /// the parse off the main actor.
+    struct Raw: @unchecked Sendable {
+        let value: Any?
+        let lines: [Int]
+        let orphanLines: [Int]
+    }
+
+    static func parse(_ plan: Raw) -> [Int: LineReply] {
+        guard let reply = plan.value as? [String: Any] else { return [:] }
         var out: [Int: LineReply] = [:]
         let refs = reply["refs"] as? [Any] ?? []
         for (position, line) in plan.lines.enumerated() {

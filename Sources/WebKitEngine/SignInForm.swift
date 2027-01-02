@@ -11,9 +11,15 @@ import OffstageEngine
 
 extension WebKitEngine {
     /// `BrowserEngine.signInForm`: a new read of the tab (it becomes the tab's held read, as a role or text target's does),
-    /// the fields chosen by `SignInForm`'s rules or checked as given, then their frame's origin.
+    /// the fields chosen by `SignInForm`'s rules or checked as given, then their frame's origin. It is the first step of
+    /// sign_in and fill_totp, so a hidden tab whose page waits on rendering goes live in place before the read (ofs-24d,
+    /// `WebKitSession.goLiveForCredential`): a form a page adds from an animation frame is then in the read, and the fill
+    /// that follows runs on the page as it renders. The search gets what is left of `timeout`.
     public func signInForm(_ request: SignInFormRequest, in tab: TabID, timeout: Duration) async throws(EngineError) -> SignInFormSearch {
         let (session, page) = try lookup(tab)
+        let began = ContinuousClock.now
+        await session.goLiveForCredential(page)
+        let timeout = max(timeout - began.duration(to: .now), .zero)
         return try await session.whileUnblocked(page, kind: .read) { () async throws(EngineError) in
             try await page.signInForm(request, timeout: timeout)
         }

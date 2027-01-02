@@ -1,8 +1,10 @@
-/// A hidden tab the engine made live on its own because its page needs rendering a hidden tab never does (ofs-57v.15;
-/// docs/architecture.md, "Going live on demand"). Pages stay hidden while driven; a page that waits on animation frames or
-/// animation ends, found by a read, a wait, an action whose target is missing or the settle after an action, or a page on
-/// a host listed as stalling while hidden, found as it loads, moves live in place: the same page, nothing reloaded, in the
-/// session's window parked off every display at alpha 0, never shown, never key, the app never activated. So does a tab
+/// A hidden tab the engine made live on its own because its page needs rendering a hidden tab never does (ofs-57v.15,
+/// ofs-24d; docs/architecture.md, "Going live on demand"). Pages stay hidden while driven, and a page that waits on
+/// animation frames or animation ends goes live only when something is missing or at stake: an action whose target is not
+/// in the page or not ready, a condition wait still unmet, a settle that reached its cap, a screenshot, or an action that fills a secret.
+/// A plain read, and a settle that settled, leave it hidden; the read says the page waits on rendering. A page on a host
+/// listed as stalling while hidden goes live as it loads. The tab moves live in place: the same page, nothing reloaded, in
+/// the session's window parked off every display at alpha 0, never shown, never key, the app never activated. So does a tab
 /// the agent presses Home, End, PageUp or PageDown on, which a hidden tab's key route cannot send (ofs-cmq). The next
 /// reply on the session says so (`PageNotice.wentLive`), and `status` lists the switch with its reason.
 public struct LiveOnDemand: Sendable, Equatable {
@@ -21,18 +23,24 @@ public struct LiveOnDemand: Sendable, Equatable {
 
     /// What found it.
     public enum Trigger: String, Sendable, Equatable {
-        /// A read of the page: it was read again once live.
-        case read
-        /// A condition wait: it went on waiting once live.
+        /// A condition wait still unmet: it went on waiting once live.
         case wait
-        /// An action whose role or text target was not in the page: the action was tried again once live.
+        /// An ordinary action whose role or text target was not in the page, or was there but not ready in a way a frame can
+        /// change (ofs-24d): the action was tried again once live.
         case action
-        /// The settle after an action or a navigation: it settled again once live.
+        /// The settle after an action or a navigation reached its cap: it settled again once live.
         case settle
         /// The page's load, on a listed host.
         case load
         /// A press of a key hidden pages cannot receive (ofs-cmq): the key was pressed once live, by NSEvent.
         case press
+        /// An action that fills a secret (sign_in, fill_totp, a fill of a secret field), before it acted: a sign-in or
+        /// code page whose fields take input only with animation frames running gets them live (ofs-24d). sign_in and
+        /// fill_totp go live at their form search, so the call may still end with nothing filled (a choice of logins, a
+        /// refused origin, no form).
+        case credential
+        /// A screenshot, before the capture: the image shows the page as it renders, not held at its animations' start.
+        case screenshot
     }
 
     public var tab: TabID

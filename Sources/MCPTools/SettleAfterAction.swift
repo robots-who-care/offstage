@@ -18,10 +18,11 @@ import OffstageEngine
 ///   answer it, comes from the page notices.
 /// - **No page text.** The line is built from times, counts, signal names and WebKit's request kinds (`document`, `xhr`,
 ///   `fetch`, ...), never a URL or anything the page wrote, so it needs nothing in the untrusted block.
-/// - **Hosting.** Hidden while driven, live on demand. A settle on a hidden tab whose page waits on rendering (animation
-///   frames, animation ends) takes the tab live in place and settles again, in the engine (ofs-57v.15,
-///   `BrowserEngine.waitForSettle`); the line then times both waits, and the session's notices say the tab went live. When
-///   the engine could not make it live, the rendering line follows the settle line, with why (`RenderingWaitReply`).
+/// - **Hosting.** Hidden while driven, live on demand. A settle that reaches its cap on a hidden tab whose page waits on
+///   rendering (animation frames, animation ends) takes the tab live in place and settles again, in the engine (ofs-57v.15,
+///   ofs-24d, `BrowserEngine.waitForSettle`); the line then times both waits, and the session's notices say the tab went
+///   live. A settle that settled leaves the tab hidden. When the engine could not make it live, the rendering line follows
+///   the settle line, with why (`RenderingWaitReply`).
 /// - **The page's data requests** (ofs-78w). A settle that settled is followed by a network-quiet wait
 ///   (`BrowserEngine.waitForNetworkQuiet`, `dataRequests`): no request open by WebKit's count or by the page's own fetch and
 ///   XMLHttpRequest count for 500 ms, requests older than 4 s left out, capped at 5 s and never past the settle's own cap. A
@@ -207,8 +208,8 @@ public enum SettleAfterAction {
 
 extension ToolReply {
     /// The reply with the settle line (`SettleAfterAction.line(for:)`) last among its details, followed by the rendering
-    /// line when the settle ended on a hidden page that waits on rendering and stayed hidden (ofs-57v.15). It never makes
-    /// the reply an error: the action went through, settled or not.
+    /// line when the settle reached its cap on a hidden page that waits on rendering and stayed hidden (ofs-57v.15). It
+    /// never makes the reply an error: the action went through, settled or not.
     public func withSettle(_ result: Result<SettleOutcome, EngineError>) -> ToolReply {
         var reply = self
         reply.details.append(SettleAfterAction.line(for: result))

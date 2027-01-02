@@ -32,6 +32,24 @@ class ArgumentTests(unittest.TestCase):
             self.assertFalse(run.covers_exit(run.parse_arguments(argv))["auto"], argv)
         self.assertFalse(run.covers_exit(run.parse_arguments(["--attended", "lock"]))["attended"])
 
+    def test_a_bundle_older_than_the_sources_does_not_cover_the_automatic_half(self):
+        arguments = run.parse_arguments(["--auto", "--attended", "lock,sleep"])
+        self.assertEqual(run.covers_exit(arguments, bundle_behind="Sources/HostShell/Localizer.swift"),
+                         {"auto": False, "attended": True})
+        self.assertTrue(run.covers_exit(arguments, bundle_behind="")["auto"])
+
+    def test_the_summary_says_the_bundle_is_behind(self):
+        import contextlib
+        import io
+
+        document = {"cases": [], "pass": True, "bundle_behind": "Package.swift", "covers_exit": {"auto": False, "attended": False},
+                    "asked": {"auto": True, "attended": False}}
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            run.print_summary(document, "results.json")
+        self.assertIn("a partial run (auto)", printed.getvalue())
+        self.assertIn("older than the product's sources (Package.swift)", printed.getvalue())
+
     def test_nothing_to_run_is_a_usage_error(self):
         with self.assertRaises(SystemExit) as raised:
             run.parse_arguments([])

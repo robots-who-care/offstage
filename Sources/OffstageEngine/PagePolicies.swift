@@ -272,6 +272,48 @@ public enum PageNotice: Sendable, Equatable {
     /// Offstage made a hidden tab live on its own, in place, because its page needs rendering a hidden tab never does
     /// (ofs-57v.15).
     case wentLive(LiveOnDemand)
+    /// The local network fence refused a public page's navigation to a local address (ofs-4h1). Says only the kind of address
+    /// and how the page asked; the address is the page's choice and never appears.
+    case localNavigationRefused(LocalNavigationRefusal)
+}
+
+/// Navigations the local network fence refused in one tab since the last reply (ofs-4h1): one notice for the tab, with a
+/// count, however many came; refusals on a page the person was shown are a notice of their own (`whileRevealed`).
+public struct LocalNavigationRefusal: Sendable, Equatable {
+    /// How the page asked to open the local address.
+    public enum Kind: String, Sendable, Equatable {
+        case link
+        case script
+        case form
+        case newWindow = "new window"
+        case frame
+    }
+
+    public var tab: TabID
+    /// The ways the page asked, in the order they first came, each once.
+    public var kinds: [Kind]
+    public var count: Int
+    /// The tab's page was in the person's session window: the agent's actions wait while the person holds the page, so the
+    /// click may have been the person's own.
+    public var whileRevealed: Bool
+
+    public init(tab: TabID, kinds: [Kind], count: Int = 1, whileRevealed: Bool = false) {
+        self.tab = tab
+        self.kinds = kinds
+        self.count = count
+        self.whileRevealed = whileRevealed
+    }
+
+    /// Whether `other` joins this notice: the same tab, both shown to the person or neither.
+    public func joins(_ other: LocalNavigationRefusal) -> Bool {
+        tab == other.tab && whileRevealed == other.whileRevealed
+    }
+
+    /// Adds `other`'s refusals (one that `joins` this notice) to it.
+    public mutating func absorb(_ other: LocalNavigationRefusal) {
+        for kind in other.kinds where !kinds.contains(kind) { kinds.append(kind) }
+        count += other.count
+    }
 }
 
 /// One step of a page's passkey request, for the agent's next reply (ofs-5uz.34). Names the site (the relying party ID, or

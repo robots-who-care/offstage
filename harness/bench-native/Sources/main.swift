@@ -85,7 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             line["settings"] = options.settings.json
             line["selfResponsible"] = ProcessProbe.isSelfResponsible
             line["webKitVersion"] = Bundle(for: WKWebView.self).infoDictionary?["CFBundleVersion"] ?? NSNull()
-            line["pagesFile"] = options.pagesFile ?? NSNull()
+            line["pagesFile"] = options.pagesFile.map {
+                recordedPath($0, repositoryRoot: benchRepositoryRoot(executablePath: Bundle.main.executablePath))
+            } ?? NSNull()
             line["pages"] = benchmarkPages.map(\.absoluteString)
             line["alertBeepsSuppressed"] = AlertBeepSuppression.suppressedCount
             line["windowGuardCleanPolls"] = windowGuard.cleanPolls

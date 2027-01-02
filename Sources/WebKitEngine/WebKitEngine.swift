@@ -80,10 +80,11 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     var abandonedCallGrace: Duration = WebKitSession.defaultAbandonedCallGrace
 
     /// Whether a hidden tab whose page needs rendering goes live on its own, in place, for sessions created after it is set
-    /// (ofs-57v.15, `LiveOnDemand.swift`): a page that waits on animation frames or animation ends, found by a read, a
-    /// condition wait, an action whose role or text target is missing or a settle, and a page on a listed host
-    /// (`stallingHosts`) as it loads. The app turns it on. It is off by default so the dev tools and the engine's own
-    /// measurements see hidden hosting alone; tests turn it on for one engine.
+    /// (ofs-57v.15, ofs-24d, `LiveOnDemand.swift`): a page that waits on animation frames or animation ends, when an action's
+    /// role or text target is missing or not ready, a condition wait is still unmet, a settle reached its cap, a screenshot is
+    /// taken or an action fills a secret (a read alone never), and a page on a listed host (`stallingHosts`) as it loads. The
+    /// app turns it on. It is off by default so the dev tools and the engine's own measurements see hidden hosting alone; tests
+    /// turn it on for one engine.
     public var goesLiveOnDemand = false
 
     /// The hosts whose pages take a tab live as they load when going live on demand is on, for sessions created after it is
@@ -242,26 +243,31 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// any encoding therefore gets nothing read between the fill and the commit of the document its submit loads, or the
     /// fields' clearing; the reader's scrubbing of filled fields (ofs-57v.5) still applies after the lock lifts.
     ///
-    /// Going live on demand (ofs-57v.15): a read of a hidden tab whose page waits on rendering (`PageContent.renderingWait`)
-    /// makes the tab live in place, lets the page run what it waited on, and reads it again, the fill lock checked as for
-    /// the first read; the session's next reply says so (`PageNotice.wentLive`). When the switch cannot be made the read is
-    /// returned with the wait and the reason (`RenderingWait.stayedHiddenBecause`).
+    /// A read never takes a tab live (ofs-24d): on a hidden tab whose page waits on rendering it returns what the page shows
+    /// with the wait (`PageContent.renderingWait`). With going live on demand on, the wait says what would take the tab
+    /// live, so the reply can: `goesLiveOnDemand` (an action on something missing or not ready, a wait for it) and
+    /// `screenshotGoesLive` (a screenshot, when the engine renders for screenshots); while the person has the session's
+    /// window open nothing does, and the wait says so instead (`stayedHiddenBecause`). Nearly every real page asks for a
+    /// frame now and then, and a read that went live for that left most pages live from their first read, unsuspended until
+    /// idle hosting loaded them again.
     public func read(_ tab: TabID, as mode: ReadMode, timeout: Duration) async throws(EngineError) -> PageContent {
         let (session, target) = try lookup(tab)
-        let started = ContinuousClock.now
         var content = try await readOnce(target, in: session, as: mode, timeout: timeout)
-        guard let wait = content.renderingWait, session.liveOnDemand != nil else { return content }
-        if let stayed = await session.goLiveOnDemand(target, because: .renderingWait(wait), trigger: .read) {
-            content.renderingWait?.stayedHiddenBecause = stayed
-            return content
+        guard session.liveOnDemand != nil, content.renderingWait != nil else { return content }
+        if session.isRevealed {
+            content.renderingWait?.stayedHiddenBecause = Self.readWhileRevealed
+        } else {
+            content.renderingWait?.goesLiveOnDemand = true
+            content.renderingWait?.screenshotGoesLive = rendersForScreenshots
         }
-        await session.letPageRender(target)
-        let left = timeout - started.duration(to: .now)
-        return try await readOnce(target, in: session, as: mode, timeout: max(left, Self.callAfterGoingLive))
+        return content
     }
 
-    /// The least time a read, or an action, tried again after its tab went live on demand gets, whatever its own timeout
-    /// left (ofs-57v.15).
+    /// Why a read's rendering wait says nothing takes the tab live: the person has the session's window open (ofs-24d).
+    static let readWhileRevealed = "the person has this session's window open, and nothing takes the tab live while they do"
+
+    /// The least time an action tried again after its tab went live on demand gets, whatever its own timeout left
+    /// (ofs-57v.15).
     static let callAfterGoingLive: Duration = .seconds(5)
 
     /// One read, with the fill-lock checks around it. A lock that lets reads through after a one-time code that did not take
@@ -306,31 +312,57 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// before cutting it, and this passes the kept text through again, for a secret registered since. A failed action's
     /// writes, and any the engine cannot tie to this session alone, wait for the next `takePageNotices`.
     ///
-    /// Going live on demand (ofs-57v.15): an ordinary action whose role or text target is not in a hidden tab's page, when
-    /// the page waits on rendering, makes the tab live in place, lets the page run what it waited on and tries the action
-    /// once more, with what is left of its timeout (at least `callAfterGoingLive`); the session's next reply says so. When
-    /// the switch cannot be made the not-found error carries the wait and the reason (`TargetNotFound.renderingWait`).
+    /// Going live on demand (ofs-57v.15, ofs-24d): an ordinary action on a hidden tab whose page waits on rendering, when
+    /// its role or text target is not in the page, or its target is there but not ready in a way a frame can change (not
+    /// visible, out of view, disabled, moving, covered, its input taken: `goesLiveFor`), makes the tab live in place, lets
+    /// the page run what it waited on and tries the action once more, with what is left of its timeout (at least
+    /// `callAfterGoingLive`); the session's next reply says so. When the switch cannot be made the not-found error carries
+    /// the wait and the reason (`TargetNotFound.renderingWait`); a not-actionable error is as it was. An action carrying a
+    /// secret is never tried again; it goes live before it acts instead, when the page waits on rendering (ofs-24d,
+    /// `goLiveForCredential`), so it runs once, on the page as it renders, within its own timeout.
     public func perform(_ action: PageAction, sensitivity: ActionSensitivity, in tab: TabID,
                         timeout: Duration) async throws(EngineError) -> ActionOutcome {
         let (session, target) = try lookup(tab)
         // Home, End, PageUp or PageDown on a hidden tab goes live first (ofs-cmq, `goLiveForPress`).
         try await session.goLiveForPress(action, in: target)
         let started = ContinuousClock.now
+        if sensitivity == .carriesSecret { await session.goLiveForCredential(target) }
+        let failure: EngineError
         do {
-            return try await performOnce(action, sensitivity: sensitivity, on: target, in: session, timeout: timeout)
-        } catch .targetNotFound(var miss) {
-            guard session.liveOnDemand != nil, sensitivity == .ordinary, let wait = await session.renderingWaitAsCall(of: target) else {
-                throw .targetNotFound(miss)
+            return try await performOnce(action, sensitivity: sensitivity, on: target, in: session,
+                                         timeout: max(timeout - started.duration(to: .now), .zero))
+        } catch {
+            failure = error
+        }
+        guard sensitivity == .ordinary, session.liveOnDemand != nil, Self.goesLiveFor(failure),
+              let wait = await session.renderingWaitAsCall(of: target) else {
+            throw failure
+        }
+        if let stayed = await session.goLiveOnDemand(target, because: .renderingWait(wait), trigger: .action) {
+            guard case .targetNotFound(var miss) = failure else { throw failure }
+            var reported = wait
+            reported.stayedHiddenBecause = stayed
+            miss.renderingWait = reported
+            throw .targetNotFound(miss)
+        }
+        await session.letPageRender(target)
+        let left = timeout - started.duration(to: .now)
+        return try await performOnce(action, sensitivity: sensitivity, on: target, in: session, timeout: max(left, Self.callAfterGoingLive))
+    }
+
+    /// Whether an ordinary action's failure on a hidden page that waits on rendering takes the tab live (ofs-24d): its
+    /// target is missing, or an actionability check failed on something a frame can change (no box or not visible, out of
+    /// view, disabled, moving, covered or its input taken), as the page found it. A read-only field, a clipped target and a
+    /// finding judged from the read stay as they are.
+    static func goesLiveFor(_ failure: EngineError) -> Bool {
+        switch failure {
+        case .targetNotFound: return true
+        case .notActionable(let failure) where !failure.judgedFromRead:
+            switch failure.finding {
+            case .noBox, .outOfView, .hidden, .disabled, .unstable, .covered, .intercepted: return true
+            case .notEditable, .clipped, .unreachable, .identityMismatch, .frameUnmapped: return false
             }
-            if let stayed = await session.goLiveOnDemand(target, because: .renderingWait(wait), trigger: .action) {
-                var reported = wait
-                reported.stayedHiddenBecause = stayed
-                miss.renderingWait = reported
-                throw .targetNotFound(miss)
-            }
-            await session.letPageRender(target)
-            let left = timeout - started.duration(to: .now)
-            return try await performOnce(action, sensitivity: sensitivity, on: target, in: session, timeout: max(left, Self.callAfterGoingLive))
+        default: return false
         }
     }
 
@@ -685,11 +717,13 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
     /// opened during it, ends it at once with `.heldDialog`, describing the signals as they were. A tab that closes
     /// during the wait ends it with `.tabClosed` (`WebKitTab.close` closes its signals).
     ///
-    /// Going live on demand (ofs-57v.15): a wait that settled or reached its cap on a hidden tab reads what the page waits on
+    /// Going live on demand (ofs-57v.15, ofs-24d): a wait that reached its cap on a hidden tab reads what the page waits on
     /// at its end; when the page waits on rendering the tab goes live in place and the page is settled again with the same
     /// request, capped at what is left of the cap (at least `settleAfterGoingLive`). The outcome is the second wait's, timed
     /// from the first's start; the session's next reply says the tab went live. When the switch cannot be made the outcome
-    /// carries the wait and the reason (`SettleOutcome.renderingWait`). A zero cap (a snapshot of the signals) reads nothing.
+    /// carries the wait and the reason (`SettleOutcome.renderingWait`). A wait that settled reads nothing and leaves the tab
+    /// hidden, whatever frames the page asked for: a read after it reports them. A zero cap (a snapshot of the signals) reads
+    /// nothing.
     public func waitForSettle(in tab: TabID, _ request: SettleRequest) async throws(EngineError) -> SettleOutcome {
         let (session, page) = try lookup(tab)
         let started = ContinuousClock.now
@@ -735,8 +769,8 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         }
     }
 
-    /// One settle wait; with `readingRendering`, a wait that settled or reached its cap on a hidden tab also reads what the
-    /// page waits on (`SettleOutcome.renderingWait`).
+    /// One settle wait; with `readingRendering`, a wait that reached its cap on a hidden tab also reads what the page waits
+    /// on (`SettleOutcome.renderingWait`).
     private func settleOnce(_ page: WebKitTab, in session: WebKitSession, _ request: SettleRequest,
                             readingRendering: Bool) async throws(EngineError) -> SettleOutcome {
         let wait = page.settle.makeWait(request)
@@ -747,7 +781,7 @@ public final class WebKitEngine: BrowserEngine, SessionAudioControl, SessionHost
         }) {
             () async throws(EngineError) in
             var outcome = await wait.run()
-            if readingRendering, outcome.reason == nil || outcome.reason == .cap { outcome.renderingWait = await page.renderingWait() }
+            if readingRendering, outcome.reason == .cap { outcome.renderingWait = await page.renderingWait() }
             return outcome
         }
     }

@@ -185,6 +185,48 @@ struct ReaderScriptTests {
         #expect(ReaderPage.noWindowVisible)
     }
 
+    @Test("a read's candidate handles in slices: enumerate's first ones, then handles' slices, each handle the candidate at its index; none past the end or for an unknown read",
+          .runLimit(.minutes(1)))
+    func candidateSlices() async throws {
+        let server = try await FixtureServer.start()
+        defer { server.stop() }
+        let page = try await ReaderPage.make()
+        #expect(try await page.load(server.url("reader-names.html")))
+
+        let first = try #require(try await page.reader("offstageReader.enumerate('slices', 3)") as? [String: Any])
+        let count = try #require(first["count"] as? Int)
+        let head = try #require(first["handles"] as? [Any])
+        #expect(count > 10 && head.count == 3)
+        let middle = try #require(try await page.reader("offstageReader.handles('slices', 3, 4)") as? [Any])
+        let tail = try #require(try await page.reader("offstageReader.handles('slices', count - 2, 5)", ["count": count]) as? [Any])
+        #expect(middle.count == 4 && tail.count == 2)
+        #expect((try await page.reader("offstageReader.handles('slices', count, 5)", ["count": count]) as? [Any])?.isEmpty == true)
+        #expect((try await page.reader("offstageReader.handles('unknown', 0, 5)") as? [Any])?.isEmpty == true)
+        let indexed = Array(zip(0..., head)) + Array(zip(3..., middle)) + Array(zip((count - 2)..., tail))
+        for (index, handle) in indexed {
+            #expect(handle is WKJSHandle, "candidate \(index) came back as a handle")
+            let same = try await page.reader("h === offstageReader.element(i, 'slices')", ["h": handle, "i": index]) as? Bool
+            #expect(same == true, "handle \(index) is candidate \(index)")
+        }
+        #expect(try await ReaderJoin(webView: page.webView, world: ReaderPage.world).release(token: "slices"))
+        #expect(ReaderPage.noWindowVisible)
+    }
+
+    @Test("the join's slices share one timeout: none left fails the tagging as a timed-out call", .runLimit(.minutes(1)))
+    func tagCandidatesTimeout() async throws {
+        let server = try await FixtureServer.start()
+        defer { server.stop() }
+        let page = try await ReaderPage.make()
+        #expect(try await page.load(server.url("reader-names.html")))
+        let join = ReaderJoin(webView: page.webView, world: ReaderPage.world)
+        await #expect(throws: EngineError.timedOut(operation: "reader script")) {
+            _ = try await join.tagCandidates(frameKey: "main", token: "spent", timeout: .zero)
+        }
+        #expect(try await join.tagCandidates(frameKey: "main", token: "spent").count > 40)
+        #expect(try await join.release(token: "spent"))
+        #expect(ReaderPage.noWindowVisible)
+    }
+
     @Test("the join is right on a page that patches setAttribute, and the page sees no write", .runLimit(.minutes(1)))
     func joinIgnoresAPatchedSetAttribute() async throws {
         let server = try await FixtureServer.start(serving: FixtureServer.readerFixtureDirectory)

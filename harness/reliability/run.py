@@ -6,6 +6,7 @@ posts an event."""
 
 import argparse
 import json
+import os
 import select
 import shlex
 import subprocess
@@ -66,11 +67,12 @@ def error_case(name, seconds, error):
     return case_record(name, seconds, {"error": str(error)}, [criteria.check(f"{name} ran to its end", False, str(error))])
 
 
-def covers_exit(arguments):
-    """Which halves of the exit the run's results can stand for: the automatic one needs both cases, 50 calls and a bound no
-    looser than 20 s; the attended one needs both the lock and the sleep."""
+def covers_exit(arguments, bundle_behind=""):
+    """Which halves of the exit the run's results can stand for: the automatic one needs both cases, 50 calls, a bound no
+    looser than 20 s and a bundle no older than the product's sources (`bundle_behind` names a newer file: the result's
+    git_sha would claim a change the app lacks); the attended one, judged by age alone, needs both the lock and the sleep."""
     return {"auto": bool(arguments.auto and arguments.only is None and arguments.calls == criteria.B_CALLS
-                         and arguments.reconnect_bound <= criteria.RECONNECT_BOUND_S),
+                         and arguments.reconnect_bound <= criteria.RECONNECT_BOUND_S and not bundle_behind),
             "attended": set(arguments.modes) == set(MODES)}
 
 
@@ -208,6 +210,9 @@ def print_summary(document, path):
     partial = [half for half in ("auto", "attended") if asked.get(half) and not covers.get(half)]
     if partial:
         print(f"reliability: a partial run ({', '.join(partial)}): its results do not stand for the exit's criteria")
+    if document.get("bundle_behind") and asked.get("auto"):
+        print(f"reliability: the bundle is older than the product's sources ({document['bundle_behind']}); "
+              "run scripts/bundle.zsh dev, then this again")
     print(f"reliability: {'pass' if document['pass'] else 'FAIL'}; results {path}")
 
 
@@ -269,9 +274,11 @@ def main(argv=None):
         notification_problem = notifications.finish()
         sampler.stop()
     sound = sound_requests.collect(run_start, pids=run.app_pids)
-    extra = {"stamp": utc_stamp(), "sessions_ended": keeper.outcomes, "sessions_check": sessions_check,
+    bundle_behind = os.environ.get("OFFSTAGE_RELIABILITY_BUNDLE_BEHIND", "")
+    extra = {"stamp": utc_stamp(), "git_sha": os.environ.get("OFFSTAGE_RELIABILITY_GIT_SHA", ""), "bundle_behind": bundle_behind,
+             "sessions_ended": keeper.outcomes, "sessions_check": sessions_check,
              "sessions_problem": sessions_problem, "notification_opt_out_problem": notification_problem, "sound_requests": sound,
-             "covers_exit": covers_exit(arguments), "asked": {"auto": bool(arguments.auto), "attended": bool(arguments.modes)},
+             "covers_exit": covers_exit(arguments, bundle_behind), "asked": {"auto": bool(arguments.auto), "attended": bool(arguments.modes)},
              "thresholds": {"web_content_gone_s": criteria.WEB_CONTENT_GONE_S, "reconnect_bound_s": arguments.reconnect_bound,
                             "p95_ceiling_ms": criteria.P95_CEILING_MS, "p95_solo_ratio": criteria.P95_SOLO_RATIO,
                             "b_calls": arguments.calls}}

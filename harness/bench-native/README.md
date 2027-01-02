@@ -6,7 +6,11 @@ Build with `build.zsh` (output in `build/bench-native/`). Run through `harness/b
 
 Changes against spike 2:
 
-- `--pages-file <json>`: an array of five URLs replacing the live pages (the local corpus).
+- `--pages-file <json>`: an array of five URLs replacing the live pages (the local corpus). Result rows
+  record it as `pagesFile`, relative to the repository root (derived from the binary's place,
+  `build/bench-native/memory-bench`), or as the bare file name when it lies outside the repository or
+  the binary runs from elsewhere, so no absolute path reaches a committed row. `check-recorded-path.zsh`
+  tests this.
 - `--audit-network`: after the five tabs load, lists non-loopback sockets of the WebKit processes
   (`externalConnections`) and how many sockets `lsof` saw (`socketsSeen`).
 - Silence: `AlertBeepSuppression.install()` at startup (`alertBeepsSuppressed` in the results), page audio

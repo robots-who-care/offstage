@@ -67,6 +67,25 @@
       "sha": "null",
       "max_age_days": 7
     },
+    "reliability": {
+      "about": "the automatic reliability run (ofs-285.3): harness/reliability.zsh --auto with both cases, 50 calls, the 20 s reconnect bound and a bundle no older than Sources and Package.swift (covers_exit.auto); a combined --auto --attended result counts here too. sha_paths must cover what the run exercises and judges: the product, the suite, the e2e modules and relay scenarios it imports (with the skeleton suite's fixture and corpus servers), the sound check, the window probe, the corpus and the fixtures. harness/reliability.zsh records git_sha over this same list, read from here. Its age comes from the result's own stamp, not the file's mtime",
+      "glob": "reliability/2*.json",
+      "prelude": ".[0]",
+      "where": ".covers_exit.auto == true",
+      "sha": ".git_sha",
+      "sha_paths": ["harness/reliability", "harness/reliability.zsh", "harness/e2e", "harness/suites/skeleton.py", "scripts/e2e/mcp_relay_scenarios.py", "harness/lib/python", "harness/lib/swift/E2EProbe.swift", "harness/corpus", "harness/fixtures", "Sources", "Package.swift"],
+      "time": ".stamp | strptime(\"%Y%m%dT%H%M%SZ\") | mktime",
+      "newer_than": ["build/Offstage.app/Contents/MacOS/offstage-mcp"]
+    },
+    "reliability_attended": {
+      "about": "the attended lock and sleep run (harness/reliability.zsh --attended lock,sleep; covers_exit.attended), judged by age alone as the exit says: at most 7 days old, whatever changed since, because it needs the person. The age comes from the result's own stamp: a committed result's file gets a fresh mtime in every clone or worktree",
+      "glob": "reliability/2*.json",
+      "prelude": ".[0]",
+      "where": ".covers_exit.attended == true",
+      "sha": "null",
+      "time": ".stamp | strptime(\"%Y%m%dT%H%M%SZ\") | mktime",
+      "max_age_days": 7
+    },
     "release": {
       "about": "release checks (ofs-57v.3): scripts/check-no-fixture-provider.zsh --record; sha_paths must equal that script's identity_paths",
       "glob": "release/no-fixture-provider-*.json",
@@ -240,6 +259,34 @@
       "reps": "[host(\"unload_floor\")|select(.variant==\"network-kept\")]|length",
       "samples": "[host(\"unload_floor\")|select(.variant==\"network-kept\")|.floorMB8s]",
       "value": "[host(\"unload_floor\")|select(.variant==\"network-kept\")|.floorMB8s]|median", "unit": "MB", "rule": "absolute", "baseline": null, "ceiling": null, "measured_run": "20270102-015024"
+    },
+    {
+      "id": "reliability_auto_failures", "enforce_from": "M9", "status": "measured", "source": "reliability",
+      "describe": "the newest full harness/reliability.zsh --auto result: failed checks in the contention, sigkill and run-level cases, plus 1 for each of the contention and sigkill cases the result lacks; 0 means the M9 reliability criteria hold (SIGKILL with 3 sessions leaves no WebContent after 5 s and reconnects with logins intact; B's p95 bounds). A product or suite change marks it stale",
+      "value": "([.cases[] | select(.name | startswith(\"attended-\") | not) | .checks[] | select(.pass | not)] | length) + ([\"contention\", \"sigkill\"] - [.cases[].name] | length)",
+      "unit": "count", "rule": "absolute", "baseline": 0, "ceiling": 0, "tighten_only": true,
+      "hint": "run harness/reliability.zsh --auto"
+    },
+    {
+      "id": "reliability_b_loaded_p95_ms", "enforce_from": "M9", "status": "provisional", "source": "reliability",
+      "describe": "session B's p95 over its read-text calls while session A loops read snapshot (contention case, loaded); the exit's ceiling is 250 ms",
+      "value": "[.cases[] | select(.name == \"contention\") | .facts.loaded.p95_ms] | first",
+      "unit": "ms", "rule": "absolute", "baseline": null, "ceiling": 250, "tighten_only": true,
+      "hint": "run harness/reliability.zsh --auto"
+    },
+    {
+      "id": "reliability_b_loaded_solo_ratio", "enforce_from": "M9", "status": "provisional", "source": "reliability",
+      "describe": "session B's loaded p95 over its solo p95 in the contention case; the exit's ceiling is 2x",
+      "value": "[.cases[] | select(.name == \"contention\") | .facts | select((.solo.p95_ms // 0) > 0 and .loaded.p95_ms != null) | (.loaded.p95_ms / .solo.p95_ms)] | first",
+      "unit": "ratio", "rule": "absolute", "baseline": null, "ceiling": 2.0, "tighten_only": true,
+      "hint": "run harness/reliability.zsh --auto"
+    },
+    {
+      "id": "reliability_attended_failures", "enforce_from": "M9", "status": "measured", "source": "reliability_attended",
+      "describe": "the newest attended lock,sleep result, at most 7 days old: failed checks in the attended-lock, attended-sleep and run-level cases (the checks include notifyutil reading 0 after the unlock or wake), plus 1 for each of the two attended cases the result lacks",
+      "value": "([.cases[] | select((.name | startswith(\"attended-\")) or .name == \"run\") | .checks[] | select(.pass | not)] | length) + ([\"attended-lock\", \"attended-sleep\"] - [.cases[].name] | length)",
+      "unit": "count", "rule": "absolute", "baseline": 0, "ceiling": 0, "tighten_only": true,
+      "hint": "run, attended: harness/reliability.zsh --attended lock,sleep"
     }
   ]
 }

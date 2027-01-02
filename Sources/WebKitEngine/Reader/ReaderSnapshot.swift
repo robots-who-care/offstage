@@ -6,6 +6,12 @@ extension PageSnapshot {
     /// The engine-neutral form of a reader read (ofs-vhe.6): the same lines, refs, roles, names and states the read holds,
     /// so the read tool shows exactly what actions resolve against. `viewport` is the web view's size at read time.
     init(_ read: ReaderRead, viewport: CGSize) {
+        self.init(read.snapshotSource, viewport: viewport)
+    }
+
+    /// The same, from what `ReaderRead.snapshotSource` keeps of the read: built off the main actor by a snapshot read
+    /// (`ReaderOffMain.snapshot`, ofs-7xb).
+    init(_ read: ReaderRead.SnapshotSource, viewport: CGSize) {
         var frameIndex: [String: Int] = [:]
         for (index, frame) in read.frames.enumerated() { frameIndex[frame.key] = index }
         let page = read.url

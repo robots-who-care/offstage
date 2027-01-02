@@ -5,7 +5,9 @@
      does. The page counts every event on the two login fields (state login_field_events) and its submits (submits).
      With ?nopaste the password field refuses pastes, as some sites' do, so a fill's paste leaves it empty and the value
      goes in again per key (ofs-57v.10); the page keeps the pastes it refused and the key presses in the field in
-     sessionStorage ('nopaste-record': pasteBlocks, keys, untrusted), which the signed-in page still holds. -->
+     sessionStorage ('nopaste-record': pasteBlocks, keys, untrusted), which the signed-in page still holds.
+     With ?raf the form is taken out as the page loads and put back only from requestAnimationFrame, as a page that renders
+     its sign-in step in an animation frame does (ofs-24d): a hidden tab, which runs no animation frames, never shows it. -->
 <header><input id="search" type="search" aria-label="Search the site"></header>
 <form id="login">
 <label for="user">Username</label><input id="user" name="username" autocomplete="username" type="text">
@@ -50,6 +52,11 @@ form.addEventListener('submit', async event => {
   const { item } = await answer.json();
   location.href = 'sign-in.html?signed-in=' + encodeURIComponent(item || 'other');
 });
+if (params.has('raf') && !params.has('signed-in')) {
+  const slot = document.createComment('login form, back in an animation frame');
+  form.replaceWith(slot);
+  requestAnimationFrame(() => slot.replaceWith(form));
+}
 if (params.has('signed-in')) {
   document.title = 'Fixture signed in';
   form.remove();

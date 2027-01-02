@@ -1,4 +1,5 @@
 import Foundation
+import OffstageEngine
 import WebKit
 
 /// The navigation half of the local network fence (ofs-1r4, `LocalNetworkRules`): the loads the rule list cannot judge.
@@ -37,6 +38,22 @@ enum LocalNetworkPolicy {
         // A subframe is judged by its top-level page alone, as the rule list judges its loads.
         if route != .frame, LocalNetworkRules.isExemptPage(sourcePage, in: targets) { return false }
         return true
+    }
+
+    /// How the page asked, for the notice (ofs-4h1): a link click, a form submission, or otherwise a script (`location = ...`,
+    /// a meta refresh). A redirect hop is asked about with the type of the navigation it redirects (measured on macOS 27.3:
+    /// a link's redirect to a local address says a link), so it counts as whatever started it.
+    static func kind(route: Route, navigationType: WKNavigationType) -> LocalNavigationRefusal.Kind {
+        switch route {
+        case .newWindow: return .newWindow
+        case .frame: return .frame
+        case .navigation:
+            switch navigationType {
+            case .linkActivated: return .link
+            case .formSubmitted, .formResubmitted: return .form
+            default: return .script
+            }
+        }
     }
 
     /// The route of one of WebKit's navigation actions.

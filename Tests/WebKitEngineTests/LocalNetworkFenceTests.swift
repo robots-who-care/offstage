@@ -1,5 +1,7 @@
 import AppKit
 import Foundation
+import MCP
+import MCPTools
 import Network
 import OffstageEngine
 import Synchronization
@@ -367,6 +369,7 @@ struct LocalNetworkFenceTests {
         defer { rig.stop() }
         let publicPage = rig.page()
         try await rig.load(publicPage)
+        _ = try await rig.engine.takePageNotices(in: rig.session)
 
         // A new window (the check's script call is a user gesture, as in PopupTabTests): refused before any tab exists. WebKit
         // checks a window.open address against the rule lists before it asks the UI delegate (whose check is the backstop),
@@ -395,6 +398,69 @@ struct LocalNetworkFenceTests {
         let refusals = try rig.webKitTab().localNetworkRefusals
         print("LOCAL-NETWORK-RECORD navigations: refusals=\(refusals.map(\.rawValue))")
         #expect(refusals.filter { $0 == .navigation }.count >= 3, "\(refusals)")
+
+        // One notice for the tab (ofs-4h1): the script's navigation and the redirect hop it started are a script, the post a
+        // form, every refusal counted; the window.open the rule list refused first queued nothing.
+        let notices = try await rig.engine.takePageNotices(in: rig.session)
+        #expect(Self.refusals(in: notices) == [LocalNavigationRefusal(tab: rig.tab, kinds: [.script, .form], count: refusals.count)],
+                "\(notices.events)")
+    }
+
+    @Test("a public page's link clicks to a local address queue one notice with the count, by link, and reach no server; the click tool's reply carries it (ofs-4h1)",
+          .runLimit(.minutes(1)))
+    func refusalNotice() async throws {
+        let rig = try await Rig.make()
+        defer { rig.stop() }
+        try await rig.load(rig.page())
+        _ = try await rig.engine.takePageNotices(in: rig.session)
+
+        // The page's own script clicks two links: one notice, counted twice.
+        for route in ["lan-link-1", "lan-link-2"] {
+            let address = rig.page(onLocal: true, route: route).absoluteString
+            _ = try await rig.view().callAsyncJavaScript(
+                "const a = document.createElement('a'); a.href = address; document.body.append(a); a.click()",
+                arguments: ["address": address], in: nil, contentWorld: .page)
+            try await Task.sleep(for: .milliseconds(1000))
+            #expect(!rig.reached(route))
+        }
+        let notices = try await rig.engine.takePageNotices(in: rig.session)
+        #expect(Self.refusals(in: notices) == [LocalNavigationRefusal(tab: rig.tab, kinds: [.link], count: 2)], "\(notices.events)")
+        #expect(try await rig.engine.takePageNotices(in: rig.session).events.isEmpty, "the notice was reported twice")
+
+        // The agent's click through the click tool: the refusal is in that call's own reply, and the way forward is navigate.
+        let tool = ClickTool(engine: rig.engine, tabs: FenceTestTab(target: TabTarget(session: rig.session, tab: rig.tab)))
+        let caller = CallerIdentity(claudeSessionID: "local-network-fence-tests", projectDirectory: nil, connectionID: 1)
+        func click(_ name: String, to address: String) async throws -> ToolReply {
+            _ = try await rig.view().callAsyncJavaScript(
+                "const a = document.createElement('a'); a.href = address; a.textContent = name; document.body.append(a)",
+                arguments: ["address": address, "name": name], in: nil, contentWorld: .page)
+            return try await tool.run(ToolCall(tool: .click, arguments: ["text": .string(name)], caller: caller))
+        }
+        let clicked = try await click("FxLocalConsole", to: rig.page(onLocal: true, route: "lan-tool-link").absoluteString)
+        #expect(!clicked.isError, "\(clicked)")
+        #expect(clicked.notices.map(\.line) == ["The page on this tab tried to open a local-network address once (by a link), and "
+            + "Offstage refused: a public page may not open local addresses on its own. If you mean to go there, use navigate with "
+            + "that address."], "\(clicked.notices)")
+        #expect(!rig.reached("lan-tool-link"))
+
+        // A link to a public address that redirects to a local one: refused at the local hop, which WebKit asks about with
+        // the link's own navigation type, so the notice says a link.
+        let redirect = "/redirect?status=302&to=" + (rig.page(onLocal: true, route: "lan-tool-redirect").absoluteString
+            .addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
+        let redirected = try await click("FxRedirectingConsole", to: redirect)
+        print("LOCAL-NETWORK-RECORD redirect hop after a link: \(redirected.notices.map(\.line))")
+        #expect(rig.server.served.contains { $0.path == "/redirect" }, "the public hop did not arrive")
+        #expect(!rig.reached("lan-tool-redirect"))
+        #expect(redirected.notices.count == 1 && redirected.notices.first?.line.contains("once (by a link)") == true, "\(redirected.notices)")
+        #expect(try await rig.engine.takePageNotices(in: rig.session).events.isEmpty, "a reply's notice was reported again")
+        #expect(try rig.view().url == rig.page())
+    }
+
+    /// The local navigation refusals among `notices`.
+    static func refusals(in notices: PageNotices) -> [LocalNavigationRefusal] {
+        notices.events.compactMap { event -> LocalNavigationRefusal? in
+            if case .localNavigationRefused(let refusal) = event { refusal } else { nil }
+        }
     }
 
     @Test("without the rule list, the navigation policy alone refuses a public page's frame and new window to a local address",
@@ -739,4 +805,10 @@ final class LoopbackSink: Sendable {
     }
 
     func stop() { listeners.forEach { $0.cancel() } }
+}
+
+/// The fence tests' only tab, whatever a tool call names.
+private struct FenceTestTab: TabResolving {
+    let target: TabTarget
+    func resolveTab(for caller: CallerIdentity, requested: String?) async throws(EngineError) -> TabTarget { target }
 }

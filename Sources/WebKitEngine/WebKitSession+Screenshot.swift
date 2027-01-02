@@ -15,6 +15,12 @@ import OffstageEngine
 // without asking it for a context, which would change the page, so the flat-canvas test stands in for it; it also
 // catches a canvas the page left empty or filled with one color, which costs a needless detour. Canvases stay a trigger
 // until the user rules on it (docs/architecture.md, "Canvases as a trigger"); videos alone is `videos > 0` below.
+//
+// Before that, with going live on demand on (ofs-24d): a hidden tab whose page waits on rendering (animation frames it
+// asked for, animations held at their start, `RenderingWait`) goes live on demand first, in place, once its target's area
+// is found, and stays live like every tab live on demand; the capture is then live, with no detour. A hidden capture of such a page shows it held at its
+// animations' start, with what it draws in frames missing, which is what a read of it reports too; the screenshot is how
+// an agent sees the page as it renders.
 
 extension WebKitSession {
     /// How long a page that went live for a screenshot gets for its videos to have a frame before the capture.
@@ -29,9 +35,20 @@ extension WebKitSession {
             guard left > .zero else { throw .timedOut(operation: "taking the screenshot") }
             return left
         }
+        // A page that just went live gets the detour's wait for its videos to have a frame. The area is found again once
+        // live (the page may have moved it), keeping that the first look scrolled it into view.
+        var videoWait: Duration = .zero
+        var scrolledBefore = false
+        if rendersOnDemand, let checked = try await goLiveForScreenshot(tab, target, deadline: deadline) {
+            videoWait = Self.screenshotVideoWait
+            scrolledBefore = checked.scrolled
+        }
         let first = try await whileUnblocked(tab, observesOnly: true) { () async throws(EngineError) -> ScreenshotPass in
-            let area = try await tab.screenshotArea(target, timeout: try remaining())
-            return try await tab.screenshotPass(area, timeout: try remaining())
+            var area = try await tab.screenshotArea(target, timeout: try remaining())
+            if scrolledBefore, !area.scrolled {
+                area = ScreenshotArea(area: area.area, viewRect: area.viewRect, viewport: area.viewport, scrolled: true, cut: area.cut)
+            }
+            return try await tab.screenshotPass(area, videoWait: videoWait, timeout: try remaining())
         }
         let videos = first.videosNeedingRendering
         let canvases = first.flatCanvases
@@ -42,6 +59,26 @@ extension WebKitSession {
                 notRenderedReason: "another tab of this session is live, and a session renders one page at a time", elapsedMilliseconds: 0))
         }
         return await renderedScreenshot(of: tab, first: first, videos: videos, canvases: canvases, deadline: deadline)
+    }
+
+    /// Before a screenshot of the hidden `tab`: goes live on demand in place when its page waits on rendering, and lets the
+    /// page run what it waited on (ofs-24d). The target's area is found first, hidden, so a screenshot that fails on its
+    /// target (a stale ref, an element with no box) takes no tab live. Returns that area when the tab went live for the
+    /// capture, else nil. A tab that is live, a page that waits on nothing, going live on demand off, or the person having
+    /// the session's window open change nothing; a switch that cannot be made is logged by `goLiveOnDemand`, and the
+    /// capture goes on hidden (with the detour below when it finds a video or a canvas).
+    private func goLiveForScreenshot(_ tab: WebKitTab, _ target: ScreenshotTarget,
+                                     deadline: ContinuousClock.Instant) async throws(EngineError) -> ScreenshotArea? {
+        guard liveOnDemand != nil, tab.hostingMode == .hidden, !isRevealed else { return nil }
+        guard let wait = await renderingWaitAsCall(of: tab) else { return nil }
+        let area = try await whileUnblocked(tab, observesOnly: true) { () async throws(EngineError) -> ScreenshotArea in
+            let left = ContinuousClock.now.duration(to: deadline)
+            guard left > .zero else { throw .timedOut(operation: "taking the screenshot") }
+            return try await tab.screenshotArea(target, timeout: left)
+        }
+        guard await goLiveOnDemand(tab, because: .renderingWait(wait), trigger: .screenshot) == nil else { return nil }
+        await letPageRender(tab)
+        return area
     }
 
     /// The live detour: to live, a capture once the videos have a frame, back to hidden. Never throws: what went wrong is

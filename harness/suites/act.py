@@ -75,15 +75,16 @@ the paused refusal within 100 ms and the page counts nothing; a read still answe
 ("paused by you" first), the refusals counted and the session's menu row saying paused; `--dev-pause off` resumes and the
 click lands once. The pause is turned off however the case ends.
 
-Going live on demand (ofs-57v.15): live-on-demand-settle, live-on-demand-read, live-on-demand-click and
+Going live on demand (ofs-57v.15, ofs-24d): live-on-demand-settle, live-on-demand-read, live-on-demand-click and
 live-on-demand-plain, on frame-callbacks.html, each in its own session. A hidden page that adds its code input from
-requestAnimationFrame or on a CSS animation's end goes live in place (parked at alpha 0 off every display) when the
-navigate's settle, a read or a fill whose role target is missing finds it waiting; the reply says the tab went live, the
-input is there with no wait call and no rendering line, and status lists one switch whose reason names the trigger (for
-the fill, the fill tool's own read before the action usually finds the wait first, so it reads `read`). A page
-on another host takes the tab back to hidden in place. A page whose input comes from a timer stays hidden. These replace
-ofs-od0's read-rendering-wait, whose rendering line the app now shows only when the switch could not be made. Written with
-ofs-57v.15; not yet run against the app.
+requestAnimationFrame or on a CSS animation's end goes live in place (parked at alpha 0 off every display) only when
+something is missing or at stake: a fill or click whose role target is missing, or there but disabled until a frame
+(trigger `action`), or a navigate's settle
+that reached its cap (the raf-busy variant keeps changing until its first frame; trigger `settle`). The reply says the tab
+went live, the input is there with no wait call and no rendering line, and status lists one switch whose reason names the
+trigger. A navigate that settled and a read leave the tab hidden: the read's rendering line says the page waits on an
+animation frame and what takes the tab live. A page on another host takes the tab back to hidden in place. A page whose
+input comes from a timer stays hidden. Written with ofs-57v.15, changed for ofs-24d; not yet run against the app.
 """
 
 import json
@@ -1720,19 +1721,20 @@ def code_input_read(helper):
     return read, outside, any("Security digits" in line for line in inside)
 
 
-def open_started(ctx, helper, page):
-    """Navigates to `page` (an `after=` variant of frame-callbacks.html) with no switch: its settle ends before the page
-    asks for anything. Then waits until the delayed variant started, by evaluate, which takes no page live."""
+def open_hidden(ctx, helper, page):
+    """Navigates to `page` (a variant of frame-callbacks.html whose callback a hidden tab never runs): the navigate settles
+    and leaves the tab hidden with no switch, and the input has not come."""
     opened = call(helper, "navigate", url=f"{ORIGIN}/{page}")
     ctx.expect(not opened.is_error, f"{page} did not load: {opened.text}")
-    ctx.expect(WENT_LIVE not in opened.text, f"{page}: the navigate went live before the page asked for anything: {opened.text}")
+    ctx.expect(WENT_LIVE not in opened.text, f"{page}: a navigate that settled took the tab live: {opened.text}")
+    no_rendering_line(ctx, f"{page} navigate", opened)
     browser = session_browser(ctx, helper)
     ctx.expect(browser.get("hosting") == "hidden" and not browser.get("automatic_switches"), f"{page}: not hidden after the load: {browser}")
-    deadline = time.monotonic() + 10
-    while page_value(helper, "return __fc.started") is not True:
-        ctx.expect(time.monotonic() < deadline, f"{page}: the delayed variant never started")
-        time.sleep(0.3)
     ctx.expect(page_value(helper, "return __fc.fired") is False, f"{page}: the input came in a hidden tab")
+
+
+READ_RENDERING = "rendering: this tab is hidden, and its page "
+READ_RENDERING_END = ", which a hidden tab never runs, so content drawn after them may be missing; an action on something missing or not ready, a wait for it or a screenshot takes the tab live in place"
 
 
 def expect_one_switch(ctx, helper, *triggers):
@@ -1751,71 +1753,104 @@ def expect_one_switch(ctx, helper, *triggers):
 
 
 def live_on_demand_settle(ctx):
-    """ofs-57v.15 on frame-callbacks.html: a page that adds its code input from requestAnimationFrame, or on a CSS
-    animation's end, makes the navigate's settle take the hidden tab live in place (its window parked at alpha 0 off every
-    display: the runner's window probe holds the case to that); the navigate's reply says the tab went live, a read then
-    has the input with no wait call and no rendering line, and status lists one switch, `live on demand (settle)`. A page
-    on another host that is not listed takes the tab back to hidden in place, listed in status with its reason. One
-    session per variant."""
+    """ofs-57v.15 and ofs-24d on frame-callbacks.html. A navigate that settles leaves a hidden page that waits on a frame
+    hidden (the raf variant: no notice, no switch, the input missing). A navigate whose settle reaches its cap on such a
+    page takes the tab live in place (its window parked at alpha 0 off every display: the runner's window probe holds the
+    case to that): the raf-busy variant changes its page every 50 ms until its first animation frame, so hidden it never
+    settles; once live the frame stops the changes and adds the input, and the settle is run again. The navigate's reply
+    says the tab went live and let it settle again, a read then has the input with no rendering line, and status lists one
+    switch, `live on demand (settle)`. A page on another host that is not listed takes the tab back to hidden in place,
+    listed in status with its reason. One session per variant; the capped navigate takes about 12 s (the 10 s cap)."""
     ensure_fixture_server()
-    for variant, waited in (("raf", "asked for 1 animation frame"), ("animationend", "has 1 animation waiting to end")):
-        helper = ctx.helper()
-        opened = call(helper, "navigate", url=f"{ORIGIN}/frame-callbacks.html?variant={variant}")
-        ctx.expect(not opened.is_error, f"{variant}: the page did not load: {opened.text}")
-        ctx.expect(f"{WENT_LIVE}{waited}, which a hidden tab never runs" in opened.text and "and let it settle again." in opened.text,
-                   f"{variant}: the navigate's reply does not say the tab went live: {opened.text}")
-        no_rendering_line(ctx, variant, opened)
-        read, _, has_input = code_input_read(helper)
-        ctx.expect(not read.is_error and has_input, f"{variant}: the read lacks the input: {read.text}")
-        no_rendering_line(ctx, f"{variant} read", read)
-        expect_one_switch(ctx, helper, "settle")
-        if variant == "raf":
-            elsewhere = call(helper, "navigate", url=f"{LOCALHOST_ORIGIN}/frame-callbacks.html?variant=timer")
-            ctx.expect(not elsewhere.is_error, f"localhost: the page did not load: {elsewhere.text}")
-            browser = session_browser(ctx, helper)
-            switches = browser.get("automatic_switches") or []
-            ctx.record(back_to_hidden=switches[1:])
-            ctx.expect(browser.get("hosting") == "hidden", f"another host left the tab {browser.get('hosting')}")
-            ctx.expect(len(switches) == 2 and switches[1].get("to") == "hidden" and switches[1].get("method") == "in-place"
-                       and (switches[1].get("reason") or "").startswith(BACK_TO_HIDDEN), f"no return to hidden in status: {switches}")
-            ctx.expect(page_value(helper, "return document.visibilityState") == "hidden", "the page on another host is not hidden")
+    hidden = ctx.helper()
+    open_hidden(ctx, hidden, "frame-callbacks.html?variant=raf")
+
+    helper = ctx.helper()
+    opened = call(helper, "navigate", url=f"{ORIGIN}/frame-callbacks.html?variant=raf-busy")
+    ctx.expect(not opened.is_error, f"raf-busy: the page did not load: {opened.text}")
+    ctx.expect(f"{WENT_LIVE}asked for 1 animation frame, which a hidden tab never runs" in opened.text and "and let it settle again." in opened.text,
+               f"raf-busy: the navigate's reply does not say the tab went live: {opened.text}")
+    no_rendering_line(ctx, "raf-busy", opened)
+    read, _, has_input = code_input_read(helper)
+    ctx.expect(not read.is_error and has_input, f"raf-busy: the read lacks the input: {read.text}")
+    no_rendering_line(ctx, "raf-busy read", read)
+    expect_one_switch(ctx, helper, "settle")
+    elsewhere = call(helper, "navigate", url=f"{LOCALHOST_ORIGIN}/frame-callbacks.html?variant=timer")
+    ctx.expect(not elsewhere.is_error, f"localhost: the page did not load: {elsewhere.text}")
+    browser = session_browser(ctx, helper)
+    switches = browser.get("automatic_switches") or []
+    ctx.record(back_to_hidden=switches[1:])
+    ctx.expect(browser.get("hosting") == "hidden", f"another host left the tab {browser.get('hosting')}")
+    ctx.expect(len(switches) == 2 and switches[1].get("to") == "hidden" and switches[1].get("method") == "in-place"
+               and (switches[1].get("reason") or "").startswith(BACK_TO_HIDDEN), f"no return to hidden in status: {switches}")
+    ctx.expect(page_value(helper, "return document.visibilityState") == "hidden", "the page on another host is not hidden")
 
 
 def live_on_demand_read(ctx):
-    """ofs-57v.15: on frame-callbacks.html?variant=raf&after=1500 the navigate settles hidden (the page asks for nothing
-    yet); once the page has asked for its frame, one read takes the tab live in place and reads it again: its reply has
-    the input, no rendering line and the notice that the tab went live, and status lists one switch, `live on demand
-    (read)`."""
+    """ofs-24d: a read never takes a tab live. On frame-callbacks.html?variant=raf the navigate settles hidden; a read
+    reports the page as it is, without the input, with no notice, and its last line outside the block is the rendering
+    line: the page asked for 1 animation frame, which a hidden tab never runs, content drawn after them may be missing, and
+    an action on something missing or not ready, a wait for it or a screenshot takes the tab live in place. A second read says the same,
+    and status still shows the tab hidden with no switch."""
     ensure_fixture_server()
     helper = ctx.helper()
-    open_started(ctx, helper, "frame-callbacks.html?variant=raf&after=1500")
-    read, outside, has_input = code_input_read(helper)
-    ctx.expect(not read.is_error and has_input, f"the read lacks the input: {read.text}")
-    ctx.expect(any(line.startswith(f"{WENT_LIVE}asked for 1 animation frame") and "and read it again." in line for line in outside),
-               f"the read's reply does not say the tab went live: {outside}")
-    no_rendering_line(ctx, "read", read)
-    expect_one_switch(ctx, helper, "read")
+    open_hidden(ctx, helper, "frame-callbacks.html?variant=raf")
+    for attempt in ("first", "second"):
+        read, outside, has_input = code_input_read(helper)
+        ctx.expect(not read.is_error and not has_input, f"{attempt} read: {read.text}")
+        ctx.expect(not any(line.startswith(WENT_LIVE) for line in outside), f"{attempt} read went live: {outside}")
+        ctx.expect(bool(outside) and outside[-1] == f"{READ_RENDERING}asked for 1 animation frame{READ_RENDERING_END}",
+                   f"{attempt} read: no rendering line last: {outside}")
+    browser = session_browser(ctx, helper)
+    ctx.expect(browser.get("hosting") == "hidden" and not browser.get("automatic_switches"), f"a read switched hosting: {browser}")
 
 
 def live_on_demand_click(ctx):
-    """ofs-57v.15: on frame-callbacks.html?variant=animationend&after=1500 the navigate settles hidden; once the page's
-    animation is held at its start, a fill by role (textbox "Enter code"), with no read or wait first, takes the tab live
-    in place: the fill tool's own read before the action (for pageChanged) finds the wait and reads the page again live,
-    or, failing that, the action finds no target, goes live and tries again. The code lands in the input, the reply says
-    the tab went live, and status lists one switch, `live on demand (read)` or `(action)`. The fill takes the runner's
-    --route (the target is resolved before any route runs)."""
+    """ofs-57v.15's acceptance, with ofs-24d's rule: a fill or a click by role on a control the page adds only from a
+    callback a hidden tab never runs, with no read or wait first, goes live through the action trigger and lands. The fill
+    tool's own read before the action (for pageChanged) leaves the tab hidden; the action finds no target, the page waits
+    on rendering, so the tab goes live in place and the action is tried again. On frame-callbacks.html?variant=animationend
+    a fill by role (textbox "Enter code") puts the code in the input; on ?variant=raf a click by role focuses it. Each reply
+    says the tab went live and tried the action again, and status lists one switch, `live on demand (action)`. On
+    ?variant=raf-disabled the input is there hidden but disabled until the first frame: the fill's enabled check fails for
+    its 5 s, then the tab goes live the same way and the code lands (ofs-24d: a target not ready in a way a frame can change
+    counts as missing). All take the runner's --route (the target is resolved before any route runs). One session each."""
     ensure_fixture_server()
     helper = ctx.helper()
-    open_started(ctx, helper, "frame-callbacks.html?variant=animationend&after=1500")
+    open_hidden(ctx, helper, "frame-callbacks.html?variant=animationend")
     reply = fill(helper, [{"role": "textbox", "name": "Enter code", "value": "246810"}])
     outside, _ = split(reply.text)
     ctx.expect(not reply.is_error, f"the fill failed: {reply.text}")
-    ctx.expect(any(line.startswith(f"{WENT_LIVE}has 1 animation waiting to end")
-                   and ("and read it again." in line or "and tried the action again." in line) for line in outside),
+    ctx.expect(any(line.startswith(f"{WENT_LIVE}has 1 animation waiting to end") and "and tried the action again." in line for line in outside),
                f"the fill's reply does not say the tab went live: {outside}")
     no_rendering_line(ctx, "fill", reply)
     ctx.expect(page_value(helper, "return document.querySelector('#otc')?.value ?? null") == "246810", "the code is not in the input")
-    ctx.record(click_trigger=expect_one_switch(ctx, helper, "read", "action"))
+    expect_one_switch(ctx, helper, "action")
+
+    clicker = ctx.helper()
+    open_hidden(ctx, clicker, "frame-callbacks.html?variant=raf")
+    clicked = call(clicker, "click", role="textbox", name="Enter code")
+    outside, _ = split(clicked.text)
+    ctx.expect(not clicked.is_error, f"the click failed: {clicked.text}")
+    ctx.expect(any(line.startswith(f"{WENT_LIVE}asked for 1 animation frame") and "and tried the action again." in line for line in outside),
+               f"the click's reply does not say the tab went live: {outside}")
+    no_rendering_line(ctx, "click", clicked)
+    ctx.expect(page_value(clicker, "return document.activeElement?.id ?? null") == "otc", "the click did not land on the input")
+    expect_one_switch(ctx, clicker, "action")
+
+    waiter = ctx.helper()
+    opened = call(waiter, "navigate", url=f"{ORIGIN}/frame-callbacks.html?variant=raf-disabled")
+    ctx.expect(not opened.is_error and WENT_LIVE not in opened.text, f"raf-disabled: {opened.text}")
+    browser = session_browser(ctx, waiter)
+    ctx.expect(browser.get("hosting") == "hidden" and not browser.get("automatic_switches"), f"raf-disabled: not hidden after the load: {browser}")
+    ctx.expect(page_value(waiter, "return document.querySelector('#otc')?.disabled ?? null") is True, "raf-disabled: the input is not disabled hidden")
+    enabled = fill(waiter, [{"role": "textbox", "name": "Enter code", "value": "135790"}])
+    outside, _ = split(enabled.text)
+    ctx.expect(not enabled.is_error, f"raf-disabled: the fill failed: {enabled.text}")
+    ctx.expect(any(line.startswith(f"{WENT_LIVE}asked for 1 animation frame") and "and tried the action again." in line for line in outside),
+               f"raf-disabled: the fill's reply does not say the tab went live: {outside}")
+    ctx.expect(page_value(waiter, "return document.querySelector('#otc')?.value ?? null") == "135790", "raf-disabled: the code is not in the input")
+    expect_one_switch(ctx, waiter, "action")
 
 
 def live_on_demand_plain(ctx):

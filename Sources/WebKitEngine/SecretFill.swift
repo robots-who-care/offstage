@@ -43,12 +43,20 @@ extension WebKitEngine {
     /// `ActionOutcome.filledSummary` (or `unverifiedFillSummary` when the field could not be read back); every failure is
     /// `actionFailed("fill failed: <category>")` (`SecretActionFailure`), whatever the provider, WebKit or the page said.
     /// What the page wrote to the clipboard meanwhile comes back as `perform` returns it, the value replaced as well.
+    ///
+    /// A hidden tab whose page waits on rendering goes live in place before anything is resolved or bound (ofs-24d,
+    /// `WebKitSession.goLiveForCredential`): a sign-in or code page whose fields take input only while animation frames run
+    /// gets them, and the fill runs once, on the page as it renders, in what is left of `timeout`. sign_in and fill_totp have
+    /// usually done so already, in the form search (`signInForm`).
     public func fillSecret(_ request: SecretFillRequest, from provider: any CredentialProvider, in tab: TabID,
                            timeout: Duration) async throws(EngineError) -> ActionOutcome {
         // Read-only (ofs-5uz.32): a password manager fill is for a form to submit, which read-only refuses.
         if (try? lookup(tab))?.session.readOnly.isOn == true { throw .readOnly(.secretFill) }
         do {
             let (session, page) = try lookup(tab)
+            let began = ContinuousClock.now
+            await session.goLiveForCredential(page)
+            let timeout = max(timeout - began.duration(to: .now), .zero)
             let redactor = redactor
             let attempt = InputAttempt(firstRoute: page.firstInputRoute(for: .fill(request.target, text: "", replacing: true, entry: request.entry)))
             let started = ContinuousClock.now

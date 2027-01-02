@@ -75,6 +75,36 @@ public enum PageNoticeText {
         return lines
     }
 
+    // MARK: Local network fence (ofs-4h1)
+
+    /// Said in Offstage's words alone: the address is the page's choice, so only its kind is named. Only a link or a form,
+    /// which the agent (or the person, in their window) may have clicked, gets the way to open it: a script, a frame or a
+    /// new window is the page acting (perhaps in a click's handler), and Offstage never suggests following the page to an
+    /// address only the page gave.
+    static func localNavigation(_ refusal: LocalNavigationRefusal, actingOn tab: TabID?) -> ReplyNotice {
+        let place = refusal.tab == tab ? "on this tab" : "on tab \(refusal.tab)"
+        let ways = refusal.kinds.map { kind -> String in
+            switch kind {
+            case .link: "a link"
+            case .script: "a script"
+            case .form: "a form"
+            case .newWindow: "a new window"
+            case .frame: "a frame"
+            }
+        }.joined(separator: ", ")
+        let times = refusal.count == 1 ? "once" : "\(refusal.count) times"
+        let tried = "page \(place) tried to open a local-network address \(times) (by \(ways)), and Offstage refused: "
+        let followable = refusal.kinds.contains { $0 == .link || $0 == .form }
+        let navigate = V1Tool.navigate.rawValue
+        guard refusal.whileRevealed else {
+            return ReplyNotice(line: "The " + tried + "a public page may not open local addresses on its own."
+                + (followable ? " If you mean to go there, use \(navigate) with that address." : ""))
+        }
+        return ReplyNotice(line: "While the person had this session's window open, the " + tried
+            + "a public page may not open local addresses, even at the person's own click."
+            + (followable ? " If the person meant to go there, use \(navigate) with that address once they hand the page back." : ""))
+    }
+
     // MARK: Dialogs
 
     private static func open(_ dialog: PageDialog, actingOn tab: TabID?) -> ReplyNotice {
@@ -126,6 +156,8 @@ public enum PageNoticeText {
             return dismissedChooser(chooser, reason, actingOn: tab)
         case .download(let report):
             return download(report, actingOn: tab)
+        case .localNavigationRefused(let refusal):
+            return localNavigation(refusal, actingOn: tab)
         case .writeRefused(let refusal):
             return ReadOnlyText.notice(refusal, actingOn: tab)
         case .passkey(let step):
@@ -158,11 +190,13 @@ public enum PageNoticeText {
         switch live.cause {
         case .renderingWait(let wait):
             let then = switch live.trigger {
-            case .read: "read it again"
             case .wait: "went on waiting"
             case .action: "tried the action again"
             case .settle, .load: "let it settle again"
             case .press: "pressed the key"
+            // Neutral: a sign-in can stop before any fill (a choice of logins, a refused origin, no form, a denied approval).
+            case .credential: "went on with the call"
+            case .screenshot: "went on with the screenshot"
             }
             return ReplyNotice(line: "\(subject) went live: it was hidden, and its page \(wait.waitedOn), which a hidden tab never "
                 + "runs, so Offstage made it live \(inPlace) and \(then). It stays live while its pages are on this host, and goes "

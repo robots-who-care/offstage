@@ -43,11 +43,33 @@ struct ReaderJoin {
 
     /// Asks the script in `frame` (nil: main) for its candidates under `token`, and returns one client attribute
     /// per candidate, tagged `<frameKey>|<index>`. `frameKey` must not contain "|".
+    ///
+    /// The handles come `handleSlice` at a time, one script call each, pinned to `documentId` when given, with the whole
+    /// `timeout` for them all: each call gets what is left of it, and once none is left the tagging fails as one call
+    /// that timed out would (`EngineError.timedOut`, "reader script") without making another. WebKit makes a reply's
+    /// handles on the main thread, which every session's calls wait for. A single reply of the 3,900 candidates of a page
+    /// the size of Wikipedia's article held it for 11 to 22 ms; slices of 200 hold it for about 1 ms each, and the tagging
+    /// takes about 10 ms longer in all (ofs-7xb).
     func tagCandidates(frame: WKFrameInfo? = nil, frameKey: String, token: String, documentId: String? = nil,
                        timeout: Duration = .seconds(10)) async throws(EngineError) -> [ExtractionClientAttribute] {
-        let reply = try await ReaderScript.call("offstageReader.enumerate(token)", arguments: ["token": token],
-                                                in: webView, frame: frame, world: world, documentId: documentId, timeout: timeout)
-        guard let values = reply as? [Any] else { throw .scriptFailed("the reader script's candidates were not a list") }
+        let deadline = ContinuousClock.now + timeout
+        func left() throws(EngineError) -> Duration {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else { throw .timedOut(operation: "reader script") }
+            return remaining
+        }
+        let reply = try await ReaderScript.call("offstageReader.enumerate(token, slice)", arguments: ["token": token, "slice": Self.handleSlice],
+                                                in: webView, frame: frame, world: world, documentId: documentId, timeout: left())
+        guard let first = reply as? [String: Any], let count = first["count"] as? Int, var values = first["handles"] as? [Any] else {
+            throw .scriptFailed("the reader script's candidates were not a list")
+        }
+        while values.count < count {
+            let slice = try await ReaderScript.call("offstageReader.handles(token, start, slice)",
+                                                    arguments: ["token": token, "start": values.count, "slice": Self.handleSlice],
+                                                    in: webView, frame: frame, world: world, documentId: documentId, timeout: left())
+            guard let more = slice as? [Any], !more.isEmpty else { break }
+            values += more
+        }
         var attributes: [ExtractionClientAttribute] = []
         attributes.reserveCapacity(values.count)
         for (index, value) in values.enumerated() {
@@ -56,6 +78,9 @@ struct ReaderJoin {
         }
         return attributes
     }
+
+    /// How many candidate handles one script call of `tagCandidates` brings back.
+    static let handleSlice = 200
 
     /// `tagCandidates(frame:frameKey:token:)` in an enumerated frame, with its key (`ReaderFrame.key`) as the frame key. Fails
     /// as `ReaderFrames.call` does (`ReaderFrames.isStaleDocument`) when the frame holds another document by now, so a

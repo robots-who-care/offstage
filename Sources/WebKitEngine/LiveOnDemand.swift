@@ -2,7 +2,7 @@ import Foundation
 import OffstageEngine
 import os
 
-// Going live on demand (ofs-57v.15; docs/architecture.md, "Going live on demand").
+// Going live on demand (ofs-57v.15, ofs-24d; docs/architecture.md, "Going live on demand").
 //
 // Pages stay hidden while driven. A hidden tab runs no animation frames and holds every animation at its start, so a page
 // that adds its next control from a `requestAnimationFrame` callback or an animation's end never adds it there (measured:
@@ -11,10 +11,14 @@ import os
 // activated (the hosting switch's in-place path, `makeLive`). Going live on demand never replaces the view, so the page is
 // never loaded again for it. Two kinds of cause:
 //
-// - The page waits on rendering (`RenderingWait`), found by a read (read again once live), a condition wait (it goes on
-//   waiting once live), an action whose role or text target is not in the page (tried again once live) and the settle
-//   after an action or a navigation (settled again once live). A page that asked for no frame and holds no animation
-//   stays hidden.
+// - The page waits on rendering (`RenderingWait`), and something is missing or at stake: an action whose role or text
+//   target is not in the page, or is there but not ready in a way a frame can change (tried again once live), a condition
+//   wait still unmet (it goes on waiting once live), a settle after an action or a navigation that reached its cap
+//   (settled again once live), a screenshot (captured once live) or an action that fills a secret (it acts once live,
+//   `goLiveForCredential`). A read, and a settle that settled, never take the tab live: nearly every real page asks for a
+//   frame now and then (4 of 5 benchmark pages went live at their navigate when any settle or read did), and a live tab
+//   does not suspend until idle hosting loads it again. The read reports the wait instead. A page that asked for no frame
+//   and holds no animation stays hidden throughout.
 // - The page's host is on `StallingHosts`, found when the tab's main frame commits a document there: the tab goes live
 //   once no call into the page runs (at the end of the call that saw the commit, or at once).
 //
@@ -26,8 +30,8 @@ import os
 //
 // Every switch is kept for `status` (`automaticSwitches`, with the cause in its reason), and a switch to live is told on
 // the session's next reply (`PageNotice.wentLive`). When the switch cannot be made (the person has the session's window
-// open, a call holds another live page of the session, the tab closed), the read, wait, action or settle reports the
-// rendering wait as before, with the reason (`RenderingWait.stayedHiddenBecause`).
+// open, a call holds another live page of the session, the tab closed), the wait, action or settle reports the rendering
+// wait with the reason (`RenderingWait.stayedHiddenBecause`); an action that fills a secret, and a screenshot, go on hidden.
 
 /// Sites whose pages are known to stall in a hidden tab: a tab goes live as soon as its main frame shows one of their pages,
 /// before any read. Keep the list short: each host here costs its tabs suspension while they show its pages. Add a host
@@ -91,9 +95,17 @@ extension WebKitSession {
     /// found. Never replaces the view: a page that reads below the live bar in place stays live in place, with the probe's
     /// reading in the report. Keeps every switch for `status`, the target's with the cause in its reason, marks the tab
     /// (`LiveOnDemandMark`) and records `PageNotice.wentLive` for the next reply. Returns nil when the tab is live afterward
-    /// (or already was), else why it stayed hidden, in Offstage's words.
+    /// (or already was), else why it stayed hidden, in Offstage's words, logged here once.
     func goLiveOnDemand(_ tab: WebKitTab, because cause: LiveOnDemand.Cause, trigger: LiveOnDemand.Trigger) async -> String? {
         guard liveOnDemand != nil else { return "going live on demand is off" }
+        guard let stayed = await switchLiveOnDemand(tab, because: cause, trigger: trigger) else { return nil }
+        let host = if case .stallingHost(let host) = cause { " on \(host)" } else { "" }
+        LiveOnDemandLog.logger.notice("live on demand (\(trigger.rawValue, privacy: .public)): tab \(tab.id.rawValue, privacy: .public)\(host, privacy: .public) stayed hidden: \(stayed, privacy: .public)")
+        return stayed
+    }
+
+    /// `goLiveOnDemand` without the log.
+    private func switchLiveOnDemand(_ tab: WebKitTab, because cause: LiveOnDemand.Cause, trigger: LiveOnDemand.Trigger) async -> String? {
         guard self.tab(tab.id) === tab, !tab.isClosed else { return "the tab closed" }
         guard tab.hostingMode == .hidden else { return nil }
         if isRevealed { return "the person has this session's window open, and Offstage changes no hosting while they do" }
@@ -101,9 +113,10 @@ extension WebKitSession {
         do throws(EngineError) {
             reports = try await switchHosting(.live, of: tab)
         } catch {
-            LiveOnDemandLog.logger.notice("live on demand (\(trigger.rawValue, privacy: .public)): tab \(tab.id.rawValue, privacy: .public) stayed hidden: \(error.description, privacy: .public)")
             return "the switch was refused (\(error.description))"
         }
+        // Another call on the tab took it live while this one waited for the switch: nothing of this call's to keep or tell.
+        if tab.hostingMode == .live, reports.contains(where: { $0.tab == tab.id && $0.from == .live }) { return nil }
         let why = Self.liveOnDemandReason(cause, trigger: trigger)
         var target: HostingSwitchReport?
         for var report in reports {
@@ -147,12 +160,31 @@ extension WebKitSession {
     }
 
     /// What `tab`'s hidden page waits on, read as its own call (a pure read in Offstage's world), for an action whose target
-    /// was missing; nil when it waits on nothing, the tab is live, or the read failed.
+    /// was missing or not ready, a credential action or a screenshot; nil when it waits on nothing, the tab is live, or the
+    /// read failed.
     func renderingWaitAsCall(of tab: WebKitTab) async -> RenderingWait? {
         guard tab.hostingMode == .hidden, !tab.isClosed else { return nil }
         return (try? await whileUnblocked(tab, kind: .read, observesOnly: true) { () async throws(EngineError) -> RenderingWait? in
             await tab.renderingWait()
         }) ?? nil
+    }
+
+    /// Before an action that fills a secret (sign_in's and fill_totp's form search and fills, a fill of a secret field):
+    /// makes the hidden `tab` live in place when its page waits on rendering, and lets the page run what it waited on, so a
+    /// sign-in or code page whose fields take input only while animation frames run (or that adds them from one) gets them
+    /// before anything is typed (ofs-24d). It sends the page nothing and reads only counts in Offstage's world, so the
+    /// secret-action rules stand as they are: the action still runs once, never tried again, its failures reduced to fixed
+    /// categories, and the fill lock works as on any tab (a switch to live in place touches no lock). A tab that is live,
+    /// a page that waits on nothing, going live on demand off, or the person having the session's window open leave
+    /// everything as it is. Returns nil when the action can go on with the tab live or needing nothing, else why the tab
+    /// stayed hidden (logged by `goLiveOnDemand`; the action goes on hidden).
+    @discardableResult
+    func goLiveForCredential(_ tab: WebKitTab) async -> String? {
+        guard liveOnDemand != nil, tab.hostingMode == .hidden, !isRevealed else { return nil }
+        guard let wait = await renderingWaitAsCall(of: tab) else { return nil }
+        if let stayed = await goLiveOnDemand(tab, because: .renderingWait(wait), trigger: .credential) { return stayed }
+        await letPageRender(tab)
+        return nil
     }
 
     // MARK: Commits: listed hosts, and back to hidden
@@ -183,7 +215,8 @@ extension WebKitSession {
 
     /// Makes the hosting change a commit asked for (`mainFrameCommitted`), when no call into the page runs; while one does,
     /// it stays pending for that call's end. A switch that cannot be made is logged and dropped: the next commit asks
-    /// again, and a read, wait, action or settle on a page that waits on rendering still goes live on its own.
+    /// again, and an action with a missing target, an unmet wait or a capped settle on a page that waits on rendering still
+    /// goes live on its own.
     func applyPendingHostingChange(of tab: WebKitTab) async {
         guard let change = tab.pendingHostingChange else { return }
         guard self.tab(tab.id) === tab, !tab.isClosed else {
@@ -195,9 +228,8 @@ extension WebKitSession {
         switch change {
         case .goLive(let entry):
             guard tab.hostingMode == .hidden else { return }
-            if let stayed = await goLiveOnDemand(tab, because: .stallingHost(entry.host), trigger: .load) {
-                LiveOnDemandLog.logger.notice("live on demand (load): tab \(tab.id.rawValue, privacy: .public) on \(entry.host, privacy: .public) stayed hidden: \(stayed, privacy: .public)")
-            }
+            // A switch that cannot be made is logged there.
+            _ = await goLiveOnDemand(tab, because: .stallingHost(entry.host), trigger: .load)
         case .returnToHidden:
             guard tab.hostingMode == .live, tab.liveOnDemand != nil else { return }
             if await !returnToHiddenInPlace(tab) { tab.pendingHostingChange = .returnToHidden }

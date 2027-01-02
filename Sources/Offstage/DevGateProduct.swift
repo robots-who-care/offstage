@@ -336,6 +336,9 @@ final class DevGateProduct {
             case .passkey(let step):
                 ["kind": "passkey", "action": step.action.rawValue, "site": step.relyingPartyID,
                  "phase": { if case .ended(let result) = step.phase { result.rawValue } else { "waiting" } }()]
+            case .localNavigationRefused(let refusal):
+                ["kind": "localNavigationRefused", "ways": refusal.kinds.map(\.rawValue), "count": refusal.count,
+                 "whileRevealed": refusal.whileRevealed]
             case .writeRefused(let refusal):
                 ["kind": "writeRefused", "route": refusal.route.rawValue, "method": refusal.method ?? NSNull(),
                  "layer": refusal.layer.rawValue, "wentOut": refusal.wentOut, "count": refusal.count]

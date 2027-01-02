@@ -156,13 +156,39 @@ struct ReadToolTests {
         #expect(try await rig.read().details.isEmpty, "a read taken once says nothing of a retry")
     }
 
-    @Test("a hidden page waiting on rendering: the rendering line last among the details, in every mode, with the counts only (ofs-od0)")
+    @Test("a hidden page waiting on rendering: the rendering line last among the details, in every mode, with the counts only; with going live on demand on it says what takes the tab live, a screenshot only when screenshots do, and while the person has the window open that nothing does (ofs-od0, ofs-24d)")
     func renderingWaitLine() async throws {
         let rig = Rig()
         let snapshot = PageSnapshot(lines: [PageSnapshot.Line(depth: 0, role: "heading", name: "Enter code", ref: nil,
                                                               box: PageSnapshot.Box(x: 10, y: 10, width: 80, height: 20))],
                                     frames: [PageSnapshot.Frame(url: page.url, path: [], isCrossOrigin: false)],
                                     viewport: PageSnapshot.Box(x: 0, y: 0, width: 1280, height: 800))
+        // The app's engine: the read leaves the tab hidden and marks the wait, since an action, a wait or a screenshot would
+        // take the tab live.
+        await rig.engine.serve(PageEngine.Page(url: page.url, title: "One", text: "Enter code", snapshot: snapshot,
+                                               readAgainAfterNavigation: true,
+                                               renderingWait: RenderingWait(framesAsked: 1, heldAnimations: 0, goesLiveOnDemand: true,
+                                                                            screenshotGoesLive: true)))
+        try await rig.open("https://a.test/one")
+        let onDemand = "rendering: this tab is hidden, and its page asked for 1 animation frame, which a hidden tab never runs, so "
+            + "content drawn after them may be missing; an action on something missing or not ready, a wait for it or a screenshot "
+            + "takes the tab live in place"
+        for mode in ["text", "markdown", "snapshot"] {
+            let reply = try await rig.read(["mode": .string(mode)])
+            #expect(!reply.isError, "\(mode)")
+            #expect(reply.details.first == ReadTool.readAgainLine, "\(mode): \(reply.details)")
+            #expect(reply.details.last == onDemand, "\(mode): \(reply.details)")
+        }
+        #expect(RenderingWaitReply.line(for: RenderingWait(framesAsked: 0, heldAnimations: 2, goesLiveOnDemand: true)).hasPrefix(
+            "rendering: this tab is hidden, and its page has 2 animations waiting to end, which a hidden tab never runs, so content"))
+        // An engine that does not render for screenshots: the line leaves the screenshot out.
+        #expect(RenderingWaitReply.line(for: RenderingWait(framesAsked: 1, heldAnimations: 0, goesLiveOnDemand: true))
+            == "rendering: this tab is hidden, and its page asked for 1 animation frame, which a hidden tab never runs, so content "
+            + "drawn after them may be missing; an action on something missing or not ready, or a wait for it, takes the tab live in "
+            + "place")
+
+        // Going live on demand off (the engine's default): nothing would take the tab live, so the line says waiting will not
+        // bring what is missing.
         await rig.engine.serve(PageEngine.Page(url: page.url, title: "One", text: "Enter code", snapshot: snapshot,
                                                readAgainAfterNavigation: true,
                                                renderingWait: RenderingWait(framesAsked: 1, heldAnimations: 0)))
@@ -171,8 +197,6 @@ struct ReadToolTests {
             + "the page asked for 1 animation frame, so what it shows after them is not on the page yet, and waiting will not bring it"
         for mode in ["text", "markdown", "snapshot"] {
             let reply = try await rig.read(["mode": .string(mode)])
-            #expect(!reply.isError, "\(mode)")
-            #expect(reply.details.first == ReadTool.readAgainLine, "\(mode): \(reply.details)")
             #expect(reply.details.last == line, "\(mode): \(reply.details)")
         }
 
@@ -180,9 +204,20 @@ struct ReadToolTests {
             "; the page has 1 animation waiting to end, so what it shows"))
         #expect(RenderingWaitReply.line(for: RenderingWait(framesAsked: 3, heldAnimations: 2)).contains(
             "; the page asked for 3 animation frames and has 2 animations waiting to end, so what it shows"))
-        // A tab the engine could not make live (ofs-57v.15): the line ends with why.
+        // A tab the engine could not make live (ofs-57v.15): the line ends with why, marked or not.
         #expect(RenderingWaitReply.line(for: RenderingWait(framesAsked: 1, heldAnimations: 0, stayedHiddenBecause: "the tab closed"))
             == line + "; Offstage could not make the tab live for it: the tab closed")
+        #expect(RenderingWaitReply.line(for: RenderingWait(framesAsked: 1, heldAnimations: 0, stayedHiddenBecause: "the tab closed",
+                                                           goesLiveOnDemand: true))
+            == line + "; Offstage could not make the tab live for it: the tab closed")
+        // A read while the person has the session's window open: nothing takes the tab live, and the line says so.
+        await rig.engine.serve(PageEngine.Page(url: page.url, title: "One", text: "Enter code", snapshot: snapshot,
+                                               readAgainAfterNavigation: true,
+                                               renderingWait: RenderingWait(framesAsked: 1, heldAnimations: 0, stayedHiddenBecause:
+                                                   "the person has this session's window open, and nothing takes the tab live while they do")))
+        try await rig.open("https://a.test/one")
+        #expect(try await rig.read().details.last == line + "; Offstage could not make the tab live for it: the person has this "
+            + "session's window open, and nothing takes the tab live while they do")
 
         await rig.engine.serve(PageEngine.Page(url: URL(string: "https://a.test/two")!, title: "Two", text: "plain"))
         try await rig.open("https://a.test/two")

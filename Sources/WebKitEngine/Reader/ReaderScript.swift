@@ -15,7 +15,7 @@ import WebKit
 @MainActor
 enum ReaderScript {
     /// The script's `VERSION`. A test checks that the two agree.
-    static let version = 11
+    static let version = 12
 
     /// The object the script installs on its world's global object.
     static let globalName = "offstageReader"

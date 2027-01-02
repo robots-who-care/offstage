@@ -1,0 +1,82 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Fixture large article</title>
+<style>
+body{font:14px -apple-system,sans-serif;margin:0;display:flex}
+#side{width:220px;flex:none;padding:8px}
+#side a{display:block;font-size:12px}
+main{flex:1;padding:8px 16px;max-width:980px}
+sup a{font-size:10px}
+table{border-collapse:collapse}
+td,th{border:1px solid #999;padding:2px 6px}
+</style></head><body>
+<!-- A page the size of the corpus's Wikipedia article for the read contention test (ofs-7xb): built by the script
+     below on load, deterministic (a fixed-seed generator), so two reads of it give the same text and snapshot.
+     About 3,300 links (navigation, a table of contents, links in running text, citation marks and the references'
+     caret back-links), a search form, tables and some 60,000 words of text. ?sections=N sets the section count
+     (default 60, at most 200). -->
+<nav id="side" aria-label="Site"></nav>
+<main id="content">
+<form role="search" id="search"><input id="q" aria-label="Search the fixture" placeholder="Search"><button id="go">Search</button></form>
+<h1 id="top">Large fixture article</h1>
+<div id="body"></div>
+<h2 id="refs-heading">References</h2>
+<ol id="refs"></ol>
+</main>
+<script>
+(() => {
+  const sections = Math.max(1, Math.min(+new URLSearchParams(location.search).get('sections') || 60, 200));
+  let seed = 7;
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const words = ('river valley mountain city empire trade language culture period century history council treaty '
+    + 'province harbor market bridge railway station museum library garden temple palace fortress canal island '
+    + 'coast plain desert forest climate season harvest festival music theater painting poetry science medicine '
+    + 'engineering mathematics astronomy philosophy law court parliament election reform industry factory mine '
+    + 'population census migration settlement village district region border frontier army navy battle siege').split(' ');
+  const word = () => words[Math.floor(next() * words.length)];
+  const phrase = n => Array.from({ length: n }, word).join(' ');
+  const side = document.getElementById('side');
+  const body = document.getElementById('body');
+  const refs = document.getElementById('refs');
+  const add = (parent, tag, text, attributes = {}) => {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    parent.append(node);
+    return node;
+  };
+  for (let i = 0; i < 100; i++) add(side, 'a', 'Portal ' + i + ' ' + word(), { href: '/portal/' + i });
+  const toc = add(side, 'ol', '', { id: 'toc', 'aria-label': 'Contents' });
+  let citation = 0;
+  for (let s = 0; s < sections; s++) {
+    add(add(toc, 'li'), 'a', (s + 1) + ' ' + phrase(2), { href: '#s' + s });
+    add(body, 'h2', phrase(3), { id: 's' + s });
+    for (let p = 0; p < 5; p++) {
+      const paragraph = add(body, 'p');
+      for (let l = 0; l < 6; l++) {
+        paragraph.append(' ' + phrase(14) + ' ');
+        add(paragraph, 'a', phrase(2), { href: '/wiki/' + s + '_' + p + '_' + l, title: phrase(2) });
+        if (l % 3 === 2) {
+          citation += 1;
+          add(add(paragraph, 'sup'), 'a', '[' + citation + ']', { href: '#cite-' + citation, id: 'ref-' + citation });
+        }
+      }
+      paragraph.append(' ' + phrase(12) + '.');
+    }
+    if (s % 10 === 9) {
+      const table = add(body, 'table');
+      const head = add(table, 'tr');
+      for (let c = 0; c < 4; c++) add(head, 'th', phrase(1));
+      for (let r = 0; r < 6; r++) {
+        const row = add(table, 'tr');
+        for (let c = 0; c < 4; c++) add(row, 'td', c === 0 ? phrase(2) : String(Math.floor(next() * 100000)));
+      }
+    }
+  }
+  for (let c = 1; c <= citation; c++) {
+    const item = add(refs, 'li', '', { id: 'cite-' + c });
+    add(item, 'a', '^', { href: '#ref-' + c });
+    item.append(' ' + phrase(6) + ' ');
+    add(item, 'a', phrase(3), { href: '/source/' + c });
+  }
+})();
+</script>
+</body></html>

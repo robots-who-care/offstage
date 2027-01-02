@@ -276,10 +276,26 @@ reports) and prints PASS, FAIL, TRACK, MISSING or STALE. It exits 1 on a FAIL, M
 metric whose `enforce_from` is at or before `<n>`; later metrics print TRACK with the verdict they
 would have had. A result is STALE when its `git_sha` does not identify the current contents of the
 source paths named in the thresholds file (compared by content, so a commit that changes nothing in
-those paths does not stale it), when it is older than 7 days, or when it predates the app binary
-(e2e). Memory, CPU and launch metrics are judged only on results with at least 3 reps. e2e reports
+those paths does not stale it), when it is older than 7 days (counted in seconds), or when it predates
+the app binary (e2e, reliability). A result's time is its file's mtime unless its source has a `time`
+expression that reads the result's own stamp: a committed result's file gets a fresh mtime in every
+clone or worktree. Memory, CPU and launch metrics are judged only on results with at least 3 reps. e2e reports
 carry no git_sha, so the caller saves `harness/e2e.zsh --suite <name> --json` output under
 `harness/results/e2e/`.
+
+Reliability (M9, ofs-285.3). `harness/reliability.zsh` writes `harness/results/reliability/<stamp>.json`
+(`<stamp>-attended.json` for an attended-only run) with `stamp`, `git_sha`, `bundle_behind`, `covers_exit`, and
+per-case checks and facts. The `reliability` source judges the newest result whose `covers_exit.auto` is true
+(both cases, 50 calls, the 20 s bound, and a bundle no older than any file in `Sources` or `Package.swift`, which
+`bundle_behind` names otherwise). It is stale when anything in its `sha_paths` changed: the product, the suite,
+the e2e modules and relay scenarios it imports (with the skeleton suite's fixture and corpus servers), the sound
+check, the window probe, the corpus or the fixtures. `harness/reliability.zsh` records `git_sha` over that same
+list, read from `harness/thresholds.json`. It is also stale when older than 7 days by its stamp, or older than the
+bundle's `offstage-mcp`. Its metrics: `reliability_auto_failures` (ceiling 0), `reliability_b_loaded_p95_ms`
+(250 ms) and `reliability_b_loaded_solo_ratio` (2x), the last two provisional until a run sets a baseline. The
+`reliability_attended` source judges the newest result whose `covers_exit.attended` is true by age alone, at most
+7 days by its stamp: `reliability_attended_failures` (ceiling 0; its checks include notifyutil reading 0). All
+four are enforced from M9. `harness/test/check-reliability.zsh` checks them against synthetic results.
 
 ### Decision: median plus max(2x spread, 5%), not "5-7 reps on a quiet machine"
 

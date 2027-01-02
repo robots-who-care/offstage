@@ -8,6 +8,11 @@ origin_mismatch naming the frame's origin, then the frame's own login filled and
 trusted). No case reaches no_matching_item: both fixture origins have logins, and no other
 loopback origin reaches the fixture server; SignInTests (WebKitEngineTests) covers it with a fixture file of its own.
 
+sign-in-live-on-demand (ofs-24d, written, not yet run against the app): sign-in.html?raf puts its form back only from
+requestAnimationFrame, which a hidden tab never runs. The navigate settles hidden and a read reports the rendering wait with
+no form; sign_in then takes the tab live in place before its form search (the credential trigger), finds and fills both
+fields and signs in, and its reply says the tab went live and went on with the call.
+
 On --route nsevent (ofs-781) each page is made live after it loads (`navigate`: the hosting dev hook, the window parked at
 alpha 0 off every display), as the act suite does, since NSEvents go only to a page's own host window: the fills, one-time
 codes, key presses and clicks then take the NSEvent route, which types every text per key from the start. A code field in a
@@ -257,6 +262,55 @@ def expect_passwords_nowhere(ctx, helper, replies):
 
 
 # The cases.
+
+WENT_LIVE = "This tab went live: it was hidden, and its page "
+
+
+def session_browser(ctx, helper):
+    """The helper's session's `browser` record in `status --json`: hosting and automatic_switches."""
+    report = ctx.scenarios.status_report(windows=False)
+    ctx.expect(report is not None, "status --json was not answered")
+    record = next((s for s in (report or {}).get("sessions", []) if s.get("claude_session_id") == helper.session), None) or {}
+    browser = record.get("browser") or {}
+    ctx.expect(bool(browser), f"status --json has no browser for the session: {record}")
+    return browser
+
+
+def sign_in_live_on_demand(ctx):
+    """ofs-24d on localhost (one login, `totp`): sign-in.html?raf takes its form out as it loads and puts it back only from
+    requestAnimationFrame, so a hidden tab never shows it. The navigate settles hidden with no switch; a read has no form
+    and its rendering line says the page asked for an animation frame. sign_in takes the tab live in place before its form
+    search (the credential trigger; its window parked at alpha 0 off every display, held by the runner's window probe),
+    finds both fields, fills them and signs in with the `totp` login; its reply says the tab went live and went on with the
+    call, and status lists one switch, `live on demand (credential)`. On --route nsevent every page is made live
+    after it loads (`navigate`), so there is no switch of the credential's own and the case checks the sign-in only."""
+    ensure_fixture_server()
+    helper = ctx.helper()
+    opened = navigate(ctx, helper, f"{LOCAL_ORIGIN}/{PAGE}?raf")
+    hidden = ctx.route != "nsevent"
+    if hidden:
+        ctx.expect(WENT_LIVE not in opened.text, f"the navigate took the tab live: {opened.text}")
+        read = Reply(helper.call("read", {}, timeout=60))
+        ctx.expect(not read.is_error and "Remember me" not in read.text, f"the read has the form in a hidden tab: {read.text}")
+        ctx.expect(any(line.startswith("rendering: this tab is hidden, and its page asked for 1 animation frame") for line in outside(read)),
+                   f"the read has no rendering line: {outside(read)}")
+        browser = session_browser(ctx, helper)
+        ctx.expect(browser.get("hosting") == "hidden" and not browser.get("automatic_switches"), f"not hidden before sign_in: {browser}")
+    reply = sign_in(ctx, helper)
+    ctx.expect(not reply.is_error and reply.outcome.startswith("Filled the username and the password of the saved login"), f"{reply.text}")
+    ctx.expect("The page then loaded a new page." in reply.outcome, f"{reply.outcome}")
+    expect_item(ctx, reply, "fixture/totp")
+    if hidden:
+        ctx.expect(any(line.startswith(f"{WENT_LIVE}asked for 1 animation frame") and "and went on with the call." in line
+                       for line in outside(reply)), f"sign_in's reply does not say the tab went live: {outside(reply)}")
+        browser = session_browser(ctx, helper)
+        switches = browser.get("automatic_switches") or []
+        ctx.record(switches=switches)
+        ctx.expect(browser.get("hosting") == "live" and len(switches) == 1 and switches[0].get("method") == "in-place"
+                   and (switches[0].get("reason") or "").startswith("live on demand (credential): the hidden page asked for 1 animation frame"),
+                   f"status does not list the credential's switch: {browser}")
+    expect_passwords_nowhere(ctx, helper, [reply])
+
 
 def tool_sign_in(ctx):
     """The tool end to end on 127.0.0.1: the two logins are listed, the first is chosen by id, both fields fill, Enter in
@@ -1614,6 +1668,7 @@ CASES = {
     "sign-in-no-form-cleared": sign_in_no_form_cleared,
     # A sign-in form in a cross-origin frame (ofs-285.1).
     "sign-in-cross-origin-frame": sign_in_cross_origin_frame,
+    "sign-in-live-on-demand": sign_in_live_on_demand,
     # fill_totp (ofs-57v.9).
     "tool-fill-totp": tool_fill_totp,
     "totp-single": totp_single,
@@ -1655,6 +1710,7 @@ SCOPES = {
     "sign-in-http-refused": "session-local",
     "sign-in-no-form-cleared": "session-local",
     "sign-in-cross-origin-frame": "session-local",
+    "sign-in-live-on-demand": "session-local",
     "tool-fill-totp": "session-local",
     "totp-single": "session-local",
     "totp-six-box": "session-local",

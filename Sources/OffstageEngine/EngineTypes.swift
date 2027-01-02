@@ -112,7 +112,7 @@ public struct PageContent: Sendable, Equatable {
     /// it (ofs-5uz.4): everything here is the new document's.
     public var readAgainAfterNavigation: Bool
     /// The tab is hidden and the page is waiting on rendering a hidden tab never does, so what it adds after that is not
-    /// in this read (ofs-od0); nil otherwise.
+    /// in this read (ofs-od0); nil otherwise. A read never takes the tab live for it (ofs-24d).
     public var renderingWait: RenderingWait?
 
     public init(url: URL?, title: String?, body: String, snapshot: PageSnapshot? = nil, readAgainAfterNavigation: Bool = false,

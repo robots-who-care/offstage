@@ -105,10 +105,11 @@ public struct HostingSwitchReport: Sendable, Equatable, Codable {
 /// Per-session and per-tab hosting. Its own protocol, like `SessionAudioControl`, so engines that host nothing are
 /// unaffected. Two product triggers take a page live on their own, inside the engine, keeping their reports in
 /// `SessionDiagnostics.automaticSwitches`: a screenshot whose hidden capture holds a video with no frame or a flat canvas
-/// (`BrowserEngine.screenshot`, ofs-5uz.11), which goes live and back; and going live on demand (ofs-57v.15), where a
-/// hidden page that waits on rendering, found by a read, a wait, an action or a settle, or a page on a host listed as
-/// stalling while hidden goes live in place, and back to hidden in place when the tab loads a page on another host. The
-/// dev hook `offstage-mcp --dev-hosting` is the only caller of this protocol in the app.
+/// (`BrowserEngine.screenshot`, ofs-5uz.11), which goes live and back; and going live on demand (ofs-57v.15, ofs-24d),
+/// where a hidden page that waits on rendering, when an action's target is missing or not ready, a wait is unmet, a settle
+/// reached its cap, a screenshot is taken or a secret is filled (a read alone never), or a page on a host listed as stalling
+/// while hidden goes live in place, and back to hidden in place when the tab loads a page on another host. The dev hook
+/// `offstage-mcp --dev-hosting` is the only caller of this protocol in the app.
 ///
 /// At most one page of a session is live after a switch to live: making a tab live takes every other live tab of the
 /// session out of the session window first, in place and with no navigation. The one exception: a popup a live page opens

@@ -26,7 +26,9 @@
 # from an Offstage process or a session left behind: each case's sessions end when it ends, and those left while the app
 # was down end after the last case, starting the app if it must. The run stops at once if a window of the app appears on a
 # display. Loopback only. The cookie's profile and store are removed at the end; the sigkill case quits the app for that
-# (launchd starts it again on the next call). A run with --only, --calls other than 50 or a looser bound is marked partial.
+# (launchd starts it again on the next call). A run with --only, --calls other than 50 or a looser bound is marked partial,
+# and so is one whose bundle is older than a file in Sources or Package.swift: the result's git_sha names the sources, and
+# the app would lack that change. Run scripts/bundle.zsh dev again first.
 #
 # --attended lock,sleep: scaffolding for the person. The script never locks, sleeps or logs out the Mac, and posts no events.
 # It starts two sessions and prints the steps. While the person has the screen locked it reads
@@ -61,5 +63,19 @@ if [[ ! -x $probe || $probe_source -nt $probe ]]; then
   mkdir -p ${probe:h}
   nice -n 15 swiftc -O $probe_source -o $probe || { print -u2 "reliability.zsh: could not build the window probe"; exit 2 }
 fi
+
+# The result records which sources it ran against: git_sha over harness/thresholds.json's reliability sha_paths, the one
+# list of what the run exercises and judges, which harness/check.zsh compares it with.
+source $root/harness/lib/common.zsh
+sha_paths=("${(@f)$(jq -r '.sources.reliability.sha_paths[]' $root/harness/thresholds.json 2>/dev/null)}")
+sha_paths=(${sha_paths:#})
+(( ${#sha_paths} )) || { print -u2 "reliability.zsh: harness/thresholds.json lists no sha_paths for the reliability source"; exit 2 }
+export OFFSTAGE_RELIABILITY_GIT_SHA=$(harness_git_sha $root $sha_paths)
+# The run drives the bundle, not the sources, so a bundle older than a product source cannot stand for the git_sha above:
+# run.py then marks the automatic half partial (covers_exit.auto false) and names the newer file.
+app_binary=$OFFSTAGE_BUNDLE/Contents/MacOS/Offstage
+bundle_behind="the bundle has no Contents/MacOS/Offstage"
+[[ -e $app_binary ]] && bundle_behind=$(cd $root && find Sources Package.swift -type f ! -name .DS_Store -newer $app_binary -print -quit 2>/dev/null)
+export OFFSTAGE_RELIABILITY_BUNDLE_BEHIND=$bundle_behind
 
 exec python3 -B -I $root/harness/reliability/run.py "$@"

@@ -192,4 +192,14 @@ struct LocalNetworkRulesTests {
         #expect(!refuses(URL(string: "http://localhost:8080/")), "loopback by name")
         #expect(!refuses(nil))
     }
+
+    @Test("a refusal's kind for the notice (ofs-4h1): a new window and a frame by their route; a navigation by its type, a script otherwise")
+    func refusalKinds() {
+        let types: [WKNavigationType] = [.linkActivated, .formSubmitted, .formResubmitted, .other, .reload, .backForward]
+        for type in types {
+            #expect(LocalNetworkPolicy.kind(route: .newWindow, navigationType: type) == .newWindow, "\(type.rawValue)")
+            #expect(LocalNetworkPolicy.kind(route: .frame, navigationType: type) == .frame, "\(type.rawValue)")
+        }
+        #expect(types.map { LocalNetworkPolicy.kind(route: .navigation, navigationType: $0) } == [.link, .form, .form, .script, .script, .script])
+    }
 }

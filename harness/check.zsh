@@ -9,8 +9,12 @@
 #   MISSING  no result file, no result with enough reps (min_reps), or the value is absent
 #   STALE    the result's git_sha differs from the sources under test (by content, so a commit
 #            that changes nothing in those paths is not stale), the result is older than
-#            max_age_days (default 7), or it predates a file in newer_than
-#   WARN     the result passes every check above, but its product identity (a source's
+#            max_age_days (default 7, counted in seconds, not whole days), it predates a file in
+#            newer_than, or its source reads the result's time from a stamp and it records none.
+#            The result's time is the file's mtime, or the jq expression in the source's "time"
+#            (epoch seconds) when it has one; a committed result's file gets a fresh mtime in
+#            every clone or worktree, so a source judged by age alone should read a stamp.
+#   WARN    the result passes every check above, but its product identity (a source's
 #            product_sha, compared by content against product_sha_paths) does not match the
 #            current product, or the result records none. Never fails the run. A value over the
 #            ceiling is still FAIL. With --strict the same condition is STALE.
@@ -26,7 +30,9 @@
 # with its meta.json, e2e/ (harness/e2e.zsh --json output saved by the caller; the attended
 # `--provider 1password` credentials run is judged by age alone, at most 7 days, from M4), tokens/,
 # idle/, release/ (scripts/check-no-fixture-provider.zsh --record: the Homebrew formula's build carries
-# no fixture credential provider, from M4) and exit-M<n>.json. A results folder that does not exist yet
+# no fixture credential provider, from M4), reliability/ (harness/reliability.zsh results, from M9: the
+# automatic half judged by git_sha, the attended lock and sleep half by age alone, at most 7 days, both
+# ages from the result's stamp) and exit-M<n>.json. A results folder that does not exist yet
 # reads as no result file (MISSING). A metric's optional "hint", the command that produces its result,
 # is added to a MISSING or STALE line. A thresholds file may "extends" another and change entries by
 # id in "overrides" (harness/test/violate.json does).
@@ -154,19 +160,28 @@ source_paths() {
 
 # Sets REPLY to a staleness reason, empty when fresh.
 staleness() {
-  local source_json=$1 file=$2 meta=$3 prelude result_sha max_days age_days rel_path
+  local source_json=$1 file=$2 meta=$3 prelude result_sha max_days age_s rel_path time_expr result_time
   local paths; source_paths $source_json sha_paths; paths=($reply)
   prelude=$(jq -r .prelude <<<$source_json)
   REPLY=""
+  # The result's time: its own stamp when the source says how to read one (a committed file's mtime is its checkout's
+  # time), else the file's mtime.
+  time_expr=$(jq -r '.time // empty' <<<$source_json)
+  if [[ -n $time_expr ]]; then
+    result_time=$(run_jq $file $meta "$prelude | ($time_expr) | floor")
+    [[ $result_time == <-> ]] || { REPLY="result records no time ($time_expr)"; return }
+  else
+    result_time=$(file_mtime $file)
+  fi
   max_days=$(jq -r 'if has("max_age_days") then .max_age_days else $d end' --argjson d $default_max_age <<<$source_json)
   if [[ $max_days != null ]]; then
-    age_days=$(( (EPOCHSECONDS - $(file_mtime $file)) / 86400 ))
-    (( age_days > max_days )) && { REPLY="result is $age_days days old (limit $max_days)"; return }
+    age_s=$(( EPOCHSECONDS - result_time ))
+    (( age_s > max_days * 86400 )) && { REPLY="result is $(printf '%.1f' $(( age_s / 86400.0 ))) days old (limit $max_days)"; return }
   fi
   for rel_path in "${(@f)$(jq -r '.newer_than // [] | .[]' <<<$source_json)}"; do
     [[ -z $rel_path ]] && continue
     [[ -e $root/$rel_path ]] || continue
-    (( $(file_mtime $file) < $(file_mtime $root/$rel_path) )) && { REPLY="result is older than $rel_path"; return }
+    (( result_time < $(file_mtime $root/$rel_path) )) && { REPLY="result is older than $rel_path"; return }
   done
   (( ${#paths} > 0 )) || return 0
   result_sha=$(run_jq $file $meta "$prelude | ($(jq -r .sha <<<$source_json))" | jq -r '. // empty')
